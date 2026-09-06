@@ -126,8 +126,12 @@ exclude = [
     ".sprint-state",
     # 非 Python 文件：pre-commit hook 把 staged 文件显式传给 `ruff check`，
     # force-exclude 只对 exclude 命中的文件生效，故必须在此显式排除，
-    # 否则 ruff 会把 .env.example 当 Python 解析报 invalid-syntax。
+    # 否则 ruff 会把 .env.example 当 Python 解析报 invalid-syntax（E-6）。
     ".env.example",
+    # 同理：JSON/markdown 等文档产物（sprint 状态、走查报告）永不参与 lint，
+    # basename 通配对任意目录层级生效。
+    "*.json",
+    "*.md",
     # 根目录一次性调研/演示脚本与 playwright 配置：历史产物，从未被
     # `ruff check src/ tests/` 覆盖。显式逐文件排除（ruff 的 exclude glob
     # 无根目录锚定语义，"/*.py" 会误伤 src/tests，禁止使用）。

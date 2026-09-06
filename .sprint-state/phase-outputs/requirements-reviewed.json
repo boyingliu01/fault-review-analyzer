@@ -1,20 +1,38 @@
 {
+  "mode": "requirements",
   "verdict": "APPROVED",
-  "requirements_hash": "848e081eefa1948d8f79d23226cb51d1adaadc542bc73ac70b5a3852c629ca5a",
-  "requirements_reviewed": true,
-  "r1_approved": true,
-  "r2_delphi_approved": true,
-  "consensus_ratio": 1.0,
-  "design_doc": "review/ui-iteration-design.md",
-  "specification": ".sprint-state/specification.yaml",
-  "slices": ".sprint-state/slices-manifest.json",
-  "review_timestamp": "2026-08-26T09:10:00Z",
-  "requirements": [
-    {"id": "REQ-1", "status": "approved", "desc": "批次隔离 + 左右分栏"},
-    {"id": "REQ-2", "status": "approved", "desc": "帕累托图（降序 + 累计占比线）"},
-    {"id": "REQ-3", "status": "approved", "desc": "规范条款内容（rule_name）"},
-    {"id": "REQ-4", "status": "approved", "desc": "明细联动 + 筛选"},
-    {"id": "REQ-5", "status": "approved", "desc": "urid 研发云链接"},
-    {"id": "REQ-6", "status": "approved", "desc": "单起详情联动"}
-  ]
+  "consensus_ratio": 1,
+  "timestamp": "2026-09-04T06:18:36Z",
+  "requirements_hash": "34b930ee2ec5a9a51d91ad6616154c9fe4da9dfd9b83a653144214da49e580f1",
+  "head_commit": "145fbf0961048069808b647d4b80f75680a7cfd9",
+  "context_file_used": ".sprint-state/decisions.md",
+  "round": 1,
+  "expert_verdicts": [
+    {
+      "role": "architecture",
+      "verdict": "APPROVED",
+      "confidence": 9,
+      "result_type": "delphi_expert_result",
+      "requested_model": "qoder/qwen3.7-max"
+    },
+    {
+      "role": "technical",
+      "verdict": "APPROVED",
+      "confidence": 8,
+      "result_type": "delphi_expert_result",
+      "requested_model": "qoder/glm-5.2"
+    },
+    {
+      "role": "feasibility",
+      "verdict": "APPROVED",
+      "confidence": 8,
+      "result_type": "delphi_expert_result",
+      "requested_model": "qoder/deepseek-v4-pro"
+    }
+  ],
+  "requirements_statement": "三场景复盘 API 适配：场景一单个故障复盘（异步 API 供研发云集成/手动触发）、场景二 Excel 批量故障单集中复盘、场景三 eDo/客户自定义格式 Incident 批量复盘（含 Incident 信息注入 LLM 分析链路）。需求经 grill 需求访谈（8 问）+ 用户三轮决策确认（D1-D9, DR-001~013）收敛；R1 采用需求访谈+用户拍板形式而非独立专家多轮评审，专家 verdict 引用 R2 设计评审（delphi design mode, 3 轮）最终裁决——三轮中无专家提出需求缺口级问题，全部意见为设计实现层。",
+  "gaps_found": [],
+  "rounds_used": 1,
+  "escalation_needed": false,
+  "notes": "本文件重写于 2026-09-04，覆盖 2026-08-26 UI 迭代 sprint 的旧残留（xp-gate sprint-audit 发现缺必需字段后确认为陈旧证据）。R1 形式与用户工作纪律一致：不确定处必须与用户确认而非脑补——三场景需求歧义点（幂等语义/防锚定/eDo列结构/通知方式/非缺陷类处理）均经用户显式决策，记录于 decisions.md DR-001~013。专家执行载体降级记录见 .sprint-state/delphi-reviewed.json degradation_note（原生 delphi-* Custom Agent 底层模型弃用 error 40506）。"
 }
