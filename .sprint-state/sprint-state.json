@@ -3,7 +3,7 @@
   "evidence_schema_version": 2,
   "id": "sprint-20260904-37",
   "task_description": "三场景复盘API适配：单个故障复盘API(研发云集成)、批量故障单Excel集中复盘API、Incident批量复盘API，含异步任务机制",
-  "phase": 4,
+  "phase": 5,
   "status": "in_progress",
   "started_at": "2026-09-04T04:10:04.794Z",
   "phase_history": [
@@ -34,11 +34,18 @@
       "started_at": "2026-09-04T12:10:46.349Z",
       "completed_at": "2026-09-04T14:02:14.325Z",
       "duration_seconds": 6688
+    },
+    {
+      "phase": 5,
+      "phase_name": "SHIP",
+      "status": "completed",
+      "completed_at": "2026-09-06T01:47:09.450Z"
     }
   ],
   "isolation": {
     "worktree_path": "E:\\Study\\LLM\\Bug聚类分析\\.worktrees\\sprint-20260904-beta-api",
-    "branch": "sprint/2026-09-04-beta-api"
+    "branch": "sprint/2026-09-04-beta-api",
+    "merged": true
   },
   "outputs": {
     "design_doc": ".sprint-state/design.md",
