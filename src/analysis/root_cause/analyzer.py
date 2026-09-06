@@ -16,7 +16,7 @@ from src.analysis.root_cause.models import (
     RootCause,
     RootCauseAnalysisResult,
 )
-from src.analysis.root_cause.prompts import ROOT_CAUSE_ANALYSIS_PROMPT
+from src.analysis.root_cause.prompts import ROOT_CAUSE_ANALYSIS_PROMPT, render_incident_context
 
 
 def _camel_to_snake(name: str) -> str:
@@ -113,6 +113,16 @@ class RootCauseAnalyzer:
                 lines.append(f"  * {gap}")
         return "\n".join(lines)
 
+    def _render_incident_block(self, incident_context: dict[str, Any] | None) -> str:
+        """渲染深度模板 {incident_block} 变量值（m4/m14：标题与空行控制都在变量值内）。
+
+        context 为 None 时返回空串——占位行渲染后与改前模板字节级一致（AC-5.1）。
+        """
+        body = render_incident_context(incident_context)
+        if not body:
+            return ""
+        return f"\n## 关联 Incident 信息\n\n{body}\n"
+
     def _build_prompt(
         self, fault_input: FaultAnalysisInput, existing_analysis: ExistingFaultAnalysis
     ) -> str:
@@ -127,6 +137,7 @@ class RootCauseAnalyzer:
             prior_root_causes=self._render_prior_root_causes(fault_input.prior_root_causes),
             introduce_task_diff=self._render_introduce_task_diff(fault_input.introduce_task_diff),
             requirement_context=self._render_requirement_context(fault_input.requirement_context),
+            incident_block=self._render_incident_block(fault_input.incident_context),
             dev_catalog=existing_analysis.dev_catalog,
             dev_catalog_detail=existing_analysis.dev_catalog_detail,
             dev_reason=existing_analysis.dev_reason,

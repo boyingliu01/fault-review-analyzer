@@ -37,7 +37,7 @@ class TestRateLimiter:
         """测试速率限制 - 单次清理检查固定数量的标识符"""
         examined_identifiers = 0
 
-        class TrackingTimestamps(list[float]):
+        class TrackingTimestamps(list[tuple[float, int]]):
             def __iter__(self):
                 nonlocal examined_identifiers
                 examined_identifiers += 1
@@ -163,17 +163,29 @@ class TestMiddlewareSetup:
             assert response.status_code == 200
 
     def test_middleware_rate_limiting(self):
-        """测试速率限制中间件"""
-        # 设置严格的速率限制（1个请求/分钟）
+        """测试速率限制中间件（加权记账: GET 每次 +1, design §4.6）"""
+        # 设置严格的速率限制（1 POST/分钟 → 阈值 5 个 GET 记账）
         app = create_app(rate_limit_requests=1, allow_unauthenticated=True)
 
         with TestClient(app) as client:
-            # 第一个请求通过
-            response = client.get("/clusters", headers={"X-API-Token": "test"})
-            assert response.status_code == 200
+            # 前五个 GET 请求通过（加权后 GET 配额放宽）
+            for _ in range(5):
+                response = client.get("/clusters", headers={"X-API-Token": "test"})
+                assert response.status_code != 429
 
-            # 第二个请求被拒绝
+            # 第六个 GET 被拒绝
             response = client.get("/clusters", headers={"X-API-Token": "test"})
+            assert response.status_code == 429
+
+    def test_middleware_rate_limits_post_by_post_quota(self):
+        """测试 POST/UPLOAD 每次 +5: POST 配额语义与加权改造前一致（向后兼容）"""
+        app = create_app(rate_limit_requests=1, allow_unauthenticated=True)
+
+        with TestClient(app) as client:
+            response = client.post("/analyze", json={})
+            assert response.status_code != 429
+
+            response = client.post("/analyze", json={})
             assert response.status_code == 429
 
     def test_middleware_rejects_protected_endpoint_without_configured_tokens(self):

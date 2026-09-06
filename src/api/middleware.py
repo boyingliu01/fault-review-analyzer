@@ -10,28 +10,41 @@ from fastapi.responses import JSONResponse
 from loguru import logger
 
 _CLEANUP_BATCH_SIZE: Final = 64
+# 加权记账单位（design §4.6: weight × 5 整数记账——GET 每次 +1，POST/UPLOAD 每次 +5，
+# 阈值 = requests_per_minute × 5 ≈ 60 POST/min；remaining 头按 ÷5 取整返回等效 POST 数）
+_WEIGHT_UNIT: Final = 5
+_GET_WEIGHT: Final = 1
 
 
 class RateLimiter:
-    """速率限制器"""
+    """加权速率限制器
+
+    内部按权重整数记账：GET 每次 +1，POST/UPLOAD 每次 +5（_WEIGHT_UNIT），
+    阈值 = requests_per_minute × _WEIGHT_UNIT（默认 60 配额 → 300 记账）。
+    remaining 返回值与 X-RateLimit-Remaining 头按 ÷5 取整，语义为等效 POST 剩余数；
+    X-RateLimit-Limit 头固定返回等效 POST 配额（requests_per_minute）。
+    单参数调用默认 POST 权重，向后兼容原有配额语义。
+    """
 
     def __init__(self, requests_per_minute: int = 60) -> None:
         self.requests_per_minute = requests_per_minute
-        self.requests: dict[str, list[float]] = defaultdict(list)
+        self.requests: dict[str, list[tuple[float, int]]] = defaultdict(list)
+        self._threshold = requests_per_minute * _WEIGHT_UNIT
         self._cleanup_queue: deque[str] = deque()
         self._queued_identifiers: set[str] = set()
         self._cleanup_remaining = 0
         self._next_cleanup_at = time.time() + 60
 
-    def is_allowed(self, identifier: str) -> tuple[bool, int]:
+    def is_allowed(self, identifier: str, weight: int = _WEIGHT_UNIT) -> tuple[bool, int]:
         """
         检查请求是否允许
 
         Args:
             identifier: 标识符（token 或 IP）
+            weight: 本次请求记账权重（GET=1，POST/UPLOAD=5）
 
         Returns:
-            (是否允许, 剩余请求数)
+            (是否允许, 剩余等效 POST 请求数)
         """
         now = time.time()
         one_minute_ago = now - 60
@@ -45,31 +58,40 @@ class RateLimiter:
             stored_identifier = self._cleanup_queue.popleft()
             self._queued_identifiers.remove(stored_identifier)
             self._cleanup_remaining -= 1
-            timestamps = self.requests.get(stored_identifier)
-            if timestamps is not None:
-                active_timestamps = [
-                    timestamp for timestamp in timestamps if timestamp > one_minute_ago
+            entries = self.requests.get(stored_identifier)
+            if entries is not None:
+                active_entries = [
+                    (timestamp, entry_weight)
+                    for timestamp, entry_weight in entries
+                    if timestamp > one_minute_ago
                 ]
-                if active_timestamps:
-                    self.requests[stored_identifier] = active_timestamps
+                if active_entries:
+                    self.requests[stored_identifier] = active_entries
                     self._cleanup_queue.append(stored_identifier)
                     self._queued_identifiers.add(stored_identifier)
                 else:
                     del self.requests[stored_identifier]
 
         # 清理一分钟前的记录
-        self.requests[identifier] = [t for t in self.requests[identifier] if t > one_minute_ago]
+        entries = [
+            (timestamp, entry_weight)
+            for timestamp, entry_weight in self.requests[identifier]
+            if timestamp > one_minute_ago
+        ]
 
-        # 检查是否超限
-        if len(self.requests[identifier]) >= self.requests_per_minute:
+        # 检查是否超限（按一分钟窗口内加权记账总量）
+        current_weight = sum(entry_weight for _, entry_weight in entries)
+        if current_weight >= self._threshold:
+            self.requests[identifier] = entries
             return False, 0
 
         # 记录当前请求
-        self.requests[identifier].append(now)
+        entries.append((now, weight))
+        self.requests[identifier] = entries
         if identifier not in self._queued_identifiers:
             self._cleanup_queue.append(identifier)
             self._queued_identifiers.add(identifier)
-        remaining = self.requests_per_minute - len(self.requests[identifier])
+        remaining = max(0, self._threshold - current_weight - weight) // _WEIGHT_UNIT
         return True, remaining
 
 
@@ -145,9 +167,10 @@ def setup_middleware(
                 },
             )
 
-        # 速率限制
+        # 速率限制（design §4.6: GET 记账 +1，POST/UPLOAD 记账 +5）
         identifier = token or request.client.host if request.client else "unknown"
-        allowed, remaining = rate_limiter.is_allowed(identifier)
+        weight = _GET_WEIGHT if request.method == "GET" else _WEIGHT_UNIT
+        allowed, remaining = rate_limiter.is_allowed(identifier, weight=weight)
 
         if not allowed:
             logger.warning(f"Rate limit exceeded for request: {request.url.path}")

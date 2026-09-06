@@ -124,6 +124,10 @@ exclude = [
     "tests/__snapshots__",
     ".qoder",
     ".sprint-state",
+    # 非 Python 文件：pre-commit hook 把 staged 文件显式传给 `ruff check`，
+    # force-exclude 只对 exclude 命中的文件生效，故必须在此显式排除，
+    # 否则 ruff 会把 .env.example 当 Python 解析报 invalid-syntax。
+    ".env.example",
     # 根目录一次性调研/演示脚本与 playwright 配置：历史产物，从未被
     # `ruff check src/ tests/` 覆盖。显式逐文件排除（ruff 的 exclude glob
     # 无根目录锚定语义，"/*.py" 会误伤 src/tests，禁止使用）。
@@ -216,6 +220,7 @@ module = [
     "matplotlib.*",
     "watchdog.*",
     "fitz",
+    "openpyxl.*",
 ]
 ignore_missing_imports = true
 

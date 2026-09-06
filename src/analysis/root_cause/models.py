@@ -46,6 +46,8 @@ class FaultAnalysisInput:
     introduce_task_diff: str = ""
     # 需求-测试传导链例行检查的证据上下文（采集失败时含 data_gaps 声明）
     requirement_context: RequirementContext = field(default_factory=RequirementContext)
+    # 复盘文件附带的关联 Incident 信息（urId 单条元数据，None 时 prompt 字节级不变）
+    incident_context: dict[str, Any] | None = None
 
 
 @dataclass
