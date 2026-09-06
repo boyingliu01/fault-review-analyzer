@@ -94,3 +94,27 @@
 - **Choice**: 启动 delphi-review 技能对设计文档 v3 做多专家评审
 - **Rationale**: 用户明确选择"启动delphi-review"
 - **Timestamp**: 2026-09-04
+
+## Decision DR-014
+- **Phase**: 5/6 SHIP
+- **Question**: 分支完成决策（VERSION-GATE 后的 4 选项）
+- **Options**: 本地合并 / 创建 PR / 仅 push 分支 / 暂停
+- **Choice**: Commit + 直接本地 merge 到 master 并 push（无 PR 评审环节）
+- **Rationale**: 用户完全信任 delphi 评审结果（3×APPROVED，consensus 1.0），立即进入 beta UAT
+- **Timestamp**: 2026-09-06
+
+## Decision DR-015
+- **Phase**: 6/6 CLOSE
+- **Question**: USER ACCEPTANCE（sprint-flow 强制手动验收）
+- **Choice**: 验收通过——三场景 API 适配交付物 UAT 确认
+- **Rationale**: 用户手动确认；授权 CLOSE 收尾（worktree/分支清理）
+- **Timestamp**: 2026-09-06
+
+## Decision DR-016
+- **Phase**: 6/6 CLOSE（#369 返工指标）
+- **Question**: 本 sprint 返工度量
+- **Choice**: 代码返工 2 轮（delphi R1：3C+14M+23m；R2：2M+6m）+ SHIP 排障 2 项
+  （hook ruff 误报 E-6 / tests mypy 25 处）；全部修复后全量基线一致（1892P/9S），
+  无第三次修复循环
+- **Rationale**: 返工集中在评审发现的真实缺陷，未出现回改已修复项（learnings 反馈闭环有效）
+- **Timestamp**: 2026-09-06
