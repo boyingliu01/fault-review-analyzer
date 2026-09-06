@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 ROOT_CAUSE_SYSTEM_PROMPT = """你是一个严谨的故障复盘分析专家。你的唯一信条是：结论必须建立在事实之上，准确性第一。
 
 **事实纪律（违反任何一条即为错误输出）**：
@@ -55,7 +57,7 @@ ROOT_CAUSE_ANALYSIS_PROMPT = """你是一个故障根因分析专家。请根据
 以下为故障单的需求链（父需求/引入单）描述与测试用例关联事实，用于第3节"需求-测试传导链例行检查"；其中"证据缺失声明"是数据真实状态，分析时必须如实引用。
 
 {requirement_context}
-
+{incident_block}
 ---
 
 ## 分析要求
@@ -144,3 +146,47 @@ ROOT_CAUSE_ANALYSIS_PROMPT = """你是一个故障根因分析专家。请根据
 7. **证据不足如实降级**：任何一层追问若缺乏直接证据，输出"证据不足，无法确认该层根因"，不得编造或套用通用模板。准确性优先于完整性，宁缺毋滥
 8. 改进措施必须可落地，避免"加强注意"这类模糊表述；且不得针对未经证实的机制假设提出改进措施
 """
+
+# DR-007 防锚定：人工结论列不进 LLM 输入（仅报告透传展示，标注"来自复盘文件"）
+_HUMAN_CONCLUSION_COLS: frozenset[str] = frozenset({"泄漏原因", "改进措施", "有效预防措施"})
+
+# design.md §5 纪律条款（m4: 区块整体位于 incident_block 变量值内）
+_INCIDENT_DISCIPLINE = (
+    "纪律条款：以上为复盘文件附带的关联 Incident 信息（来源：复盘文件）；"
+    "Incident 性质可能为软件缺陷/配置错误/客户补充需求，结论必须区分根因性质，"
+    "需求类不得臆测为技术缺陷；人工结论列不可作为分析依据。"
+)
+
+_INCIDENT_META_LABELS: dict[str, str] = {
+    "issue_no": "Incident 编号",
+    "title": "标题",
+    "request_type": "请求类型",
+    "classification": "分类",
+    "status": "状态",
+    "feature_description": "关联功能描述",
+}
+
+
+def render_incident_context(incident_context: dict[str, Any] | None) -> str:
+    """把关联 Incident 信息渲染为 prompt 正文（无标题行，两链路共享）。
+
+    context 为 None/空时返回空串——这是 AC-5.1 "prompt 字节级不变"的前提；
+    extra 中 DR-007 人工结论列（泄漏原因/改进措施/有效预防措施）过滤不进 LLM。
+    """
+    if not incident_context:
+        return ""
+    lines = ["（来源：复盘文件，以下为关联 Incident 的客观信息）"]
+    for key, label in _INCIDENT_META_LABELS.items():
+        value = incident_context.get(key)
+        if value is not None and str(value).strip():
+            lines.append(f"- {label}: {value}")
+    extra = incident_context.get("extra")
+    if isinstance(extra, dict):
+        for col, value in extra.items():
+            if col in _HUMAN_CONCLUSION_COLS:
+                continue
+            if value is not None and str(value).strip():
+                lines.append(f"- 附加字段 {col}: {value}")
+    lines.append("")
+    lines.append(_INCIDENT_DISCIPLINE)
+    return "\n".join(lines)

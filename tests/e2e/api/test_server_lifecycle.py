@@ -150,12 +150,12 @@ class TestServerRateLimiting:
         assert "x-ratelimit-limit" in response.headers
 
     def test_rate_limit_exceeded(self, client_rate_limited: TestClient):
-        """超过速率限制应返回 429。"""
+        """超过速率限制应返回 429（加权记账: rpm=3 → 阈值 15 → 16 个 GET 耗尽）。"""
         headers = {"X-API-Token": "test-client"}
 
         # 发送请求直到超限（使用 /clusters 端点避免真实 API 调用耗时）
         responses = []
-        for _ in range(5):
+        for _ in range(16):
             resp = client_rate_limited.get(
                 "/clusters",
                 headers=headers,

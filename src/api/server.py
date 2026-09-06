@@ -3,19 +3,147 @@
 import os
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
-from typing import Final
+from pathlib import Path
+from typing import Any, Final
 
+import httpx
 from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from loguru import logger
 
+from src.api import job_store
+from src.api.job_notifier import CallbackNotifier
+from src.api.job_runner import JOB_OUTPUT_ROOT, FinalizeCallback, JobRunner, PipelineLike
+from src.api.job_store import JobStore
 from src.api.middleware import RateLimiter, TokenValidator, setup_middleware
-from src.api.routes import analyze, clusters, feedback, health, reports
+from src.api.routes import analyze, clusters, feedback, health, reports, reviews
+from src.api.worker_lease import WorkerLease
 
 _DEFAULT_CORS_METHODS: Final = ("GET", "POST", "OPTIONS")
 _DEFAULT_CORS_HEADERS: Final = ("Content-Type", "X-API-Token")
 _API_DOCS_PATHS: Final = frozenset(("/docs", "/redoc", "/openapi.json"))
+_DEFAULT_JOBS_DB_PATH: Final = Path("./data/jobs.db")
+_RECOVERY_PAGE_SIZE: Final = 10000
+
+
+def _callback_payload(job_id: str, job_status: str, total: int, done: int) -> dict[str, Any]:
+    """回调统一 payload（design §4.4：仅汇总，不携带任务明细）。"""
+    return {
+        "job_id": job_id,
+        "status": job_status,
+        "total": total,
+        "done": done,
+        "result_url": f"/api/v1/reviews/jobs/{job_id}/result",
+    }
+
+
+def _make_callback_dispatcher(store: JobStore, notifier: CallbackNotifier) -> FinalizeCallback:
+    """终态回调派发（S8 接线）：finalize 后 fire-and-forget 派发汇总回调（design §4.4）。"""
+
+    def dispatch(job_id: str) -> None:
+        job = store.get_job(job_id)
+        if job is None or job.callback_url is None:
+            return
+        notifier.dispatch(job_id, _callback_payload(job_id, job.status, job.total, job.done))
+
+    return dispatch
+
+
+async def _recover_jobs(
+    store: JobStore, runner: JobRunner, notifier: CallbackNotifier | None
+) -> None:
+    """lifespan 启动恢复（design §4.3 M8）：仅租约持有者调用，无删除副作用。
+
+    M8.2 running 断点续跑（完成单保留）/ M8.1 pending 重入队 /
+    M8.3 全终态补 finalize 导出（submit 对空 pending 集自动 finalize）/
+    M8.4 终态回调未送达（callback_state != delivered/give_up）则重发。
+
+    delphi R1-C：每类状态先分页收集全部 job_id 再执行——pending submit 会把
+    job 置 running，边扫边提交会改变列表导致漏页。delphi R1-C（M8.4）：
+    回调重发改 dispatch fire-and-forget，启动路径不阻塞等待网络重试。
+
+    顺序固定先 RUNNING 后 PENDING：pending submit 会把 job 置 running，
+    若先扫 pending 会被 running 扫描重复入队（每单跑两遍）。
+    """
+    running_ids: list[str] = []
+    page = 1
+    while True:
+        jobs, total = store.list_jobs(
+            status=job_store.JOB_RUNNING, page=page, page_size=_RECOVERY_PAGE_SIZE
+        )
+        running_ids.extend(job.job_id for job in jobs)
+        if not jobs or page * _RECOVERY_PAGE_SIZE >= total:
+            break
+        page += 1
+    for job_id in running_ids:
+        store.reset_unfinished_tasks(job_id)
+        await runner.submit(job_id)
+
+    pending_ids: list[str] = []
+    page = 1
+    while True:
+        jobs, total = store.list_jobs(
+            status=job_store.JOB_PENDING, page=page, page_size=_RECOVERY_PAGE_SIZE
+        )
+        pending_ids.extend(job.job_id for job in jobs)
+        if not jobs or page * _RECOVERY_PAGE_SIZE >= total:
+            break
+        page += 1
+    for job_id in pending_ids:
+        await runner.submit(job_id)
+
+    if notifier is None:
+        return
+    for status_name in sorted(job_store.JOB_TERMINAL_STATUSES):
+        page = 1
+        while True:
+            jobs, total = store.list_jobs(
+                status=status_name, page=page, page_size=_RECOVERY_PAGE_SIZE
+            )
+            for job in jobs:
+                if job.callback_url is None:
+                    continue
+                if job.callback_state in (
+                    job_store.CALLBACK_DELIVERED,
+                    job_store.CALLBACK_GIVE_UP,
+                ):
+                    continue
+                notifier.dispatch(
+                    job.job_id,
+                    _callback_payload(job.job_id, job.status, job.total, job.done),
+                )
+            if not jobs or page * _RECOVERY_PAGE_SIZE >= total:
+                break
+            page += 1
+
+
+def _default_review_pipeline_factory(options: dict[str, Any] | None = None) -> PipelineLike:
+    """生产用 pipeline 工厂：每 job 独立实例（design.md §4.1 M5），完整复盘默认配置。
+
+    delphi R1-A1：受理 options 的 8 开关映射到 PipelineConfig 同名字段
+    （design §2.4"调用方可显式降配"契约）；未知键忽略，未提供键取完整复盘默认。
+    """
+    from dataclasses import fields
+
+    from src.analyzer.pipeline import AnalysisPipeline, PipelineConfig
+    from src.api.dependencies import get_config_manager
+
+    config_kwargs: dict[str, Any] = {}
+    if options:
+        known_fields = {field.name for field in fields(PipelineConfig)}
+        config_kwargs = {key: value for key, value in options.items() if key in known_fields}
+    pipeline_config = PipelineConfig(
+        use_cache=True,
+        use_llm=True,
+        generate_labels=True,
+        analyze_root_cause=True,
+        analyze_root_cause_deep=True,
+        check_rules=True,
+        generate_report=True,
+        **config_kwargs,
+    )
+    return AnalysisPipeline(get_config_manager(), pipeline_config)
 
 
 def parse_environment_list(name: str, default: tuple[str, ...] = ()) -> tuple[str, ...]:
@@ -49,16 +177,62 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # 启动事件
     logger.info("Starting Fault Review Analyzer API Server...")
 
-    # 初始化资源
-    # 可以在这里初始化数据库连接、加载模型等
+    # S8: job worker 启动——顺序固定：抢锁 → enable 判定 → 恢复（design §4.3/§10）
+    store: JobStore | None = getattr(app.state, "job_store", None)
+    runner: JobRunner | None = getattr(app.state, "job_runner", None)
+    lease: WorkerLease | None = None
+    worker_enabled = False
+    lease_state = "disabled"
+    if store is not None and runner is not None:
+        lock_path = getattr(app.state, "job_worker_lock_path", None)
+        if lock_path is None:
+            lock_path = store.db_path.parent / "jobs-worker.lock"
+        lease = WorkerLease(Path(lock_path))
+        worker_enabled = lease.acquire()
+        lease_state = lease.state
+        if not worker_enabled:
+            # 未抢到租约：另一进程持有执行权，本进程禁用执行器（任务停留 pending）
+            app.state.job_runner = None
+            runner = None
+    app.state.job_worker_enabled = worker_enabled
+    app.state.job_worker_lease = lease_state
+
+    if worker_enabled and store is not None and runner is not None:
+        try:
+            await _recover_jobs(store, runner, getattr(app.state, "job_notifier", None))
+        except Exception as error:
+            logger.bind(exception_type=type(error).__name__).error("Job recovery failed")
 
     yield
 
     # 关闭事件
     logger.info("Shutting down Fault Review Analyzer API Server...")
 
-    # 清理资源
-    # 可以在这里关闭数据库连接、释放资源等
+    # 清理资源：逐项隔离失败（delphi R1-B5）——任一清理异常不阻断后续清理；
+    # shutdown 超时后未完成单保持 pending/running，由下次启动恢复接管（M8）
+    runner = getattr(app.state, "job_runner", None)
+    if runner is not None:
+        try:
+            await runner.shutdown()
+        except Exception as error:
+            logger.bind(exception_type=type(error).__name__).error("JobRunner shutdown failed")
+    notifier = getattr(app.state, "job_notifier", None)
+    if notifier is not None:
+        try:
+            await notifier.aclose()
+        except Exception as error:
+            logger.bind(exception_type=type(error).__name__).error("Callback notifier close failed")
+    store = getattr(app.state, "job_store", None)
+    if store is not None:
+        try:
+            store.close()
+        except Exception as error:
+            logger.bind(exception_type=type(error).__name__).error("Job store close failed")
+    if lease is not None:
+        try:
+            lease.release()
+        except Exception as error:
+            logger.bind(exception_type=type(error).__name__).error("Worker lease release failed")
 
 
 def create_app(
@@ -69,6 +243,13 @@ def create_app(
     allowed_methods: Sequence[str] | None = None,
     allowed_headers: Sequence[str] | None = None,
     api_docs_enabled: bool = False,
+    job_store_db_path: Path | str | None = None,
+    enable_job_worker: bool = False,
+    job_pipeline_factory: Callable[[dict[str, Any]], PipelineLike] | None = None,
+    job_max_concurrency: int = 10,
+    callback_url_whitelist: Sequence[str] | None = None,
+    job_worker_lock_path: Path | str | None = None,
+    job_output_root: Path | str | None = None,
 ) -> FastAPI:
     """
     创建 FastAPI 应用
@@ -81,6 +262,15 @@ def create_app(
         allowed_methods: 允许跨域访问的 HTTP 方法
         allowed_headers: 允许跨域访问的请求头
         api_docs_enabled: 是否启用 API 文档端点
+        job_store_db_path: 异步任务库路径；None = 不初始化 job 基础设施（reviews 端点 503）。
+            测试必须注入 tmp_path，严禁默认连接真实 data/jobs.db
+        enable_job_worker: 本进程是否执行任务（S8 文件锁租约生效后由租约持有者开启）
+        job_pipeline_factory: pipeline 工厂（测试注入 fake）
+        job_max_concurrency: 全局并发上限（Semaphore）
+        callback_url_whitelist: 回调 URL 白名单（host 或 host:port）
+        job_worker_lock_path: 文件锁租约路径（S8）；None = 与 jobs.db 同目录的
+            jobs-worker.lock（生产 = data/jobs-worker.lock，design §10）
+        job_output_root: 终态导出根目录（S8）；None = output/jobs（design §6）
 
     Returns:
         FastAPI: 配置好的 FastAPI 应用实例
@@ -113,6 +303,10 @@ def create_app(
                 "name": "Feedback",
                 "description": "反馈管理接口",
             },
+            {
+                "name": "Reviews",
+                "description": "异步复盘任务接口（受理/进度/取消/结果/输出物）",
+            },
         ],
         lifespan=lifespan,
     )
@@ -139,6 +333,41 @@ def create_app(
                     content={"detail": "Not Found"},
                 )
             return await call_next(request)
+
+    # S8: 锁路径透传给 lifespan（None → 与 jobs.db 同目录，design §10）
+    app.state.job_worker_lock_path = (
+        Path(job_worker_lock_path) if job_worker_lock_path is not None else None
+    )
+
+    # 回调白名单（delphi R1-C3）：受理校验与 notifier 共用同一白名单来源
+    app.state.callback_url_whitelist = (
+        frozenset(callback_url_whitelist) if callback_url_whitelist else frozenset()
+    )
+
+    # job 基础设施：显式传 db_path 才初始化（测试默认不触真实 data/jobs.db）
+    if job_store_db_path is not None:
+        job_store_instance = JobStore(db_path=Path(job_store_db_path))
+        app.state.job_store = job_store_instance
+        notifier = CallbackNotifier(
+            store=job_store_instance,
+            client=httpx.AsyncClient(),
+            # 与受理校验同源（delphi R1-C3）：app.state.callback_url_whitelist
+            whitelist=app.state.callback_url_whitelist,
+        )
+        app.state.job_notifier = notifier
+        # 输出根目录与下载端点同源（reviews.py 读 app.state.job_output_root）
+        resolved_output_root = (
+            Path(job_output_root) if job_output_root is not None else JOB_OUTPUT_ROOT
+        )
+        app.state.job_output_root = resolved_output_root
+        if enable_job_worker:
+            app.state.job_runner = JobRunner(
+                store=job_store_instance,
+                pipeline_factory=job_pipeline_factory or _default_review_pipeline_factory,
+                job_max_concurrency=job_max_concurrency,
+                on_finalize=_make_callback_dispatcher(job_store_instance, notifier),
+                output_root=resolved_output_root,
+            )
 
     # CORS 中间件
     app.add_middleware(
@@ -172,6 +401,10 @@ def create_app(
     app.include_router(feedback.router, prefix="")
     app.include_router(feedback.router, prefix=_api_v1_prefix)
 
+    # 异步复盘任务（reviews）
+    app.include_router(reviews.router, prefix="")
+    app.include_router(reviews.router, prefix=_api_v1_prefix)
+
     @app.get("/", tags=["Root"])
     async def root() -> dict[str, str]:
         """根路径"""
@@ -194,6 +427,11 @@ def main() -> None:
         python -m src.api.server
     """
     import uvicorn
+
+    from src.utils.logger import setup_logger
+
+    # delphi R1-C：启动接线日志级别/文件（.env.example 同步文档）
+    setup_logger(level=os.getenv("LOG_LEVEL", "INFO"), log_file=os.getenv("LOG_FILE"))
 
     # 从环境变量获取配置
     host = os.getenv("API_HOST", "0.0.0.0")
@@ -220,6 +458,11 @@ def main() -> None:
         allowed_origins=allowed_origins,
         allowed_methods=allowed_methods,
         allowed_headers=allowed_headers,
+        job_store_db_path=Path(os.getenv("API_JOBS_DB_PATH", str(_DEFAULT_JOBS_DB_PATH))),
+        enable_job_worker=parse_environment_bool("API_ENABLE_JOB_WORKER"),
+        job_max_concurrency=int(os.getenv("API_JOB_MAX_CONCURRENCY", "10")),
+        callback_url_whitelist=parse_environment_list("API_CALLBACK_WHITELIST"),
+        job_output_root=os.getenv("API_JOB_OUTPUT_ROOT") or None,
     )
 
     # 启动服务器
@@ -229,7 +472,8 @@ def main() -> None:
         host=host,
         port=port,
         log_level="info",
-        access_log=False,
+        # delphi R2 minor：接线 .env.example 已声明的 API_ACCESS_LOG（原硬编码 False）
+        access_log=parse_environment_bool("API_ACCESS_LOG"),
     )
 
 
