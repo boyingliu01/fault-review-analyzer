@@ -10,7 +10,7 @@ from src.analysis.code_change_analyzer import CodeChangeAnalyzer
 from src.analysis.improvement_recommender import ImprovementRecommender
 from src.analysis.root_cause import ExistingFaultAnalysis, FaultAnalysisInput
 from src.analysis.root_cause import RootCauseAnalyzer as DeepRootCauseAnalyzer
-from src.analysis.root_cause.prompts import ROOT_CAUSE_SYSTEM_PROMPT
+from src.analysis.root_cause.prompts import ROOT_CAUSE_SYSTEM_PROMPT, render_incident_context
 from src.analysis.standards_matcher import StandardsMatcher
 from src.analysis.violation_detector import ViolationDetector
 from src.analyzer.duplicate.detector import DuplicateDetector, candidate_from_task
@@ -189,11 +189,16 @@ class AnalysisPipeline:
             self._llm_providers.append(provider)
         return provider
 
-    async def run_single(self, task_id: int) -> PipelineResult:
+    async def run_single(
+        self, task_id: int, *, incident_context: dict[str, Any] | None = None
+    ) -> PipelineResult:
         """Run analysis pipeline for a single task.
 
         记录处理耗时（不含 LLM 调用延迟），满足非功能需求
         "单个故障单处理时间 < 30 秒"的可度量性要求。
+
+        incident_context（S6, design.md §5）：复盘文件附带的关联 Incident
+        信息（urId 单条元数据），双链路条件化注入；None 时分析行为不变。
         """
         import time
 
@@ -211,7 +216,9 @@ class AnalysisPipeline:
             # 代码变更分析（新增）
             await self._analyze_code_changes(task_data, result)
 
-            await self._analyze_with_llm(task_data, preprocessed, result)
+            await self._analyze_with_llm(
+                task_data, preprocessed, result, incident_context=incident_context
+            )
             # 结论域 Delphi 复审：紧跟根因生成、先于规范匹配——被撤销的复盘
             # 结论不再传导至规范匹配与改进建议（两者读 result.root_causes）
             await self._review_conclusions_with_delphi(task_data, result)
@@ -300,7 +307,11 @@ class AnalysisPipeline:
             return ""
 
     async def _analyze_with_llm(
-        self, task_data: TaskInfo, preprocessed: ProcessedTask, result: PipelineResult
+        self,
+        task_data: TaskInfo,
+        preprocessed: ProcessedTask,
+        result: PipelineResult,
+        incident_context: dict[str, Any] | None = None,
     ) -> None:
         """Perform LLM-based analysis if configured."""
         if self._pipeline_config.use_llm:
@@ -319,7 +330,10 @@ class AnalysisPipeline:
 
             if self._pipeline_config.analyze_root_cause:
                 result.root_causes = await self._analyze_root_cause(
-                    task_dict, preprocessed, introduce_task_diff=introduce_diff
+                    task_dict,
+                    preprocessed,
+                    introduce_task_diff=introduce_diff,
+                    incident_context=incident_context,
                 )
 
             if self._pipeline_config.analyze_root_cause_deep:
@@ -329,6 +343,7 @@ class AnalysisPipeline:
                     task_dict,
                     prior_root_causes=result.root_causes,
                     introduce_task_diff=introduce_diff,
+                    incident_context=incident_context,
                 )
 
     def _get_cache_tasks(self) -> list[dict[str, Any]]:
@@ -1065,6 +1080,7 @@ class AnalysisPipeline:
         task_data: dict[str, Any],
         preprocessed: ProcessedTask,
         introduce_task_diff: str = "",
+        incident_context: dict[str, Any] | None = None,
     ) -> list[dict]:
         """Analyze root cause for task."""
         if self._root_cause_analyzer is None:
@@ -1079,6 +1095,12 @@ class AnalysisPipeline:
         if introduce_task_diff:
             # 引入单 diff 作为独立 segment 注入（标签映射见 reasoning.generator）
             segments.append({"type": "introduce_task_diff", "content": introduce_task_diff})
+        if incident_context:
+            # 关联 Incident 信息作为独立 segment 注入（S6, design.md §5；
+            # DR-007 人工结论列在 render_incident_context 内过滤）
+            segments.append(
+                {"type": "incident", "content": render_incident_context(incident_context)}
+            )
 
         result = await self._root_cause_analyzer.analyze(task_data, segments)
 
@@ -1114,6 +1136,7 @@ class AnalysisPipeline:
         task_data: dict[str, Any],
         prior_root_causes: list[dict[str, Any]] | None = None,
         introduce_task_diff: str = "",
+        incident_context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """
         Perform enhanced 5-layer root cause analysis.
@@ -1181,6 +1204,7 @@ class AnalysisPipeline:
             or task_data.get("productVersionId"),
             prior_root_causes=prior_root_causes or [],
             introduce_task_diff=introduce_task_diff,
+            incident_context=incident_context,
         )
 
         # Perform deep root cause analysis
