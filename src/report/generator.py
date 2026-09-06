@@ -1,3 +1,4 @@
+import html
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -7,7 +8,7 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader, Template, select_autoescape
 from loguru import logger
 
-from .models import BatchReport, ClusterReport
+from .models import BatchReport, BatchReviewReport, ClusterReport
 
 
 class ReportType(Enum):
@@ -1016,3 +1017,157 @@ class ReportGenerator:
         from datetime import datetime
 
         return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+# ---------- 批量复盘输出物（S8, design §6, AC-7.1/7.2）----------
+
+_PASSTHROUGH_COLUMN_MD: str = "透传列（来自复盘文件）"
+
+
+def _format_passthrough(passthrough: dict[str, Any]) -> str:
+    """透传列渲染：key=value 拼接（列名标注"来自复盘文件"，AC-7.2）。"""
+    if not passthrough:
+        return ""
+    return "; ".join(f"{key}={value}" for key, value in passthrough.items())
+
+
+def _totals_line(report: BatchReviewReport) -> str:
+    return ", ".join(f"{key}={report.totals[key]}" for key in sorted(report.totals))
+
+
+def _escape_markdown_cell(value: str) -> str:
+    """markdown 表格单元格转义：| 与换行会破坏表格结构（透传列来自上传文件）。"""
+    return value.replace("|", "\\|").replace("\n", " ").replace("\r", " ")
+
+
+def _task_detail_rows(report: BatchReviewReport) -> list[list[str]]:
+    """任务明细行（渲染与导出共用）：缺失值显示 -。"""
+    rows: list[list[str]] = []
+    for task in report.tasks:
+        rows.append(
+            [
+                str(task.task_id),
+                task.status,
+                task.conclusion_source or "-",
+                task.conclusion_quality or "-",
+                "、".join(task.labels_summary) or "-",
+                "、".join(task.root_causes_summary) or "-",
+                task.error or "-",
+                _format_passthrough(task.passthrough) or "-",
+            ]
+        )
+    return rows
+
+
+def render_batch_review_report(report: BatchReviewReport, fmt: str) -> str:
+    """渲染批量复盘报告（S8）：markdown 或 html，透传列标注"来自复盘文件"。"""
+    if fmt not in ("markdown", "html"):
+        raise ValueError(f"unsupported format: {fmt}")
+    elapsed = "-" if report.elapsed_seconds is None else f"{report.elapsed_seconds:g}"
+    template_name = report.detected_template or "-"
+    batch_name = report.batch_name or "-"
+    detail_rows = _task_detail_rows(report)
+    headers = [
+        "task_id",
+        "状态",
+        "结论来源",
+        "结论质量",
+        "标签",
+        "根因",
+        "错误",
+        _PASSTHROUGH_COLUMN_MD,
+    ]
+
+    if fmt == "markdown":
+        lines = [
+            "# 批量复盘报告",
+            "",
+            f"- job_id: {report.job_id}",
+            f"- 批次名称: {batch_name}",
+            f"- 状态: {report.status}",
+            f"- 耗时(秒): {elapsed}",
+            f"- 识别模板: {template_name}",
+            f"- 统计: {_totals_line(report)}",
+            "",
+            "## 任务明细",
+            "",
+            "| " + " | ".join(headers) + " |",
+            "|" + "---|" * len(headers),
+        ]
+        for row in detail_rows:
+            lines.append("| " + " | ".join(_escape_markdown_cell(value) for value in row) + " |")
+        lines.append("")
+        return "\n".join(lines)
+
+    head_cells = "".join(f"<th>{html.escape(name)}</th>" for name in headers)
+    body_rows = [
+        "<tr>" + "".join(f"<td>{html.escape(value)}</td>" for value in row) + "</tr>"
+        for row in detail_rows
+    ]
+    return (
+        "<html><head><meta charset='utf-8'><title>批量复盘报告</title></head><body>"
+        "<h1>批量复盘报告</h1>"
+        "<ul>"
+        f"<li>job_id: {html.escape(report.job_id)}</li>"
+        f"<li>批次名称: {html.escape(batch_name)}</li>"
+        f"<li>状态: {html.escape(report.status)}</li>"
+        f"<li>耗时(秒): {elapsed}</li>"
+        f"<li>识别模板: {html.escape(template_name)}</li>"
+        f"<li>统计: {html.escape(_totals_line(report))}</li>"
+        "</ul>"
+        "<h2>任务明细</h2>"
+        "<table border='1'>"
+        f"<thead><tr>{head_cells}</tr></thead>"
+        f"<tbody>{''.join(body_rows)}</tbody>"
+        "</table>"
+        "</body></html>"
+    )
+
+
+def export_batch_summary_xlsx(report: BatchReviewReport, path: Path) -> None:
+    """导出批量复盘汇总 xlsx（S8）：任务明细 + 汇总双 sheet（m8 原子写）。"""
+    from openpyxl import Workbook  # type: ignore[import-untyped]
+
+    workbook = Workbook()
+    detail = workbook.active
+    detail.title = "任务明细"  # type: ignore[union-attr]
+    detail.append(  # type: ignore[union-attr]
+        [
+            "task_id",
+            "status",
+            "conclusion_source",
+            "conclusion_quality",
+            "labels",
+            "root_causes",
+            "error",
+            "透传列(来自复盘文件)",
+        ]
+    )
+    for task in report.tasks:
+        detail.append(  # type: ignore[union-attr]
+            [
+                task.task_id,
+                task.status,
+                task.conclusion_source,
+                task.conclusion_quality,
+                "、".join(task.labels_summary),
+                "、".join(task.root_causes_summary),
+                task.error,
+                _format_passthrough(task.passthrough),
+            ]
+        )
+
+    summary_sheet = workbook.create_sheet("汇总")
+    summary_sheet.append(["key", "value"])
+    summary_sheet.append(["job_id", report.job_id])
+    summary_sheet.append(["batch_name", report.batch_name])
+    summary_sheet.append(["status", report.status])
+    summary_sheet.append(["elapsed_seconds", report.elapsed_seconds])
+    summary_sheet.append(["detected_template", report.detected_template])
+    for key in sorted(report.totals):
+        summary_sheet.append([key, report.totals[key]])
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    workbook.save(tmp_path)
+    tmp_path.replace(path)

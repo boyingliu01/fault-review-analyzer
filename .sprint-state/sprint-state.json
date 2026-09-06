@@ -1,57 +1,52 @@
 {
-  "requirement": "补齐代码diff分析链路 - 获取/分析/规范检查/聚类集成",
-  "isolation": {
-    "branch": "master",
-    "created_from": "master",
-    "worktree_path": null,
-    "created_from_commit": "f9589e5",
-    "merged": true
-  },
-  "phase": 6,
-  "status": "user_acceptance_pending",
-  "pr_url": "https://github.com/boyingliu01/fault-review-analyzer/pull/20",
+  "_schema_version": 1,
+  "evidence_schema_version": 2,
+  "id": "sprint-20260904-37",
+  "task_description": "三场景复盘API适配：单个故障复盘API(研发云集成)、批量故障单Excel集中复盘API、Incident批量复盘API，含异步任务机制",
+  "phase": 4,
+  "status": "in_progress",
+  "started_at": "2026-09-04T04:10:04.794Z",
   "phase_history": [
     {
-      "phase_name": "PREP",
       "phase": 1,
-      "started_at": "2026-07-21T18:00:00+08:00",
-      "completed_at": "2026-07-21T18:10:00+08:00",
-      "status": "completed"
+      "name": "PREP",
+      "status": "completed",
+      "started_at": "2026-09-04T04:10:04.794Z",
+      "completed_at": "2026-09-04T04:10:53.316Z",
+      "duration_seconds": 49
     },
     {
-      "phase_name": "DESIGN",
       "phase": 2,
-      "started_at": "2026-07-21T18:10:00+08:00",
-      "completed_at": "2026-07-21T19:00:00+08:00",
-      "status": "completed"
+      "phase_name": "DESIGN",
+      "status": "completed",
+      "completed_at": "2026-09-04T06:24:33.412Z"
     },
     {
-      "phase_name": "BUILD",
       "phase": 3,
-      "started_at": "2026-07-21T19:00:00+08:00",
-      "completed_at": "2026-07-21T21:00:00+08:00",
-      "status": "completed"
+      "phase_name": "BUILD",
+      "status": "completed",
+      "completed_at": "2026-09-04T12:10:30.710Z"
     },
     {
-      "phase_name": "VERIFY",
       "phase": 4,
-      "started_at": "2026-07-21T21:00:00+08:00",
-      "completed_at": "2026-07-21T23:30:00+08:00",
-      "status": "completed"
-    },
-    {
-      "phase_name": "SHIP",
-      "phase": 5,
-      "started_at": "2026-07-21T23:30:00+08:00",
-      "completed_at": "2026-07-22T00:10:00+08:00",
-      "status": "completed"
-    },
-    {
-      "phase_name": "CLOSE",
-      "phase": 6,
-      "started_at": "2026-07-22T00:10:00+08:00",
-      "completed_at": null,
-      "status": "user_acceptance_pending"
+      "phase_name": "VERIFY",
+      "status": "completed",
+      "started_at": "2026-09-04T12:10:46.349Z",
+      "completed_at": "2026-09-04T14:02:14.325Z",
+      "duration_seconds": 6688
     }
-  ]
+  ],
+  "isolation": {
+    "worktree_path": "E:\\Study\\LLM\\Bug聚类分析\\.worktrees\\sprint-20260904-beta-api",
+    "branch": "sprint/2026-09-04-beta-api"
+  },
+  "outputs": {
+    "design_doc": ".sprint-state/design.md",
+    "specification": ".sprint-state/phase-outputs/specification.yaml",
+    "delphi_reviewed": ".sprint-state/delphi-reviewed.json",
+    "consensus": "3/3 APPROVED (rounds=3)",
+    "summary": ".sprint-state/phase-outputs/phase-3-summary.md",
+    "emergent": ".sprint-state/emergent-issues.md"
+  },
+  "metrics": {}
 }

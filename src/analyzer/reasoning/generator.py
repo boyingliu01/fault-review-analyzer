@@ -72,6 +72,7 @@ def build_segment_details(segments: list[dict]) -> str:
         "production": "生产环境",
         "image_evidence": "故障单截图证据",
         "introduce_task_diff": "引入缺陷任务单的代码变更",
+        "incident": "关联 Incident 信息",
     }
     for seg in segments:
         seg_type = seg.get("type", "")

@@ -1,0 +1,98 @@
+{
+  "mode": "code-walkthrough",
+  "sprint": "sprint-20260904-37",
+  "feature": "三场景复盘 API 适配（单故障单 API / Excel 批量 / eDo Incident 批量）",
+  "timestamp": "2026-09-04T00:00:00Z",
+  "head_commit": "145fbf0961048069808b647d4b80f75680a7cfd9",
+  "scope": [
+    "src/api/job_store.py",
+    "src/api/job_runner.py",
+    "src/api/job_notifier.py",
+    "src/api/server.py",
+    "src/api/routes/reviews.py",
+    "src/api/file_parsers.py",
+    ".env.example",
+    "tests/api/test_job_store.py",
+    "tests/api/test_job_runner.py",
+    "tests/api/test_job_notifier.py",
+    "tests/api/routes/test_reviews.py",
+    "tests/api/test_file_parsers.py"
+  ],
+  "experts": ["A(架构) GeneralPurpose", "B(实现) GeneralPurpose", "C(可行性) GeneralPurpose"],
+  "rounds": [
+    {
+      "round": 1,
+      "type": "anonymous_independent",
+      "verdicts": ["REQUEST_CHANGES", "REQUEST_CHANGES", "REQUEST_CHANGES"],
+      "findings": { "critical": 3, "major": 14, "minor": 23 }
+    },
+    {
+      "round": 2,
+      "type": "exchange_opinions",
+      "verdicts": ["REQUEST_CHANGES", "REQUEST_CHANGES", "PASS_WITH_CAVEATS"],
+      "consensus_ratio": 0.67,
+      "findings": { "critical": 0, "major": 2, "minor": 12 },
+      "remaining_majors": [
+        "B1-a: _finalize_job 导出失败早退未摘除 _supervisors 标记 → cancel 假 202 悬挂（A+B 独立发现）",
+        "B1-b: 跨实例 worker 无任务级守卫复活已 skip 单，取消止损失效（B 发现）"
+      ]
+    },
+    {
+      "round": 3,
+      "type": "final_positions",
+      "verdicts": ["APPROVED", "APPROVED", "APPROVED"],
+      "confidence": [9, 9, 9],
+      "consensus_ratio": 1.0,
+      "deferred_minor_accepted": [true, true, true]
+    }
+  ],
+  "fix_cycles": [
+    {
+      "cycle": "R1",
+      "fixed": [
+        "C1 回调失败无终止 → callback_attempts 列 + record_callback_failure(max_attempts=5) + give_up + 恢复 dispatch 化",
+        "C2 upload DoS → Content-Length 预检 413 + 1MB 分块读 + 空文件 400",
+        "C3 白名单双源 → app.state.callback_url_whitelist 单一来源",
+        "A1 options 接线 → factory(options) + dataclasses.fields 过滤全链路透传",
+        "A2 shutdown 排水 → drain_timeout + asyncio.wait 超时取消剩余 supervisor（M8 接管）",
+        "A3 终态守卫 → update_job_status(allow_terminal_override=False)",
+        "A4/B3 worker 崩溃残留 → _supervise crashed 收集 + fail_unfinished_tasks + _run_task 两段 try/except",
+        "B1/B2 cancel 边角 → _supervisors 集合 + cancel bool 语义 + 路由 fallback + 空 pending 集幂等 cancelled",
+        "B5 lifespan 清理逐项 try/except",
+        "C 组：恢复分页先收集后提交 / setup_logger 接线 / is_integer / casefold 归一 / .env 5 项"
+      ],
+      "new_tests": 13,
+      "verification": "1887 passed / 9 skipped + ruff + format + mypy 127 files 全绿"
+    },
+    {
+      "cycle": "R2",
+      "fixed": [
+        "Major-a: _finalize_job 导出失败 except 分支补 _supervisors.discard + _cancel_requested.discard + pipeline pop/close",
+        "Major-b: job_store.claim_task CAS（仅 pending→running）+ _run_task 开头 claim 守卫（跨实例已 skip 单不复活）",
+        "minor: notifier URL 校验失败计入 attempts；DEFAULT_RETRY_DELAYS (2.0,4.0)；_normalize_task_ids 拦截 ≥2^63→400；file_parsers 模板 B 主表归一匹配；server.py access_log 接线 API_ACCESS_LOG；.env.example 单实例口径（对齐 design §9）"
+      ],
+      "new_tests": 5,
+      "verification": "1892 passed / 9 skipped + ruff + format 287 files + mypy 127 files 全绿"
+    }
+  ],
+  "final_verdict": "APPROVED",
+  "consensus_ratio": 1.0,
+  "verification": {
+    "pytest": "1892 passed, 9 skipped (173.31s)",
+    "ruff_check": "All checks passed",
+    "ruff_format": "287 files already formatted",
+    "mypy": "Success: no issues found in 127 source files"
+  },
+  "deferred_minors": [
+    "record_callback_failure 的 attempts 读取与状态写入间存在极窄并发窗口（恢复重发自愈收敛）",
+    "恢复批量 dispatch 无并发上限（建议后续加 Semaphore 对齐 job_max_concurrency）",
+    "submit/cancel 窄窗口竞态（A3 终态守卫兜底，无悬挂）",
+    "claim 跳过仅 info 日志，运行期可观测性可选增强",
+    "finalize 导出与 cancel fallback 毫秒级竞态窗口（M8 自愈兜底）",
+    "取消意图仅存内存，重启丢失（fallback + CAS 收敛）",
+    "upload 幂等语义与 design §2.2 措辞统一（文档问题）",
+    "C2 分块读防护缺固化测试（预检与空文件已覆盖）",
+    "取消受理后导出失败再恢复，finalize 可能落 completed_with_errors（极边缘语义漂移）",
+    "shutdown 取消 supervisor 后 _supervisors 残留 job_id（runner 已 closed，纯卫生项）"
+  ]
+}

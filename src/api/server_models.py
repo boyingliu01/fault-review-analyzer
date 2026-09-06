@@ -16,6 +16,10 @@ class HealthResponse(BaseModel):
     status: str = Field(..., description="服务状态")
     timestamp: datetime = Field(default_factory=datetime.now, description="时间戳")
     version: str = Field(default="0.1.0", description="服务版本")
+    job_worker: bool = Field(default=False, description="本进程是否启用异步任务执行器")
+    job_worker_lease: str = Field(
+        default="disabled", description="异步任务执行器文件锁租约状态: disabled/held/released"
+    )
 
 
 class AnalyzeOptions(BaseModel):
@@ -169,3 +173,112 @@ class ErrorResponse(BaseModel):
     message: str = Field(..., description="错误消息")
     detail: dict[str, Any] = Field(default_factory=dict, description="详细信息")
     timestamp: datetime = Field(default_factory=datetime.now, description="时间戳")
+
+
+# ---------- 异步复盘任务（S3: /api/v1/reviews 端点族）----------
+
+
+class ReviewJobOptions(BaseModel):
+    """复盘任务选项（design.md §2.4：显式默认 = 完整复盘）"""
+
+    use_cache: bool = Field(default=True, description="是否使用缓存")
+    use_llm: bool = Field(default=True, description="是否使用 LLM 分析")
+    generate_labels: bool = Field(default=True, description="是否生成标签")
+    analyze_root_cause: bool = Field(default=True, description="是否分析根因")
+    analyze_root_cause_deep: bool = Field(default=True, description="是否进行深度根因分析")
+    check_rules: bool = Field(default=True, description="是否检查规则")
+    match_standards: bool = Field(default=True, description="是否匹配研发规范")
+    generate_report: bool = Field(default=True, description="是否生成报告")
+
+
+class ReviewJobCreateRequest(BaseModel):
+    """创建异步复盘任务请求"""
+
+    task_ids: list[str | int] = Field(..., description="故障单号列表", min_length=1)
+    conclusion_mode: str = Field(
+        default="force",
+        description="结论模式: force（强制重算并覆盖，默认）/ reuse（已有结论直接返回）",
+    )
+    options: ReviewJobOptions = Field(default_factory=ReviewJobOptions, description="复盘选项")
+    callback_url: str | None = Field(default=None, description="终态回调 URL（可选）")
+    batch_name: str | None = Field(default=None, description="批次名称（可选）")
+
+    @field_validator("task_ids")
+    @classmethod
+    def limit_task_count(cls, task_ids: list[str | int]) -> list[str | int]:
+        """受理上限与同步批量一致（G15: MAX_BATCH_TASK_IDS）。"""
+        if len(task_ids) > MAX_BATCH_TASK_IDS:
+            raise ValueError(f"batch requests support at most {MAX_BATCH_TASK_IDS} task IDs")
+        return task_ids
+
+    @field_validator("conclusion_mode")
+    @classmethod
+    def validate_conclusion_mode(cls, value: str) -> str:
+        if value not in ("force", "reuse"):
+            raise ValueError("conclusion_mode must be 'force' or 'reuse'")
+        return value
+
+
+class ReviewJobAcceptedResponse(BaseModel):
+    """任务受理响应（202）"""
+
+    job_id: str = Field(..., description="任务 ID")
+    status: str = Field(..., description="任务状态")
+    total: int = Field(..., description="故障单总数")
+    created: bool = Field(..., description="是否新建（false = 幂等命中既有任务）")
+    detected_template: str | None = Field(
+        default=None, description="上传解析识别的模板（A/B）——仅 upload 端点返回"
+    )
+    skipped_rows_count: int = Field(
+        default=0, description="解析时跳过的无效数据行数——仅 upload 端点返回"
+    )
+
+
+class ReviewJobStatusResponse(BaseModel):
+    """任务状态响应（两层进度：job 级 total/done + task 级 counts）"""
+
+    job_id: str = Field(..., description="任务 ID")
+    status: str = Field(..., description="任务状态")
+    total: int = Field(..., description="故障单总数")
+    done: int = Field(..., description="已完成（终态）单数")
+    conclusion_mode: str = Field(..., description="结论模式")
+    batch_name: str | None = Field(default=None, description="批次名称")
+    callback_state: str = Field(default="pending", description="回调状态")
+    task_counts: dict[str, int] = Field(default_factory=dict, description="单级状态计数")
+    created_at: str = Field(..., description="创建时间")
+    updated_at: str = Field(..., description="更新时间")
+
+
+class ReviewJobListResponse(BaseModel):
+    """任务列表响应（分页）"""
+
+    jobs: list[ReviewJobStatusResponse] = Field(default_factory=list, description="任务列表")
+    total: int = Field(..., description="总数")
+    page: int = Field(..., description="页码")
+    page_size: int = Field(..., description="页大小")
+
+
+class ReviewJobTaskResult(BaseModel):
+    """任务内单条结果"""
+
+    task_id: int = Field(..., description="故障单号")
+    status: str = Field(..., description="单级状态")
+    error: str | None = Field(default=None, description="错误信息")
+    conclusion_source: str | None = Field(default=None, description="结论来源: fresh/reused")
+    result_summary: dict[str, Any] = Field(default_factory=dict, description="结果摘要")
+
+
+class ReviewJobResultResponse(BaseModel):
+    """任务结果响应（仅终态可获取）"""
+
+    job_id: str = Field(..., description="任务 ID")
+    status: str = Field(..., description="任务状态")
+    batch_name: str | None = Field(default=None, description="批次名称")
+    tasks: list[ReviewJobTaskResult] = Field(default_factory=list, description="单级结果列表")
+
+
+class CancelJobResponse(BaseModel):
+    """取消受理响应（202）"""
+
+    job_id: str = Field(..., description="任务 ID")
+    status: str = Field(..., description="取消请求已受理（终态以查询为准）")

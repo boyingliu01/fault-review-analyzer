@@ -1,39 +1,51 @@
 # Phase 3/6 BUILD Summary
 
-## Sprint: sprint-20260826-62
+## Sprint: sprint-20260904-37（三场景复盘 API 适配）
 
-## 完成内容（TDD: RED → GREEN）
+## 完成内容（S1-S8 ralph-loop TDD: RED → GREEN）
 
-### Slice 1: review_data.py 数据层（16 tests）
-- 新增批次加载/推断：load_batches/save_batches
-  - 优先级：batches.json > all_analysis_*.json 时间戳 > 孤儿归入"未归档"
-  - 原子写（tmp + os.replace）+ batch_id 去重 + 损坏回退
-- build_summary_df：根因降序 + 累计占比(%)（帕累托）
-- build_violation_df：新增条款内容(rule_name)列，按 rule_id 聚合
-- build_detail_url：研发云链接（RDEV_DETAIL_URL_TEMPLATE 环境变量可覆盖）
-- build_detail_df：新增研发云链接列
-- add_annotation/load_annotations：批次批注 + 孤儿清理
+| Slice | 内容 | 新增测试 |
+|-------|------|---------|
+| S1 | job_store：SQLite 存储 + 幂等部分唯一索引 + job_tasks 预插 | 26 |
+| S2 | job_runner：worker-pool + cancel 三态（skipped/在途跑完/未开始跳过）+ 惰性 pipeline 实例 | 15 |
+| S3 | reviews 路由族（create/upload/list/status/cancel/result/files）+ notifier + server 注册 | 24 |
+| S4 | conclusions 表 + conclusion_mode（force/reuse）+ 质量闸（partial/degraded）+ 降级链路 | 17 |
+| S5 | file_parsers（模板 A/B + 灵活列映射）+ upload 端点（413/422 防御） | 22 |
+| S6 | Incident 注入两链路（pipeline.run_single incident_context + reasoning/root_cause prompt） | 24 |
+| S7 | RateLimiter 加权（batch/llm 权重）+ 文件锁租约 WorkerLease | 19 |
+| S8 | lifespan 恢复三态（M8.1-8.4）+ health 暴露（job_worker/lease）+ 终态导出三件套 | 22+1 |
 
-### Slice 2: streamlit_app.py UI 层（9 AppTest tests）
-- 左侧 sidebar 批次导览：批次选择 + 批注添加 + 批次统计
-- 右侧：帕累托图(Plotly 降序柱+累计线, curve_number==0 过滤)、规范违规分布(含条款)、缺陷明细(LinkColumn 链接 + 筛选 + single-row 联动)、单起详情(联动)
-- 修复 use_container_width → width=stretch（Streamlit 1.55 弃用）
+场景覆盖：场景一（单故障单 create API + 异步/复用）、场景二（Excel 批量 upload + 模板 A）、
+场景三（eDo Incident upload + 模板 B + incident_meta 透传注入分析）。
 
-### Slice 3: run_all_parallel.py + .env.example
-- _append_batch_index：分析完成后原子追加批次到 batches.json
-- .env.example：新增 RDEV_DETAIL_URL_TEMPLATE
+## blind-review 与修复循环
 
-## 验证
-- 全量测试：1298 passed, 85 deselected(e2e), 0 failures
-- ruff: src/ui + tests/ui 全通过（scripts/run_all_parallel.py 8 个预先存在错误，未新增）
-- LSP diagnostics: 干净
-- AppTest 真实渲染：0 异常，帕累托图/2表格/3批次选择器正常
-- 真实数据：181 起 → 3 批次（5 + 162 + 14未归档）= 181 ✓
+- 审查方式：read-only CodeReview subagent（explicit_target: worktree 分支 vs master）
+- 发现：**1 Critical + 1 High + 7 Medium + 3 Low**
+- 修复处置（12 项全部记录于 `.sprint-state/emergent-issues.md`）：
+  - ✅ 已修 11 项：Critical #1 job_id 路径穿越（`_JOB_ID_RE` 强校验）、High #2 output_root 同源、
+    M3 notifier aclose、M4 task 强引用、M6 getaddrinfo 线程池（**含修复中发现的两处漏 await 补齐**）、
+    M7 runner=None cancel 落 cancelled、M8② 损坏 xlsx → 422、M9 终态导出 to_thread、
+    L10 isascii+isdigit、L11 main env 接线（API_CALLBACK_WHITELIST / API_JOB_OUTPUT_ROOT）、
+    L12 markdown 转义
+  - ⏸ 延后 1 项（E-1 give_up 无写入点，需状态机设计评审）+ 新增 3 项讨论（E-2 恢复串行 /
+    E-3 upload 预检 / E-4 DNS TOCTOU），共 4 项 emergent
+
+## 验证（fix-verify 终态）
+
+- 全量回归：**1874 passed, 9 skipped**（S8 基线 1871 + 修复补测 3，精确吻合）
+- ruff check src/ tests/：All checks passed（+ format 全绿）
+- mypy src/：Success: no issues found in 127 source files
+- 修复补测：test_malformed_job_id_rejected / test_cancel_without_worker_finalizes_cancelled /
+  test_custom_output_root_served_via_files_endpoint + _RecordingNotifier.aclose 对齐
 
 ## 决策
-- violation 表点击联动未实现（帕累托图已覆盖根因联动），保留条款手动筛选
-- scripts/ 预先存在的 ruff 错误不修（非本次引入，不在 CI 严格范围）
+
+- DR-008: Medium 中 M5（give_up 写入点）延后——需要回调状态机所有权设计，当前行为安全（只多试不漏发）
+- 修复循环 1 轮完成（max 3），无 BLOCK
 
 ## next_phase_context
-- VERIFY：已通过全量测试+ruff+AppTest，需 browser 可视化验证
-- 数据环境：worktree 用 junction 链接 output + 复制 swagger.txt
+
+- VERIFY：code-walkthrough（delphi-review --mode code-walkthrough）+ test-specification-alignment（#367）
+- 真实数据 fixture：data/ 下 eDo 样例列结构（用户提供的样例文件路径已在 Phase 2 确认）
+- 交付物基线：specification.yaml（REQ-1~REQ-7 ↔ S1-S8）
