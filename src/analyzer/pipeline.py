@@ -405,6 +405,7 @@ class AnalysisPipeline:
             return False
         reused = apply_reused_conclusion({}, master_rec, pair)
         result.root_causes = reused["root_causes"]
+        result.improvements = reused["improvements"]  # 随结论复用，防旧建议脱节
         result.conclusion_review = reused["conclusion_review"]
         if reused.get("deep_root_causes"):
             result.deep_root_causes = reused["deep_root_causes"]

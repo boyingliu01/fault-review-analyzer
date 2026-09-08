@@ -20,14 +20,17 @@ def apply_reused_conclusion(
 ) -> dict[str, Any]:
     """把主单结论与复审状态复用到从单，返回新记录（纯函数，不改入参）。
 
-    - root_causes / conclusion_review / deep_root_causes 整体取自主单
-      （深拷贝隔离，后续从单操作不串扰主单）
+    - root_causes / conclusion_review / deep_root_causes / improvements
+      整体取自主单（深拷贝隔离，后续从单操作不串扰主单）；
+      improvements 必须跟随结论——否则从单残留旧建议，与复用后
+      的结论脱节（如"数据问题→强化代码审查"这类错配残留）
     - conclusion_review.reused_from 记录复用审计（主单号、识别来源、
       相似度证据、复用时间）
-    - violations / improvements / image_evidence 等从单自身字段零污染
+    - violations / image_evidence 等从单自身字段零污染
     """
     out = dict(slave_rec)
     out["root_causes"] = copy.deepcopy(master_rec.get("root_causes") or [])
+    out["improvements"] = copy.deepcopy(master_rec.get("improvements") or [])
     review = copy.deepcopy(master_rec.get("conclusion_review") or {})
     review["reused_from"] = {
         "master_urId": master_rec.get("urId") or pair.master_id,

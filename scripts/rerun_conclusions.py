@@ -7,8 +7,10 @@ conclusion_review.revoked 审计；全单撤销标记 pending_rebuild 待人工�
 行为契约（tests/scripts/test_rerun_conclusions.py 锁定）：
 1. 幂等续跑：已含 conclusion_review.reviewed_at 的单据跳过（中断重跑
    不重复消费 LLM）；--force 强制重审（人工终裁 manual_review 迁移保留）
-2. 字段保护：读-改-写仅触 root_causes / conclusion_review 两个键，
-   violations/delphi_review/improvements 等其他字段零污染
+2. 字段保护：读-改-写仅触 root_causes / conclusion_review / improvements
+   三个键——improvements 随新结论重算（本地规则映射，无 LLM 调用），
+   避免复审撤销后建议引用已撤销根因的脱节残留；violations/delphi_review
+   等其他字段零污染
 3. 失败清单：任务数据不可得 → failed 口径，原文件不被改动
 4. 备份：写回前先复制原文件到 conclusions_rerun_backup_<ts>/
 5. INV-4 灰度：编程传参 ConclusionReviewConfig(enabled=True)，
@@ -34,6 +36,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from src.analysis.improvement_recommender import regenerate_improvements
 from src.analyzer.review import (
     FAILURE_REASON_PREFIXES,
     ConclusionReviewer,
@@ -200,9 +203,11 @@ async def run_conclusion_review(
                 review["manual_review"] = old_review["manual_review"]
             _mark_reviewer_error(review)
 
-            # 字段保护：仅触 root_causes / conclusion_review 两个键
+            # 字段保护：仅触 root_causes / conclusion_review / improvements 三键
+            # （improvements 随新结论重算，防止建议引用已撤销根因）
             rec["root_causes"] = kept
             rec["conclusion_review"] = review
+            rec["improvements"] = regenerate_improvements(rec)
             tmp = fp.with_suffix(".json.tmp")  # 原子写：中断不留半截 JSON
             tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
             tmp.replace(fp)

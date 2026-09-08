@@ -2,8 +2,9 @@
 
 - REQ-7 幂等续跑：已含 conclusion_review.reviewed_at 的单据跳过（中断重跑
   不重复消费 LLM）；force=True 可强制重审
-- 字段保护：读-改-写仅触 root_causes / conclusion_review 两个键，
-  violations/delphi_review/improvements 等其他字段零污染
+- 字段保护：读-改-写仅触 root_causes / conclusion_review / improvements
+  三个键（improvements 随新结论重算），violations/delphi_review 等其他
+  字段零污染
 - 人工终裁叠加：重审时旧记录 manual_review 迁移保留（人工结论不丢）
 - 失败清单：缓存与注入 loader 均无数据 → failed，原文件不被改动
 - INV-4 灰度：脚本编程传参 ConclusionReviewConfig(enabled=True)，
@@ -18,6 +19,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from scripts.rerun_conclusions import build_fault_info, run_conclusion_review
+from src.analysis.improvement_recommender import regenerate_improvements
 
 ROOT = Path(__file__).parent.parent.parent
 
@@ -116,7 +118,7 @@ class TestRunConclusionReview:
 
     @pytest.mark.asyncio
     async def test_completed_updates_only_two_keys(self, tmp_path: Path):
-        """读-改-写仅触 root_causes/conclusion_review，其他字段零污染。"""
+        """读-改-写仅触 root_causes/conclusion_review/improvements 三键，其余零污染。"""
         fp = _write_progress(tmp_path, 1001, _rec())
         before = _rec()
         reviewer = _reviewer(_review_record(["confirmed"]))
@@ -125,7 +127,9 @@ class TestRunConclusionReview:
         after = json.loads(fp.read_text(encoding="utf-8"))
         assert after["violations"] == before["violations"]
         assert after["delphi_review"] == before["delphi_review"]
-        assert after["improvements"] == before["improvements"]
+        # improvements 随新结论重算，不再保留复审前旧建议
+        assert after["improvements"] == regenerate_improvements(after)
+        assert after["improvements"] != before["improvements"]
         assert after["root_causes"][0]["conclusion_verdict"] == "confirmed"
         assert after["conclusion_review"]["revoked"] == []
 
@@ -139,6 +143,8 @@ class TestRunConclusionReview:
         assert after["root_causes"] == []
         assert after["conclusion_review"]["conclusion_status"] == "pending_rebuild"
         assert after["conclusion_review"]["revoked"][0]["conclusion_reason"] == "反证不足"
+        # 全撤待重建：无可落地结论，改进建议同步置空（宁缺毋滥）
+        assert after["improvements"] == []
 
     @pytest.mark.asyncio
     async def test_manual_review_carried_over_on_force(self, tmp_path: Path):

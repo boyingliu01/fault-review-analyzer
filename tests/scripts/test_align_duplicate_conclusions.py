@@ -3,7 +3,8 @@
 - issue 层配对：同 Issue No 组内主单已复盘 -> 从单整体复用主单结论与
   复审状态，reused_from 审计入案，备份目录生成
 - 幂等跳过：从单已含 conclusion_review.reused_from -> 跳过不重写
-- 字段保护：从单 violations/improvements/image_evidence 等自身字段零污染
+- 字段保护：从单 violations/image_evidence 等自身字段零污染；
+  improvements 跟随主单结论（防旧建议与复用结论脱节）
 - 主单保障：master 记录无 root_causes -> 该对 skipped，不写回
 - borderline 清单：未达强一致的对出清单文件，原文件不被改动
 - dry-run：只统计不写回不备份不出清单文件
@@ -25,6 +26,7 @@ MASTER_REC: dict[str, Any] = {
         "items": [],
     },
     "deep_root_causes": {"deep_root_causes": ["深度结论A"]},
+    "improvements": [{"action": "主单改进"}],
     "violations": [{"rule_id": "master-rule"}],
     "image_evidence": "主单截图",
 }
@@ -71,9 +73,10 @@ class TestAlign:
         assert out["conclusion_review"]["reused_from"]["master_urId"] == 200
         assert out["conclusion_review"]["reused_from"]["source"] == "issue_no"
         assert out["deep_root_causes"] == {"deep_root_causes": ["深度结论A"]}
-        # 字段保护：从单自身字段零污染
+        # 字段保护：violations / image_evidence 等从单自身字段零污染；
+        # improvements 跟随主单（否则从单残留旧建议，与复用结论脱节）
         assert out["violations"] == [{"rule_id": "slave-rule"}]
-        assert out["improvements"] == [{"action": "从单改进"}]
+        assert out["improvements"] == MASTER_REC["improvements"]
         assert out["image_evidence"] == "从单截图"
         # 主单文件不动
         assert json.loads((tmp_path / "progress_200.json").read_text(encoding="utf-8")) == (
