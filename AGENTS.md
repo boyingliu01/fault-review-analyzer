@@ -266,11 +266,13 @@ docs(readme): update installation instructions
   - 以上三项（Gate 8 fail-closed、`.gitleaks.toml` allowlist 收紧、CI 全历史扫描 job）随交付/流水线改造一并落地，见 `docs/研发云集成改造方案.md` 的 **M4**。
 - ⛔ **禁止按 `docs/release-runbook.md`「构建」小节重建交付分支 `internal-open-source`。** 该小节第 1 步
   `TREE=$(git rev-parse HEAD^{tree})` 直接取主线树，而实测两树**双向分叉**（主线有交付无 127 条路径、
-  交付有主线无 10 条、406 个同名文件里 121 个内容被改写），照它执行会把 `swagger.json`、
+  交付有主线无 10 条、406 个同名文件里 122 个内容被改写、另 18 个只差可执行位），照它执行会把 `swagger.json`、
   `生产环境api.txt`、`task_117*.json` 等**真实客户故障数据整体带回交付包**。核对交付面时**必须按 blob
   逐项比对，按路径核对会漏判**（例：`docs/研发云API/*` 记为"排除"，实际以改名的
-  `docs/task-api-specs/*` 留存于交付树）。解锁条件与详情见 `docs/研发云集成改造方案.md` §1.1 与 M1；
-  在此之前若需回退，已知良好的交付树为 `a0aedc7`。
+  `docs/task-api-specs/*` 留存于交付树）。解锁条件与详情见 `docs/研发云集成改造方案.md` §1.1 与 M1。
+  ⚠️ 反向同样成立：`a0aedc7` **只能当止漏回退点与脱敏映射 oracle，不是交付目标**——它比主线少 20 个
+  功能文件、**没有异步作业子系统**（`src/api/job_*`、`worker_lease`、`file_parsers`、`routes/reviews`），
+  直接沿用会交付一个不提供 `POST /reviews/jobs` 的包。
 - ⚠️ 勿运行 `pre-commit install`：会覆盖 xp-gate hook，使上述门禁全部失效。
 
 ## Ruff Lint Rules
