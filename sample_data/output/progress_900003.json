@@ -1,0 +1,42 @@
+{
+  "urId": 900003,
+  "error": "",
+  "processing_time": 12.0,
+  "title": "示例：登录页弱网偶发白屏",
+  "description": "弱网下登录页静态资源加载失败，缺少兜底渲染导致白屏。",
+  "has_code_change": true,
+  "labels": [
+    {
+      "name": "性能",
+      "category": "示例"
+    }
+  ],
+  "root_causes": [
+    {
+      "cause_type": "设计缺陷",
+      "description": "前端资源加载失败缺少兜底渲染，弱网下白屏"
+    }
+  ],
+  "violations": [],
+  "code_change_analysis": {
+    "summary": "示例代码变更分析"
+  },
+  "improvements": [
+    {
+      "suggestion": "示例改进建议：增加分页与兜底"
+    }
+  ],
+  "standard_matches": [],
+  "image_evidence": "",
+  "delphi_review": null,
+  "conclusion_review": {
+    "reviewed_at": "2026-01-01T10:00:00",
+    "items": [
+      {
+        "verdict": "confirmed",
+        "reason": "示例复审结论"
+      }
+    ],
+    "revoked": []
+  }
+}

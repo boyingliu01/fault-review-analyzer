@@ -18,9 +18,7 @@ MASTER_REC: dict[str, Any] = {
         "items": [],
     },
     "deep_root_causes": {"deep_root_causes": ["深度结论A"]},
-    "improvements": [
-        {"root_cause": "设计缺陷", "measure": "建立需求评审checklist和评审机制"}
-    ],
+    "improvements": [{"root_cause": "设计缺陷", "measure": "建立需求评审checklist和评审机制"}],
     "violations": [{"rule_id": "security-001"}],
     "image_evidence": "截图OCR",
 }
@@ -80,10 +78,7 @@ class TestApplyReusedConclusion:
     def test_improvements_deep_copy_isolates_master(self):
         out = apply_reused_conclusion(SLAVE_REC, MASTER_REC, PAIR)
         out["improvements"][0]["measure"] = "被篡改"
-        assert (
-            MASTER_REC["improvements"][0]["measure"]
-            == "建立需求评审checklist和评审机制"
-        )
+        assert MASTER_REC["improvements"][0]["measure"] == "建立需求评审checklist和评审机制"
 
     def test_pure_function_inputs_immutable(self):
         import copy

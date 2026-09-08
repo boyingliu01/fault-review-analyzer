@@ -1,0 +1,42 @@
+{
+  "urId": 900002,
+  "error": "",
+  "processing_time": 12.0,
+  "title": "示例：订单导出功能全量加载超时",
+  "description": "导出订单时一次性加载全部数据，数据量增大后接口超时。",
+  "has_code_change": true,
+  "labels": [
+    {
+      "name": "性能",
+      "category": "示例"
+    }
+  ],
+  "root_causes": [
+    {
+      "cause_type": "设计缺陷",
+      "description": "全量查询未分页，大数据量下 DB 与内存压力过高导致超时"
+    }
+  ],
+  "violations": [],
+  "code_change_analysis": {
+    "summary": "示例代码变更分析"
+  },
+  "improvements": [
+    {
+      "suggestion": "示例改进建议：增加分页与兜底"
+    }
+  ],
+  "standard_matches": [],
+  "image_evidence": "",
+  "delphi_review": null,
+  "conclusion_review": {
+    "reviewed_at": "2026-01-01T10:00:00",
+    "items": [
+      {
+        "verdict": "confirmed",
+        "reason": "示例复审结论"
+      }
+    ],
+    "revoked": []
+  }
+}
