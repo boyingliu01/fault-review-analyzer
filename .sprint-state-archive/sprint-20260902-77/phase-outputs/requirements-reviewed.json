@@ -1,0 +1,30 @@
+{
+  "verdict": "APPROVED",
+  "requirements_statement": "REQ-1 每条根因结论（cause_type/description/evidence）Delphi 多专家匿名多轮共识复审；\nREQ-2 双模型交叉专家 fact_evidence_auditor@g-deepseek-v4-flash + fix_vs_intro_discriminator@g-qwen3.8-flash（whalecloud 网关，Qoder 无推理接入点经官方核实，DR-001）；\nREQ-3 verdict 四值 confirmed/refuted/insufficient_evidence/diverged，refuted 反证门槛（key_evidence 前 60 字符须在 evidence/diff 原文窗口子串命中，排除标题/描述，解析层降级）；\nREQ-4 撤销策略：移出主列表+审计保留 verdict 细分+pending_rebuild，聚合层防静默消失（review_data 批次推断/rerun_violations 行为修正）；\nREQ-5 pipeline 插入 _analyze_with_llm 之后 _match_standards 之前，conclusion_review 含 reviewed_at；\nREQ-6 UI+报告渲染 conclusion_review，未复审标记，reviewer_error diverged 标注；\nREQ-7 rerun_conclusions.py 幂等续跑/字段保护/失败清单/备份/人工终裁叠加/编程传参启用；\nREQ-8 ConclusionReviewConfig 默认 false 灰度，per-reviewer model/base_url/api_key，reviewer_error 可观测；\nREQ-9 温度 0.1、正向核对指令、宁缺毋滥。\n不变量 INV-1 专家级失败兜底（违规域 insufficient_evidence/结论域 diverged）、INV-2 候选级异常兜底（两域 diverged）、INV-3 refuted 反证门槛、INV-4 独立开关默认关闭，详见 design.md §3.1/§3.2。",
+  "context_file_used": null,
+  "requirements_hash": "91cfaab77a0d95bc68937311b8a6385663a5262be1b899a0d37e0e2eb8f568a9",
+  "head_commit": "6932278fa12f9185f18ad64670d424a76c47be70",
+  "consensus_ratio": 1,
+  "expert_verdicts": [
+    {
+      "role": "architecture",
+      "verdict": "APPROVED",
+      "result_type": "delphi_expert_result",
+      "requested_model": "qoder-agent-r2-expert-a"
+    },
+    {
+      "role": "technical",
+      "verdict": "APPROVED",
+      "result_type": "delphi_expert_result",
+      "requested_model": "qoder-agent-r2-expert-b"
+    },
+    {
+      "role": "feasibility",
+      "verdict": "APPROVED",
+      "result_type": "delphi_expert_result",
+      "requested_model": "qoder-agent-r1-review"
+    }
+  ],
+  "timestamp": "2026-09-02T15:57:51.415Z",
+  "notes": "评审链路（2026-09-02）：R1 需求评审 PASS_WITH_CAVEATS(4.0/5) 5 条放行条件全部融入；R2 第 1 轮双专家 REQUEST_CHANGES 意见全部修订；R2 第 2 轮专家 A(架构) 7/7 resolved、专家 B(技术核查) 8/8 resolved，双 PASS_WITH_CAVEATS 且均明确建议放行，最终裁决按 APPROVED 记录。requested_model 为 IDE 评审代理执行标识（评审由 Qoder 内 GeneralPurpose 代理执行，非外部模型服务调用）。consensus_ratio=1.0：第 2 轮双专家 2/2 共识 + R1 条件放行。评审记录见 phase-outputs/design.md §6/§7。"
+}

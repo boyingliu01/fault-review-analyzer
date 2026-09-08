@@ -1,0 +1,46 @@
+sprint: sprint-20260902-77
+title: 复盘结论 Delphi 复审引擎
+description: 将已实战验证的违规判定多专家匿名多轮共识复审泛化到复盘根因结论，双模型交叉专家（whalecloud g-deepseek-v4-flash + g-qwen3.8-flash），撤销策略含 pending_rebuild 状态与聚合层防静默消失，附 181 单批量重审脚本。
+status: approved
+approved_at: "2026-09-02"
+reviews:
+  r1_requirements:
+    verdict: PASS_WITH_CAVEATS
+    score: "4.0/5"
+    conditions_merged: 5
+  r2_design:
+    round1: REQUEST_CHANGES x2（双专家并行匿名，意见已全部修订融入）
+    round2: PASS_WITH_CAVEATS x2
+    consensus: "2/2 = 100%（>= 90%）"
+    gate: DELPHI-GATE 通过
+decisions:
+  - DR-001 provider=whalecloud（Qoder OpenAPI 无模型推理接入点，官方核实）
+  - DR-002 设计文档用户批准（HARD-GATE）
+  - DR-003 181 单直接全量重审（不做抽样先行）
+  - DR-004 pending_rebuild 仅标记待人工，不自动重建
+invariants:
+  - id: INV-1
+    rule: 专家级失败（round 内解析失败/非法 verdict/调用异常）兜底 opinion_failure_verdict——违规域 insufficient_evidence，结论域 diverged（严禁静默撤真因）
+  - id: INV-2
+    rule: 候选级异常（review 顶层 catch）兜底 candidate_failure_verdict——两域一致 diverged（保守保留）
+  - id: INV-3
+    rule: refuted 反证门槛——key_evidence 前 60 字符须在 evidence/diff 原文窗口子串命中（排除标题/描述），解析层降级 insufficient_evidence
+  - id: INV-4
+    rule: conclusion_review.enabled 默认 false；批量脚本编程传参启用，不改用户 yaml
+requirements:
+  - { id: REQ-1, priority: P0, summary: 每条根因结论（cause_type/description/evidence）Delphi 多专家匿名多轮共识复审 }
+  - { id: REQ-2, priority: P0, summary: 双模型交叉专家 fact_evidence_auditor@g-deepseek-v4-flash + fix_vs_intro_discriminator@g-qwen3.8-flash }
+  - { id: REQ-3, priority: P0, summary: verdict 四值 confirmed/refuted/insufficient_evidence/diverged + refuted 反证门槛 }
+  - { id: REQ-4, priority: P0, summary: 撤销策略——移出主列表+审计保留+pending_rebuild；聚合层防静默消失 }
+  - { id: REQ-5, priority: P0, summary: pipeline 接入——_analyze_with_llm 后 _match_standards 前；conclusion_review 审计字段（含 reviewed_at） }
+  - { id: REQ-6, priority: P1, summary: UI+报告渲染 conclusion_review；未复审标记；reviewer_error diverged 标注 }
+  - { id: REQ-7, priority: P0, summary: scripts/rerun_conclusions.py 幂等续跑/字段保护/失败清单/备份/人工终裁叠加 }
+  - { id: REQ-8, priority: P0, summary: ConclusionReviewConfig 独立开关默认 false + per-reviewer model/base_url/api_key + reviewer_error 可观测 }
+  - { id: REQ-9, priority: P1, summary: 纪律——温度 0.1、正向核对指令、宁缺毋滥 }
+acceptance:
+  - 全量 pytest 通过（基线 1554 passed），覆盖率不低于 85%
+  - 违规复审既有 19 测试零修改语义通过
+  - 不变量专项绿（INV-1/2/3）
+  - ruff/mypy/pylint 门禁全过
+  - 单单真实 LLM 冒烟产出 conclusion_review
+  - 181 单重审三口径统计 + 抽样 5 单人工比对

@@ -1,0 +1,81 @@
+{
+  "sprint": "sprint-20260902-77",
+  "mode": "ralph-loop",
+  "slices": [
+    {
+      "id": "SLICE-1",
+      "title": "DelphiReviewerBase 泛化基类 + 违规复审改造（行为不变）",
+      "requirements": ["REQ-1", "REQ-9"],
+      "invariants": ["INV-1", "INV-2"],
+      "files": [
+        "src/analyzer/review/base.py（新增：DelphiReviewerBase——providers 构造/多轮循环/全票共识 consensus_rule 参数位/opinion_failure_verdict/candidate_failure_verdict/validate_verdict 钩子/_final_item）",
+        "src/analyzer/review/delphi_reviewer.py（改造：继承基类，提供词表/prompt/_build_material/validate_verdict=恒等）",
+        "src/analyzer/review/__init__.py（导出更新）"
+      ],
+      "tests": [
+        "tests/analyzer/test_delphi_reviewer.py 既有 19 测试零修改语义通过",
+        "tests/analyzer/test_review_base.py 新增：两级兜底钩子矩阵 + 违规域候选级异常→diverged 不变量"
+      ],
+      "acceptance": "违规复审行为零漂移；钩子抽象覆盖全部失败路径"
+    },
+    {
+      "id": "SLICE-2",
+      "title": "ConclusionReviewConfig 配置 + ConclusionReviewer 结论域子类",
+      "requirements": ["REQ-2", "REQ-3", "REQ-8"],
+      "invariants": ["INV-1", "INV-3", "INV-4"],
+      "files": [
+        "src/config/models.py（ConclusionReviewConfig：enabled 默认 False/max_rounds/context_lines/reviewers）",
+        "config/config.yaml（review.conclusion_review 段：enabled false + 双模型 reviewers + 继承注释）",
+        "src/analyzer/review/conclusion_reviewer.py（新增：四值词表/双 persona prompt/_build_material/validate_verdict=refuted 反证门槛/apply_conclusion_review 撤销与 pending_rebuild）",
+        "src/analyzer/review/__init__.py（导出更新）"
+      ],
+      "tests": [
+        "tests/config/test_models.py（默认值/继承行为）",
+        "tests/analyzer/test_conclusion_reviewer.py：verdict 解析/共识收敛/撤销/diverged/专家失败→diverged 不变量/refuted 缺反证解析层降级/双模型 provider 构造断言/material 含证据与结论"
+      ],
+      "acceptance": "结论域失败兜底=diverged；refuted 无反证降级；双模型 per-reviewer 构造正确；默认关闭"
+    },
+    {
+      "id": "SLICE-3",
+      "title": "pipeline 接入 + conclusion_review 审计 + rerun_violations 行为修正",
+      "requirements": ["REQ-4", "REQ-5", "REQ-8"],
+      "invariants": ["INV-1"],
+      "files": [
+        "src/analyzer/pipeline.py（_review_conclusions_with_delphi：_analyze_with_llm 调用点 L194 之后、_match_standards L195 之前；PipelineResult.conclusion_review 含 reviewed_at；reviewer_error 可观测；deep 全局标注；未启用/不可用跳过）",
+        "scripts/rerun_violations.py（L140 现状跳过结论为空单 → 改为照常重算 violations）"
+      ],
+      "tests": [
+        "tests/analyzer/test_pipeline_refactored.py 新增：复审撤销更新 root_causes/revoked 审计/pending_rebuild/reviewer 不可用跳过/reviewed_at 写入/插入点顺序（撤销传导至规范匹配与改进建议）"
+      ],
+      "acceptance": "撤销传导至 _match_standards 与 _generate_improvements；enabled=false 时主链路零影响"
+    },
+    {
+      "id": "SLICE-4",
+      "title": "UI/报告渲染 + 聚合层防静默消失",
+      "requirements": ["REQ-4", "REQ-6"],
+      "invariants": [],
+      "files": [
+        "src/ui/streamlit_app.py（conclusion_review expander + pending_rebuild 顶部提示 + 未复审标记 + reviewer_error diverged 标注'复审失败待人工'）",
+        "src/report/generator.py（conclusion_review 渲染块：撤销项/diverged 区分/pending_rebuild）",
+        "src/ui/review_data.py（L71 批次推断对 pending_rebuild 单显式保留并标注'待重建'；统计区分'复审撤销'与'本来无结论'）"
+      ],
+      "tests": [
+        "tests/report/test_generator.py + tests/ui/（渲染分支：confirmed/refuted 撤销/diverged/reviewer_error/未复审/pending_rebuild）"
+      ],
+      "acceptance": "diverged 与 confirmed 视觉显著区分；未复审单可见；批次视图不丢单"
+    },
+    {
+      "id": "SLICE-5",
+      "title": "scripts/rerun_conclusions.py 批量重审（幂等/字段保护/失败清单）",
+      "requirements": ["REQ-7"],
+      "invariants": ["INV-4"],
+      "files": [
+        "scripts/rerun_conclusions.py（新增：备份→幂等续跑 reviewed_at 判定→cache miss API 重拉→失败清单→读-改-写仅触 root_causes/conclusion_review→人工终裁叠加→编程传参 ConclusionReviewConfig(enabled=True) 不改 yaml）"
+      ],
+      "tests": [
+        "tests/scripts/test_rerun_conclusions.py：幂等续跑/字段保护（violations/delphi_review 不被冲掉）/失败清单/备份恢复/人工终裁叠加/显式启用不落 yaml"
+      ],
+      "acceptance": "中断可恢复；其他字段零污染；完成后输出完成数/跳过数/失败数三口径统计"
+    }
+  ]
+}

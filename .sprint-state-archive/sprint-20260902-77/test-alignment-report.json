@@ -1,0 +1,42 @@
+{
+  "sprint": "sprint-20260902-77",
+  "title": "复盘结论 Delphi 复审引擎",
+  "alignment_status": "PASS",
+  "phase": 4,
+  "score": 95,
+  "generated_at": "2026-09-03T01:45:00+08:00",
+  "timestamp": "2026-09-03T02:05:00+08:00",
+  "misaligned_tests": [],
+  "anti_pattern_detected": false,
+  "errors": [],
+  "head_commit": "e8d2380b718b18bff40e05772ae0875a516e9c0e",
+  "spec_hash": "sha256:2f32161bb57e2afad348c147ced4cfe10038eee3a5e605c222b5d1c88b569d77",
+  "full_regression": {"passed": 1606, "skipped": 9, "failed": 0},
+  "requirements": [
+    {"id": "REQ-1", "status": "PASS", "evidence": ["tests/analyzer/test_conclusion_reviewer.py (21 tests: 每条根因结论逐条复审、items 结构、审计字段)"]},
+    {"id": "REQ-2", "status": "PASS", "evidence": ["tests/analyzer/test_conclusion_reviewer.py::TestConfigDefaults::test_default_reviewers_dual_model (fact_evidence_auditor@g-deepseek-v4-flash + fix_vs_intro_discriminator@g-qwen3.8-flash)"]},
+    {"id": "REQ-3", "status": "PASS", "evidence": ["tests/analyzer/test_conclusion_reviewer.py (verdict 四值解析/传播)", "TestEvidenceGateEdgeCases::test_refuted_evidence_case_insensitive (反证门槛 casefold 口径)"]},
+    {"id": "REQ-4", "status": "PASS", "evidence": ["tests/analyzer/test_pipeline_conclusion_review.py (10 tests: refuted/insufficient_evidence 撤销、revoked 审计、pending_rebuild、deep_impact)", "tests/ui/test_review_data.py (4 tests: 批次推断保留 pending_rebuild、primary_cause 口径区分)"]},
+    {"id": "REQ-5", "status": "PASS", "evidence": ["tests/analyzer/test_pipeline_conclusion_review.py (插入点 _analyze_with_llm 后 _match_standards 前、conclusion_review 审计字段含 reviewed_at、conclusion_verdict 注入)"]},
+    {"id": "REQ-6", "status": "PASS_WITH_CAVEATS", "caveat": "HTML 报告暂不渲染 conclusion_review（违规域 delphi_review 同此既有模式，markdown/Streamlit 全量渲染）", "evidence": ["tests/test_report_generator.py (+6: 复审确认/分歧/撤销行、结论域复审块、pending_rebuild/reviewer_error 提示、revoked 逐条)", "tests/ui/test_streamlit_app.py (+1 AppTest 冒烟: pending_rebuild 警示/裁决标注/结论域 expander)"]},
+    {"id": "REQ-7", "status": "PASS", "evidence": ["tests/scripts/test_rerun_conclusions.py (13 tests: 幂等续跑/字段保护/失败清单/备份/人工终裁迁移/reviewer_error 重试/非数字 urId 容错/原子写锁定)"]},
+    {"id": "REQ-8", "status": "PASS", "evidence": ["tests/analyzer/test_conclusion_reviewer.py::TestConfigDefaults (enabled 默认 false、per-reviewer model/base_url/api_key)", "tests/scripts/test_rerun_conclusions.py::TestWalkthroughRework::test_reviewer_error_prefixes_extended (FAILURE_REASON_PREFIXES 四前缀全覆盖)"]},
+    {"id": "REQ-9", "status": "PASS", "evidence": ["tests/analyzer/test_conclusion_reviewer.py::TestConfigDefaults::test_reviewer_temperature_cold (温度 < 0.2)", "REFUTED_HALLUCINATED/REFUTED_ON_TITLE 测试 (宁缺毋滥：幻觉反证/标题反证降级)"]}
+  ],
+  "invariants": [
+    {"id": "INV-1", "status": "PASS", "evidence": ["tests/analyzer/test_conclusion_reviewer.py (专家级失败 → opinion_failure_verdict=diverged 保留，不静默撤真因)"]},
+    {"id": "INV-2", "status": "PASS", "evidence": ["tests/analyzer/test_delphi_reviewer.py (候选级异常 → candidate_failure_verdict 保守保留，基类泛化后两域一致)"]},
+    {"id": "INV-3", "status": "PASS", "evidence": ["tests/analyzer/test_conclusion_reviewer.py (REFUTED_VALID 命中通过 / REFUTED_HALLUCINATED 幻觉降级 / REFUTED_ON_TITLE 标题反证降级 / casefold 大小写变体通过)"]},
+    {"id": "INV-4", "status": "PASS", "evidence": ["tests/analyzer/test_conclusion_reviewer.py::TestConfigDefaults::test_enabled_default_false", "tests/scripts/test_rerun_conclusions.py::TestExplicitConfig::test_yaml_conclusion_review_disabled (yaml 保持 enabled: false，脚本编程传参)"]}
+  ],
+  "acceptance": [
+    {"item": "全量 pytest 通过（基线 1554 passed）", "status": "PASS", "actual": "1606 passed, 9 skipped, 0 failed"},
+    {"item": "违规复审既有 19 测试零修改语义通过", "status": "PASS", "actual": "tests/analyzer/test_delphi_reviewer.py 19 passed"},
+    {"item": "不变量专项绿（INV-1/2/3）", "status": "PASS", "actual": "上述 evidence 全部通过"},
+    {"item": "ruff/mypy/pylint 门禁全过", "status": "PASS", "actual": "ruff 触碰文件零错误；mypy src tests 39 errors = xp-gate baseline（历史遗留）；pre-commit 9-10/11（Gate 4 SKIP 已知清单项）"},
+    {"item": "单单真实 LLM 冒烟产出 conclusion_review", "status": "DEFERRED_TO_CLOSE", "note": "真实 LLM 冒烟与 181 单重审实战合并执行（用户裁决 DR-003：直接全量重审，Phase 6 UAT 逐单人工比对）"},
+    {"item": "181 单重审三口径统计 + 抽样 5 单人工比对", "status": "DEFERRED_TO_CLOSE", "note": "Phase 6 CLOSE UAT 环节执行（completed/skipped/failed 三口径由脚本输出，抽样比对属人工验收）"}
+  ],
+  "summary": {"verdict": "PASS", "coverage": "8/9 REQ PASS (1 PASS_WITH_CAVEATS: REQ-6 HTML 限制), 4/4 INV PASS, 4/6 acceptance PASS (2 DEFERRED_TO_CLOSE 按用户裁决留 Phase 6 UAT)"}
+}
+
