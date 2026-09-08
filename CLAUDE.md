@@ -12,8 +12,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # Install in editable mode with dev dependencies
 pip install -e ".[dev]"
 
-# Install pre-commit hooks
-pre-commit install
+# 质量门禁随仓库开箱生效（.git/hooks/pre-commit 由 xp-gate 生成，加载 githooks/gate-*.sh）。
+# ⚠️ 不要运行 `pre-commit install` —— 它会覆盖 xp-gate 钩子，使全部质量/安全门禁静默失效。
+# 详见 AGENTS.md 的 "Setup & Environment" 与 "Security & Data Handling"。
 
 # Copy environment template and fill in keys
 cp .env.example .env

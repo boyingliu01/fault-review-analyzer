@@ -34,7 +34,9 @@ output/               # 生成报告 (可安全清理)
 - Python >=3.10 (支持3.10/3.11/3.12)
 - 安装: `pip install -e ".[dev]"`
 - 配置: 复制 `.env.example` → `.env`，填写 API keys
-- Pre-commit: `pre-commit install`
+- Windows 注意: `scripts/sprint-gate.sh` 与 xp-gate 适配器按 `python` / `python3` 探测解释器，仅装 `py` 启动器（PATH 无 `python`）会触发 `Gate MS: working python/python3 not found in PATH` 并阻断；先激活虚拟环境或把 `.venv/Scripts` 加入 PATH。
+- 质量门禁: 本仓库使用 **xp-gate** hooks（`.git/hooks/pre-commit` 由 xp-gate 生成，加载 `githooks/gate-*.sh`），随仓库开箱生效、**无需手动安装**。
+  - ⚠️ **不要运行 `pre-commit install`** —— 它会覆盖 xp-gate 的 `.git/hooks/pre-commit`，导致全部质量/安全门禁（含 Gate 8 密钥扫描）失效。`.pre-commit-config.yaml` 当前为 INACTIVE 备用参考。
 
 ## Build, Test, and Development Commands
 
@@ -74,7 +76,7 @@ ruff check src/ tests/                    # 静态检查
 ruff check src/ tests/ --fix              # 自动修复
 ruff format src/ tests/                   # 格式化
 mypy src/                                 # 类型检查
-pre-commit run --all-files                # 全部钩子
+pre-commit run --all-files                # 可选：手动跑框架钩子（config 为 INACTIVE 参考；勿运行 pre-commit install，会覆盖 xp-gate 门禁）
 ```
 
 ## Code Style Guidelines
@@ -251,10 +253,15 @@ docs(readme): update installation instructions
 - UI/报告变更需附截图或示例
 
 ## Security & Data Handling
-- **禁止提交真实API密钥** - 使用 `.env` 文件管理
-- **禁止提交生产故障数据** - 使用 `data/` 目录中的脱敏fixtures
-- **清理输出** - `output/` 目录内容分享前需脱敏
-- Secrets检测: pre-commit hook自动运行 `detect-secrets`
+- **禁止提交真实API密钥** - 使用 `.env` 文件管理（`.env` 与 `config.yaml` 已在 `.gitignore` 中）
+- **禁止提交生产故障数据** - 冒烟/演示一律使用 `sample_data/`（**合成** fixture：假 urId 900001+、虚构标题与 diff，由 `python scripts/gen_sample_fixtures.py --out DIR` 再生，可安全入库）
+- **清理输出** - `output/` 内容分享前执行 `python scripts/sanitize_output.py`，导出到 `output-sanitized/`：真实单号一致性映射、邮箱与私网 IP 打码；内网域名与客户名经 `SANITIZE_INNER_DOMAINS` / `SANITIZE_CUSTOMER_NAMES`（或 `--inner-domains` / `--customer-names`）注入占位——**脚本自身零硬编码机密**，映射表仅本机打印，勿随导出物分享。
+- **密钥检测现状（如实说明，勿据此认为已强制）**:
+  - gitleaks — 由 xp-gate **Gate 8** 扫描暂存文件；⚠️ 本机未安装 gitleaks 时 Gate 8 **SKIP 放行**（尚未改 fail-closed），CI 侧目前**没有** secret-scan job。
+  - detect-secrets — 已列入 dev 依赖，但尚未并入 Gate 8；`.secrets.baseline` 需先用 `python scripts/gen_secrets_baseline.py` 跨平台重生成再 `git add`。
+  - `.gitleaks.toml` 的 allowlist 当前仍覆盖 `docs/.*`，即文档正文不在扫描范围内。
+  - 以上三项（Gate 8 fail-closed、`.gitleaks.toml` allowlist 收紧、CI 全历史扫描 job）随交付/流水线改造一并落地，见 `docs/release-runbook.md`。
+- ⚠️ 勿运行 `pre-commit install`：会覆盖 xp-gate hook，使上述门禁全部失效。
 
 ## Ruff Lint Rules
 - **E, W**: pycodestyle错误/警告

@@ -57,6 +57,7 @@ dev = [
     "ruff>=0.1.0",
     "mypy>=1.0.0",
     "pre-commit>=3.0.0",
+    "detect-secrets>=1.4.0",
     "types-PyYAML>=6.0.0",
     "streamlit>=1.30.0",
     "plotly>=5.0.0",
@@ -121,17 +122,28 @@ line-length = 100
 target-version = "py310"
 force-exclude = true
 exclude = [
+    # 非 Python 文件：xp-gate pre-commit Gate 1 用 `ruff check <全部暂存文件>`
+    # 显式传参调用；ruff 对显式路径只强制 exclude、不强制 include(*.py)，故任何
+    # 非 .py 文件都会被当 Python 解析，产生 invalid-syntax / F821 假阳性并 BLOCK
+    # 提交（force-exclude=true 亦拦不住）。故此处尽量穷举本仓可能入库的非 Python
+    # 文件类型（按扩展名 + 无扩展名 dotfile），一次性排除、杜绝"打地鼠"式复发。
+    # 这些扩展名/文件本就非 Python，ruff 不应触碰；不影响 `ruff check src/ tests/`。
+    # 配置 / 文档 / 数据
+    "*.yaml", "*.yml", "*.json", "*.toml", "*.md", "*.sh", "*.baseline",
+    "*.example", "*.env", "*.txt", "*.cfg", "*.ini", "*.lock", "*.log",
+    "*.db", "*.sqlite", "*.sqlite3",
+    # 模板 / 前端
+    "*.html", "*.j2", "*.jinja", "*.jinja2", "*.css", "*.js",
+    # 表格 / 图像 / 文档二进制
+    "*.xlsx", "*.xls", "*.csv", "*.tsv",
+    "*.png", "*.jpg", "*.jpeg", "*.gif", "*.ico", "*.pdf", "*.svg",
+    # 无扩展名 dotfile（按文件名）
+    ".gitignore", ".gitattributes", ".editorconfig", ".dockerignore",
+    ".python-version",
+    "pre-commit",
     "tests/__snapshots__",
     ".qoder",
     ".sprint-state",
-    # 非 Python 文件：pre-commit hook 把 staged 文件显式传给 `ruff check`，
-    # force-exclude 只对 exclude 命中的文件生效，故必须在此显式排除，
-    # 否则 ruff 会把 .env.example 当 Python 解析报 invalid-syntax（E-6）。
-    ".env.example",
-    # 同理：JSON/markdown 等文档产物（sprint 状态、走查报告）永不参与 lint，
-    # basename 通配对任意目录层级生效。
-    "*.json",
-    "*.md",
     # 根目录一次性调研/演示脚本与 playwright 配置：历史产物，从未被
     # `ruff check src/ tests/` 覆盖。显式逐文件排除（ruff 的 exclude glob
     # 无根目录锚定语义，"/*.py" 会误伤 src/tests，禁止使用）。
