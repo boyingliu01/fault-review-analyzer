@@ -9,6 +9,9 @@ from loguru import logger
 
 DEFAULT_CATEGORY = "代码类"
 
+# 证据不足类结论的 cause_type 值：全单仅剩该类结论时无可落地改进建议
+INSUFFICIENT_CAUSE = "证据不足"
+
 
 @dataclass
 class ImprovementMeasure:
@@ -333,3 +336,53 @@ class ImprovementRecommender:
             lines.append("")
 
         return "\n".join(lines)
+
+
+def regenerate_improvements(rec: dict[str, Any]) -> list[dict[str, Any]]:
+    """基于单据当前 root_causes / violations 重算 improvements。
+
+    与 pipeline._generate_improvements 同口径（cause_type 优先、
+    violation rule_name 关联 rule_id、top_n=5）。结论缺失、全部为
+    "证据不足"时返回空（宁缺毋滥：无可落地结论即无改进建议）；
+    混合场景下"证据不足"条目不参与映射（其非可行动根因，避免被
+    默认归类为代码类产出"强化代码审查"这类错配建议）。
+    返回新列表，不修改入参。供存量修复脚本与结论重审/重建链路复用，
+    保证改进建议始终与当前复盘结论对应。
+    """
+    actionable: list[str] = []
+    for rc in rec.get("root_causes") or []:
+        cause = rc.get("cause_type") or rc.get("description")
+        if cause and str(cause).strip() != INSUFFICIENT_CAUSE:
+            actionable.append(str(cause))
+    if not actionable:
+        return []
+
+    violation_causes: list[str] = []
+    rule_ids_by_cause: dict[str, list[str]] = {}
+    for v in rec.get("violations") or []:
+        name = v.get("rule_name") or v.get("rule_id")
+        if name:
+            name_str = str(name)
+            violation_causes.append(name_str)
+            rule_id = v.get("rule_id")
+            if rule_id:
+                rule_ids_by_cause.setdefault(name_str, []).append(str(rule_id))
+
+    measures = ImprovementRecommender().recommend_measures(
+        root_causes=actionable,
+        violation_causes=violation_causes or None,
+        top_n=5,
+        rule_ids_by_cause=rule_ids_by_cause or None,
+    )
+    return [
+        {
+            "root_cause": m.root_cause,
+            "measure": m.measure,
+            "acceptance_criteria": m.acceptance_criteria,
+            "expected_impact": m.expected_impact,
+            "priority": m.priority,
+            "category": m.category,
+            "rule_ids": list(m.rule_ids),
+        }
+        for m in measures
+    ]

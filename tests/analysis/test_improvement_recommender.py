@@ -4,6 +4,7 @@ from src.analysis.improvement_recommender import (
     ImprovementMeasure,
     ImprovementRecommender,
     RootCauseFrequency,
+    regenerate_improvements,
 )
 
 
@@ -311,3 +312,97 @@ class TestMergeDuplicateMeasures:
             "违反Java异常处理规范",
             "需求分析不充分",
         }
+
+
+class TestRegenerateImprovements:
+    """regenerate_improvements 单据级重算函数测试（improvements 一致性修复）"""
+
+    def test_regenerates_from_current_cause_types(self):
+        """按当前 root_causes 重算：11757372 场景，两根因合并一条需求类建议"""
+        rec = {
+            "root_causes": [
+                {"cause_type": "设计遗漏", "description": "d1"},
+                {"cause_type": "测试遗漏", "description": "d2"},
+            ],
+            "violations": [],
+        }
+        improvements = regenerate_improvements(rec)
+        assert len(improvements) == 1
+        assert improvements[0]["measure"] == "建立需求评审checklist和评审机制"
+        assert improvements[0]["root_cause"] == "设计遗漏、测试遗漏"
+
+    def test_empty_root_causes_returns_empty(self):
+        """结论缺失（pending_rebuild 全撤）→ 建议置空"""
+        assert regenerate_improvements({"root_causes": [], "violations": []}) == []
+        assert regenerate_improvements({}) == []
+
+    def test_all_insufficient_returns_empty(self):
+        """全部结论为"证据不足" → 置空（宁缺毋滥，不产出错配建议）"""
+        rec = {
+            "root_causes": [{"cause_type": "证据不足", "description": "无代码变更证据"}],
+            "violations": [],
+        }
+        assert regenerate_improvements(rec) == []
+
+    def test_mixed_insufficient_and_real_cause_regenerates(self):
+        """证据不足 + 真实根因混合 → 仅按真实根因重算（证据不足不参与映射）"""
+        rec = {
+            "root_causes": [
+                {"cause_type": "证据不足"},
+                {"cause_type": "设计遗漏"},
+            ],
+            "violations": [],
+        }
+        improvements = regenerate_improvements(rec)
+        assert improvements
+        assert {i["root_cause"] for i in improvements} == {"设计遗漏"}
+
+    def test_violation_marked_when_cause_matches_rule_name(self):
+        """violations 参与口径（与 pipeline 一致）：根因即违规项名 → 违规类措施 + rule_id"""
+        rec = {
+            "root_causes": [{"cause_type": "违反Java异常处理规范"}],
+            "violations": [{"rule_id": "J000025", "rule_name": "违反Java异常处理规范"}],
+        }
+        improvements = regenerate_improvements(rec)
+        assert len(improvements) == 1
+        assert improvements[0]["category"] == "违规类"
+        assert improvements[0]["priority"] == "high"
+        assert improvements[0]["rule_ids"] == ["J000025"]
+
+    def test_cause_type_missing_falls_back_to_description(self):
+        """cause_type 缺失时回退 description（与 pipeline 口径一致）"""
+        rec = {
+            "root_causes": [{"description": "测试遗漏导致故障"}],
+            "violations": [],
+        }
+        improvements = regenerate_improvements(rec)
+        assert improvements
+        assert improvements[0]["root_cause"] == "测试遗漏导致故障"
+
+    def test_pure_function_does_not_mutate_input(self):
+        """纯函数：不修改入参"""
+        import copy
+
+        rec = {
+            "root_causes": [{"cause_type": "设计缺陷"}],
+            "violations": [],
+            "improvements": [{"measure": "旧建议"}],
+        }
+        snapshot = copy.deepcopy(rec)
+        regenerate_improvements(rec)
+        assert rec == snapshot
+
+    def test_regenerated_measures_reference_current_conclusions(self):
+        """一致性不变量：重算后建议引用的根因 ⊆ 当前 cause_type 集合"""
+        rec = {
+            "root_causes": [
+                {"cause_type": "并发问题"},
+                {"cause_type": "设计缺陷"},
+            ],
+            "violations": [],
+        }
+        improvements = regenerate_improvements(rec)
+        cause_types = {rc["cause_type"] for rc in rec["root_causes"]}
+        for imp in improvements:
+            for cause in imp["root_cause"].split("、"):
+                assert cause in cause_types

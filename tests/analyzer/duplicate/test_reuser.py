@@ -18,6 +18,9 @@ MASTER_REC: dict[str, Any] = {
         "items": [],
     },
     "deep_root_causes": {"deep_root_causes": ["深度结论A"]},
+    "improvements": [
+        {"root_cause": "设计缺陷", "measure": "建立需求评审checklist和评审机制"}
+    ],
     "violations": [{"rule_id": "security-001"}],
     "image_evidence": "截图OCR",
 }
@@ -59,9 +62,28 @@ class TestApplyReusedConclusion:
     def test_slave_other_fields_untouched(self):
         out = apply_reused_conclusion(SLAVE_REC, MASTER_REC, PAIR)
         assert out["violations"] == [{"rule_id": "perf-002"}]
-        assert out["improvements"] == [{"action": "旧改进"}]
         assert out["image_evidence"] == "从单截图OCR"
         assert out["urId"] == 11757373
+
+    def test_improvements_follow_master(self):
+        """复用语义补全：改进建议跟随主单，避免旧建议与复用结论脱节。"""
+        out = apply_reused_conclusion(SLAVE_REC, MASTER_REC, PAIR)
+        assert out["improvements"] == [
+            {"root_cause": "设计缺陷", "measure": "建立需求评审checklist和评审机制"}
+        ]
+
+    def test_master_no_improvements_slave_gets_empty(self):
+        bare_master = {"urId": 200, "root_causes": [{"cause_type": "x"}]}
+        out = apply_reused_conclusion(SLAVE_REC, bare_master, PAIR)
+        assert out["improvements"] == []
+
+    def test_improvements_deep_copy_isolates_master(self):
+        out = apply_reused_conclusion(SLAVE_REC, MASTER_REC, PAIR)
+        out["improvements"][0]["measure"] = "被篡改"
+        assert (
+            MASTER_REC["improvements"][0]["measure"]
+            == "建立需求评审checklist和评审机制"
+        )
 
     def test_pure_function_inputs_immutable(self):
         import copy
