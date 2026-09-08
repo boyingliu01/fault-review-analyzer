@@ -253,14 +253,24 @@ docs(readme): update installation instructions
 - UI/报告变更需附截图或示例
 
 ## Security & Data Handling
-- **禁止提交真实API密钥** - 使用 `.env` 文件管理（`.env` 与 `config.yaml` 已在 `.gitignore` 中）
+- **禁止提交真实API密钥** - 使用 `.env` 文件管理（`.env` 已被忽略且未跟踪；⚠️ `config/config.yaml`
+  虽被 `.gitignore:45` 的模式覆盖，却**仍在版本库内**——它在规则生效前就已提交，而 `.gitignore` 从不
+  让已跟踪文件脱管。实测其 3 处 `api_key` 当前**全为空串**故无泄漏，但**在本机填入真实密钥即等于写进
+  被跟踪文件**。如需本地配置，先 `git rm --cached config/config.yaml`，不要指望忽略规则生效。）
 - **禁止提交生产故障数据** - 冒烟/演示一律使用 `sample_data/`（**合成** fixture：假 urId 900001+、虚构标题与 diff，由 `python scripts/gen_sample_fixtures.py --out DIR` 再生，可安全入库）
 - **清理输出** - `output/` 内容分享前执行 `python scripts/sanitize_output.py`，导出到 `output-sanitized/`：真实单号一致性映射、邮箱与私网 IP 打码；内网域名与客户名经 `SANITIZE_INNER_DOMAINS` / `SANITIZE_CUSTOMER_NAMES`（或 `--inner-domains` / `--customer-names`）注入占位——**脚本自身零硬编码机密**，映射表仅本机打印，勿随导出物分享。
 - **密钥检测现状（如实说明，勿据此认为已强制）**:
   - gitleaks — 由 xp-gate **Gate 8** 扫描暂存文件；⚠️ 本机未安装 gitleaks 时 Gate 8 **SKIP 放行**（尚未改 fail-closed），CI 侧目前**没有** secret-scan job。
   - detect-secrets — 已列入 dev 依赖，但尚未并入 Gate 8；`.secrets.baseline` 需先用 `python scripts/gen_secrets_baseline.py` 跨平台重生成再 `git add`。
   - `.gitleaks.toml` 的 allowlist 当前仍覆盖 `docs/.*`，即文档正文不在扫描范围内。
-  - 以上三项（Gate 8 fail-closed、`.gitleaks.toml` allowlist 收紧、CI 全历史扫描 job）随交付/流水线改造一并落地，见 `docs/release-runbook.md`。
+  - 以上三项（Gate 8 fail-closed、`.gitleaks.toml` allowlist 收紧、CI 全历史扫描 job）随交付/流水线改造一并落地，见 `docs/研发云集成改造方案.md` 的 **M4**。
+- ⛔ **禁止按 `docs/release-runbook.md`「构建」小节重建交付分支 `internal-open-source`。** 该小节第 1 步
+  `TREE=$(git rev-parse HEAD^{tree})` 直接取主线树，而实测两树**双向分叉**（主线有交付无 127 条路径、
+  交付有主线无 10 条、406 个同名文件里 121 个内容被改写），照它执行会把 `swagger.json`、
+  `生产环境api.txt`、`task_117*.json` 等**真实客户故障数据整体带回交付包**。核对交付面时**必须按 blob
+  逐项比对，按路径核对会漏判**（例：`docs/研发云API/*` 记为"排除"，实际以改名的
+  `docs/task-api-specs/*` 留存于交付树）。解锁条件与详情见 `docs/研发云集成改造方案.md` §1.1 与 M1；
+  在此之前若需回退，已知良好的交付树为 `a0aedc7`。
 - ⚠️ 勿运行 `pre-commit install`：会覆盖 xp-gate hook，使上述门禁全部失效。
 
 ## Ruff Lint Rules
