@@ -132,6 +132,10 @@ exclude = [
     "*.yaml", "*.yml", "*.json", "*.toml", "*.md", "*.sh", "*.baseline",
     "*.example", "*.env", "*.txt", "*.cfg", "*.ini", "*.lock", "*.log",
     "*.db", "*.sqlite", "*.sqlite3",
+    # 备份 / 补丁 / 编辑器临时件（ruff 对未知扩展名按 Python 解析，
+    # *.json.backup 这类"二级扩展名"尤其不会被 *.json 命中）
+    "*.backup", "*.bak", "*.orig", "*.rej", "*.tmp", "*.swp", "*.swo",
+    "*.diff", "*.patch",
     # 模板 / 前端
     "*.html", "*.j2", "*.jinja", "*.jinja2", "*.css", "*.js",
     # 表格 / 图像 / 文档二进制
