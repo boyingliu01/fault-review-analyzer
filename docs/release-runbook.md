@@ -4,6 +4,8 @@
 **单次提交的交付分支**（`internal-open-source`），且提交对象元数据必须
 匿名化——任何真实人名 / 内部邮箱随 `git push` 公开即视为泄漏。
 本 runbook 是唯一受认可的交付构建流程，禁止在交付分支上追加第二笔提交。
+**但请注意：下文「构建」小节经实测复现不了现存交付树，在其脚本化更正完成前不得照跑，
+务必先读该小节开头的告警。**
 
 ## 工具准备
 
@@ -36,6 +38,17 @@ git -c core.quotepath=false grep -cP "(?<!\d)11[0-9]{6}(?!\d)" -- .  # 真实单
 ```
 
 ## 构建单提交交付分支
+
+> ⛔ **本小节流程当前禁止执行。**
+> 第 1 步的 `TREE=$(git rev-parse HEAD^{tree})` 直接把主线树当作交付树，但实测二者**双向分叉**：
+> 主线有而交付无 **127** 条路径、交付有而主线无 **6** 个专属文件、406 个同名文件里 **121** 个内容
+> 已被改写（真实单号→`90000001..39`、客户名→`Customer`、内网端点→占位）。也就是说**本小节从未产生过
+> 现存的交付树**。照它执行会一次性造成两个后果：把 `swagger.json`、`生产环境api.txt`、
+> `task_117*.json` 等真实客户故障数据整体带回交付包（违反"禁止提交生产故障数据"），同时丢掉主线
+> 尚未持有的 `src/utils/atomic_io.py` 等修复。
+> 解锁条件：`docs/研发云集成改造方案.md` 的 M1.1 交付构建成文化（`scripts/build_delivery_tree.py`）
+> 落地，并以 M1.2「与已知良好树逐 blob 相等」验收通过。在那之前若需回退，已知良好的交付树为
+> `a0aedc7`：`git branch -f internal-open-source a0aedc7`。
 
 ```bash
 # 1. 取当前工作树快照（树对象与分支/历史解耦）
@@ -99,7 +112,7 @@ rm -f "$MSG"
 | 单提交 | `git rev-list --count internal-open-source` | `1` |
 | 匿名元数据 | `git log --format="%an %ae %cn %ce" internal-open-source` | 匿名身份 |
 | 提交消息脱敏 | `git cat-file commit internal-open-source` + 敏感词 grep | 0 命中 |
-| 树与工作分支一致 | `git rev-parse internal-open-source^{tree}` vs `HEAD^{tree}` | 相等 |
+| 树与主线差异受控 | `git ls-tree -r` 两树逐 blob 差分 | **预期不相等**（相等即说明未脱敏）。差异须全部归入三类并可解释：主线有交付无（A 类数据与内部过程产物）、交付有主线无（尚未回并的修复）、同名内容改写（单号/客户名/端点占位）。差分脚本化前须人工核对清单，见 `docs/研发云集成改造方案.md` §1.1 |
 | hook 可执行位 | `git ls-files -s githooks/` | 均为 `100755` |
 | 密钥零命中 | gitleaks git 全量 | `no leaks found` |
 | 敏感词零残留 | 前置验证第 4 步残扫 | 0 命中 |
