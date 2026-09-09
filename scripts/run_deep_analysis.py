@@ -9,7 +9,7 @@
 
 用法:
     python scripts/run_deep_analysis.py              # 全部 181 起（续跑）
-    python scripts/run_deep_analysis.py --urid 11757373 11773243   # 指定单子强制重跑
+    python scripts/run_deep_analysis.py --urid 90000017 90000019   # 指定单子强制重跑
 
 输出:
     更新 output/progress_<urId>.json 的 deep_root_causes / deep_analyzed_at 字段
@@ -31,6 +31,7 @@ from loguru import logger
 
 from src.analyzer import AnalysisPipeline, PipelineConfig
 from src.config.manager import ConfigManager
+from src.utils import atomic_write_json
 
 OUT_DIR = Path(__file__).parent.parent / "output"
 MAX_CONCURRENCY = 5
@@ -106,7 +107,7 @@ async def run_deep(urids: list[int]) -> dict[str, Any]:
                 layers = len(deep.get("deep_root_causes", []))
                 rec["deep_root_causes"] = deep
                 rec["deep_analyzed_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                fp.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+                atomic_write_json(fp, rec)
                 stats["ok"] += 1
                 logger.info(
                     "urId={} ✓ 深度完成 分类={} 层数={}",

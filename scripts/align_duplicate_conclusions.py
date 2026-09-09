@@ -18,8 +18,9 @@
 用法（worktree 引擎 + 主仓库数据，路径参数指向主仓库）:
     python scripts/align_duplicate_conclusions.py \
         --out-dir <主仓库>/output --cache-db <主仓库>/data/cache/cache.db \
-        --issue-map "E:\\...\\新电泄漏缺陷完整复盘结论.xlsx" --dry-run
+        --issue-map <泄漏缺陷复盘映射.xlsx> --dry-run
     python scripts/align_duplicate_conclusions.py ...   # 去掉 --dry-run 实际写回
+    # --issue-map 可选：Incident sheet 的 urId->Issue No 映射 Excel；缺省仅走内容层
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ from src.analyzer.duplicate.detector import (
 )
 from src.analyzer.duplicate.issue_map import load_issue_map
 from src.analyzer.duplicate.reuser import apply_reused_conclusion
+from src.utils import atomic_write_json
 
 ROOT = Path(__file__).parent.parent
 
@@ -160,9 +162,7 @@ def align(
         backup_dir.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(slave_fp, backup_dir / slave_fp.name)
         aligned = apply_reused_conclusion(slave_rec, master_rec, pair)
-        tmp = slave_fp.with_suffix(".json.tmp")  # 原子写：中断不留半截 JSON
-        tmp.write_text(json.dumps(aligned, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(slave_fp)
+        atomic_write_json(slave_fp, aligned)  # 原子写：中断不留半截 JSON
         print(
             f"[{pair.slave_id}] 复用主单 {pair.master_id} 结论"
             f"（source={pair.source}，t={pair.title_sim:.2f}/d={pair.desc_sim:.2f}/"
@@ -192,7 +192,7 @@ def align(
     }
 
 
-def main() -> None:
+def main() -> int:
     parser = argparse.ArgumentParser(description="存量重复单结论一致性校正")
     parser.add_argument("--out-dir", type=Path, default=ROOT / "output")
     parser.add_argument("--cache-db", type=Path, default=ROOT / "data" / "cache" / "cache.db")
@@ -205,6 +205,15 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true", help="只统计不写回")
     args = parser.parse_args()
 
+    # 空输入守卫（rank 4）：无 progress_*.json 时非零退出，避免空转被 CI/agent 读作成功。
+    if not any(args.out_dir.glob("progress_*.json")):
+        print(
+            f"[错误] {args.out_dir} 下无 progress_*.json，无可校正记录。"
+            "请先运行 fetch/分析流程生成数据（见 README『首次运行前置步骤』）。",
+            file=sys.stderr,
+        )
+        return 1
+
     issue_map = load_issue_map(args.issue_map) if args.issue_map else None
     stats = align(args.out_dir, _load_cache_task(args.cache_db), issue_map, args.dry_run)
     mode = "（dry-run）" if args.dry_run else ""
@@ -216,9 +225,16 @@ def main() -> None:
             f"  - 从单 {b['slave_id']} ~ 主单 {b['master_id']}（source={b['source']}, "
             f"t={b['title_sim']:.2f}/d={b['desc_sim']:.2f}/f={b['diff_sim']:.2f}）"
         )
+    # 退出码（rank 4）：failed>0 → 非零，显式暴露解析失败而非静默成功。
     if stats["failed"]:
         print(f"解析失败 {len(stats['failed'])} 文件: {stats['failed']}")
+        print(
+            f"[错误] {len(stats['failed'])} 个文件解析失败，退出码非零以显式暴露。",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -41,25 +41,26 @@ from src.analyzer.review import (
     FAILURE_REASON_PREFIXES,
     ConclusionReviewer,
     apply_conclusion_review,
+    build_conclusion_fault_info,
 )
 from src.config.manager import ConfigManager
 from src.config.models import ConclusionReviewConfig
-from src.utils.diff_utils import extract_added_lines, extract_removed_lines
+from src.utils import atomic_write_json
 
-ROOT = Path(__file__).parent.parent
+ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "output"
+CACHE_DB = ROOT / "data" / "cache" / "cache.db"
 
 TaskLoader = Callable[[int], Awaitable[dict[str, Any] | None]]
 
 
-def load_task_from_cache(task_id: int) -> dict[str, Any] | None:
+def load_task_from_cache(task_id: int, cache_db: Path = CACHE_DB) -> dict[str, Any] | None:
     """从本地缓存读任务数据（与 rerun_violations 同一数据源）。"""
     import sqlite3
 
-    db = ROOT / "data" / "cache" / "cache.db"
-    if not db.exists():
+    if not cache_db.exists():
         return None
-    conn = sqlite3.connect(db)
+    conn = sqlite3.connect(cache_db)
     try:
         row = conn.execute("SELECT data FROM cache WHERE task_id = ?", (task_id,)).fetchone()
     finally:
@@ -67,18 +68,22 @@ def load_task_from_cache(task_id: int) -> dict[str, Any] | None:
     return json.loads(row[0]) if row else None
 
 
-async def _cache_only_loader(task_id: int) -> dict[str, Any] | None:
+def _cache_only_loader(cache_db: Path) -> TaskLoader:
     """默认 loader：仅查缓存（miss 由调用方记入失败清单）。"""
-    return load_task_from_cache(task_id)
+
+    async def loader(task_id: int) -> dict[str, Any] | None:
+        return load_task_from_cache(task_id, cache_db)
+
+    return loader
 
 
-def _fetch_api_loader(api_config: Any) -> TaskLoader:
+def _fetch_api_loader(api_config: Any, cache_db: Path) -> TaskLoader:
     """构造缓存 miss 时 API 重拉 loader（--fetch-api 模式）。"""
     from src.api.client import APIClient
 
     async def loader(task_id: int) -> dict[str, Any] | None:
         try:
-            data = load_task_from_cache(task_id)
+            data = load_task_from_cache(task_id, cache_db)
             if data is not None:
                 return data
             client = APIClient(
@@ -100,31 +105,15 @@ def _fetch_api_loader(api_config: Any) -> TaskLoader:
 
 
 def build_fault_info(task_data: dict[str, Any], image_evidence: str = "") -> dict[str, Any]:
-    """构建复审上下文（与 pipeline 违规域 fault_info 同构 + 结论域扩展）。
+    """构建结论域复审上下文（委托 review 子系统单一入口，杜绝与 pipeline 分叉）。
 
-    - code_snippet 同时含新增行（修复后）与删除行（修复前代码）：引入单号
-      非必填，修复前代码的缺失属常态，删除行让故障单自身携带的前置状态进
-      材料（各 commit 内新增段在前、删除段随后）
-    - image_evidence 为故障单截图 OCR（progress 顶层字段），辅助证据透传
-
-    extract_added_lines/extract_removed_lines 返回整段 str（行以 \n 连接），
-    各 commit 的片段整段拼接——不可逐行迭代（str 迭代产生单字符，上下文全毁）。
+    组装逻辑已上提到 src.analyzer.review.material.build_conclusion_fault_info，
+    pipeline 结论域与本脚本共用同一实现：code_snippet 含新增行（修复后）+ 删除行
+    （修复前代码），image_evidence（progress 顶层截图 OCR）透传为辅助证据。引入
+    单号非必填、修复前代码缺失属常态，按故障单自身信息复盘。保留本薄封装是为
+    兼容既有调用点与测试（tests/scripts/test_rerun_conclusions.py）。
     """
-    parts: list[str] = []
-    for commit in (task_data.get("development") or {}).get("commits", []):
-        diff = commit.get("diff")
-        if not diff:
-            continue
-        added = extract_added_lines(diff)
-        removed = extract_removed_lines(diff)
-        parts.extend(part for part in (added, removed) if part)
-    return {
-        "task_id": task_data.get("task_id", 0),
-        "title": task_data.get("title", "") or "",
-        "description": (task_data.get("description", "") or "")[:500],
-        "code_snippet": "\n".join(parts),
-        "image_evidence": image_evidence or "",
-    }
+    return build_conclusion_fault_info(task_data, image_evidence)
 
 
 def _mark_reviewer_error(review: dict[str, Any]) -> None:
@@ -208,9 +197,7 @@ async def run_conclusion_review(
             rec["root_causes"] = kept
             rec["conclusion_review"] = review
             rec["improvements"] = regenerate_improvements(rec)
-            tmp = fp.with_suffix(".json.tmp")  # 原子写：中断不留半截 JSON
-            tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
-            tmp.replace(fp)
+            atomic_write_json(fp, rec)  # 原子写：中断不留半截 JSON
             stats["completed"].append(urid)
             print(
                 f"[{urid}] 完成: 保留 {len(kept)} 条，撤销 {len(revoked)} 条"
@@ -223,27 +210,51 @@ async def run_conclusion_review(
     return stats
 
 
-async def _amain(args: argparse.Namespace) -> None:
+async def _amain(args: argparse.Namespace) -> int:
     config = ConfigManager().get_config()
     # INV-4 灰度：编程传参显式启用，不落 config.yaml（yaml 保持 enabled: false）
     conclusion_cfg = ConclusionReviewConfig(enabled=True)
     reviewer = ConclusionReviewer(config.llm, conclusion_cfg)
-    loader: TaskLoader = _fetch_api_loader(config.api) if args.fetch_api else _cache_only_loader
-    stats = await run_conclusion_review(OUT_DIR, reviewer, loader, force=args.force)
+    loader: TaskLoader = (
+        _fetch_api_loader(config.api, args.cache_db)
+        if args.fetch_api
+        else _cache_only_loader(args.cache_db)
+    )
+    stats = await run_conclusion_review(args.out_dir, reviewer, loader, force=args.force)
 
     print(f"\n完成 {len(stats['completed'])} 单: {stats['completed']}")
     print(f"跳过 {len(stats['skipped'])} 单（已复审/无结论）: {stats['skipped']}")
     print(f"失败 {len(stats['failed'])} 单: {stats['failed']}")
     print("备份与审计: output/conclusions_rerun_backup_*/ 与各 progress 的 conclusion_review")
 
+    # 退出码（rank 4）：无输入 / 有失败 → 非零，避免 CI/agent 把空转或部分失败读作成功。
+    if not any(args.out_dir.glob("progress_*.json")):
+        print(
+            f"[错误] {args.out_dir} 下无 progress_*.json，无可复审单据。"
+            "请先运行 fetch/分析流程生成数据（见 README『首次运行前置步骤』）。",
+            file=sys.stderr,
+        )
+        return 1
+    if stats["failed"]:
+        print(
+            f"[错误] {len(stats['failed'])} 单失败（任务数据不可得/解析异常），退出码非零以显式"
+            "暴露。cache-only 模式下请确认 --cache-db 存在且含这些任务，或用 --fetch-api 重拉。",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="批量重审复盘结论（结论域 Delphi 复审）")
+    parser.add_argument("--out-dir", type=Path, default=OUT_DIR, help="progress_*.json 所在目录")
+    parser.add_argument("--cache-db", type=Path, default=CACHE_DB, help="任务缓存 sqlite 路径")
     parser.add_argument(
         "--fetch-api", action="store_true", help="缓存 miss 时通过 API 重拉任务数据"
     )
     parser.add_argument("--force", action="store_true", help="强制重审已复审单据（人工终裁保留）")
-    asyncio.run(_amain(parser.parse_args()))
+    args = parser.parse_args()
+    raise SystemExit(asyncio.run(_amain(args)))
 
 
 if __name__ == "__main__":

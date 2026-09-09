@@ -255,7 +255,7 @@ class TestBasePersonaFallback:
             def _item_identity(self, candidate: dict[str, Any]) -> dict[str, Any]:
                 return {}
 
-        llm_cfg = LLMConfig(api_key="k", model="m")
+        llm_cfg = LLMConfig(api_key="k", model="m", base_url="https://gw.example")
         cfg = ConclusionReviewConfig(enabled=True)
         reviewer = _Probe(llm_cfg, cfg)
         for persona in list(reviewer._providers):
