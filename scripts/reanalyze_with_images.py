@@ -5,8 +5,8 @@
     之前部分故障单的 description 中图片 URL 是 ${tenantCosEndpoint} 占位符，
     导致 LLM 读不到图片、只能基于残缺文本做分析，常得出"信息不足/无法定位"的结论。
 
-    现已确认 ${tenantCosEndpoint} = https://dev.iwhalecloud.com，图片可公开下载，
-    并用视觉 LLM 提取了图片内容（output/cos_images/<urId>/image_evidence.json）。
+    ${tenantCosEndpoint} 的真实值经环境变量 COS_ENDPOINT 注入（见 .env.example），
+    代码不写死内网地址；并用视觉 LLM 提取了图片内容（output/cos_images/<urId>/image_evidence.json）。
 
 本脚本读取 image_evidence.json，把"原始描述 + 图片证据文本"一起交给 LLM，
 重新生成 root_causes / improvements / labels，并更新 output/progress_<urId>.json。
@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.analyzer.llm_provider import OpenAILLMProvider, create_llm_provider
 from src.config.manager import ConfigManager
+from src.utils import atomic_write_json
 
 OUT_DIR = Path(__file__).parent.parent / "output"
 COS_DIR = OUT_DIR / "cos_images"
@@ -192,7 +193,7 @@ async def reanalyze_one(urid: int, provider: OpenAILLMProvider) -> dict[str, Any
     backup_dir.mkdir(parents=True, exist_ok=True)
     backup = backup_dir / (f"progress_{urid}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json")
     shutil.copyfile(progress_file, backup)
-    progress_file.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(progress_file, merged)
     print(
         f"[{urid}] ✓ 已更新: 根因{len(merged.get('root_causes', []))} "
         f"改进{len(merged.get('improvements', []))} 标签{len(merged.get('labels', []))}"

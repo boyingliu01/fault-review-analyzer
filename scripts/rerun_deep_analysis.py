@@ -1,6 +1,6 @@
 """重跑指定故障单的深度根因分析（5层追问），验证事实纪律修复效果.
 
-背景（案例 11955497）：深度分析曾把截图中短信模板的变量占位符
+背景（案例 90000035）：深度分析曾把截图中短信模板的变量占位符
 ${UTM_LINK$$$ClaimVoucher} 误判为"变量映射逻辑缺陷"，并据此脑补出
 "缓存写入未实现幂等性"的机制性根因。修复后链路：
 ROOT_CAUSE_SYSTEM_PROMPT 事实纪律约束 + LLM 温度降至 0.1。
@@ -11,7 +11,7 @@ ROOT_CAUSE_SYSTEM_PROMPT 事实纪律约束 + LLM 温度降至 0.1。
     （带事实纪律 system prompt，与全量分析走完全相同代码路径）
 
 用法:
-    python scripts/rerun_deep_analysis.py 11955497 [urid2 ...]
+    python scripts/rerun_deep_analysis.py 90000035 [urid2 ...]
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from src.analyzer.handlers.analyze import AnalyzeHandler
 from src.analyzer.llm_provider import create_llm_provider
 from src.api.client import APIClient
 from src.config.manager import ConfigManager
+from src.utils import atomic_write_json
 
 ROOT = Path(__file__).parent.parent
 OUT_DIR = ROOT / "output"
@@ -111,7 +112,7 @@ def update_progress(urid: int, deep: dict[str, Any], ts: str) -> Path:
     rec: dict[str, Any] = json.loads(fp.read_text(encoding="utf-8"))
     rec["deep_root_causes"] = deep
     rec["deep_analyzed_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    fp.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(fp, rec)
     return backup
 
 

@@ -8,6 +8,37 @@
 
 ### Added
 
+- **feat(analyzer)**: M1.0 hunk 级回并 pre-share 前置修复（rank-2/4/5）+ githooks 可执行位——按
+  `docs/研发云集成改造方案.md` §M1.0 从 `fix/pre-share-blockers`（5f2b16b）的两笔混合提交
+  （`e1a962c`/`4760237`）摘取 rank-2/rank-5 文件集：**18 文件整取 + `pipeline.py`/
+  `rerun_conclusions.py` 手合并**，门禁面（`githooks/gate-8.sh`、`.gitleaks.toml`、
+  `.secrets.baseline`、`src/config/*`、`src/analyzer/llm_provider.py`、`pyproject.toml`）零夹带
+  （收口断言①：staged 内容 diff = 0，`gate-8.sh` 仅权限位变化），`image_evidence.py` 未随迁
+  （`material.py` 只把它当入参，避免 +253/-83 及其 236 行测试的范围膨胀）。**rank-2 原子写**：
+  新增 `src/utils/atomic_io.py`（临时文件 + `os.replace` + 可选写前备份），11 个批量脚本统一
+  `atomic_write_json` 落盘（断言② `grep -l atomic_write_json scripts/*.py` = 11），裸
+  `open("w")+json.dump` 在进程中断/磁盘满时半截 JSON 被静默当"未完成"重跑并无备份覆盖的持久化
+  通道缺陷就此关闭；附 `tests/utils/test_atomic_io.py`、`tests/scripts/test_run_all_parallel.py`。
+  **rank-5 证据同源**：新增 `src/analyzer/review/material.py` 单一入口，`pipeline.py` 违规域/
+  结论域两处 fault_info 组装改调 `build_violation_fault_info`/`build_conclusion_fault_info`
+  （结论域透传 `result.image_evidence`），`rerun_conclusions.build_fault_info` 收敛为薄封装，
+  附 `tests/analyzer/test_material_parity.py`——消除"pipeline 结论域只取新增行、缺 image_evidence，
+  INV-3 锚定面偏小把 refuted 降级为 insufficient_evidence 而静默误撤有效结论"的结构性分叉
+  （仓库自身测试曾实证 88 条/次误撤）。**rank-4 退出码**（随 `rerun_conclusions` 同文件带回）：
+  无输入/有失败退出码非零，`--out-dir`/`--cache-db` 参数化；`extract_product_line_map` 移除个人
+  机器绝对路径（改 CLI 位置参数/`PRODUCT_LINE_SRC_DIR` 环境变量）。**两条刻意不取**：分支侧
+  `tests/scripts/test_rerun_conclusions.py` 是把主线已修的三键写回契约倒退回两键（`improvements`
+  随新结论重算保留，主线上测试文件未动）；`pipeline.py` 真实单号注释 11964851 的占位化属交付面
+  动作，主线保留原文。**githooks 权限位（改造方案 §4-8 收口）**：`githooks/` 20 个 `.sh`
+  100644→100755（断言③，content 零变化；runbook"hook 可执行位"核对项；当前不致断——钩子以
+  `source`/显式 `bash` 加载——但按路径直调的 CI/fork 调用方需要它）。同批验证 **M0 落地**：
+  gitleaks 8.30.1（winget 便携包）入会话 PATH 后 **Gate 8 首次真跑扫描**（"No secrets detected"），
+  先前"本机缺 gitleaks"前提失效。验收：ruff + mypy 全绿；material_parity/test_rerun_conclusions/
+  test_atomic_io/test_run_all_parallel/test_conclusion_reviewer 共 72 passed；全量门禁 Gate 5
+  结果见本提交流水。同批记录：§6-7 go 兑现、§6-8 裁定落地（用户："docs 目录下的信息不要删除，
+  而是归档留存"——`docs/task-api-specs/*` 改名留存与 `docs/规范库内容.txt` 保留改写按保留处理，
+  计入 M1.2 oracle 集与有意差异清单）、删除 `复盘数据归档-20260907/` 旧归档（仅留 20260908）、
+  清理已合并/过期 worktree。交付专属文件 10 → 4（余下即 `docs/task-api-specs/*` 四条改名路径）。
 - **docs(plan)**: `docs/研发云集成改造方案.md`（v2）——把"研发云集成改造"从意向拆成 M0–M5 六个带验收标准的里程碑，全部结论按 `file:line` 实测取证。核心判定：`src/api/` 的异步作业子系统（幂等接单/两层进度/lease 门控崩溃恢复/CAS 取消/质量门/原子终态导出 + 7 个 HTTP 端点）已足以承载平台自动触发，改造不需新写作业框架，缺的是部署形态、入站通道与写回授权。
   **v2 对 v1 的两处改判均由新增实测触发**：① v1 称"交付分支 `internal-open-source` 已彻底脱敏，故可按 `docs/release-runbook.md` 直接重建单提交"——脱敏内容经复核**大体成立但有例外**（内网域名 0 命中；`11[0-9]{6}` 仅命中脱敏正则本体与两个合成号；`swagger.json`/`生产环境api.txt`/`config/config.yaml`/`.env`/`task_117*.json` 均不在树内；例外见下"自我更正"清单之 `docs/task-api-specs/*`），但**构建流程不成立**：交付树与主线为**双向分叉**（主线有而交付无 127 条路径、交付有而主线无 10 条路径（6 净新增 + 4 改名且改写）、406 个同名文件里 **122 个内容被改写**、另 18 个仅权限位不同），而 runbook 构建第一步写的是 `TREE=$(git rev-parse HEAD^{tree})`、核对清单「树与主线差异受控」一项还要求两树"相等"，即 runbook 记载的流程**从未产生过当前这棵交付树**。照它重建会把 A 类数据（含 3.25 MB `swagger.json`、真实客户故障 JSON）整体带回交付包，同时丢掉主线尚未持有的 `atomic_io.py` 等修复——现有干净树实为一次手工脱敏的**孤儿提交**。故 M1 由"跑一遍 runbook（1 天）"改为"先把脱敏构建脚本化"（M1.1 新增 `scripts/build_delivery_tree.py`，M1.2 以"与已知良好树 `a0aedc7` 逐 blob 相等 + 重跑幂等"作硬验收，2–3 天；**该 M1.2 口径随后又被改判，见 Fixed 节的"交付分支缺整个异步作业子系统"条目**）。② 硬阻塞由一个变两个：本机缺 gitleaks ≥8.19（卡门禁三件套）＋脱敏构建未脚本化（卡 M1 建仓）。
   同步更正 v1 自身的**四处**断言（`docs/研发云集成改造方案.md` §1.1"自我更正"清单 + 方法论收口；

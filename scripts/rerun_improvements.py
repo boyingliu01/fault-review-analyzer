@@ -16,10 +16,11 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-ROOT = Path(r"E:\Study\LLM\Bug聚类分析")
+ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from src.analysis.improvement_recommender import ImprovementRecommender  # noqa: E402
+from src.utils import atomic_write_json  # noqa: E402
 
 OUT = ROOT / "output"
 
@@ -73,6 +74,15 @@ def has_duplicate(imps: list[dict]) -> bool:
 
 
 def main() -> None:
+    progress_files = sorted(OUT.glob("progress_*.json"))
+    if not progress_files:
+        print(
+            f"[错误] {OUT} 下无 progress_*.json，无法重算 improvements。"
+            "请先运行 fetch/分析流程生成数据（见 README『首次运行前置步骤』）。",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+
     backup_dir = OUT / f"improvements_dedupe_backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
     backup_dir.mkdir(exist_ok=True)
 
@@ -83,7 +93,7 @@ def main() -> None:
     count_before = 0
     count_dist: dict[int, int] = {}
 
-    for fp in sorted(OUT.glob("progress_*.json")):
+    for fp in progress_files:
         rec = json.loads(fp.read_text(encoding="utf-8"))
         if not rec.get("root_causes"):
             continue
@@ -103,7 +113,7 @@ def main() -> None:
             shutil.copyfile(fp, backup_dir / fp.name)
             rec["improvements"] = new_imps
             rec["improvements_deduped_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            fp.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+            atomic_write_json(fp, rec)
 
         count_dist[len(new_imps)] = count_dist.get(len(new_imps), 0) + 1
 

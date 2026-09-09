@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from src.analysis.violation_detector import ViolationDetector
 from src.knowledge.manager import StandardsManager
 from src.rules.engine import RulesEngine
+from src.utils import atomic_write_json
 from src.utils.diff_utils import extract_added_lines
 
 ROOT = Path(__file__).parent.parent
@@ -95,7 +96,9 @@ def compute_violations(
                     rule_violations.append(
                         {
                             "rule_id": detail.get("rule_id", ""),
-                            "rule_name": detail.get("pattern_key", ""),
+                            # rule_name 语义统一（rank 5）：对齐 pipeline._detect_violations
+                            # 取 description（展示用可读名），而非 pattern_key
+                            "rule_name": detail.get("description", ""),
                             "severity": "warning",
                             "message": detail.get("description", ""),
                             "evidence": detail.get("evidence", []),
@@ -158,7 +161,7 @@ def main() -> None:
             changed += 1
         rec["violations"] = new_violations
         rec["violations_recomputed_at"] = ts
-        fp.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+        atomic_write_json(fp, rec)
         updated += 1
 
     print(f"更新 {updated} 个 progress；violations 有变化的 {changed} 个")

@@ -26,6 +26,8 @@ from src.analyzer.review import (
     DelphiViolationReviewer,
     apply_conclusion_review,
     apply_review,
+    build_conclusion_fault_info,
+    build_violation_fault_info,
 )
 from src.api.client import APIClient
 from src.api.models import TaskInfo
@@ -528,12 +530,8 @@ class AnalysisPipeline:
         if reviewer is None:
             return
 
-        fault_info = {
-            "task_id": task_data.task_id,
-            "title": task_data.title or "",
-            "description": task_data.description or "",
-            "code_snippet": self._collect_diff_content(task_data),
-        }
+        # 证据材料统一入口（rank 5）：违规域 code_snippet 仅新增行，对齐初筛命中面
+        fault_info = build_violation_fault_info(task_data.model_dump(mode="json"))
         review = await reviewer.review(fault_info, violations)
         kept, revoked = apply_review(violations, review)
         if revoked:
@@ -581,12 +579,12 @@ class AnalysisPipeline:
         if reviewer is None:
             return
 
-        fault_info = {
-            "task_id": task_data.task_id,
-            "title": task_data.title or "",
-            "description": task_data.description or "",
-            "code_snippet": self._collect_diff_content(task_data),
-        }
+        # 证据材料统一入口（rank 5）：结论域 code_snippet 含新增+删除行，并透传
+        # 截图 OCR（image_evidence）——INV-3 反证锚定面必须与脚本侧同源，否则
+        # 锚定面偏小会把 refuted 降级为 insufficient_evidence 而误撤有效结论
+        fault_info = build_conclusion_fault_info(
+            task_data.model_dump(mode="json"), result.image_evidence
+        )
         review = await reviewer.review(fault_info, conclusions)
         kept, revoked = apply_conclusion_review(conclusions, review)
         if revoked:

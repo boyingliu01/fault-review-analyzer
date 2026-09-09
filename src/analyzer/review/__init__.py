@@ -17,6 +17,10 @@ from src.analyzer.review.delphi_reviewer import (
     normalize_evidence,
     parse_verdict_json,
 )
+from src.analyzer.review.material import (
+    build_conclusion_fault_info,
+    build_violation_fault_info,
+)
 
 __all__ = [
     "FAILURE_REASON_PREFIXES",
@@ -25,7 +29,9 @@ __all__ = [
     "DelphiViolationReviewer",
     "apply_conclusion_review",
     "apply_review",
+    "build_conclusion_fault_info",
     "build_context_window",
+    "build_violation_fault_info",
     "normalize_evidence",
     "parse_verdict_json",
 ]

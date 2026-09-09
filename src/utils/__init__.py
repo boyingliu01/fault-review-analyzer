@@ -1,5 +1,6 @@
 """工具函数模块"""
 
+from src.utils.atomic_io import atomic_write_json
 from src.utils.diff_utils import extract_added_lines
 from src.utils.helpers import (
     chunk_text,
@@ -22,6 +23,7 @@ from src.utils.metrics import (
 )
 
 __all__ = [
+    "atomic_write_json",
     "extract_added_lines",
     "setup_logger",
     "get_logger",
