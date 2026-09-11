@@ -237,20 +237,21 @@ class DeliveryBuilder:
     # -- 产物 -----------------------------------------------------------------
     _SHA_ACTIONS = ("override", "binary-verbatim")  # 这些 action 的 content 字段已是 blob sha
 
-    def _resolve_sha(self, entry: BuildEntry) -> str:
+    def _resolve_sha(self, entry: BuildEntry, path: str = "") -> str:
         _mode, content, action, _counts = entry
         if action in self._SHA_ACTIONS:
             return content
-        return (
-            subprocess.run(
-                ["git", "hash-object", "-w", "--stdin"],
-                input=content.encode("utf-8", errors="surrogateescape"),
-                capture_output=True,
-                check=True,
-            )
-            .stdout.decode()
-            .strip()
+        proc = subprocess.run(
+            ["git", "hash-object", "-w", "--stdin"],
+            input=content.encode("utf-8", errors="surrogateescape"),
+            capture_output=True,
         )
+        if proc.returncode != 0:
+            raise SystemExit(
+                f"hash-object 失败（exit {proc.returncode}）path={path} "
+                f"bytes={len(content)} stderr={proc.stderr.decode('utf-8', errors='replace')}"
+            )
+        return proc.stdout.decode().strip()
 
     def write_tree(self, built: dict[str, BuildEntry]) -> str:
         with tempfile.TemporaryDirectory() as td:
@@ -262,7 +263,7 @@ class DeliveryBuilder:
 
             g("read-tree", "--empty")
             for path, entry in sorted(built.items()):
-                sha = self._resolve_sha(entry)
+                sha = self._resolve_sha(entry, path)
                 mode = self._fix_mode(path, entry[0])
                 g("update-index", "--add", "--cacheinfo", f"{mode},{sha},{path}")
             tree = (
