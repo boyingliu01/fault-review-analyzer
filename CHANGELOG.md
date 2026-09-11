@@ -8,6 +8,17 @@
 
 ### Added
 
+- **feat(scripts)**: M1.1 脱敏构建脚本化——新增 `scripts/build_delivery_tree.py` + 唯一政策输入
+  `scripts/delivery_policy.py`，以**入库显式清单**（排除 105 / 改名 4 / token 改写 81 / 版本覆盖 8，
+  全部带 oracle 证据注记）驱动构建脱敏交付树 T'，取代不可重放的"两树 diff + 手工改写"。
+  fail-closed 自检：MUST_INCLUDE 20 功能文件齐备（含 §1.1 🚨 异步作业子系统）、未知真实单号 0
+  （含票号正则扫不到的非 11×8 形态）、敏感词残扫 0 命中、重跑同 tree hash（临时 index +
+  `git write-tree`，无时间戳）。实测 tree `287c9020…` 433 文件；vs oracle `a0aedc7`：
+  equal 364 / diff 48（master 演进 27 + 交付侧结构性重构 21）/ T'-only 21 / oracle-only 4，
+  差异全部落 §M1.2 二次改判后的有意差异清单。顺带修复 oracle 缺陷：T' 补回
+  `scripts/regenerate_improvements.py`（oracle 漏带，否则 fresh clone 的 pytest 收集期
+  ImportError）。同步更新方案文档 §M1.1（✅ 已落地）与 §M1.2 验收口径（改写集 109 =
+  60 硬相等 + 48 清单 + 1 个 AGENTS.md 按脱敏清单 §2 排除）。
 - **feat(analyzer)**: M1.0 hunk 级回并 pre-share 前置修复（rank-2/4/5）+ githooks 可执行位——按
   `docs/研发云集成改造方案.md` §M1.0 从 `fix/pre-share-blockers`（5f2b16b）的两笔混合提交
   （`e1a962c`/`4760237`）摘取 rank-2/rank-5 文件集：**18 文件整取 + `pipeline.py`/

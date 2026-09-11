@@ -1,0 +1,392 @@
+"""M1.1 交付构建策略（显式清单，入库可重放）。
+
+口径来源：docs/研发云集成改造方案.md §1.1（两树分叉权威口径 A5/D126/M109）、§3-M1.1、
+§6-8 收录裁定（2026-09-09：docs 保留改写、改名留存）。本文件是
+scripts/build_delivery_tree.py 的唯一政策输入；改这里 = 改交付面，任何调整必须同步回写方案文档。
+
+token 表的证据来源：master 树 ↔ internal-open-source（a0aedc7，单提交孤儿分支，树与
+fix/pre-share-blockers@5f2b16b 完全相同）逐文件 diff 提取的一致性替换对。标注"无 oracle 证据"
+的条目是分叉后主线新增内容里的真实单号，按 §1.1 口径分配空闲占位槽（90000001..39 中
+oracle 未使用的 26/27）。
+"""
+
+from __future__ import annotations
+
+from typing import TypedDict
+
+# ---------------------------------------------------------------------------
+# 排除面（M1.1-(a)）：来源 = D126（master 有、交付无）现算 106 条主动排除 + 防御性模式。
+# D126 中其余 20 条是 §1.1 🚨 块的功能文件，MUST_INCLUDE（见文末），不得出现在这里。
+# ---------------------------------------------------------------------------
+
+# 目录级排除（前缀匹配；结尾通配由 build 脚本按"路径 == 目录或以其为前缀"解释）
+EXCLUDE_DIRS: tuple[str, ...] = (
+    ".sprint-state",  # 18 条：sprint 审计记录（含真实单号，§1.1-(a)）
+    ".sprint-state-archive",  # 35 条：同上（sprint-20260826-62、sprint-20260902-77）
+    ".speckit",  # 5 条：spec-kit 工作流产物
+    ".archlint-cache",  # 2 条：架构索引缓存（含二进制）
+    ".claude",  # 1 条：AI 工具本地配置
+    "参赛材料",  # 5 条：参赛文档本体随文档库单独提交，不入代码包（含真实单号）
+    # 复盘数据归档族见 EXCLUDE_PATTERNS 的"复盘数据归档*"：归档目录带日期后缀，
+    # 目录前缀匹配的"== 或 startswith(目录+'/')"两种判定都吃不到它。
+    # docs/研发云API 不在此处：§6-8 裁定其以 docs/task-api-specs/* 改名留存（RENAME_DIRS），
+    # 若列进排除面会在改名前被吞掉。tripwire = 构建报告 rename 计数必须恰为 4。
+    "review",  # ⚠️ 实物口径：交付树实际保留 review/ui-iteration-design.md（见 OVERRIDES/
+    #    说明），此处排除的是清单 §1 的"内部评审截图"意图面；若 master 新增
+    #    review/ 下二进制截图，按防御排除。现树仅 1 个 .md 文件，
+    #    走 EXCLUDE_FILES 例外放行。
+    "output",  # 防御：报告产物（主线未跟踪，fresh clone 不存在）
+    "data/cache",  # 防御：缓存数据（同上）
+    "htmlcov",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",  # 防御：构建产物
+)
+
+# 文件级排除（精确路径）
+EXCLUDE_FILES: frozenset[str] = frozenset(
+    {
+        # A 类数据（脱敏清单 §1）
+        "swagger.json",
+        "生产环境api.txt",
+        "task_11745664_analysis_data.json",
+        "task_11745664_full_data.json",
+        "task_11748712_full_data.json",
+        "config/config.yaml",  # 含 api_key 键位（当前空串），A 类口径不入包
+        "replacements.txt",
+        "故障单列表.xlsx",
+        "EOF",
+        # 内部过程文档 / 工具链私有（脱敏清单 §1、§2）
+        "CLAUDE.md",
+        "AGENTS.md",  # ⚠️ 实物口径：交付树实际含 AGENTS.md（M 集）。本清单按
+        #   脱敏清单 §2 裁定排除；若要改回"保留改写"需用户裁定并
+        #   从此处置AGENTS.md；当前 T' 与实物在此处为有意差异。
+        "EXECUTION_REPORT.md",
+        "phase9_implementation_summary.md",
+        "coverage.json",
+        ".code-walkthrough-result.json",
+        "docs/研发云集成改造方案.md",  # §1.1-(a) 显式排除（含真实单号与内网信息）
+        # 根目录一次性脚本（脱敏清单 §2 B 类；多数含真实单号/内网地址）
+        "debug_recommendations.py",
+        "demo_phase1_mock.py",
+        "demo_phase2_mock.py",
+        "example_feedback.py",
+        "example_observability.py",
+        "fetch_batch_live.py",
+        "fetch_final.py",
+        "fetch_final_v2.py",
+        "fetch_fixed.py",
+        "fetch_more_tasks.py",
+        "fetch_with_requests.py",
+        "parse_swagger.py",
+        "phase2_real_analysis.py",
+        "playwright.config.py",
+        "run_cli.py",
+        "run_explainability_test.py",
+        "validate_and_fix.py",
+        "validate_api_fields.py",
+        # scripts/ 下内部运维脚本（实物口径：交付树不含）
+        "scripts/apply_violation_review.py",
+        "scripts/compare_ai_vs_manual_review.py",  # 默认源 E:\work 本机路径 + 真实单号
+        "scripts/export_review_archive.py",  # 归档导出器，随文档库走
+        # ⚠️ scripts/regenerate_improvements.py 不排除（有意差异 +1）：
+        #    tests/scripts/test_regenerate_improvements.py 在 MUST_INCLUDE 里且
+        #    `from scripts.regenerate_improvements import main`——oracle 漏带该脚本，
+        #    fresh clone 的 pytest 在收集期即 ImportError。T' 修复此缺陷。
+    }
+)
+
+# review/ 例外放行（实物口径：交付树含 review/ui-iteration-design.md）
+EXCLUDE_FILE_EXCEPTIONS: frozenset[str] = frozenset(
+    {
+        "review/ui-iteration-design.md",
+    }
+)
+
+# 防御性文件名模式（命中即排除；防未来误提交同类数据）
+EXCLUDE_PATTERNS: tuple[str, ...] = (
+    "task_117*.json",  # 真实客户故障数据
+    "task_*.json",  # 同族（合成 fixture 应放 sample_data/）
+    "复盘数据归档*",  # 归档说明.md 含真实单号（11820145/11843609/11955497）；
+    # 归档目录带日期后缀，目录前缀判定吃不到，故用通配前缀
+    ".env",  # 凭据（恒不入包；.env.example 不受影响）
+    "*.xlsx",  # 真实单号清单等
+    "*.zip",
+    "*.db",
+    "*.redb",
+    "*.bin",
+)
+
+# ---------------------------------------------------------------------------
+# 改名（M1.1-(a)，§6-8 裁定：保留 + 改名 + 改写）
+# ---------------------------------------------------------------------------
+
+# (src_dir, dst_dir)：目录前缀改名，文件名不变
+RENAME_DIRS: tuple[tuple[str, str], ...] = (
+    ("docs/研发云API/", "docs/task-api-specs/"),
+    # token 表同时把正文里的 "浩鲸在线规范库.pdf" 改写为 "内部在线规范库.pdf"（仅文本引用，
+    # PDF 本体从未入库）。
+)
+
+# ---------------------------------------------------------------------------
+# 版本覆盖（源 = fix/pre-share-blockers@5f2b16b，其树与 a0aedc7 完全相同）。
+# 仅限"自包含、与主线无调用耦合"的文件：
+#   - githooks/pre-commit        交付专属（master 从未入库），runbook 核对项要求 755
+#   - .secrets.baseline / .gitleaks.toml / githooks/gate-8.sh   门禁三件套的 pre-share 版本
+#     （M1.0 已裁定暂不入主线、随 M4 落地；主线侧 post-M1.0 仅 chmod 无内容漂移，覆盖不丢内容）
+#   - scripts/resolve_cos_images.py   独立工具脚本，pre-share 结构性改写（master 未演进）
+# 其余 pre-share 结构性改写（requirement_context API 重构、image_evidence.py、client.py、
+# .env.example 编辑性差异等）一律**不覆盖**——T' 随主线现内容脱敏，差异进有意差异清单。
+# ---------------------------------------------------------------------------
+
+OVERRIDE_REF = "fix/pre-share-blockers"
+OVERRIDE_FILES: frozenset[str] = frozenset(
+    {
+        "githooks/pre-commit",
+        ".secrets.baseline",
+        ".gitleaks.toml",
+        "githooks/gate-8.sh",
+        "scripts/resolve_cos_images.py",
+        # ---- 2026-09-11 M1.1 parity 循环新增（交付侧独立演进、master 版本陈旧或冗余）----
+        # ci.yml：交付版含 rank-3 security job（detect-secrets+gitleaks 全历史）与 rank-4
+        #   离线冒烟 job；master 未回并（M1.0 裁定门禁面随 M4 落地）。交付面按实物保留。
+        ".github/workflows/ci.yml",
+        # test_api.py：交付版改为 env 注入（API_BASE_URL/DEVCLOUD_TOKEN），master 版硬编码占位端点。
+        "scripts/test_api.py",
+        # ui-iteration-design.md：交付版反映最终设计（RDEV_DETAIL_URL_TEMPLATE 长路径 + 示例客户
+        # 占位）；master 版是早期迭代。EXCLUDE_FILE_EXCEPTIONS 放行 + 此处覆盖 = 取交付版。
+        "review/ui-iteration-design.md",
+    }
+)
+
+# ---------------------------------------------------------------------------
+# 特殊变换
+# ---------------------------------------------------------------------------
+
+
+# docs/规范库内容.txt：§6-8 裁定"保留 + 改写"。改写 = 头部插行 + 按保留行段裁剪
+# （相对 PINNED_BLOB 的 1-based 闭区间）+ 通用 token 改写。
+# 推导方法（2026-09-11 重推导，替换早先 18 段的错误版本——旧版把 oracle 中
+# "保留但 token 改写"的 18 行误判为删除）：difflib.SequenceMatcher(master 行, oracle 行)
+# 的 equal+replace 段 = 保留（master 7008 行），insert 段 = 手工新增头部 3 行，
+# delete 段 = 手工裁剪（2-606 行政前言、4453-5195 修订记录、8357-8361 尾部）。
+# 自检：7008 keep + 3 insert = oracle 7011 行；8361 - 1353 删 = 7008。
+# master blob 若演进（≠ PINNED_BLOB），构建立即失败并要求重新推导行段——这是刻意的，
+# 防止把旧行段套在新内容上静默错裁。
+class SpecLibraryTrim(TypedDict):
+    path: str
+    pinned_blob: str
+    insert_prelude: tuple[str, ...]
+    keep_ranges: list[tuple[int, int]]
+
+
+SPEC_LIBRARY_TRIM: SpecLibraryTrim = {
+    "path": "docs/规范库内容.txt",
+    "pinned_blob": "41863c4dc294b105fa95ce476a699a64dfc0d7f3",
+    # 手工新增、master 不存在的头部行（插在裁剪结果最前，按 \n 连接）
+    "insert_prelude": (
+        "# 内部 Java/安全编码规范提取文本",
+        "# （原 PDF 前部认证体系行政章节——含学习群群号、负责人名单、HR 管理要求——",
+        "#   已按信息保密要求整体移除；本文件仅保留编码规范技术正文。）",
+    ),
+    "keep_ranges": [
+        (1, 1),
+        (607, 4452),
+        (5196, 8356),
+    ],
+}
+
+# ---------------------------------------------------------------------------
+# token 改写（M1.1-(b)）。顺序即优先级：DELETE_EXACT → REPLACE_EXACT（长键优先）→ 票号映射。
+# ---------------------------------------------------------------------------
+
+# 整段删除（替换为空串）：应用顺序即元组顺序——带"版权所有"的完整尾缀先删，
+# 再删页脚里的裸公司名（java_coding_standards.json 3 处"第 N/121 ⻚ 浩鲸云计算…"，
+# oracle 中公司名整段消失、前导空格一并删除；oracle 全树 0 命中）
+DELETE_EXACT: tuple[str, ...] = (
+    "浩鲸云计算科技股份有限公司 版权所有",
+    " 浩鲸云计算科技股份有限公司",
+)
+
+# 精确替换（键按长度降序应用，避免子串先命中）
+REPLACE_EXACT: dict[str, str] = {
+    # 内网域名（证据：19 文件 30 处 dev、规范库 5 处 docs、runbook/lab 各 1 处）
+    "dev.iwhalecloud.com": "your-rdev-platform.example.com",
+    "docs.iwhalecloud.com": "docs-internal.example.com",
+    "lab.iwhalecloud.com": "lab-internal.example.com",
+    "dc.iwhalecloud.com": "dc-internal.example.com",  # 无 oracle 直接证据（所在段被裁剪），防御性
+    # 裸词（大小写变体；域名字面量已被上一批消化）
+    "iWhalecloud": "Internal",
+    "WhaleCloud": "Internal",  # java.sh:56/160 "WhaleCloud Java Coding Standards"→oracle "Internal …"
+    "IWHALECLOUD": "INTERNAL",
+    "WHALECLOUD": "INTERNAL",  # master 4 处（java.sh 等），oracle 0 命中
+    "iwhalecloud": "internal",
+    # 独立 provider/网关名（CHANGELOG 自述"客户命名空间 token 泛化"之外的平台自指：
+    # oracle validator.py:141 / models.py:59 / generator.py:128 均为 "internal"；java.sh 16 处同源）
+    " whalecloud 网关": "内部网关",  # models.py:155 注释："指向 whalecloud 网关"→"指向内部网关"（含前导空格）
+    "whalecloud": "internal",
+    # 品牌短语（task-api-specs description/E2E_SETUP："研发云平台"必须先于"研发云"命中，
+    # 否则产出"内部研发平台平台"双写）
+    "研发云平台": "内部研发平台",
+    # 客户命名空间 token 泛化（CHANGELOG.md:15 自述口径：ecare/uc/mcc/CEE/Dxp/Naire/DeepLink；
+    # 证据 = engine.py / diff_utils.py / test_security001_regression.py / test_diff_utils.py
+    # 逐 diff 位次配对。 mcc/CEE 等短词不设裸词规则——规范库与 generate_client_report.py 中
+    # 的 mcc 原样保留，仅下列完整标识符被泛化）
+    "ecare.user.pwd.expire-days": "app.user.pwd.expire-days",
+    "ecare.mod-pwd.pwd-differ-previous-count": "app.mod-pwd.pwd-differ-previous-count",
+    "webs.ecare.token.auto-kick-out": "webs.app.token.auto-kick-out",
+    "uc.appSecret": "sys.appSecret",
+    "getNaireToken": "getAuthToken",
+    "questionNaireLanguage": "formLanguage",
+    "mccContact": "dataContact",
+    "CEEUserInfoManage": "AppUserInfoManager",
+    "SdkDxpBaseModule": "SdkBaseModule",
+    "src/deeplink/__tests__/DeepLink.test.js": "src/feature/__tests__/Feature.test.js",
+    "__tests__/DeepLink.test.js": "__tests__/Feature.test.js",
+    # 注意：不设裸词 DeepLink/deeplink——generate_client_report.py:147 的 "deeplink"
+    # 关键字 oracle 原样保留，裸词规则会误伤。
+    # 内部组织名（参考文档 3 文件 5 处："国际中心2025年…缺陷单.xlsx"→"内部单位2025年…"）
+    "国际中心": "内部单位",
+    # 公司名（java_coding_standards.json、README、规范库正文）
+    "浩鲸在线规范库": "内部在线规范库",
+    "浩鲸科技": "内部",
+    "浩鲸": "内部",
+    # 客户名（实测口径比脱敏清单 §4 窄：仅 Singtel 替换，GOMO/ZSmart 等产品线名原样保留）
+    # 大写形态同源：oracle 全树 git grep -i singtel 零命中，手工脱敏同样清了 SINGTEL
+    "SINGTEL": "CUSTOMER",
+    "Singtel": "Customer",
+    # 内部平台品牌名（oracle 全树 0 命中；证据：task-api-specs title/description、.env.example 注释）
+    "云雀研发云": "内部研发平台",  # 品牌全称（规范库 3615），长键先于"研发云"
+    "研发云": "内部研发平台",
+}
+
+# 文件级特例替换（在全局 REPLACE_EXACT 之前按源路径应用）：同一敏感面在个别文件里
+# 被手工脱敏成了不同占位形态，全局规则无法兼顾。
+FILE_REPLACE: dict[str, dict[str, str]] = {
+    # docs/API.md 3 处 shell 示例：手工把 "your-token" 加了尖括号占位（API_SERVER_README.md
+    # 的 your-token 原样保留，故不能设全局规则）
+    "docs/API.md": {
+        "X-API-Token: your-token": "X-API-Token: <your-token>",
+    },
+    # docs/TROUBLESHOOTING.md:186 "ping dev.iwhalecloud.com" → 手工改成描述性占位
+    "docs/TROUBLESHOOTING.md": {
+        "dev.iwhalecloud.com": "<你的内部研发平台域名>",
+    },
+    # QUALITY 报告里客户侧部门名（master 全树仅此 1 处）
+    "docs/故障复盘分析系统/QUALITY_故障复盘分析系统.md": {
+        '"研发中心"': '"内部部门"',
+    },
+    # parse_standards.py:30：交付版把 startswith 元组里的 "浩鲸云" 元素整个删除
+    # （公司名删除后页头不再出现该前缀，元素已无用；全局规则只会把它改成"内部云"留下）
+    "scripts/parse_standards.py": {
+        ', "浩鲸云")': ")",
+    },
+    # docs/规范库内容.txt:1561 插件名：手工形态是"内部 Spotbugs 插件"（中文），
+    # 而 java.sh 同词根走全局 WhaleCloud→Internal，故此短语必须文件级先行
+    "docs/规范库内容.txt": {
+        "WhaleCloud Spotbugs Plugin": "内部 Spotbugs 插件",
+    },
+}
+
+# 真实单号 → 占位号（一致性映射；oracle 证据 = 逐 diff 位次配对，多数有 2+ 独立命中）。
+# 空串值 = oracle 中该值被整行删除无替换证据，映射为删除。
+TICKET_MAP: dict[str, str] = {
+    "11543234": "90000001",
+    "11733177": "90000002",
+    "11745664": "90000003",
+    "11746253": "90000004",
+    "11747703": "90000005",
+    "11748712": "90000006",
+    "11748726": "90000007",
+    "11748873": "90000008",
+    "11749289": "90000009",
+    "11750001": "90000010",
+    "11750002": "90000011",
+    "11750003": "90000012",
+    "11750733": "90000013",
+    "11751363": "90000014",
+    "11751534": "90000015",
+    "11757372": "90000016",
+    "11757373": "90000017",
+    "11758001": "90000018",
+    "11796991": "90000020",
+    "11797805": "90000021",
+    "11797806": "90000022",
+    "11807893": "90000023",
+    "11832053": "90000024",
+    "11843609": "90000025",
+    "11857576": "90000029",
+    "11862289": "90000030",
+    "11875712": "90000033",
+    "11937118": "90000034",
+    "11955497": "90000035",
+    "11964009": "90000036",
+    "11964851": "90000037",
+    # ---- 无 oracle 证据的新增分配（分叉后主线新增内容里的真实单号；空闲槽 26/27/28/31/32/38）----
+    "11743724": "90000026",  # CHANGELOG.md、tests/test_data_flow_validation.py（§1.1 🚨 3 文件 7 处之一）
+    "11820145": "90000027",  # CHANGELOG.md（改进措施置空案例单）
+    # ---- 2026-09-11 M1.1 parity 循环补充（master 既有、早先映射表漏收）----
+    "21537689": "90000039",  # 需求/任务号（8 位形态，票号正则扫不到）；test_requirement_context.py 5 处、
+    # tests/analysis/root_cause/test_analyzer.py 2 处
+    "52013490": "90000016",  # tests/ui/test_review_data.py 明细 URL urId（与 11757372 共用槽位，
+    #   与 oracle 一致；前向映射无碍，逆向不唯一已在方案文档记明）
+    "1757372": "9000016",  # test_requirement_context.py task_id（7 位数字段）；oracle = 9000016
+}
+
+# 合成号白名单（不是真实单号，原样保留）：master 既有测试/文档值
+SYNTHETIC_TICKETS: frozenset[str] = frozenset({"11223344", "11999999"})
+
+# ---------------------------------------------------------------------------
+# 残扫（fail-closed）：交付树任何文件命中即构建失败（白名单除外）。
+# 口径 = §1.1 权威口径（票号形态 + 内网域 + 公司/品牌 + 客户名），不是关键词式的 gitleaks 口径。
+# ---------------------------------------------------------------------------
+
+RESIDUAL_PATTERNS: tuple[tuple[str, str], ...] = (  # (名称, 正则)
+    ("真实单号", r"(?<![0-9])11[0-9]{6}(?![0-9])"),
+    ("内网域名", r"(?i)iwhalecloud"),
+    ("公司名", r"浩鲸"),
+    ("客户名", r"(?i)singtel"),
+    ("品牌名", r"研发云"),
+)
+
+# 残扫白名单：(路径, 模式名, 允许的值集合)。语义：该文件该模式下允许出现的字面值。
+# sanitize_output.py / test_sanitize_output.py 的 11223344、11999999 为合成号（§1.1 口径允许残留）。
+RESIDUAL_ALLOWLIST: tuple[tuple[str, str, frozenset[str]], ...] = (
+    ("scripts/sanitize_output.py", "真实单号", SYNTHETIC_TICKETS),
+    ("tests/scripts/test_sanitize_output.py", "真实单号", SYNTHETIC_TICKETS),
+)
+
+# ---------------------------------------------------------------------------
+# 权限位与完整性
+# ---------------------------------------------------------------------------
+
+# runbook 核对项「hook 可执行位」：githooks 下所有 .sh 必须 755
+EXEC_BIT_DIRS: tuple[str, ...] = ("githooks",)
+
+# M1.2 完整性断言：§1.1 🚨 块 20 个功能文件（交付树不可缺，缺一即构建失败）
+MUST_INCLUDE: frozenset[str] = frozenset(
+    {
+        # src/api/ 6 个模块（异步作业子系统）
+        "src/api/job_store.py",
+        "src/api/job_runner.py",
+        "src/api/job_notifier.py",
+        "src/api/worker_lease.py",
+        "src/api/file_parsers.py",
+        "src/api/routes/reviews.py",
+        # tests/ 14 个
+        "tests/api/test_file_parsers.py",
+        "tests/api/test_job_notifier.py",
+        "tests/api/test_job_runner.py",
+        "tests/api/test_job_store.py",
+        "tests/api/test_middleware_weighting.py",
+        "tests/api/test_server_recovery.py",
+        "tests/api/test_worker_lease.py",
+        "tests/api/routes/test_reviews.py",
+        "tests/analysis/root_cause/test_prompts.py",
+        "tests/analyzer/test_incident_injection.py",
+        "tests/report/test_batch_review_report.py",
+        "tests/scripts/test_regenerate_improvements.py",
+        "tests/test_data_flow_validation.py",
+        "tests/test_fetch_batch_live.py",
+    }
+)
