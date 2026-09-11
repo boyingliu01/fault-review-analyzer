@@ -260,7 +260,7 @@ docs(readme): update installation instructions
 - **禁止提交生产故障数据** - 冒烟/演示一律使用 `sample_data/`（**合成** fixture：假 urId 900001+、虚构标题与 diff，由 `python scripts/gen_sample_fixtures.py --out DIR` 再生，可安全入库）
 - **清理输出** - `output/` 内容分享前执行 `python scripts/sanitize_output.py`，导出到 `output-sanitized/`：真实单号一致性映射、邮箱与私网 IP 打码；内网域名与客户名经 `SANITIZE_INNER_DOMAINS` / `SANITIZE_CUSTOMER_NAMES`（或 `--inner-domains` / `--customer-names`）注入占位——**脚本自身零硬编码机密**，映射表仅本机打印，勿随导出物分享。
 - **密钥检测现状（如实说明，勿据此认为已强制）**:
-  - gitleaks — 由 xp-gate **Gate 8** 扫描暂存文件；⚠️ 本机未安装 gitleaks 时 Gate 8 **SKIP 放行**（尚未改 fail-closed），CI 侧目前**没有** secret-scan job。（2026-09-09 起本机已经 winget 装有 gitleaks 8.30.1 并置入会话 PATH，Gate 8 首次实扫已验证。）
+  - gitleaks — 由 xp-gate **Gate 8** 扫描暂存文件；⚠️ 本机未安装 gitleaks 时 Gate 8 **SKIP 放行**（尚未改 fail-closed），CI 侧目前**没有** secret-scan job。（2026-09-09 起本机已经 winget 装有 gitleaks 8.30.1，其包目录 `…\WinGet\Packages\Gitleaks.Gitleaks_…` 已在注册表用户 PATH（HKCU\Environment\Path，2026-09-11 核实）——**新开终端**即可直接解析，无需会话级 export；Gate 8 首次实扫已验证。）
   - detect-secrets — 已列入 dev 依赖，但尚未并入 Gate 8；`.secrets.baseline` 需先用 `python scripts/gen_secrets_baseline.py` 跨平台重生成再 `git add`。
   - `.gitleaks.toml` 的 allowlist 当前仍覆盖 `docs/.*`，即文档正文不在扫描范围内。
   - 以上三项（Gate 8 fail-closed、`.gitleaks.toml` allowlist 收紧、CI 全历史扫描 job）随交付/流水线改造一并落地，见 `docs/研发云集成改造方案.md` 的 **M4**。
