@@ -8,6 +8,14 @@
 
 ### Added
 
+- **feat(scripts)**: M1.2 正式验收落地——新增 `scripts/verify_delivery.py` 执行差分证明断言
+  A1–A5（A1 diff ⊆ `INTENTIONAL_DIFF`、A2 oracle-only ⊆ `ORACLE_ONLY_ALLOWED`、
+  A3 `MUST_INCLUDE` ∪ `REINSTATE_FILES` ⊆ T'、A4 构建器 fail-closed 残扫、A5 两次构建同
+  tree hash）；`scripts/delivery_policy.py` 入库三份清单（48/4/1，全部带理由注记）并自排除
+  三件交付工程脚本（policy 含全量真实单号映射表，"映射表不随包"口径，同
+  `sanitize_output.py`）。实测（方案文档 §M1.2）：tree `962d6124…` 433 文件；equal 364 /
+  diff 48 / T'-only 21 / oracle-only 4 与 M1.1 实测完全一致，清单零越界零陈旧，A1–A5 全绿。
+  另：构建器 `git hash-object` 失败时改带 path/bytes/stderr 上下文报错。
 - **feat(scripts)**: M1.1 脱敏构建脚本化——新增 `scripts/build_delivery_tree.py` + 唯一政策输入
   `scripts/delivery_policy.py`，以**入库显式清单**（排除 105 / 改名 4 / token 改写 81 / 版本覆盖 8，
   全部带 oracle 证据注记）驱动构建脱敏交付树 T'，取代不可重放的"两树 diff + 手工改写"。

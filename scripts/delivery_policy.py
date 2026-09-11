@@ -89,6 +89,11 @@ EXCLUDE_FILES: frozenset[str] = frozenset(
         "scripts/apply_violation_review.py",
         "scripts/compare_ai_vs_manual_review.py",  # 默认源 E:\work 本机路径 + 真实单号
         "scripts/export_review_archive.py",  # 归档导出器，随文档库走
+        # M1.2 起自排除：交付工程工具不随包。delivery_policy 含全量真实单号映射表
+        # （"映射表不随包"口径，同 sanitize_output.py），build/verify 离开 policy 无独立意义
+        "scripts/build_delivery_tree.py",
+        "scripts/delivery_policy.py",
+        "scripts/verify_delivery.py",
         # ⚠️ scripts/regenerate_improvements.py 不排除（有意差异 +1）：
         #    tests/scripts/test_regenerate_improvements.py 在 MUST_INCLUDE 里且
         #    `from scripts.regenerate_improvements import main`——oracle 漏带该脚本，
@@ -390,3 +395,85 @@ MUST_INCLUDE: frozenset[str] = frozenset(
         "tests/test_fetch_batch_live.py",
     }
 )
+
+# ---------------------------------------------------------------------------
+# M1.2 正式验收清单（口径二次改判 2026-09-11，见方案文档 §3-M1.2）。
+# 断言由 scripts/verify_delivery.py 执行：A1 diff ⊆ INTENTIONAL_DIFF；
+# A2 o_only ⊆ ORACLE_ONLY_ALLOWED；A3 MUST_INCLUDE ∪ REINSTATE_FILES ⊆ T'；
+# A4 残扫 = 构建器 fail-closed exit 0；A5 幂等同 tree hash。
+# 改写集 109 的构成由 A1+A2 联合锁死：109 = 60 硬相等 + 48 本清单 + 1 AGENTS.md（o_only）。
+# 清单之外任何 blob 不等/缺失即缺陷；master 演进产生新差异时，先把该路径**连同理由**
+# 加进本清单并回写方案文档，再算验收通过。
+# ---------------------------------------------------------------------------
+
+# T' 与 oracle 两侧都在、blob 不等的允许面（M1.1 实测 48）。
+INTENTIONAL_DIFF: frozenset[str] = frozenset(
+    {
+        # ---- 交付侧结构性重构未回并主线（21）——master 版自洽，强行取交付版会造
+        #      调用方/被调方错配（config 治理 rank-1/3/7、URL 模板 env 化、e2e env 化）----
+        "README.md",
+        "config/config.yaml.example",
+        "src/analyzer/image_evidence.py",
+        "src/analyzer/llm_provider.py",
+        "src/config/manager.py",
+        "src/config/models.py",
+        "src/ui/review_data.py",
+        "src/ui/streamlit_app.py",
+        "tests/analyzer/test_delphi_reviewer.py",
+        "tests/analyzer/test_image_evidence.py",
+        "tests/analyzer/test_review_base.py",
+        "tests/config/test_manager.py",
+        "tests/conftest.py",
+        "tests/e2e/conftest.py",
+        "tests/e2e/fixtures/test_data.py",
+        "tests/e2e/test_smoke.py",
+        "tests/test_0_e2e.py",
+        "tests/test_config.py",
+        "tests/test_llm_provider.py",
+        "tests/ui/test_review_data.py",
+        "tests/ui/test_streamlit_app.py",
+        # ---- master 分叉（145fbf0）后演进（27）——锁"规则能改写演进后内容"，
+        #      不复现手工脱敏时的旧字节；敏感面由残扫兜底 ----
+        ".env.example",
+        ".gitignore",
+        "CHANGELOG.md",
+        "docs/release-runbook.md",
+        "githooks/adapters/java.sh",
+        "pyproject.toml",
+        "scripts/rerun_conclusions.py",
+        "src/analysis/improvement_recommender.py",
+        "src/analysis/root_cause/analyzer.py",
+        "src/analysis/root_cause/models.py",
+        "src/analysis/root_cause/prompts.py",
+        "src/analyzer/duplicate/reuser.py",
+        "src/analyzer/pipeline.py",
+        "src/analyzer/reasoning/generator.py",
+        "src/api/middleware.py",
+        "src/api/routes/health.py",
+        "src/api/server.py",
+        "src/api/server_models.py",
+        "src/report/generator.py",
+        "src/report/models.py",
+        "tests/analysis/test_improvement_recommender.py",
+        "tests/analyzer/duplicate/test_reuser.py",
+        "tests/api/test_middleware.py",
+        "tests/e2e/api/test_server_lifecycle.py",
+        "tests/scripts/test_align_duplicate_conclusions.py",
+        "tests/scripts/test_rerun_conclusions.py",
+        "tests/scripts/test_sanitize_output.py",
+    }
+)
+
+# oracle 有而 T' 无的允许面（M1.1 实测 4）。超出即"交付丢了手工脱敏保住的文件"。
+ORACLE_ONLY_ALLOWED: frozenset[str] = frozenset(
+    {
+        "AGENTS.md",  # 按脱敏清单 §2 裁定排除（见 EXCLUDE_FILES 注）
+        "review/code-walkthrough.md",  # master 无此路径（oracle 侧内部评审文档）
+        "review/code_review.md",  # 同上
+        "sample_data/cache.db",  # EXCLUDE_PATTERNS *.db 防御排除
+    }
+)
+
+# oracle 缺陷的刻意补齐（T' 必须含，oracle 没有）：漏带 regenerate 会让 fresh clone 的
+# pytest 在收集期 ImportError（tests/scripts/test_regenerate_improvements.py 依赖它）。
+REINSTATE_FILES: frozenset[str] = frozenset({"scripts/regenerate_improvements.py"})
