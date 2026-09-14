@@ -93,7 +93,8 @@
 - [ ] 新代码有对应测试
 - [ ] 测试覆盖正常路径（happy path）
 - [ ] 测试覆盖错误路径（异常、边界输入）
-- [ ] 关键/复杂代码覆盖率 ≥ 80%（`pytest --cov=src --cov-fail-under=80`）
+- [ ] 关键/复杂代码覆盖率不低于门禁（阈值 = `pyproject.toml` 的 `fail_under`，当前 82%；
+      用 `pytest --cov=src` 验证，**勿**再传 `--cov-fail-under`）
 
 ### Test Quality
 - [ ] 测试可读，描述行为而非实现细节

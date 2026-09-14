@@ -26,10 +26,11 @@ dependencies = [
     "pyyaml>=6.0.0",
     "httpx>=0.25.0",
     "openai>=1.0.0,<2.25",
-    "langchain>=0.1.0",
-    "langchain-openai>=0.0.5",
     "sentence-transformers>=2.2.0",
     "hdbscan>=0.8.0",
+    # src/analysis/clustering.py 与 src/clustering/analyzer.py 直接 import sklearn，
+    # 此前仅靠 hdbscan/sentence-transformers 的传递依赖侥幸可用，必须显式声明。
+    "scikit-learn>=1.3.0",
     "umap-learn>=0.5.0",
     "pandas>=2.0.0",
     "numpy>=1.24.0",
@@ -115,7 +116,15 @@ exclude_lines = [
     "if TYPE_CHECKING:",
     "if __name__ == .__main__.:",
 ]
-fail_under = 79.9
+# 覆盖率门禁的**唯一事实源**：pytest-cov 会自动读取本值（实测输出
+# "Required test coverage of X% reached"），因此 githooks/adapters/python.sh 与 CI
+# 一律**不再**重复传 --cov-fail-under，避免多处硬编码漂移（曾出现 pyproject=79.9
+# 与文档宣称 80% 不一致）。
+# 基线：2026-09-14 实测 `pytest tests/ -m "not e2e" --cov=src` = 86.45%
+# （8823 stmts / 993 miss / 2524 branch / 347 partial，1892 passed）。
+# 取 82 而非贴近 86：CI 上 e2e 因无 DEVCLOUD_TOKEN 全部 skip，86.45% 是下界而非
+# 上界，此处留出后续重构批次的波动余量；提高阈值时请同步改写此处基线。
+fail_under = 82
 
 [tool.ruff]
 line-length = 100
@@ -228,8 +237,6 @@ module = [
     "hdbscan.*",
     "umap.*",
     "sentence_transformers.*",
-    "langchain.*",
-    "langchain_openai.*",
     "sklearn.*",
     "plotly.*",
     "pandas",

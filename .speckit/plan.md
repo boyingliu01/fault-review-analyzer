@@ -141,7 +141,7 @@ sequenceDiagram
 - [ ] Streamlit UI 交互
 
 ### Phase 5: Testing
-- [ ] 单元测试（覆盖率 ≥ 79.9%）
+- [ ] 单元测试（覆盖率 ≥ 82%）
 - [ ] 集成测试（流水线端到端）
 - [ ] E2E 测试（CLI + Streamlit）
 

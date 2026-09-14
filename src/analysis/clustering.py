@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
-import hdbscan
 import numpy as np
 from loguru import logger
-from sklearn.cluster import AgglomerativeClustering, KMeans
 
 from src.clustering.models import ClusterInfo, ClusterResult
+
+# hdbscan / sklearn 一律在方法内延迟导入（与 src/clustering/analyzer.py 同范式）：
+# 本模块被 src/analysis/__init__.py 直接 re-export，任何顶层导入都会在
+# `import src.analysis` 时无条件求值，会把单任务复盘链路也拖进聚类依赖栈。
 
 
 def _prepare_embeddings(embeddings: list[list[float]]) -> np.ndarray:
@@ -40,6 +42,8 @@ class ClusteringAnalyzer:
         Returns:
             聚类结果
         """
+        import hdbscan
+
         try:
             X = _prepare_embeddings(embeddings)
 
@@ -108,6 +112,8 @@ class ClusteringAnalyzer:
         Returns:
             聚类结果
         """
+        from sklearn.cluster import KMeans
+
         try:
             X = _prepare_embeddings(embeddings)
 
@@ -173,6 +179,8 @@ class ClusteringAnalyzer:
         Returns:
             聚类结果
         """
+        from sklearn.cluster import AgglomerativeClustering
+
         try:
             X = _prepare_embeddings(embeddings)
 

@@ -86,7 +86,10 @@ run_coverage() {
   require_tool pytest "pytest" || return 1
 
   echo "Running Python coverage..."
-  PYTEST_OUTPUT=$(pytest --exitfirst --tb=short --cov=src --cov-fail-under=79.9 -m "not e2e" 2>&1)
+  # 阈值不在此处硬编码：pytest-cov 自动读取 pyproject.toml 的
+  # [tool.coverage.report] fail_under（唯一事实源）。此前这里重复写了
+  # --cov-fail-under=79.9，改 pyproject 不会让门禁跟着变，属于假配置。
+  PYTEST_OUTPUT=$(pytest --exitfirst --tb=short --cov=src -m "not e2e" 2>&1)
   PYTEST_EXIT=$?
   echo "$PYTEST_OUTPUT" | grep -E "(FAILED|PASSED|passed|failed|error|ERROR|TOTAL|assert)" | tail -10
   echo "$PYTEST_OUTPUT" | tail -5

@@ -66,7 +66,7 @@ pytest tests/test_pipeline.py::TestAnalysisPipeline::test_pipeline_init -v
 pytest -m "not e2e" -v                    # 排除e2e测试
 pytest -m "e2e" -v                        # 仅e2e测试
 
-# 覆盖率检查 (阈值80%)
+# 覆盖率检查 (阈值见下方 Coverage Requirements；勿在命令行重复传 --cov-fail-under)
 pytest -v --cov=src --cov-report=term-missing
 ```
 
@@ -231,8 +231,12 @@ with patch.object(pipeline, "_fetch_task", new_callable=AsyncMock) as mock_fetch
 ```
 
 ### Coverage Requirements
-- 单元测试覆盖率 >= 80%
-- 排除: `src/cli/*`, `src/ui/*`, `tests/*`
+- **门禁阈值 = `pyproject.toml` 的 `[tool.coverage.report] fail_under`（当前 82%），这是唯一事实源**
+  - pytest-cov 会自动读取它，因此 CI 与 `githooks/adapters/python.sh` 都**不再**传 `--cov-fail-under`；
+    在命令行重复传值会造成双写漂移（历史上 pyproject 是 79.9 而文档宣称 80%，两边都对不上）
+  - 调阈值只改 pyproject，并同步更新其注释中记录的实测基线
+- 实测基线: 86.45%（2026-09-14，`pytest tests/ -m "not e2e" --cov=src`，1892 passed）
+- 排除: `src/cli/*`, `src/ui/*`, `tests/*`, 所有 `__init__.py`
 - 使用 `pytest -v --cov=src` 验证
 
 ## Commit & PR Guidelines
@@ -259,11 +263,22 @@ docs(readme): update installation instructions
   被跟踪文件**。如需本地配置，先 `git rm --cached config/config.yaml`，不要指望忽略规则生效。）
 - **禁止提交生产故障数据** - 冒烟/演示一律使用 `sample_data/`（**合成** fixture：假 urId 900001+、虚构标题与 diff，由 `python scripts/gen_sample_fixtures.py --out DIR` 再生，可安全入库）
 - **清理输出** - `output/` 内容分享前执行 `python scripts/sanitize_output.py`，导出到 `output-sanitized/`：真实单号一致性映射、邮箱与私网 IP 打码；内网域名与客户名经 `SANITIZE_INNER_DOMAINS` / `SANITIZE_CUSTOMER_NAMES`（或 `--inner-domains` / `--customer-names`）注入占位——**脚本自身零硬编码机密**，映射表仅本机打印，勿随导出物分享。
-- **密钥检测现状（如实说明，勿据此认为已强制）**:
-  - gitleaks — 由 xp-gate **Gate 8** 扫描暂存文件；⚠️ 本机未安装 gitleaks 时 Gate 8 **SKIP 放行**（尚未改 fail-closed），CI 侧目前**没有** secret-scan job。（2026-09-09 起本机已经 winget 装有 gitleaks 8.30.1，其包目录 `…\WinGet\Packages\Gitleaks.Gitleaks_…` 已在注册表用户 PATH（HKCU\Environment\Path，2026-09-11 核实）——**新开终端**即可直接解析，无需会话级 export；Gate 8 首次实扫已验证。）
-  - detect-secrets — 已列入 dev 依赖，但尚未并入 Gate 8；`.secrets.baseline` 需先用 `python scripts/gen_secrets_baseline.py` 跨平台重生成再 `git add`。
-  - `.gitleaks.toml` 的 allowlist 当前仍覆盖 `docs/.*`，即文档正文不在扫描范围内。
-  - 以上三项（Gate 8 fail-closed、`.gitleaks.toml` allowlist 收紧、CI 全历史扫描 job）随交付/流水线改造一并落地，见 `docs/研发云集成改造方案.md` 的 **M4**。
+- **密钥检测（M4 三件套已于 2026-09-14 全部落地，不要再按"待落地"描述）**:
+  - gitleaks — xp-gate **Gate 8** 主防线，**fail-closed**：本机未安装或异常退出一律 `exit 1` 阻断提交（附安装指引），
+    不再 SKIP 放行（`githooks/gate-8.sh:48-62`）。本机经 winget 装有 gitleaks 8.30.1，其包目录已在注册表用户 PATH，
+    **新开终端**即可直接解析，无需会话级 export。
+  - detect-secrets — 已并入 Gate 8 作**次要防线**（基线比对，仅拦 `.secrets.baseline` 之外的新增密钥）；
+    基线由 `python scripts/gen_secrets_baseline.py` 跨平台重生成，重跑后须 `git add`。
+  - `.gitleaks.toml` allowlist 已收紧：`docs/.*` 与 `output/.*`、`__pycache__/.*` 等全域豁免**已删除**，
+    现仅保留 3 组语义明确的豁免（入库的占位符/样例文件、`.qoder/` 工具缓存、扫描基础设施自引用）；
+    bare 32-hex 规则改为要求 `api_token`/`access_token`/`auth_token` 关键字上下文，以免把 commit SHA 误报为令牌。
+  - CI `security` job（`.github/workflows/ci.yml`）：detect-secrets 基线审计 + gitleaks **8.18.4 固定版本**全历史
+    `detect --redact --exit-code 1`。本机全历史实测 205 commits / no leaks found / exit 0。
+  - 结论：**本地暂存面 + CI 全历史面双向已闭环**，因此向本仓库提交任何内容前，Gate 8 会真实拦截密钥形态字符串。
+- **LLM 出站 fail-closed**（`src/analyzer/llm_provider.py:19-23`）：`api_key` 非空而 `base_url` 为空时抛
+  `ValueError` 拒绝启动，不再静默回落公网 `https://api.openai.com/v1`——内部生产故障载荷（真实客户名 /
+  内部用户 ID / 源码 diff / 截图 OCR）绝不可无声外送。清空 `LLM_API_KEY` 即为显式禁用 LLM。
+  复盘分析类调用的 `LLM_TEMPERATURE` 必须 **< 0.2**（默认 0.1）。
 - ⛔ **禁止按 `docs/release-runbook.md`「构建」小节重建交付分支 `internal-open-source`。** 该小节第 1 步
   `TREE=$(git rev-parse HEAD^{tree})` 直接取主线树，而实测两树**双向分叉**（M1.0 前口径：主线有交付无
   127 条路径、交付有主线无 10 条、406 个同名文件里 122 个内容被改写、另 18 个只差可执行位；
