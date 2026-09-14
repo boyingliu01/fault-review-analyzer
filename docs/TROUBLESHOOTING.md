@@ -616,7 +616,7 @@ pytest tests/ -v --tb=long
 
 ### 问题：测试覆盖率低
 
-**症状**：测试覆盖率未达到要求的 79.9%。
+**症状**：测试覆盖率未达到 `pyproject.toml` 中 `[tool.coverage.report] fail_under` 设定的阈值（当前 82%）。
 
 **原因**：缺少测试或测试未覆盖某些代码路径。
 

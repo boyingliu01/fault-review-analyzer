@@ -74,6 +74,44 @@
 
 - **ci(security)**: CI 新增 `security` 密钥扫描 job + offline 冒烟步骤（回并 `fix/pre-share-blockers` 的 rank-3/4 流水线防线）——`security` job 以 `fetch-depth: 0` 全量检出后跑双扫描：detect-secrets `--baseline .secrets.baseline` 审计 + gitleaks 8.18.4 固定版本二进制全历史 `detect`（`--redact --exit-code 1`，用仓库 `.gitleaks.toml` 规则；固定版本避免供应链漂移，无需 action license），补齐此前"本地 Gate 8 之外 CI 侧无 secret-scan job"的缺口；本机全历史实测 205 commits / no leaks found，硬门禁不引入历史误报。test job 末尾新增 offline smoke 步骤（rank-4）：`gen_sample_fixtures.py --out /tmp/...` 验证生成器可运行 + `align_duplicate_conclusions.py --dry-run` 用已提交合成样本跑通重复单校正链路，全程无需 API key。两脚本参数链路已本地实测。
 
+### Changed
+
+- **chore(coverage)**: 覆盖率门禁收归**单一事实源**并纠正口径——阈值此前双写且互相矛盾：
+  `pyproject.toml` 是 `fail_under = 79.9`、`githooks/adapters/python.sh:89` 另硬编码
+  `--cov-fail-under=79.9`（改 pyproject 门禁不跟着变，属假配置），而 `AGENTS.md` 宣称"80%"、
+  `CLAUDE.md`/`CONTRIBUTING.md`/`TROUBLESHOOTING.md`/`.speckit/*` 写 79.9、
+  `code-review-checklist.md`/`review/code_review.md` 写 80。实测（方案文档 M5-7 口径债）：
+  pytest-cov **自动读取** `[tool.coverage.report] fail_under`（无 `--cov-fail-under` 时输出
+  `Required test coverage of 79.9% reached`），故删除适配器中的重复传参，pyproject 提为 `82` 并就地
+  记录基线。基线为实测 `pytest tests/ -m "not e2e" --cov=src` = **86.45%**（8823 stmts / 993 miss /
+  2524 branch / 347 partial）；CI 侧 e2e 因无 `DEVCLOUD_TOKEN` 在 `tests/e2e/conftest.py:29` 全部
+  skip，86.45% 是下界，取 82 为后续重构批次留余量。同步改写 AGENTS.md / CLAUDE.md /
+  docs/CONTRIBUTING.md / docs/TROUBLESHOOTING.md / code-review-checklist.md / .speckit 五份，
+  统一指向 pyproject；历史日期快照（`docs/项目重启评估报告_2026-07-13.md`、`review/*`）保持原样不改写。
+
+### Removed
+
+- **chore(deps)**: 依赖瘦身——`src/` 内**零引用**的 `langchain>=0.1.0`、`langchain-openai>=0.0.5`
+  从 `dependencies` 与 mypy overrides 一并删除（`git grep "import langchain\|from langchain"`
+  覆盖 src/tests/scripts = 0 命中；`langsmith`/`LANGCHAIN` 亦零引用，删除不影响 pytest 插件面）。
+  同时补上被直接 import 却从未声明的 **`scikit-learn>=1.3.0`**：`src/analysis/clustering.py` 与
+  `src/clustering/analyzer.py` 都 `from sklearn...`，此前仅靠 `Required-by: hdbscan, pynndescent,
+  sentence-transformers, umap-learn` 的传递依赖侥幸可解析。
+- **perf(import)**: 切断单任务复盘链路的聚类依赖传导——`src/analysis/__init__.py:3` eager
+  re-export `ClusteringAnalyzer`，使任何 `from src.analysis.<x> import ...`（`pipeline.py:9` 即是）
+  都会先执行包 `__init__`，叠加 `src/analysis/clustering.py` 顶层的 `import hdbscan` /
+  `from sklearn.cluster import ...`，导致**单故障复盘也被拖进聚类依赖栈**。子进程实测
+  `import src.analyzer` 后 sys.modules 含 hdbscan 全家族 + sklearn 数百子模块（此前误记为
+  `pipeline.py:35 → src/clustering/analyzer.py` 所致，该处 hdbscan 已在 `_fit_hdbscan` 内懒加载、
+  sklearn 已在 `_fit_sklearn` 内懒加载，不是问题边）。改法与 `src/clustering/analyzer.py` 同范式：
+  `hdbscan`/`KMeans`/`AgglomerativeClustering` 各自下沉到唯一使用它的方法内（三个符号各只在一处
+  使用，已逐一核对），保持 `from src.analysis import ClusteringAnalyzer` 公开面不变、不破坏
+  `tests/analysis/test_clustering.py`。新增 `tests/test_dependency_hygiene.py` **+5**
+  （子进程断言 `import src.analyzer`/`import src.analysis` 不含 hdbscan/sklearn/umap/
+  sentence_transformers/torch；反向保险按需聚类仍可用；锁死 langchain 不回流与 sklearn 必声明）——
+  必须在子进程测，pytest 同进程内其他模块早已载入这些包，同进程断言恒为假阴性。
+  全量 1897 passed（原 1892 + 5）。
+
 ### Fixed
 
 - **docs(release)**: `docs/release-runbook.md` 紧急更正——实测其「构建」小节第 1 步

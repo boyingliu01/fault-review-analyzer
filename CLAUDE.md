@@ -268,7 +268,10 @@ Prefix: /portal/ai-gateway/devspace
 
 ## Testing
 
-Test coverage threshold: **≥79.9%** (excludes `src/cli/*` and `src/ui/*`)
+Test coverage threshold: **`pyproject.toml` → `[tool.coverage.report] fail_under`（当前 82%）** is the single
+source of truth; pytest-cov reads it automatically, so never re-pass `--cov-fail-under` on the CLI or in CI.
+Measured baseline: **86.45%** (2026-09-14, `pytest tests/ -m "not e2e" --cov=src`, 1892 passed).
+Excludes `src/cli/*`, `src/ui/*`, `tests/*` and all `__init__.py`.
 
 ### Test Structure
 
@@ -332,7 +335,7 @@ Quality gate before commits:
 ruff check src/ tests/     # Linting
 ruff format src/ tests/    # Formatting
 mypy src/                  # Type checking
-pytest tests/ -v --cov=src # Tests (coverage ≥ 79.9%)
+pytest tests/ -v --cov=src # Tests (gate reads fail_under from pyproject.toml, currently 82%)
 ```
 
 ## Known Issues

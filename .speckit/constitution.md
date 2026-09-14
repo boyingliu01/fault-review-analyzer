@@ -9,7 +9,7 @@ AI 驱动的故障复盘分析流水线。从研发云平台 REST API 拉取故�
 ## Core Values
 1. **Quality**: 通过 TDD、Clean Code、SOLID 原则保证代码质量
 2. **Clarity**: 编写自文档代码，变量/函数命名揭示意图
-3. **Testability**: 所有代码先写测试（TDD），覆盖率 ≥ 79.9%
+3. **Testability**: 所有代码先写测试（TDD），覆盖率 ≥ 82%
 4. **Maintainability**: 遵循 Clean Architecture，保持模块边界清晰
 5. **Collaboration**: 使用 SDD 确保需求→设计→任务→代码的全程可追溯
 
@@ -159,7 +159,7 @@ fixing crash for unresolved tasks without resolveTime field.
 
 All code must pass:
 - [ ] All tests pass (`pytest tests/ -v --cov=src`)
-- [ ] Test coverage ≥ 79.9%
+- [ ] Test coverage ≥ 82%
 - [ ] Linter passes with no errors (`ruff check src/ tests/`)
 - [ ] Code is formatted (`ruff format src/ tests/`)
 - [ ] Type checking passes (`mypy src/`)

@@ -236,7 +236,9 @@ pytest tests/ -v --cov=src --cov-report=html
 
 ### 测试覆盖率要求
 
-- 测试覆盖率必须达到 **79.9%** 或更高
+- 测试覆盖率门禁阈值由 **`pyproject.toml` 的 `[tool.coverage.report] fail_under`（当前 82%）唯一决定**，
+  pytest-cov 自动读取；**不要**在命令行或 CI 里重复传 `--cov-fail-under`（双写会漂移）
+- 实测基线 86.45%（2026-09-14，`pytest tests/ -m "not e2e" --cov=src`）；抬升阈值请同步改 pyproject 注释里的基线
 - 新功能必须包含相应的测试
 - 修复 bug 时，建议添加测试以防止回归
 
