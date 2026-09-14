@@ -428,7 +428,14 @@ def main() -> None:
     """
     import uvicorn
 
+    from src.config.manager import ConfigManager
     from src.utils.logger import setup_logger
+
+    # M5-3：先把 .env 注入进程环境，再读下面这组 API_*/LOG_* 开关。
+    # 它们不在 AppConfig 里（是服务自身的绑定/认证/限流参数），dotenv 过去只在
+    # ConfigManager 覆盖环境变量时触发，而这个入口从不构造 ConfigManager ——
+    # 结果 `python -m src.api.server` 会静默忽略 .env.example 里文档化的整组配置。
+    ConfigManager.load_env_for_entrypoint()
 
     # delphi R1-C：启动接线日志级别/文件（.env.example 同步文档）
     setup_logger(level=os.getenv("LOG_LEVEL", "INFO"), log_file=os.getenv("LOG_FILE"))

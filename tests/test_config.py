@@ -68,7 +68,9 @@ class TestConfigModels:
         config = LLMConfig()
         assert config.provider == "openai"
         assert config.model == "gpt-4"
-        assert config.temperature == 0.2
+        # 0.1 而非 0.2：与 AGENTS.md / .env.example / config.yaml / llm_provider.py
+        # 对齐（见 models.LLMConfig.temperature 注释）
+        assert config.temperature == 0.1
         assert config.max_tokens == 4096
 
     def test_llm_config_custom(self):
@@ -117,6 +119,11 @@ class TestConfigModels:
 
 
 class TestConfigManager:
+    # 自 M5-3 起 `load()` 默认 validate=True，会拦下空的 api.api_key，
+    # 因此下面各用例的 yaml 都带上 `api_key: "test-key"`——它们测的是
+    # yaml 读取 / set / get / save 机制，不是凭据校验。缺凭据的 fail-closed
+    # 行为由 test_config_with_missing_api_key_fails_closed 专门覆盖。
+
     @pytest.fixture(autouse=True)
     def _isolate_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Clear all config-related env vars to prevent .env leakage into unit tests."""
@@ -129,6 +136,7 @@ class TestConfigManager:
             """
 api:
   base_url: "https://api.example.com"
+  api_key: "test-key"
   timeout: 60
 llm:
   provider: "qwen"
@@ -149,8 +157,11 @@ llm:
             """
 api:
   base_url: "https://api.example.com"
+  api_key: "test-key"
 llm:
   api_key: "default-key"
+  # 有 key 必须同时有 base_url，否则 M5-3 的跨字段检查会拦（防静默回落公网 OpenAI）
+  base_url: "https://llm.example.com"
 """
         )
 
@@ -199,6 +210,7 @@ llm:
             """
 api:
   base_url: "https://api.example.com"
+  api_key: "test-key"
 llm:
   provider: "openai"
   model: "gpt-4"
@@ -217,6 +229,7 @@ llm:
             """
 api:
   base_url: "https://api.example.com"
+  api_key: "test-key"
 llm:
   provider: "openai"
 """
@@ -233,6 +246,7 @@ llm:
             """
 api:
   base_url: "https://api.example.com"
+  api_key: "test-key"
 """
         )
         manager = ConfigManager(config_path=config_file)
@@ -258,6 +272,7 @@ api:
             """
 api:
   base_url: "https://api.example.com"
+  api_key: "test-key"
 """
         )
         manager = ConfigManager(config_path=config_file)
@@ -277,9 +292,28 @@ api:
         config = manager.get_config()
         assert config.api.base_url == "https://api.example.com"
 
-    def test_config_with_missing_api_key_warning(self, temp_dir, caplog):
-        import logging
+    def test_config_with_missing_api_key_fails_closed(self, temp_dir):
+        """空的 api.api_key 必须在 load() 就被拦下（改造方案 M5-3）。
 
+        这条从前是 `test_config_with_missing_api_key_warning`——只打个 WARNING
+        就放行，缺陷要等到运行期第一次发请求才暴露，且报错处离配置面很远。
+        `ConfigValidator` 当时是全仓零引用的死代码，所以"看起来有校验"而实际不拦。
+        """
+        config_file = temp_dir / "config.yaml"
+        config_file.write_text(
+            """
+api:
+  base_url: "https://api.example.com"
+  api_key: ""
+"""
+        )
+        manager = ConfigManager(config_path=config_file)
+        with pytest.raises(ConfigValidationError) as exc:
+            manager.load()
+        assert "API key is required" in str(exc.value)
+
+    def test_config_offline_command_bypasses_credential_check(self, temp_dir):
+        """validate=False 是离线命令（cache/config 子命令）的唯一出口，必须可用。"""
         config_file = temp_dir / "config.yaml"
         config_file.write_text(
             """
@@ -288,8 +322,7 @@ api:
 """
         )
         manager = ConfigManager(config_path=config_file)
-        with caplog.at_level(logging.WARNING):
-            config = manager.load()
+        config = manager.load(validate=False)
         assert config.api.base_url == "https://api.example.com"
 
     def test_set_nested_config_value(self, temp_dir):
@@ -298,6 +331,7 @@ api:
             """
 api:
   base_url: "https://api.example.com"
+  api_key: "test-key"
 """
         )
         manager = ConfigManager(config_path=config_file)
@@ -318,6 +352,7 @@ llm:
   provider: "openai"
   model: "gpt-4"
   api_key: "llm-key"
+  base_url: "https://api.openai.com"
 embedding:
   provider: "openai"
   model: "text-embedding-3-small"

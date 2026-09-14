@@ -32,7 +32,14 @@ class LLMConfig(BaseModel):
     provider: str = Field(default="openai", description="LLM服务提供商")
     model: str = Field(default="gpt-4", description="模型名称")
     api_key: str = Field(default="", description="API密钥")
-    temperature: float = Field(default=0.2, ge=0.0, le=1.0, description="温度参数")
+    # 默认 0.1：AGENTS.md / .env.example / config.yaml / llm_provider.py 四处口径
+    # 一致，只有这里曾写 0.2——不配 llm 段时静默用高一度（0.7 曾导致 11757372
+    # 把修复动作脑补成设计缺陷）。
+    # ⚠️ 已知未强制项：文档要求"复盘分析类调用 temperature 必须 < 0.2"，但
+    # 当前仅 ge/le 卡到 [0,1]，显式配 0.7 不会被拦。收紧为 lt=0.2 属新增政策
+    # （会让既有的高温实验配置失败），不在 M5-3 范围内，
+    # 见 docs/研发云集成改造方案.md §4-3 的"本条未覆盖"清单。
+    temperature: float = Field(default=0.1, ge=0.0, le=1.0, description="温度参数")
     max_tokens: int = Field(default=4096, ge=1, le=128000, description="最大token数")
     base_url: str = Field(default="", description="API基础URL(可选)")
 

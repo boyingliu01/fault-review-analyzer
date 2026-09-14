@@ -7,17 +7,65 @@ from typing import Any
 import yaml
 
 from src.config.models import AppConfig
+from src.config.validator import ConfigValidator
+
+# 仓库根：src/config/manager.py → parents[0]=src/config, [1]=src, [2]=仓库根。
+# 用于摆脱"配置按 Path.cwd() 解析"的缺陷（改造方案 M5-3）：换个目录启动就静默丢配置。
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _first_existing(candidates: list[Path]) -> Path | None:
+    """返回候选中第一个真实存在的文件，保持优先级顺序。"""
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _load_env_file() -> Path | None:
+    """把 .env 注入进程环境，返回实际加载的文件路径（未找到 / 无 dotenv 时 None）。
+
+    口径只此一份（改造方案 M5-3）：
+    - 仓库根优先、cwd 次之。此前只看 `Path.cwd()`，从别处启动（容器、
+      `scripts/` 下、IDE 工作目录）就静默丢配置。
+    - `override=False`：真实进程环境**优先于** .env 文件。原来的 `override=True`
+      会让一份陈旧 .env 反向压过显式导出的环境变量，与"环境变量是唯一事实源"相反。
+    """
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return None  # python-dotenv 未安装，跳过
+
+    env_file = _first_existing([REPO_ROOT / ".env", Path.cwd() / ".env"])
+    if env_file is not None:
+        load_dotenv(env_file, override=False)
+    return env_file
 
 
 class ConfigValidationError(Exception):
-    """Configuration validation error."""
+    """Configuration validation error.
+
+    刻意继承 `Exception` 而不是 `ValueError`：它携带的是"一整份待修清单"
+    （见 `errors`），不是单条类型/取值错误。调用方要按清单渲染，
+    所以捕获方必须显式列它——CLI 侧曾有 9 处 `except ValueError` 以为
+    接住了配置错误，实际全部漏接，用户只看到 traceback。
+    """
 
     def __init__(self, message: str, details: dict[str, Any] | None = None):
         self.message = message
         self.details = details or {}
         super().__init__(self._format_message())
 
+    @property
+    def errors(self) -> list[str]:
+        """待修清单（逐项独立可读，供调用方逐行渲染）。"""
+        raw = self.details.get("errors")
+        return list(raw) if isinstance(raw, list) else []
+
     def _format_message(self) -> str:
+        if self.errors:
+            lines = "\n".join(f"  - {item}" for item in self.errors)
+            return f"{self.message}\n{lines}"
         if self.details:
             return f"{self.message} (details: {self.details})"
         return self.message
@@ -40,8 +88,19 @@ class ConfigKeyError(Exception):
 
 
 class ConfigManager:
-    DEFAULT_CONFIG_PATH = Path("config/config.yaml")
+    # 默认配置文件候选：仓库根 config/config.yaml 优先，其次 cwd（兼容
+    # 安装态/被 chdir 的场景）。此常量此前**全仓零读者**（改造方案 M5-3）：
+    # 24 处 `ConfigManager()` 无参构造的 config_path 都是 None，仓库里那份
+    # 策展好的 config/config.yaml（Delphi 复核开关、provider/model、
+    # min_cluster_size 等）在没显式传 -c 时**完全不被读取**，静默退化成
+    # "pydantic 默认值 + 环境变量"。现在由 __init__ 的兜底分支真正读它。
+    DEFAULT_CONFIG_CANDIDATES: tuple[Path, ...] = (
+        REPO_ROOT / "config" / "config.yaml",
+        Path("config/config.yaml"),
+    )
+    DEFAULT_CONFIG_PATH: Path = REPO_ROOT / "config" / "config.yaml"
     LOAD_ENV_FILE: bool = True  # Tests set False to skip .env loading
+    LOAD_DEFAULT_CONFIG: bool = True  # Tests set False to keep "无 yaml" 语义
     config_path: Path | None
 
     def __init__(
@@ -55,7 +114,13 @@ class ConfigManager:
         if config_file is not None:
             self.config_path = Path(config_file)
         elif config_path is None:
-            self.config_path = None
+            # 无参构造兜底到默认配置文件（M5-3）：此前恒为 None，令
+            # DEFAULT_CONFIG_PATH 成为零读者的死常量。
+            self.config_path = (
+                _first_existing(list(self.DEFAULT_CONFIG_CANDIDATES))
+                if self.LOAD_DEFAULT_CONFIG
+                else None
+            )
         elif isinstance(config_path, str):
             self.config_path = Path(config_path)
         else:
@@ -158,14 +223,36 @@ class ConfigManager:
             elif overwrite or key not in target:
                 target[key] = deepcopy(value)
 
+    def _validated_dict(self) -> dict[str, Any]:
+        """取"文件 + 环境变量覆盖 + pydantic 默认值"之后的配置字典（校验视图，
+        不回写 `self._config`）。
+
+        铺默认值这一步不能省：`ConfigValidator` 看的是 dict，而 `cache.db_path`、
+        `api.api_path_prefix` 这类字段的合法值来自 `AppConfig` 的字段默认值——
+        不铺就会把"省略 db_path 的 sqlite 缓存配置"（仓库根 config/config.yaml
+        正是如此）误判成非法。默认值只从 `AppConfig()` 取一份，不在校验器里
+        重复硬编码，否则又是一处 fail_under 式的双写。
+        """
+        config_dict = AppConfig().model_dump()
+        self._deep_merge(config_dict, deepcopy(self._config), overwrite=True)
+        self._apply_env_overrides(config_dict)
+        return config_dict
+
     def validate(self) -> tuple[bool, list[str]]:
-        """Validate the configuration."""
+        """Validate the configuration.
+
+        两层合并，口径与 `load()` 完全一致：
+        1. `ConfigValidator` —— pydantic 表达不了的必填/跨字段一致性
+        2. `AppConfig` 构造 —— 区间、枚举白名单、类型
+        """
+        config_dict = self._validated_dict()
+
         errors: list[str] = []
+        is_valid, validator_errors = ConfigValidator().validate_dict(config_dict)
+        if not is_valid:
+            errors.extend(validator_errors)
 
         try:
-            # Try to create AppConfig to validate
-            config_dict = deepcopy(self._config)
-            self._apply_env_overrides(config_dict)
             AppConfig(**config_dict)
         except Exception as e:
             errors.append(str(e))
@@ -183,9 +270,7 @@ class ConfigManager:
     def _get_app_config(self) -> AppConfig:
         """Get or create AppConfig instance from current config."""
         if self._app_config is None:
-            config_dict = deepcopy(self._config)
-            self._apply_env_overrides(config_dict)
-            self._app_config = AppConfig(**config_dict)
+            self._app_config = AppConfig(**self._validated_dict())
         return self._app_config
 
     def _apply_env_overrides(self, config_dict: dict[str, Any]) -> None:
@@ -194,16 +279,8 @@ class ConfigManager:
         Automatically loads .env file from project root if python-dotenv is available.
         Set ConfigManager.LOAD_ENV_FILE = False to skip this (e.g. in tests).
         """
-        # 尝试加载 .env 文件
         if self.LOAD_ENV_FILE:
-            try:
-                from dotenv import load_dotenv
-
-                env_file = Path.cwd() / ".env"
-                if env_file.exists():
-                    load_dotenv(env_file, override=True)
-            except ImportError:
-                pass  # python-dotenv 未安装，跳过
+            _load_env_file()
 
         env_prefix_map = {
             "API_BASE_URL": ("api", "base_url"),
@@ -258,21 +335,36 @@ class ConfigManager:
         return value
 
     def load(self, validate: bool = True) -> AppConfig:
-        """Load and return AppConfig instance."""
+        """Load and return AppConfig instance.
+
+        `validate=True`（默认）走两层校验，任一不过即抛 `ConfigValidationError`
+        并列出**全部**错误（不是只报第一条）：
+        1. `ConfigValidator` —— pydantic 表达不了的必填项与跨字段一致性
+           （缺 `DEVCLOUD_TOKEN`、有 `llm.api_key` 却无 `llm.base_url` 等）；
+        2. `AppConfig` 构造 —— 区间、枚举白名单、类型。
+        这是改造方案 M5-3 "把 validator 接进 `ConfigManager.load()`" 的落点：
+        接进来之前 `load()` 只做第 2 层，第 1 层校验器是零引用的死代码，
+        "配置面看起来有校验、实际不拦"。
+
+        确实不需要访问研发云的离线命令（`cache` / `config` 子命令、sample_data
+        冒烟）**必须**显式传 `validate=False`，否则会被 api 段的无条件必填检查误伤。
+        """
         if self.config_path and self.config_path.exists() and not self._config:
             self.load_from_file(str(self.config_path))
 
-        try:
-            app_config = self._get_app_config()
-        except Exception as e:
-            if validate:
-                raise ConfigValidationError(
-                    "Configuration validation failed", {"errors": [str(e)]}
-                ) from e
-            else:
-                raise
+        if not validate:
+            return self._get_app_config()
 
-        return app_config
+        is_valid, errors = self.validate()
+        if not is_valid:
+            raise ConfigValidationError("Configuration validation failed", {"errors": errors})
+
+        try:
+            return self._get_app_config()
+        except Exception as e:  # 校验通过后仍失败 = 两层口径不一致，如实上报
+            raise ConfigValidationError(
+                "Configuration validation failed", {"errors": [str(e)]}
+            ) from e
 
     @property
     def app_config(self) -> AppConfig:
@@ -282,3 +374,17 @@ class ConfigManager:
     def get_config(self) -> AppConfig:
         """Get AppConfig instance (alias for backward compatibility)."""
         return self.app_config
+
+    @classmethod
+    def load_env_for_entrypoint(cls) -> None:
+        """为**不读 AppConfig 的进程入口**加载 .env（同 M5-3 口径，见 `_load_env_file`）。
+
+        API 服务入口 `src.api.server.main()` 读的 `API_HOST` / `API_PORT` /
+        `API_VALID_TOKENS` / `API_ALLOW_UNAUTHENTICATED` / `API_JOBS_DB_PATH` /
+        `LOG_LEVEL` 都不在 `AppConfig` 里，而是直接 `os.getenv`。`.env.example`
+        把它们与 `DEVCLOUD_TOKEN` 文档化成同一份配置，但 dotenv 过去只在
+        `_apply_env_overrides` 里触发——于是不走配置管理器的入口就静默忽略 .env，
+        只有 CLI 命令才会吃到。仍受 `LOAD_ENV_FILE` 门控，测试据此与真实 .env 隔离。
+        """
+        if cls.LOAD_ENV_FILE:
+            _load_env_file()

@@ -7,7 +7,7 @@ from rich.console import Console
 from rich.table import Table
 
 from src.cache import CacheManager
-from src.config import ConfigManager
+from src.cli.config_entry import load_config_or_exit
 from src.report import ReportGenerator
 
 app = typer.Typer(help="生成分析报告")
@@ -23,13 +23,9 @@ def generate(
     config_path: Path | None = typer.Option(None, "--config", help="配置文件路径"),
 ) -> None:
     """生成分析报告"""
-    try:
-        config_manager = ConfigManager(config_path)
-        config = config_manager.load()
-    except ValueError as e:
-        console.print(f"[red]配置错误: {e}[/red]")
-        console.print("[yellow]请设置 .env 文件或 config/config.yaml 中的必要配置项[/yellow]")
-        raise typer.Exit(1) from None
+    # validate=False：只把缓存里已有的分析结果渲染成报告，全程不碰研发云，
+    # 不该被 api 段的必填凭据检查拦下。
+    config = load_config_or_exit(config_path, validate=False, console=console).get_config()
 
     cache_path = Path(config.cache.db_path)
     generator = ReportGenerator()

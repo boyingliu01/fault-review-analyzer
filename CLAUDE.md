@@ -119,7 +119,8 @@ result = await pipeline.run(task_no, config)
 
 ## Configuration
 
-Configuration is loaded from `config/config.yaml` with environment variable overrides:
+Configuration is loaded from `config/config.yaml`（仓库根优先，其次 cwd）with environment
+variable overrides（环境变量赢过文件，`.env` 同样从仓库根解析）:
 
 ```bash
 # 研发云平台认证
@@ -142,9 +143,16 @@ Key config sections:
 - `api.api_key` — 研发云访问令牌 (DEVCLOUD_TOKEN)
 - `llm.provider` / `llm.model` — LLM provider and model
 - `embedding.provider` / `embedding.model` — Embedding provider and model
-- `clustering.min_cluster_size` — HDBSCAN minimum cluster size (default: 3)
+- `clustering.min_cluster_size` — HDBSCAN minimum cluster size (default: 5, ge=2)
 - `clustering.metric` — Distance metric (cosine)
 - `cache.ttl` — SQLite cache TTL in seconds (default: 86400)
+
+**校验（M5-3 已落地）**：`ConfigManager.load()` 默认 fail-closed —— `api` 段缺凭据即拒绝启动，
+`llm` / `embedding` 按"能力是否启用"分段校验（key 留空 = 显式不用，合法）。数值区间与枚举白名单
+只写在 `src/config/models.py`，`ConfigValidator` 只管必填与跨字段一致性。不访问研发云的入口
+（`report` / `cache` 子命令）须显式 `load(validate=False)`。凭据**只走环境变量**：
+`fault-analyzer config set` 拒绝写任何 `*_api_key`（默认路径写的是仍在版本库内的 `config/config.yaml`）。
+详见 `AGENTS.md` 的"配置口径"与 `docs/研发云集成改造方案.md` §4-3。
 
 ## Data Storage
 

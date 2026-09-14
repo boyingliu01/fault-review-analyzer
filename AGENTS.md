@@ -34,6 +34,22 @@ output/               # 生成报告 (可安全清理)
 - Python >=3.10 (支持3.10/3.11/3.12)
 - 安装: `pip install -e ".[dev]"`
 - 配置: 复制 `.env.example` → `.env`，填写 API keys
+- **配置口径（M5-3 已落地，2026-09-14）**：
+  - 环境变量是唯一事实源；`.env` 与 `config/config.yaml` 都按**仓库根优先、cwd 次之**解析，且
+    `override=False`（已导出的环境变量赢过 `.env` 文件）。从别的目录启动不再静默丢配置。
+  - 无参 `ConfigManager()` 现在会读到仓库根 `config/config.yaml`（过去 `DEFAULT_CONFIG_PATH` 零读者，
+    那套策展配置从未生效）。`tests/conftest.py` 用 `LOAD_DEFAULT_CONFIG = False` 关掉这条兜底以保持隔离。
+  - `ConfigManager.load()` 默认 fail-closed 校验（`ConfigValidator` 必填/跨字段 + pydantic 区间/枚举，
+    一次报全）。**缺 `DEVCLOUD_TOKEN` 会直接拒绝**；确实不访问研发云的命令（`report`、`cache` 子命令）
+    必须显式传 `validate=False`，新增此类入口时同理，否则会被 api 段必填检查误伤。
+  - 数值区间与枚举**只写在 `src/config/models.py`**，`ConfigValidator` 不重复实现（避免 `fail_under` 式
+    双写漂移，有契约测试 `TestRangeChecksDelegateToPydantic` 钉住）。
+  - `fault-analyzer config set` **拒绝写入任何 `*_api_key`**：默认路径解析后它写的就是**仍在版本库内**的
+    `config/config.yaml`（见下方 Security 段）。凭据只走 `.env` / 环境变量。
+  - 已知未覆盖：API 服务面 `src/api/dependencies.py:get_config_manager()` 不做校验（fail-closed 目前只
+    覆盖 CLI；外送公网那条硬不变量由 `src/analyzer/llm_provider.py` 在构造点拦住）→ issue #27；
+    `llm.provider` 是从不生效的装饰字段 → issue #28；`llm.temperature` 的"< 0.2"也只是文档约定。
+    三项的处置与理由见 `docs/研发云集成改造方案.md` §4-3 末尾。
 - Windows 注意: `scripts/sprint-gate.sh` 与 xp-gate 适配器按 `python` / `python3` 探测解释器，仅装 `py` 启动器（PATH 无 `python`）会触发 `Gate MS: working python/python3 not found in PATH` 并阻断；先激活虚拟环境或把 `.venv/Scripts` 加入 PATH。
 - 质量门禁: 本仓库使用 **xp-gate** hooks（`.git/hooks/pre-commit` 由 xp-gate 生成，加载 `githooks/gate-*.sh`），随仓库开箱生效、**无需手动安装**。
   - ⚠️ **不要运行 `pre-commit install`** —— 它会覆盖 xp-gate 的 `.git/hooks/pre-commit`，导致全部质量/安全门禁（含 Gate 8 密钥扫描）失效。`.pre-commit-config.yaml` 当前为 INACTIVE 备用参考。
