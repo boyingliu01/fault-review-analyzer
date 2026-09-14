@@ -29,7 +29,9 @@ def _make_reviewer(
     verdicts_a: list[str], verdicts_b: list[str], max_rounds: int = 2
 ) -> DelphiViolationReviewer:
     """构造带脚本化 mock provider 的复审器（每个专家按顺序返回 verdict 序列）。"""
-    llm_cfg = LLMConfig(api_key="test-key", model="test-model", temperature=0.1)
+    llm_cfg = LLMConfig(
+        api_key="test-key", model="test-model", base_url="https://gw.example", temperature=0.1
+    )
     review_cfg = DelphiReviewConfig(
         enabled=True,
         max_rounds=max_rounds,
@@ -171,7 +173,7 @@ class TestDelphiReviewerConsensus:
     @pytest.mark.asyncio
     async def test_reviewer_error_treated_as_insufficient(self):
         """专家调用异常 -> 该专家按证据不足；另一专家 violation 则分歧 diverged。"""
-        llm_cfg = LLMConfig(api_key="k", model="m")
+        llm_cfg = LLMConfig(api_key="k", model="m", base_url="https://gw.example")
         review_cfg = DelphiReviewConfig(
             enabled=True,
             reviewers=[ReviewerConfig(persona="a"), ReviewerConfig(persona="b")],
@@ -191,7 +193,7 @@ class TestDelphiReviewerConsensus:
     @pytest.mark.asyncio
     async def test_unparseable_output_treated_as_insufficient(self):
         """输出不可解析 -> 证据不足（不放大违规）。"""
-        llm_cfg = LLMConfig(api_key="k", model="m")
+        llm_cfg = LLMConfig(api_key="k", model="m", base_url="https://gw.example")
         review_cfg = DelphiReviewConfig(
             enabled=True,
             reviewers=[ReviewerConfig(persona="a"), ReviewerConfig(persona="b")],
