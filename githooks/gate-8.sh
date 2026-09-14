@@ -1,11 +1,13 @@
 # ============================================================================
-# GATE 8: Secret Scanning (gitleaks)
-# Detects secrets (API keys, passwords, tokens) in staged files
-# Tool: gitleaks -- https://github.com/gitleaks/gitleaks
+# GATE 8: Secret Scanning (gitleaks + detect-secrets)
+# Detects secrets (API keys, passwords, tokens) in staged files.
+# Tools:
+#   gitleaks        -- primary, fail-closed (missing/error => BLOCK)   [rank 3]
+#   detect-secrets  -- secondary, baseline-diff (pyproject dev extra)  [rank 3]
 # ============================================================================
 
- 2>&1 echo ""
- 2>&1 echo "→ Gate 8: Secret scanning (gitleaks)..."
+echo ""
+echo "→ Gate 8: Secret scanning (gitleaks + detect-secrets)..."
 GATE_8_START=$(gate_start_ms)
 
 # Gitleaks availability check
@@ -43,14 +45,44 @@ if [ -n "$GITLEAKS_CMD" ]; then
     echo "See: https://github.com/gitleaks/gitleaks"
     exit 1
   else
-    echo "     ⚠️  gitleaks exited with code $GITLEAKS_EXIT - skipping gate"
-    echo "     ✅ Secret Scanning (SKIP, gitleaks error)"
-    GATE_8_STATUS="SKIP"
+    # fail-closed（rank 3）：gitleaks 非 0/1 退出（配置错误/崩溃）不再 SKIP 放行。
+    echo "$GITLEAKS_OUTPUT"
+    echo "❌ BLOCKED - gitleaks exited with code $GITLEAKS_EXIT (fail-closed)."
+    echo "   Secret scanning could not complete; fix the gitleaks error above and retry."
+    exit 1
   fi
 else
-  echo "     ℹ️  gitleaks not installed — secret scanning unavailable"
-  echo "     Install: brew install gitleaks (macOS) | winget install gitleaks (Windows) | scripts/install-gitleaks.sh (Linux)"
-  echo "     ⏭️  SKIPPED - Secret scanning (gitleaks not installed)"
-  GATE_8_STATUS="SKIP"
+  # fail-closed（rank 3）：gitleaks 缺失不再 SKIP 放行——未装 gitleaks 的贡献者
+  # 此前端到端无密钥防护。给明确安装指引后阻断。
+  echo "❌ BLOCKED - gitleaks not installed (fail-closed)."
+  echo "   Secret scanning is mandatory before commit. Install gitleaks then retry:"
+  echo "     macOS:   brew install gitleaks"
+  echo "     Windows: winget install gitleaks"
+  echo "     Linux:   scripts/install-gitleaks.sh  (or https://github.com/gitleaks/gitleaks)"
+  exit 1
 fi
+
+# ---- detect-secrets（次要防线，基线比对；rank 3 合并进 xp-gate pre-commit 流程）----
+# detect-secrets-hook 来自 pyproject dev extra；仅在检出「基线之外的新密钥」时阻断，
+# 基线内已登记的测试夹具假密钥不会误伤。NUL 分隔以兼容含空格/中文的文件名。
+if command -v detect-secrets-hook >/dev/null 2>&1 && [ -f ".secrets.baseline" ]; then
+  STAGED_FILES=$(git diff --cached --name-only --diff-filter=ACM -z)
+  if [ -n "$STAGED_FILES" ]; then
+    DS_OUTPUT=$(printf '%s' "$STAGED_FILES" | xargs -0 detect-secrets-hook --baseline .secrets.baseline 2>&1)
+    DS_EXIT=$?
+    if [ "$DS_EXIT" -ne 0 ]; then
+      echo "$DS_OUTPUT"
+      echo ""
+      echo "❌ BLOCKED - detect-secrets found secrets not in .secrets.baseline."
+      echo "   If these are false positives, regenerate the baseline (cross-platform):"
+      echo "     python scripts/gen_secrets_baseline.py && git add .secrets.baseline"
+      exit 1
+    fi
+    echo "     ✅ detect-secrets PASSED - no new secrets beyond baseline."
+  fi
+else
+  echo "     ⚠️  detect-secrets-hook unavailable (install: pip install -e \".[dev]\") — gitleaks only."
+fi
+
+GATE_8_STATUS="PASS"
 record_gate_audit "gate-8" "secret-scanning" "$GATE_8_STATUS" "0" "$GATE_8_START"
