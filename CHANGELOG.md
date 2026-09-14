@@ -76,6 +76,25 @@
 
 ### Changed
 
+- **feat(report)**: 输出面补全——**一份载荷渲染三种格式**，关闭"报告只出分析结果的一小半"这组债。
+  ① `generate_single` 的 markdown/HTML/JSON 全部改由新增的 `build_single_report_payload()` 供数，
+  JSON 此前只 `dump` 5 个键，`improvements`、`delphi_review`、`conclusion_review`、`code_change_analysis`、
+  `standard_matches`、`violations` 六类分析产物**从未进过机器可读输出**；删掉 `_render_single_markdown`
+  （35 行、与 payload 各列一份字段清单的第二事实源），`generate_cluster`/`generate_batch` 同样收口为
+  `_cluster_report_payload`/`_batch_report_payload`（顺带补上此前 markdown 与 JSON **两边都不出**的
+  `overall_summary`，`CLUSTER_TEMPLATE` 补 tasks 表）。② 包内 `src/report/templates/*.j2` 从"从来不被
+  加载的死文件"变为默认真实路径，内联常量降级为兜底——实测三份 `.j2` 与常量**早已漂移**
+  （`single.md.j2` 缺上述四段、`root_causes` 多一行"置信度"，+113/-2），迁移后以
+  `tests/report/test_output_surface.py` 的**逐字节相等契约测试**钉住，防止再次分叉。
+  ③ `pipeline` 把 `result.improvements`（带 priority/验收标准/关联规范的真实行动项）与
+  `result.delphi_review` 传进报告生成；此前报告里的"改进建议"是 `_generate_report` 现造的填充句
+  （"针对 X 类型问题，建议加强相关环节的质量把控"），且把规范违规混进建议列表——violations 自有章节。
+  ④ CLI `report` 的 `--format` 从**收下即丢弃**的假选项变为真正生效：新增
+  `REPORT_FILE_EXTENSIONS`/`parse_report_format()`（`src/report` 公开面）按格式定后缀，
+  不合法格式 `typer.BadParameter`，`list_reports` glob 扩到 md/html/json。
+  ⑤ `analyze batch --output` 不再写 `f"# 批量分析报告\n\n共分析 N 个任务"` 的占位假报告（pipeline
+  产物已生成却从不落盘，`--output` 是唯一出口）：非聚类分支逐单落盘真 `result.report` 并如实汇报
+  跳过数，聚类分支用 `run_clustering` 的真产物构造 `BatchReport` 渲染（噪声簇 cid=-1 单独成段）。
 - **feat(config)**: M5-3 配置面收口——把写好的 `ConfigValidator` 真接进 `ConfigManager.load()`
   （默认 `validate=True`，两层一次报全：validator 管必填/跨字段一致性，pydantic 管区间/枚举）。
   接线前三项都是"看起来有、实际不生效"：① `validator.py` 全仓零引用（仅自身测试）；
@@ -151,6 +170,41 @@
 
 ### Fixed
 
+- **fix(report)**: **HTML 报告此前根本不转义**——`Environment(autoescape=select_autoescape())` 的
+  无参调用只按文件名**末段**扩展名判定，而我们用的是 `single.html.j2`，末段是 `.j2` → 落到
+  `default=False`，故障单标题/描述/代码 diff 这些**不可信输入**原样注入 HTML（`<script>` 直接执行）。
+  改为显式 `enabled_extensions=("html.j2", "htm.j2", "xml.j2")`；`.md.j2` 落回 `default=False`
+  （Markdown 里 `&` `<` 必须原样出）。由 `test_html_escapes_untrusted_ticket_text` 暴露并守住。
+- **fix(report)**: 兜底渲染路径与文件加载路径**逐字节不等**——文件模板用 `keep_trailing_newline=True`
+  保留结尾换行，而裸 `Template()` 吞掉尾换行，导致 `.j2` 缺失时的降级输出少一个换行。兜底改用
+  `Environment(autoescape=..., keep_trailing_newline=True).from_string()`，两条路径同一契约测试断言相等。
+- **fix(report)**: PDF 的**扩展名撒谎**——无渲染依赖却调 `_generate_html` 生成 HTML 正文再以 `.pdf`
+  落盘，文件打不开且内容被静默冒名。改为 `NotImplementedError` 并指向"用 `--format html`、浏览器
+  可直接打印为 PDF"；同步在 CLI 的格式校验里把 pdf 单独提示，而不是当作可用格式。
+- **fix(cli)**: `report generate` 对"缓存里只有原始工单、没有分析结果"的任务照常打印"报告已生成"，
+  产出的是只含基本信息的**空壳报告**。现按 `labels/root_causes/violations/improvements` 四项判定，
+  无分析结果时先 yellow 提示"请先执行 analyze 命令，再用 report 渲染"再落盘。
+- **fix(report)**: 规范违规条目不带 `rule_id`，报告里看到的违规**无法回溯规范库**是哪一条。
+  markdown 与 HTML 两处的 violations 列表及 Delphi 撤销项均补 `({{ violation.rule_id }})`。
+- **fix(docs)**: 三处文档的 CLI 示例是**跑不通的假命令**——`fault-analyzer fetch --task-id 12345` /
+  `analyze --task-id` / `report --task-id`（实测 `fetch`、`analyze` 是命令组，无 `--task-id` 选项）。
+  按 `--help` 真实输出改写为 `fetch single <id>` / `analyze single|batch|clusters` /
+  `report generate <id> --format markdown|html|json`（并标注 pdf 未实现）：README.md、AGENTS.md、
+  docs/DEPLOYMENT.md 三处。
+- **test(report)**: 本批验证口径——新增 `tests/report/test_output_surface.py` **+24**（JSON 键集相等、
+  HTML 九章节齐全且 improvements 压掉填充句、转义/不转义双向、4 份 `.j2` 与常量逐字节相等、
+  默认 generator 确实加载包内模板、文件与兜底两条路径输出相等、cluster/batch JSON 带 tasks 与
+  `overall_summary`、CLI `--format` 决定后缀 / 未知格式 exit 2 / pdf 指向 html / 无分析结果如实提示）。
+  全量 **2055 passed**，覆盖率 **86.99%**（阈值 82）；`ruff check src/ tests/` 通过、
+  `ruff format --check` 297 files clean、`mypy src/` 130 files Success。Gate 1 把本批改动的
+  测试文件纳入 mypy 范围后顺带抓出 3 处既存类型误用：两处 `ReportData(type=ReportFormat.MARKDOWN)`
+  ——`type` 字段是"报告类型"（`ReportType`）却被填成"输出格式"，报告里渲染出的 type 一直是
+  `"markdown"`，改 `ReportType.DETAILED`；第三处是刻意传枚举外值验证守卫的用例，加
+  `# type: ignore[arg-type]` 并注明 CLI 侧会先经 `parse_report_format` 拦下。
+  连带口径变更：syrupy 快照 `tests/__snapshots__/test_snapshots.ambr` **+6 行纯空行**（新增两块
+  guarded 段落各带 1 个前置空行 + 尾换行 1 个），`-vv` 核对差异**不含任何文本变更**后
+  `--snapshot-update` 收口。遗留（刻意不在本批动）：`src/analyzer/handlers/report.py:72-79`
+  仍有一份重复的填充句实现，属批次 5（#13 pipeline 拆分）范围。
 - **fix(config)**: 校验视图漏掉 pydantic 字段默认值，**接线首跑就把在库合法配置判成非法**——
   `ConfigValidator` 看的是 dict，而 `cache.db_path`、`api.api_path_prefix` 这类字段的合法值来自
   `AppConfig` 的字段默认值；仓库根 `config/config.yaml` 的 cache 段恰好省略了 `db_path`，于是

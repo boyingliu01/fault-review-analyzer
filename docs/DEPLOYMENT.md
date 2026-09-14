@@ -187,13 +187,13 @@ pytest tests/ -v --cov=src
 fault-analyzer --help
 
 # 获取任务数据
-fault-analyzer fetch --task-id 12345
+fault-analyzer fetch single 12345
 
 # 分析任务
-fault-analyzer analyze --task-id 12345
+fault-analyzer analyze single 12345
 
-# 生成报告
-fault-analyzer report --task-id 12345 --output ./output
+# 生成报告（渲染缓存中已有的分析结果）
+fault-analyzer report generate 12345 --output ./output --format html
 ```
 
 ### 步骤 8: 启动 API 服务（可选）

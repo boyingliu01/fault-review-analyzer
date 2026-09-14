@@ -5,12 +5,15 @@
 """
 
 from .generator import (
+    REPORT_FILE_EXTENSIONS,
     ChartData,
     ReportData,
     ReportFormat,
     ReportGenerator,
     ReportType,
     TableData,
+    build_single_report_payload,
+    parse_report_format,
 )
 from .models import AnalysisReport, BatchReport, ClusterReport, ReportSection
 
@@ -21,6 +24,9 @@ __all__ = [
     "ReportData",
     "ChartData",
     "TableData",
+    "REPORT_FILE_EXTENSIONS",
+    "parse_report_format",
+    "build_single_report_payload",
     "AnalysisReport",
     "BatchReport",
     "ClusterReport",

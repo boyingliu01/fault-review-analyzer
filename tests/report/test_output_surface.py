@@ -1,0 +1,449 @@
+"""批次4 输出面契约：四格式同源、模板单一事实源、HTML 转义、PDF 不撒谎。
+
+覆盖此前实测到的五类缺口：
+1. generate_single 的 JSON 分支只 dump 五个键，调用方传入的 violations /
+   code_change_analysis / standard_matches / conclusion_review 被静默丢弃；
+2. HTML 分支不渲染 improvements / delphi_review，且 Template(...) 不转义，
+   故障单标题等外部文本按 HTML 注入；
+3. 包内 templates/*.j2 从没被加载（只有显式传 template_dir 才建 Environment），
+   与内联常量早已漂移——改文件不影响任何输出；
+4. CLI report 的 --format 收下不用、文件名硬编码 .md；缓存只有原始工单时照样
+   打印"报告已生成"；
+5. ReportFormat.PDF 返回 HTML 内容、落盘叫 .pdf。
+"""
+
+import json
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from src.cache.manager import CacheManager
+from src.cli.main import app
+from src.report.generator import (
+    BATCH_TEMPLATE,
+    CLUSTER_TEMPLATE,
+    DEFAULT_HTML_TEMPLATE,
+    DEFAULT_TEMPLATE,
+    ReportData,
+    ReportFormat,
+    ReportGenerator,
+    ReportType,
+    build_single_report_payload,
+    parse_report_format,
+)
+from src.report.models import BatchReport, ClusterReport
+
+TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "src" / "report" / "templates"
+
+# 单故障报告的完整载荷键：新增字段必须同时进四种格式，判据在这里加一条
+SINGLE_PAYLOAD_KEYS = {
+    "task_data",
+    "task_id",
+    "title",
+    "summary",
+    "segments",
+    "labels",
+    "root_causes",
+    "suggestions",
+    "improvements",
+    "violations",
+    "code_change_analysis",
+    "standard_matches",
+    "conclusion_review",
+    "delphi_review",
+    "metadata",
+}
+
+FULL_KWARGS: dict[str, object] = {
+    "segments": [{"type": "开发阶段", "content": "改了配置未回归"}],
+    "labels": [{"name": "配置变更", "category": "change", "confidence": 0.9}],
+    "root_causes": [
+        {
+            "cause_type": "流程执行缺失",
+            "description": "上线未做回归",
+            "evidence": ["时间线缺回归记录"],
+            "confidence": 0.8,
+        }
+    ],
+    "suggestions": ["兜底建议"],
+    "improvements": [
+        {
+            "root_cause": "流程执行缺失",
+            "measure": "上线卡点强制回归清单",
+            "acceptance_criteria": "卡点覆盖率100%",
+            "expected_impact": "同类问题归零",
+            "priority": "high",
+            "category": "process",
+            "rule_ids": ["R-001"],
+        }
+    ],
+    "violations": [
+        {
+            "rule_id": "R-001",
+            "rule_name": "变更未评审",
+            "severity": "high",
+            "message": "缺少评审记录",
+        }
+    ],
+    "code_change_analysis": {
+        "summary": {
+            "total_commits": 2,
+            "total_files_changed": 3,
+            "authors": ["张三"],
+            "modules": ["api"],
+        },
+        "diff_stats": {"total_added": 120, "total_removed": 30},
+        "detected_patterns": [{"type": "配置项修改"}],
+        "analysis_text": "改动了超时配置",
+    },
+    "standard_matches": [
+        {
+            "rule_id": "R-002",
+            "rule_title": "上线前回归",
+            "relation": "violated",
+            "level": "mandatory",
+            "confidence": 0.85,
+            "similarity": 0.72,
+            "evidence": "无回归记录",
+        }
+    ],
+    "conclusion_review": {
+        "reviewed_at": "2026-09-01T10:00:00",
+        "method": "delphi",
+        "reviewers": ["A", "B"],
+        "max_rounds": 3,
+        "revoked": [
+            {"cause_type": "误判根因", "description": "与代码无关", "conclusion_reason": "证据不足"}
+        ],
+    },
+    "delphi_review": {
+        "reviewed_at": "2026-09-01T11:00:00",
+        "method": "delphi",
+        "reviewers": ["A", "B"],
+        "max_rounds": 3,
+        "revoked": [
+            {
+                "rule_id": "R-003",
+                "rule_name": "误报规则",
+                "message": "实为既有逻辑",
+                "delphi_verdict": "false_positive",
+                "delphi_reason": "非本次变更引入",
+            }
+        ],
+    },
+}
+
+
+def _task_data() -> dict[str, object]:
+    return {"task_id": 900001, "title": "合成标题", "summary": "合成概要"}
+
+
+class TestSinglePayloadIsSingleSource:
+    """四种格式共用一份载荷，任何格式都不可能再漏字段。"""
+
+    def test_payload_contains_every_field(self) -> None:
+        payload = build_single_report_payload(_task_data(), **FULL_KWARGS)  # type: ignore[arg-type]
+        assert set(payload) == SINGLE_PAYLOAD_KEYS
+
+    def test_json_carries_all_analysis_fields(self) -> None:
+        """JSON 分支曾只 dump 五个键——这里逐个验证被带全。"""
+        generator = ReportGenerator()
+        raw = generator.generate_single(
+            _task_data(),
+            format=ReportFormat.JSON,
+            **FULL_KWARGS,  # type: ignore[arg-type]
+        )
+        data = json.loads(raw)
+        assert set(data) == SINGLE_PAYLOAD_KEYS
+        assert data["violations"][0]["rule_name"] == "变更未评审"
+        assert data["standard_matches"][0]["rule_id"] == "R-002"
+        assert data["code_change_analysis"]["diff_stats"]["total_added"] == 120
+        assert data["conclusion_review"]["revoked"][0]["cause_type"] == "误判根因"
+        assert data["delphi_review"]["revoked"][0]["rule_id"] == "R-003"
+        assert data["improvements"][0]["measure"] == "上线卡点强制回归清单"
+
+    def test_json_serializes_datetime_via_default_str(self) -> None:
+        """中间结果带非原生可序列化对象时，报告面不该整体失败。"""
+        kwargs = {**FULL_KWARGS, "code_change_analysis": {"generated": datetime(2026, 9, 1)}}
+        raw = ReportGenerator().generate_single(
+            _task_data(),
+            format=ReportFormat.JSON,
+            **kwargs,  # type: ignore[arg-type]
+        )
+        assert "2026-09-01" in json.loads(raw)["code_change_analysis"]["generated"]
+
+
+class TestSingleHtmlAndMarkdownSurface:
+    """HTML 全段渲染 + 转义；Markdown 不转义。"""
+
+    def test_html_renders_all_sections(self) -> None:
+        html = ReportGenerator().generate_single(
+            _task_data(),
+            format=ReportFormat.HTML,
+            **FULL_KWARGS,  # type: ignore[arg-type]
+        )
+        for heading in (
+            "故障详情",
+            "代码变更分析",
+            "规范违规检测",
+            "规范匹配",
+            "分类标签",
+            "根因分析",
+            "结论域复审",
+            "违规复审审计（Delphi）",
+            "改进建议与行动项",
+        ):
+            assert heading in html, f"HTML 缺章节: {heading}"
+        # 真实行动项压掉填充句（improvements 存在时不再输出兜底 suggestions）
+        assert "上线卡点强制回归清单" in html
+        assert "兜底建议" not in html
+        assert "R-003" in html
+
+    def test_html_escapes_untrusted_ticket_text(self) -> None:
+        """故障单标题是不可信外部输入，不能当 HTML 注入。"""
+        task = {"task_id": 1, "title": "<script>alert('x')</script>", "summary": "A & B"}
+        html = ReportGenerator().generate_single(task, format=ReportFormat.HTML)
+        assert "<script>alert" not in html
+        assert "&lt;script&gt;" in html
+        assert "A &amp; B" in html
+
+    def test_markdown_does_not_escape(self) -> None:
+        """Markdown 里 & < 必须原样出，被 HTML 转义就毁了报告可读性。"""
+        task = {"task_id": 1, "title": "A & B <1>", "summary": ""}
+        md = ReportGenerator().generate_single(task, format=ReportFormat.MARKDOWN)
+        assert "A & B <1>" in md
+        assert "&amp;" not in md
+
+    def test_markdown_renders_improvements_and_delphi(self) -> None:
+        md = ReportGenerator().generate_single(
+            _task_data(),
+            format=ReportFormat.MARKDOWN,
+            **FULL_KWARGS,  # type: ignore[arg-type]
+        )
+        assert "## 改进建议与行动项" in md
+        assert "验收标准: 卡点覆盖率100%" in md
+        assert "关联规范: R-001" in md
+        assert "## 违规复审审计（Delphi）" in md
+        assert "误报规则" in md
+
+
+class TestTemplateSourceContract:
+    """包内 .j2 是默认真实路径，且与内联常量逐字节一致（单一事实源）。"""
+
+    @pytest.mark.parametrize(
+        ("filename", "constant"),
+        [
+            ("single.md.j2", DEFAULT_TEMPLATE),
+            ("cluster.md.j2", CLUSTER_TEMPLATE),
+            ("batch.md.j2", BATCH_TEMPLATE),
+            ("single.html.j2", DEFAULT_HTML_TEMPLATE),
+        ],
+    )
+    def test_file_equals_constant(self, filename: str, constant: str) -> None:
+        on_disk = (TEMPLATES_DIR / filename).read_text(encoding="utf-8")
+        assert on_disk == constant, f"{filename} 与内联常量漂移，渲染结果会随加载来源变化"
+
+    def test_default_generator_loads_package_templates(self) -> None:
+        """此前只有显式传 template_dir 才建 Environment，包内模板形同虚设。"""
+        generator = ReportGenerator()
+        assert generator._env is not None
+        assert generator.templates_dir == TEMPLATES_DIR
+
+    def test_default_template_is_only_fallback(self) -> None:
+        """删掉文件模板后仍出报告（内联兜底），且与正常渲染一致。"""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            empty_dir = Path(tmpdir)
+            file_based = ReportGenerator().generate_single(
+                _task_data(),
+                format=ReportFormat.MARKDOWN,
+                **FULL_KWARGS,  # type: ignore[arg-type]
+            )
+            fallback = ReportGenerator(template_dir=empty_dir).generate_single(
+                _task_data(),
+                format=ReportFormat.MARKDOWN,
+                **FULL_KWARGS,  # type: ignore[arg-type]
+            )
+        assert file_based == fallback
+
+
+class TestFormatParsingAndExtension:
+    def test_parse_accepts_case_and_spaces(self) -> None:
+        assert parse_report_format("  HTML ") == ReportFormat.HTML
+
+    def test_parse_rejects_unknown_with_choices(self) -> None:
+        with pytest.raises(ValueError, match="不支持的报告格式"):
+            parse_report_format("docx")
+
+    def test_report_data_pdf_raises(self) -> None:
+        """generate() 面的 PDF 同样不再返回 HTML。"""
+        data = ReportData(
+            title="t", type=ReportType.SUMMARY, generated_at=datetime(2026, 9, 1), summary={}
+        )
+        with pytest.raises(NotImplementedError):
+            ReportGenerator()._generate_content(data, ReportFormat.PDF)
+
+
+class TestClusterAndBatchSurface:
+    def test_cluster_json_includes_tasks(self) -> None:
+        cr = ClusterReport(
+            cluster_id=2,
+            task_count=2,
+            labels=[],
+            common_root_causes=[],
+            summary="s",
+            suggestions=[],
+            tasks=[{"task_id": 900002, "title": "成员单"}],
+        )
+        payload = json.loads(ReportGenerator().generate_cluster(cr, format=ReportFormat.JSON))
+        assert payload["tasks"][0]["task_id"] == 900002
+
+    def test_batch_renders_overall_summary(self) -> None:
+        """overall_summary 此前既不进 markdown 也不进 JSON。"""
+        br = BatchReport(
+            total_tasks=3,
+            cluster_count=1,
+            cluster_reports=[
+                ClusterReport(
+                    cluster_id=1,
+                    task_count=3,
+                    labels=[{"name": "配置类"}],
+                    common_root_causes=[],
+                    summary="成员概览",
+                    suggestions=[],
+                    tasks=[{"task_id": 900003, "title": "聚类成员"}],
+                )
+            ],
+            overall_summary="聚类模式: text_only",
+            recommendations=[],
+        )
+        generator = ReportGenerator()
+        md = generator.generate_batch(br)
+        assert "聚类模式: text_only" in md
+        assert "900003" in md
+        payload = json.loads(generator.generate_batch(br, format=ReportFormat.JSON))
+        assert payload["overall_summary"] == "聚类模式: text_only"
+        assert payload["cluster_reports"][0]["tasks"][0]["task_id"] == 900003
+
+
+# ---------- CLI: --format 真生效 + 缓存空壳如实提示 ----------
+
+
+@pytest.fixture
+def runner() -> CliRunner:
+    return CliRunner()
+
+
+@pytest.fixture
+def cli_config(tmp_path: Path) -> Path:
+    """指向临时缓存的配置文件（report 走 validate=False，凭据留空也能跑）。"""
+    db_path = tmp_path / "cache.db"
+    with CacheManager(db_path=db_path, ttl=3600) as manager:
+        manager.save_task(900001, {"task_id": 900001, "title": "只有原始工单", "description": "d"})
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        f"""api:
+  base_url: "https://example.com"
+  timeout: 30
+  retry: 3
+  api_key: ""
+cache:
+  db_path: "{str(db_path).replace(chr(92), "/")}"
+  ttl: 3600
+  enabled: true
+output:
+  directory: "{str(tmp_path / "output").replace(chr(92), "/")}"
+""",
+        encoding="utf-8",
+    )
+    return config_path
+
+
+class TestCliReportFormatOption:
+    """--format 曾被收下就丢掉、文件名恒为 .md。"""
+
+    @pytest.mark.parametrize("fmt,ext", [("markdown", "md"), ("html", "html"), ("json", "json")])
+    def test_format_decides_suffix(
+        self, runner: CliRunner, cli_config: Path, tmp_path: Path, fmt: str, ext: str
+    ) -> None:
+        out_dir = tmp_path / "reports"
+        result = runner.invoke(
+            app,
+            [
+                "report",
+                "generate",
+                "900001",
+                "--config",
+                str(cli_config),
+                "-o",
+                str(out_dir),
+                "-f",
+                fmt,
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        written = list(out_dir.glob(f"*.{ext}"))
+        assert len(written) == 1, f"--format {fmt} 应产出 .{ext}: {result.output}"
+        assert not list(out_dir.glob("*.md")) or ext == "md"
+
+    def test_unknown_format_fails_at_entry(
+        self, runner: CliRunner, cli_config: Path, tmp_path: Path
+    ) -> None:
+        result = runner.invoke(
+            app,
+            [
+                "report",
+                "generate",
+                "900001",
+                "--config",
+                str(cli_config),
+                "-o",
+                str(tmp_path),
+                "-f",
+                "docx",
+            ],
+        )
+        assert result.exit_code == 2
+        assert "不支持的报告格式" in result.output
+
+    def test_pdf_rejected_with_alternative(
+        self, runner: CliRunner, cli_config: Path, tmp_path: Path
+    ) -> None:
+        result = runner.invoke(
+            app,
+            [
+                "report",
+                "generate",
+                "900001",
+                "--config",
+                str(cli_config),
+                "-o",
+                str(tmp_path),
+                "-f",
+                "pdf",
+            ],
+        )
+        assert result.exit_code == 2
+        assert "html" in result.output
+
+    def test_cache_without_analysis_says_so(
+        self, runner: CliRunner, cli_config: Path, tmp_path: Path
+    ) -> None:
+        """缓存只存原始工单时不能再假装"报告已生成"却毫无分析内容。"""
+        result = runner.invoke(
+            app,
+            [
+                "report",
+                "generate",
+                "900001",
+                "--config",
+                str(cli_config),
+                "-o",
+                str(tmp_path / "out"),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert "无分析结果" in result.output
