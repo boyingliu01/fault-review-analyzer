@@ -5,6 +5,10 @@
 - **总任务数**: {{ total_tasks }}
 - **聚类数量**: {{ cluster_count }}
 
+{% if overall_summary %}
+{{ overall_summary }}
+{% endif %}
+
 ## 聚类汇总
 
 {% for cluster in cluster_reports %}
@@ -14,6 +18,14 @@
 
 {% if cluster.labels %}
 标签: {{ cluster.labels|map(attribute='name')|join(', ') }}
+{% endif %}
+
+{% if cluster.tasks %}
+| 任务ID | 标题 |
+| --- | --- |
+{% for task in cluster.tasks %}
+| {{ task.task_id }} | {{ task.title }} |
+{% endfor %}
 {% endif %}
 
 {% endfor %}

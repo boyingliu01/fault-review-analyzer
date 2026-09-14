@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 
-from src.report.generator import ReportData, ReportFormat, ReportGenerator
+from src.report.generator import ReportData, ReportFormat, ReportGenerator, ReportType
 from src.report.models import BatchReport, ClusterReport
 
 
@@ -91,10 +91,10 @@ class TestReportGeneratorEnhanced:
         assert "故障复盘分析报告" in report
 
     def test_generate_single_pdf_format(self, sample_task_data):
-        """Test generate_single with PDF format."""
+        """PDF 未实现：明确失败，不再返回 HTML 冒充 .pdf 内容。"""
         generator = ReportGenerator()
-        report = generator.generate_single(sample_task_data, format=ReportFormat.PDF)
-        assert "<!DOCTYPE html>" in report
+        with pytest.raises(NotImplementedError, match="PDF"):
+            generator.generate_single(sample_task_data, format=ReportFormat.PDF)
 
     def test_generate_single_json_format(self, sample_task_data):
         """Test generate_single with JSON format."""
@@ -107,7 +107,8 @@ class TestReportGeneratorEnhanced:
         """Test generate_single with unsupported format."""
         generator = ReportGenerator()
         with pytest.raises(ValueError, match="Unsupported report format"):
-            generator.generate_single(sample_task_data, format="unsupported")
+            # 刻意传枚举外的值，验证守卫分支；调用方是 CLI 时会先经 parse_report_format 拦下
+            generator.generate_single(sample_task_data, format="unsupported")  # type: ignore[arg-type]
 
     def test_generate_cluster_markdown_format(self, sample_cluster_report):
         """Test generate_cluster with MARKDOWN format."""
@@ -152,7 +153,7 @@ class TestReportGeneratorEnhanced:
         generator = ReportGenerator()
         report_data = ReportData(
             title="测试报告",
-            type=ReportFormat.MARKDOWN,
+            type=ReportType.DETAILED,
             generated_at=datetime.now(),
             summary={"total": 10, "success": 8},
         )
@@ -165,7 +166,7 @@ class TestReportGeneratorEnhanced:
         generator = ReportGenerator()
         report_data = ReportData(
             title="测试报告",
-            type=ReportFormat.MARKDOWN,
+            type=ReportType.DETAILED,
             generated_at=datetime.now(),
             summary={"total": 10, "success": 8},
         )

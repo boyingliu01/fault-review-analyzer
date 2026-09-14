@@ -58,10 +58,11 @@ output/               # 生成报告 (可安全清理)
 
 ### CLI Commands
 ```bash
-fault-analyzer --help                     # 查看所有命令
-fault-analyzer fetch --task-id <id>       # 获取故障数据
-fault-analyzer analyze --task-id <id>     # 分析故障
-fault-analyzer report --task-id <id>      # 生成报告
+fault-analyzer --help                       # 查看所有命令
+fault-analyzer fetch single <id>            # 获取故障数据
+fault-analyzer analyze single <id>          # 分析故障
+fault-analyzer analyze batch --output DIR   # 批量分析并落盘每单报告
+fault-analyzer report generate <id> -f html # 渲染缓存结果（markdown/html/json，pdf 未实现）
 ```
 
 ### Testing (Important for Single Test)

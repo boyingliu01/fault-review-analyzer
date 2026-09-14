@@ -146,10 +146,11 @@ class TestReportGenerator:
         assert output_path.read_text(encoding="utf-8") == content
 
     def test_render_single_markdown(self):
+        """单故障 markdown 走公开入口（私有二次实现已删，见 generate_single）。"""
         generator = ReportGenerator()
 
         task_data = {"task_id": 1, "title": "测试", "summary": "总结"}
-        report = generator._render_single_markdown(task_data, None, None, None, None)
+        report = generator.generate_single(task_data)
 
         assert "故障复盘分析报告" in report
         assert "测试" in report
@@ -220,6 +221,7 @@ class TestReportGenerator:
         assert output_path.read_text(encoding="utf-8") == content
 
     def test_render_cluster_markdown(self):
+        """聚类报告走公开入口（私有二次实现已删，字段由载荷统一）。"""
         generator = ReportGenerator()
 
         cluster_report = ClusterReport(
@@ -229,11 +231,15 @@ class TestReportGenerator:
             common_root_causes=[{"cause_type": "类型1", "description": "描述1"}],
             summary="聚类总结",
             suggestions=["建议1"],
+            tasks=[{"task_id": 900001, "title": "成员单标题"}],
         )
-        report = generator._render_cluster_markdown(cluster_report)
+        report = generator.generate_cluster(cluster_report)
 
         assert "聚类分析报告" in report
         assert "标签1" in report
+        # tasks 此前在模板与 JSON 两边的字段清单里都漏了
+        assert "900001" in report
+        assert "成员单标题" in report
 
     def test_render_batch_markdown(self):
         generator = ReportGenerator()
@@ -254,11 +260,13 @@ class TestReportGenerator:
             overall_summary="总体总结",
             recommendations=["建议1", "建议2"],
         )
-        report = generator._render_batch_markdown(batch_report)
+        report = generator.generate_batch(batch_report)
 
         assert "批量故障分析报告" in report
         assert "100" in report
         assert "建议1" in report
+        # overall_summary 此前既不进 markdown 也不进 JSON
+        assert "总体总结" in report
 
 
 class TestConclusionReviewRender:

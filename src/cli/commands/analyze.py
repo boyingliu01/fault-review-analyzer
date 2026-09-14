@@ -198,6 +198,9 @@ def _run_batch_analysis(
                 console.print("[green]聚类分析完成![/green]")
                 console.print(f"  聚类数量: {result.get('cluster_count', 0)}")
                 console.print(f"  噪声点: {result.get('noise_count', 0)}")
+                if output:
+                    path = _save_cluster_report(output, result)
+                    console.print(f"[green]报告已保存到: {path}[/green]")
         else:
             import asyncio
 
@@ -211,14 +214,102 @@ def _run_batch_analysis(
 
             console.print(f"[green]批量分析完成! 共处理 {len(results)} 个任务[/green]")
 
-    if output:
-        if output.suffix:
-            output_path = output
-        else:
-            output.mkdir(parents=True, exist_ok=True)
-            output_path = output / "batch_analysis_report.md"
-        output_path.write_text(f"# 批量分析报告\n\n共分析 {len(task_ids)} 个任务", encoding="utf-8")
-        console.print(f"[green]报告已保存到: {output_path}[/green]")
+            if output:
+                paths = _save_task_reports(output, results)
+                console.print(
+                    f"[green]{len(paths)} 份单故障报告已保存到: {paths[0].parent if paths else output}[/green]"
+                )
+                failed = len(results) - len(paths)
+                if failed:
+                    console.print(
+                        f"[yellow]{failed} 个任务无报告内容（分析失败或未生成），已如实跳过[/yellow]"
+                    )
+
+
+def _report_target_dir(output: Path) -> Path:
+    """`--output` 带后缀当文件、否则当目录（沿用本命令既有约定）。"""
+    target = output.parent if output.suffix else output
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def _save_task_reports(output: Path, results: list[PipelineResult]) -> list[Path]:
+    """把 pipeline 已生成的单故障报告落盘。
+
+    此前 `analyze batch --output` 写的是占位文本
+    （`# 批量分析报告\\n\\n共分析 N 个任务`），真实报告一个字都没出去。
+    内容为 markdown，故文件名一律 .md：给成 x.html 只当目录用，不再产出
+    "扩展名与内容不符"的文件。
+    """
+    target = output if not output.suffix else output.parent
+    target.mkdir(parents=True, exist_ok=True)
+    paths: list[Path] = []
+    for res in results:
+        if not res.report:
+            continue
+        path = target / f"task_{res.task_id}_report.md"
+        path.write_text(res.report, encoding="utf-8")
+        paths.append(path)
+    return paths
+
+
+def _save_cluster_report(output: Path, cluster_result: dict[str, Any]) -> Path:
+    """聚类结果 → BatchReport → 真实 markdown（替换原先的占位假报告）。"""
+    from src.report import ReportGenerator
+    from src.report.models import BatchReport, ClusterReport
+
+    tasks = cluster_result.get("tasks") or []
+    labels = cluster_result.get("cluster_labels") or {}
+    total_found = int(cluster_result.get("total_found") or len(tasks))
+    cluster_count = int(cluster_result.get("cluster_count") or 0)
+    noise_count = int(cluster_result.get("noise_count") or 0)
+
+    members_by_cluster: dict[int, list[dict[str, Any]]] = {}
+    for task in tasks:
+        members_by_cluster.setdefault(int(task.get("cluster_id", -1)), []).append(task)
+
+    cluster_reports: list[ClusterReport] = []
+    for cid in sorted(members_by_cluster):
+        members = members_by_cluster[cid]
+        label = labels.get(cid) or labels.get(str(cid))
+        cluster_reports.append(
+            ClusterReport(
+                cluster_id=cid,
+                task_count=len(members),
+                labels=[{"name": str(label)}] if label else [],
+                common_root_causes=[],
+                summary=(
+                    "噪声点：未归入任何簇，建议逐单单独复盘"
+                    if cid == -1
+                    else "、".join(str(m.get("title") or m.get("task_id")) for m in members[:10])
+                ),
+                suggestions=[],
+                tasks=[{"task_id": m.get("task_id"), "title": m.get("title", "")} for m in members],
+            )
+        )
+
+    report = BatchReport(
+        total_tasks=total_found,
+        cluster_count=cluster_count,
+        cluster_reports=cluster_reports,
+        overall_summary=(
+            f"参与聚类 {total_found} 单（请求 {cluster_result.get('total_requested', total_found)}），"
+            f"形成 {cluster_count} 个簇，噪声点 {noise_count} 单；"
+            f"聚类模式: {cluster_result.get('clustering_mode', 'unknown')}"
+        ),
+        recommendations=(
+            [f"{noise_count} 个噪声点未归簇，建议人工确认是否需要新建类别"] if noise_count else []
+        ),
+    )
+
+    content = ReportGenerator().generate_batch(report)
+    path = _report_target_dir(output) / (
+        output.name if output.suffix else "batch_analysis_report.md"
+    )
+    if not path.suffix:
+        path = path.with_suffix(".md")
+    path.write_text(content, encoding="utf-8")
+    return path
 
 
 @app.command("clusters")

@@ -31,6 +31,30 @@ class ReportFormat(Enum):
     EXCEL = "excel"
 
 
+# 格式 → 落盘后缀的唯一对照表。此前 CLI 收下 --format 却按 .md 硬编码写文件，
+# 让 --format html 产出一个装着 HTML 的 .md；后缀必须由格式推导，不能再各写一份。
+REPORT_FILE_EXTENSIONS: dict[ReportFormat, str] = {
+    ReportFormat.MARKDOWN: "md",
+    ReportFormat.HTML: "html",
+    ReportFormat.PDF: "pdf",
+    ReportFormat.JSON: "json",
+    ReportFormat.EXCEL: "xlsx",
+}
+
+
+def parse_report_format(value: str) -> ReportFormat:
+    """把用户输入的格式名解析为 ReportFormat（大小写/空白无关）。
+
+    给 CLI 用：让 --format 的取值在入口就失败并列出可选项，而不是走到渲染层
+    才抛一句英文 "Unsupported report format"。
+    """
+    try:
+        return ReportFormat(value.strip().lower())
+    except ValueError:
+        choices = ", ".join(sorted(f.value for f in ReportFormat))
+        raise ValueError(f"不支持的报告格式 {value!r}，可选: {choices}") from None
+
+
 @dataclass
 class ChartData:
     """Data structure for chart data in reports."""
@@ -151,7 +175,7 @@ DEFAULT_TEMPLATE = """# 故障复盘分析报告
 ## 规范违规检测
 
 {% for violation in violations %}
-- **[{{ violation.severity }}] {{ violation.rule_name }}**: {{ violation.message }}
+- **[{{ violation.severity }}] {{ violation.rule_name }}{{ ' (' + violation.rule_id + ')' if violation.rule_id }}**: {{ violation.message }}
 {% if violation.evidence %}
   - 证据: {{ violation.evidence | join(' ｜ ') if violation.evidence is not string else violation.evidence | truncate(400) }}
 {% endif %}
@@ -224,7 +248,31 @@ DEFAULT_TEMPLATE = """# 故障复盘分析报告
 {% endif %}
 {% endif %}
 
-{% if suggestions %}
+{% if delphi_review %}
+## 违规复审审计（Delphi）
+
+- 复审时间: {{ delphi_review.reviewed_at }} ｜ 方法: {{ delphi_review.method }} ｜ 专家: {{ delphi_review.reviewers | join(', ') }} ｜ 轮次上限: {{ delphi_review.max_rounds }}
+{% for item in delphi_review.revoked or [] %}
+- 撤销 **{{ item.rule_name or item.rule_id }}{{ ' (' + item.rule_id + ')' if item.rule_id and item.rule_name }}**: {{ item.message }} — {{ item.delphi_verdict }}{% if item.delphi_reason %} ｜ {{ item.delphi_reason | truncate(200) }}{% endif %}
+{% endfor %}
+{% if not delphi_review.revoked %}
+- 无撤销项
+{% endif %}
+{% endif %}
+
+{% if improvements %}
+## 改进建议与行动项
+
+{% for imp in improvements %}
+{{ loop.index }}. **[{{ imp.priority }}] {{ imp.measure }}**
+   - 针对根因: {{ imp.root_cause }}
+{% if imp.category %}   - 类别: {{ imp.category }}
+{% endif %}{% if imp.acceptance_criteria %}   - 验收标准: {{ imp.acceptance_criteria }}
+{% endif %}{% if imp.expected_impact %}   - 预期效果: {{ imp.expected_impact }}
+{% endif %}{% if imp.rule_ids %}   - 关联规范: {{ imp.rule_ids | join(', ') }}
+{% endif %}
+{% endfor %}
+{% elif suggestions %}
 ## 改进建议
 
 {% for suggestion in suggestions %}
@@ -236,6 +284,12 @@ DEFAULT_TEMPLATE = """# 故障复盘分析报告
 *报告生成时间: {{ metadata.generated_at }}*
 """
 
+
+# 单故障 HTML 的兜底模板 DEFAULT_HTML_TEMPLATE 定义在 BATCH_TEMPLATE 之后：
+# 与 templates/single.html.j2 内容等价（契约测试逐字节比对两份）。仅在自定义
+# template_dir 没带 single.html.j2 时才会走到这里。渲染时必须开 autoescape——
+# 故障单标题/描述是外部文本，原来的内联模板用 Template(...) 默认不转义，
+# 等于把工单内容当 HTML 注入。
 
 CLUSTER_TEMPLATE = """# 故障聚类分析报告
 
@@ -270,6 +324,16 @@ CLUSTER_TEMPLATE = """# 故障聚类分析报告
 {% endfor %}
 {% endif %}
 
+{% if tasks %}
+## 成员故障单
+
+| 任务ID | 标题 |
+| --- | --- |
+{% for task in tasks %}
+| {{ task.task_id }} | {{ task.title }} |
+{% endfor %}
+{% endif %}
+
 ---
 *聚类分析报告*
 """
@@ -282,6 +346,10 @@ BATCH_TEMPLATE = """# 批量故障分析报告
 - **总任务数**: {{ total_tasks }}
 - **聚类数量**: {{ cluster_count }}
 
+{% if overall_summary %}
+{{ overall_summary }}
+{% endif %}
+
 ## 聚类汇总
 
 {% for cluster in cluster_reports %}
@@ -291,6 +359,14 @@ BATCH_TEMPLATE = """# 批量故障分析报告
 
 {% if cluster.labels %}
 标签: {{ cluster.labels|map(attribute='name')|join(', ') }}
+{% endif %}
+
+{% if cluster.tasks %}
+| 任务ID | 标题 |
+| --- | --- |
+{% for task in cluster.tasks %}
+| {{ task.task_id }} | {{ task.title }} |
+{% endfor %}
 {% endif %}
 
 {% endfor %}
@@ -307,6 +383,259 @@ BATCH_TEMPLATE = """# 批量故障分析报告
 *批量分析报告 - 生成时间: {{ generated_at }}*
 """
 
+DEFAULT_HTML_TEMPLATE = """<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>故障复盘分析报告 - {{ task_id }}</title>
+<style>
+body { font-family: "Microsoft YaHei", Arial, sans-serif; line-height: 1.6; margin: 40px; color: #1a202c; }
+h1 { color: #2c3e50; }
+h2 { color: #34495e; border-bottom: 2px solid #eee; padding-bottom: 10px; }
+h3 { color: #4a5568; }
+.section { margin-bottom: 30px; }
+.label { display: inline-block; background: #e3f2fd; padding: 5px 10px; margin: 5px; border-radius: 4px; }
+.root-cause { background: #fff3e0; padding: 15px; border-left: 4px solid #ff9800; margin: 10px 0; }
+.violation { background: #fde8e8; padding: 10px 15px; border-left: 4px solid #e53e3e; margin: 8px 0; }
+.match { background: #ebf8ff; padding: 10px 15px; border-left: 4px solid #3182ce; margin: 8px 0; }
+.review { background: #edf2f7; padding: 12px 15px; border-left: 4px solid #4a5568; margin: 8px 0; }
+.improvement { background: #e8f5e9; padding: 10px 15px; margin: 5px 0; border-radius: 4px; }
+.meta { color: #666; font-size: 0.9em; }
+</style>
+</head>
+<body>
+<h1>故障复盘分析报告</h1>
+
+<div class="section">
+<h2>基本信息</h2>
+<p><strong>任务ID:</strong> {{ task_id }}</p>
+<p><strong>标题:</strong> {{ title }}</p>
+<p><strong>概要:</strong> {{ summary }}</p>
+</div>
+
+{% if segments %}
+<div class="section">
+<h2>故障详情</h2>
+{% for segment in segments %}
+<h3>{{ segment.type }}</h3>
+<p>{{ segment.content[:500] }}</p>
+{% endfor %}
+</div>
+{% endif %}
+
+{% if code_change_analysis %}
+<div class="section">
+<h2>代码变更分析</h2>
+{% if code_change_analysis.summary %}
+<h3>变更概览</h3>
+<ul>
+<li>提交次数: {{ code_change_analysis.summary.total_commits }}</li>
+<li>变更文件数: {{ code_change_analysis.summary.total_files_changed }}</li>
+{% if code_change_analysis.summary.authors %}
+<li>作者: {{ code_change_analysis.summary.authors | join(', ') }}</li>
+{% endif %}
+{% if code_change_analysis.summary.modules %}
+<li>涉及模块: {{ code_change_analysis.summary.modules | join(', ') }}</li>
+{% endif %}
+</ul>
+{% endif %}
+{% if code_change_analysis.diff_stats %}
+<h3>Diff统计</h3>
+<ul>
+<li>新增行数: {{ code_change_analysis.diff_stats.total_added }}</li>
+<li>删除行数: {{ code_change_analysis.diff_stats.total_removed }}</li>
+</ul>
+{% endif %}
+{% if code_change_analysis.detected_patterns %}
+<h3>检测到的代码模式</h3>
+<ul>
+{% for pattern in code_change_analysis.detected_patterns %}
+<li>{{ pattern.type }}</li>
+{% endfor %}
+</ul>
+{% endif %}
+{% if code_change_analysis.analysis_text %}
+<h3>分析摘要</h3>
+<p>{{ code_change_analysis.analysis_text }}</p>
+{% endif %}
+</div>
+{% endif %}
+
+{% if violations %}
+<div class="section">
+<h2>规范违规检测</h2>
+{% for violation in violations %}
+<div class="violation">
+<p><strong>[{{ violation.severity }}] {{ violation.rule_name }}{{ ' (' + violation.rule_id + ')' if violation.rule_id }}</strong>: {{ violation.message }}</p>
+{% if violation.evidence %}
+<p><strong>证据:</strong> {{ violation.evidence | join(' ｜ ') if violation.evidence is not string else violation.evidence | truncate(400) }}</p>
+{% endif %}
+{% if violation.justification %}
+<p class="meta">认定说明: {{ violation.justification }}</p>
+{% endif %}
+{% if violation.delphi_verdict %}
+<p class="meta">Delphi 复审: {{ '共识确认' if violation.delphi_verdict == 'violation' else ('专家分歧，待人工裁决' if violation.delphi_verdict == 'diverged' else '复审撤销') }}{% if violation.delphi_reason %} — {{ violation.delphi_reason | truncate(200) }}{% endif %}</p>
+{% endif %}
+</div>
+{% endfor %}
+</div>
+{% endif %}
+
+{% if standard_matches %}
+<div class="section">
+<h2>规范匹配</h2>
+<p>故障分析结论与研发规范库的语义匹配结果：</p>
+{% for match in standard_matches %}
+<div class="match">
+<p><strong>{{ match.rule_id }} {{ match.rule_title }}</strong> [{{ '违反' if match.relation == 'violated' else '相关' }}] ({{ match.level }}) - 置信度: {{ "%.0f%%"|format(match.confidence * 100) }} - 相似度: {{ "%.2f"|format(match.similarity) }}</p>
+{% if match.evidence %}
+<p class="meta">证据: {{ match.evidence }}</p>
+{% endif %}
+</div>
+{% endfor %}
+</div>
+{% endif %}
+
+{% if labels %}
+<div class="section">
+<h2>分类标签</h2>
+{% for label in labels %}
+<span class="label"><strong>{{ label.name }}</strong> ({{ label.category }}) - 置信度: {{ "%.0f%%"|format(label.confidence * 100) }}{% if label.description %} - {{ label.description }}{% endif %}</span>
+{% endfor %}
+</div>
+{% endif %}
+
+{% if root_causes %}
+<div class="section">
+<h2>根因分析</h2>
+{% for cause in root_causes %}
+<div class="root-cause">
+<h3>{{ cause.cause_type }}</h3>
+<p>{{ cause.description }}</p>
+{% if cause.evidence %}
+<p><strong>证据:</strong></p>
+<ul>
+{% for evidence in cause.evidence %}
+<li>{{ evidence }}</li>
+{% endfor %}
+</ul>
+{% endif %}
+{% if cause.conclusion_verdict %}
+<p class="meta">结论域复审: {{ '复审确认' if cause.conclusion_verdict == 'confirmed' else ('专家分歧，待人工裁决' if cause.conclusion_verdict == 'diverged' else '复审撤销') }}{% if cause.conclusion_reason %} — {{ cause.conclusion_reason | truncate(200) }}{% endif %}</p>
+{% endif %}
+</div>
+{% endfor %}
+</div>
+{% endif %}
+
+{% if conclusion_review %}
+<div class="section">
+<h2>结论域复审</h2>
+<p>多专家匿名共识裁决复盘结论（Delphi）：</p>
+{% if conclusion_review.conclusion_status == 'pending_rebuild' %}
+<p class="violation">⚠️ 本单复盘结论已全部被复审撤销，标记<strong>待人工重建</strong>（不自动重算）。</p>
+{% endif %}
+{% if conclusion_review.reviewer_error %}
+<p class="violation">⚠️ 复审专家全部调用失败，结论未经真实复核（保守保留），<strong>复审失败待人工甄别</strong>。</p>
+{% endif %}
+{% for item in conclusion_review.revoked or [] %}
+<div class="review"><p><strong>[{{ item.cause_type }}]</strong> {{ item.description | truncate(120) }} — 复审撤销{% if item.conclusion_reason %} — {{ item.conclusion_reason | truncate(200) }}{% endif %}</p></div>
+{% endfor %}
+{% if not conclusion_review.revoked %}
+<p class="meta">无撤销项</p>
+{% endif %}
+</div>
+{% endif %}
+
+{% if delphi_review %}
+<div class="section">
+<h2>违规复审审计（Delphi）</h2>
+<p class="meta">复审时间: {{ delphi_review.reviewed_at }} ｜ 方法: {{ delphi_review.method }} ｜ 专家: {{ delphi_review.reviewers | join(', ') }} ｜ 轮次上限: {{ delphi_review.max_rounds }}</p>
+{% for item in delphi_review.revoked or [] %}
+<div class="review"><p><strong>撤销 {{ item.rule_name or item.rule_id }}{{ ' (' + item.rule_id + ')' if item.rule_id and item.rule_name }}</strong>: {{ item.message }} — {{ item.delphi_verdict }}{% if item.delphi_reason %} ｜ {{ item.delphi_reason | truncate(200) }}{% endif %}</p></div>
+{% endfor %}
+{% if not delphi_review.revoked %}
+<p class="meta">无撤销项</p>
+{% endif %}
+</div>
+{% endif %}
+
+{% if improvements %}
+<div class="section">
+<h2>改进建议与行动项</h2>
+{% for imp in improvements %}
+<div class="improvement">
+<p><strong>{{ loop.index }}. [{{ imp.priority }}] {{ imp.measure }}</strong></p>
+<p class="meta">针对根因: {{ imp.root_cause }}{% if imp.category %} ｜ 类别: {{ imp.category }}{% endif %}</p>
+{% if imp.acceptance_criteria %}
+<p>验收标准: {{ imp.acceptance_criteria }}</p>
+{% endif %}
+{% if imp.expected_impact %}
+<p>预期效果: {{ imp.expected_impact }}</p>
+{% endif %}
+{% if imp.rule_ids %}
+<p class="meta">关联规范: {{ imp.rule_ids | join(', ') }}</p>
+{% endif %}
+</div>
+{% endfor %}
+</div>
+{% elif suggestions %}
+<div class="section">
+<h2>改进建议</h2>
+{% for suggestion in suggestions %}
+<div class="improvement">{{ loop.index }}. {{ suggestion }}</div>
+{% endfor %}
+</div>
+{% endif %}
+
+<div class="meta">
+<p>报告生成时间: {{ metadata.generated_at }}</p>
+</div>
+</body>
+</html>
+"""
+
+
+def build_single_report_payload(
+    task_data: dict[str, Any],
+    segments: list[dict[str, Any]] | None = None,
+    labels: list[dict[str, Any]] | None = None,
+    root_causes: list[dict[str, Any]] | None = None,
+    suggestions: list[str] | None = None,
+    violations: list[dict[str, Any]] | None = None,
+    code_change_analysis: dict[str, Any] | None = None,
+    standard_matches: list[dict[str, Any]] | None = None,
+    conclusion_review: dict[str, Any] | None = None,
+    delphi_review: dict[str, Any] | None = None,
+    improvements: list[dict[str, Any]] | None = None,
+    generated_at: str = "",
+) -> dict[str, Any]:
+    """单故障报告的唯一渲染载荷。
+
+    四种格式（markdown / html / json / pdf）都从这一份 dict 出，杜绝"某条分支忘了
+    某个入参"——generate_single 的 JSON 分支曾经只 dump 五个键，把调用方传进来的
+    violations / code_change_analysis / standard_matches / conclusion_review 全部
+    丢掉，"给 LLM 读的那份 JSON"因此比给人读的 markdown 还少一半信息。
+    新增字段只需加到这里，任何格式都不可能再漏。
+    """
+    return {
+        "task_data": task_data,
+        "task_id": task_data.get("task_id", 0),
+        "title": task_data.get("title", ""),
+        "summary": task_data.get("summary", ""),
+        "segments": segments or [],
+        "labels": labels or [],
+        "root_causes": root_causes or [],
+        "suggestions": suggestions or [],
+        "improvements": improvements or [],
+        "violations": violations or [],
+        "code_change_analysis": code_change_analysis,
+        "standard_matches": standard_matches or [],
+        "conclusion_review": conclusion_review,
+        "delphi_review": delphi_review,
+        "metadata": {"generated_at": generated_at},
+    }
+
 
 class ReportGenerator:
     """Generate reports from analysis results."""
@@ -322,18 +651,24 @@ class ReportGenerator:
         self._output_dir = output_dir
         self.output_dir = output_dir
         self.templates_dir = template_dir or self._get_default_templates_dir()
-        self._env = None
-        if template_dir and template_dir.exists():
+        # 默认真的就是包内 templates/*.j2。此前只有显式传 template_dir 才建
+        # Environment，在库那三份模板从没被加载过——改 single.md.j2 不影响任何输出，
+        # 而 DEFAULT_TEMPLATE 常量才是实际渲染用的那份（两份内容早已漂移）。
+        # autoescape 必须显式给出复合后缀：select_autoescape() 无参只认末段扩展名
+        # （".html"），而我们的文件名是 single.html.j2 —— 末段是 .j2，无参调用会得到
+        # default=False，HTML 报告里故障单标题照样原样注入。改成按 .html.j2 后缀命中，
+        # .md.j2 落回 default=False（Markdown 里 & < 必须原样出）。
+        self._env: Environment | None = None
+        if self.templates_dir.is_dir():
             self._env = Environment(  # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2
-                loader=FileSystemLoader(str(template_dir)),  # trusted templates, autoescape enabled
-                autoescape=select_autoescape(),
+                loader=FileSystemLoader(str(self.templates_dir)),  # trusted templates on disk
+                autoescape=select_autoescape(enabled_extensions=("html.j2", "htm.j2", "xml.j2")),
+                keep_trailing_newline=True,  # 与内联常量逐字节可比，见 DEFAULT_TEMPLATE
             )
 
-    def _get_default_templates_dir(self) -> Path:
-        """Get default template directory path."""
-        # Default templates are embedded, but if template directory is needed, return fallback
-        from pathlib import Path
-
+    @staticmethod
+    def _get_default_templates_dir() -> Path:
+        """包内模板目录（默认渲染路径实际读的就是这里的 *.j2）。"""
         return Path(__file__).parent / "templates"
 
     def generate_single(
@@ -348,63 +683,107 @@ class ReportGenerator:
         code_change_analysis: dict[str, Any] | None = None,
         standard_matches: list[dict] | None = None,
         conclusion_review: dict[str, Any] | None = None,
+        delphi_review: dict[str, Any] | None = None,
+        improvements: list[dict[str, Any]] | None = None,
     ) -> str:
         """Generate a single task analysis report."""
-        if format == ReportFormat.MARKDOWN:
-            if self._env:
-                try:
-                    template = self._env.get_template("single.md.j2")
-                    return template.render(  # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2
-                        task_id=task_data.get("task_id", 0),  # trusted template, Markdown output
-                        title=task_data.get("title", ""),
-                        summary=task_data.get("summary", ""),
-                        segments=segments or [],
-                        labels=labels or [],
-                        root_causes=root_causes or [],
-                        suggestions=suggestions or [],
-                        violations=violations or [],
-                        code_change_analysis=code_change_analysis,
-                        standard_matches=standard_matches or [],
-                        metadata={
-                            "generated_at": self._get_timestamp(),
-                        },
-                    )
-                except Exception as e:
-                    logger.warning(f"Custom template failed, using default: {e}")
-                    pass
+        payload = build_single_report_payload(
+            task_data,
+            segments=segments,
+            labels=labels,
+            root_causes=root_causes,
+            suggestions=suggestions,
+            violations=violations,
+            code_change_analysis=code_change_analysis,
+            standard_matches=standard_matches,
+            conclusion_review=conclusion_review,
+            delphi_review=delphi_review,
+            improvements=improvements,
+            generated_at=self._get_timestamp(),
+        )
 
-            return self._render_single_markdown(
-                task_data,
-                segments,
-                labels,
-                root_causes,
-                suggestions,
-                violations=violations,
-                code_change_analysis=code_change_analysis,
-                standard_matches=standard_matches,
-                conclusion_review=conclusion_review,
+        if format == ReportFormat.MARKDOWN:
+            return self._render_template("single.md.j2", DEFAULT_TEMPLATE, payload)
+        if format == ReportFormat.HTML:
+            return self._render_template(
+                "single.html.j2", DEFAULT_HTML_TEMPLATE, payload, autoescape=True
             )
-        elif format == ReportFormat.HTML:
-            return self._generate_single_html(task_data, segments, labels, root_causes, suggestions)
-        elif format == ReportFormat.PDF:
-            return self._generate_single_pdf(task_data, segments, labels, root_causes, suggestions)
-        elif format == ReportFormat.JSON:
+        if format == ReportFormat.PDF:
+            raise self._pdf_not_implemented()
+        if format == ReportFormat.JSON:
             import json
 
-            return json.dumps(
-                {
-                    "task_data": task_data,
-                    "segments": segments or [],
-                    "labels": labels or [],
-                    "root_causes": root_causes or [],
-                    "suggestions": suggestions or [],
-                    "metadata": {"generated_at": self._get_timestamp()},
-                },
-                ensure_ascii=False,
-                indent=2,
+            # default=str：code_change_analysis 等中间结果可能带 datetime 等非原生可
+            # 序列化对象，报告面不该因为一个时间戳就整体失败。
+            return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+        raise ValueError(f"Unsupported report format: {format}")
+
+    def _render_template(
+        self,
+        template_name: str,
+        fallback_source: str,
+        payload: dict[str, Any],
+        *,
+        autoescape: bool = False,
+    ) -> str:
+        """按文件名渲染，缺失/损坏时回落内联常量。
+
+        两条路径必须产出逐字节相同的结果（有契约测试锁定），所以兜底也用带
+        keep_trailing_newline 的 Environment：裸 `Template(...)` 会吞掉结尾换行，
+        文件模板不吞——同一个报告换一下加载来源就多/少一个空行。
+        autoescape 由 Environment 按 .html.j2 后缀决定；入参 autoescape 只服务于
+        兜底的内联字符串模板——那里没有文件名可判。
+        """
+        if self._env is not None:
+            try:
+                tpl = self._env.get_template(template_name)
+                return str(
+                    tpl.render(  # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2
+                        **payload
+                    )
+                )
+            except Exception as e:
+                logger.warning(f"模板 {template_name} 渲染失败，回落内联模板: {e}")
+        fallback_env = Environment(  # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2
+            autoescape=autoescape,
+            keep_trailing_newline=True,
+        )
+        return str(
+            fallback_env.from_string(fallback_source).render(  # trusted template source
+                **payload
             )
-        else:
-            raise ValueError(f"Unsupported report format: {format}")
+        )
+
+    @staticmethod
+    def _cluster_report_payload(cluster_report: ClusterReport) -> dict[str, Any]:
+        """聚类报告的唯一载荷：markdown 与 JSON 都从这里出。
+
+        原先模板渲染一份字段列表、JSON 再手写一份，两边各自漏字段（tasks 两边都没
+        带），没有任何机制会发现。收口成一个载荷后新增字段只写一次。
+        """
+        return {
+            "cluster_id": cluster_report.cluster_id,
+            "task_count": cluster_report.task_count,
+            "labels": cluster_report.labels,
+            "common_root_causes": cluster_report.common_root_causes,
+            "summary": cluster_report.summary,
+            "suggestions": cluster_report.suggestions,
+            "tasks": cluster_report.tasks,
+        }
+
+    @staticmethod
+    def _batch_report_payload(batch_report: BatchReport, generated_at: str) -> dict[str, Any]:
+        """批量报告载荷（含 overall_summary —— 它此前既不进 markdown 也不进 JSON）。"""
+        return {
+            "total_tasks": batch_report.total_tasks,
+            "cluster_count": batch_report.cluster_count,
+            "overall_summary": batch_report.overall_summary,
+            "cluster_reports": [
+                ReportGenerator._cluster_report_payload(cr) for cr in batch_report.cluster_reports
+            ],
+            "recommendations": batch_report.recommendations,
+            "generated_at": generated_at,
+        }
 
     def generate_cluster(
         self,
@@ -412,40 +791,14 @@ class ReportGenerator:
         format: ReportFormat = ReportFormat.MARKDOWN,
     ) -> str:
         """Generate a cluster analysis report."""
+        payload = self._cluster_report_payload(cluster_report)
         if format == ReportFormat.MARKDOWN:
-            if self._env:
-                try:
-                    template = self._env.get_template("cluster.md.j2")
-                    return template.render(  # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2
-                        cluster_id=cluster_report.cluster_id,  # trusted template, Markdown output
-                        task_count=cluster_report.task_count,
-                        labels=cluster_report.labels,
-                        common_root_causes=cluster_report.common_root_causes,
-                        summary=cluster_report.summary,
-                        suggestions=cluster_report.suggestions,
-                    )
-                except Exception as e:
-                    logger.warning(f"Custom template failed, using default: {e}")
-                    pass
-
-            return self._render_cluster_markdown(cluster_report)
-        elif format == ReportFormat.JSON:
+            return self._render_template("cluster.md.j2", CLUSTER_TEMPLATE, payload)
+        if format == ReportFormat.JSON:
             import json
 
-            return json.dumps(
-                {
-                    "cluster_id": cluster_report.cluster_id,
-                    "task_count": cluster_report.task_count,
-                    "labels": cluster_report.labels,
-                    "common_root_causes": cluster_report.common_root_causes,
-                    "summary": cluster_report.summary,
-                    "suggestions": cluster_report.suggestions,
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-        else:
-            raise ValueError(f"Unsupported report format: {format}")
+            return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+        raise ValueError(f"Unsupported report format: {format}")
 
     def generate_batch(
         self,
@@ -453,48 +806,14 @@ class ReportGenerator:
         format: ReportFormat = ReportFormat.MARKDOWN,
     ) -> str:
         """Generate a batch analysis report."""
+        payload = self._batch_report_payload(batch_report, self._get_timestamp())
         if format == ReportFormat.MARKDOWN:
-            if self._env:
-                try:
-                    template = self._env.get_template("batch.md.j2")
-                    return template.render(  # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2
-                        total_tasks=batch_report.total_tasks,  # trusted template, Markdown output
-                        cluster_count=batch_report.cluster_count,
-                        cluster_reports=batch_report.cluster_reports,
-                        recommendations=batch_report.recommendations,
-                        generated_at=self._get_timestamp(),
-                    )
-                except Exception as e:
-                    logger.warning(f"Custom template failed, using default: {e}")
-                    pass
-
-            return self._render_batch_markdown(batch_report)
-        elif format == ReportFormat.JSON:
+            return self._render_template("batch.md.j2", BATCH_TEMPLATE, payload)
+        if format == ReportFormat.JSON:
             import json
 
-            return json.dumps(
-                {
-                    "total_tasks": batch_report.total_tasks,
-                    "cluster_count": batch_report.cluster_count,
-                    "cluster_reports": [
-                        {
-                            "cluster_id": cr.cluster_id,
-                            "task_count": cr.task_count,
-                            "labels": cr.labels,
-                            "common_root_causes": cr.common_root_causes,
-                            "summary": cr.summary,
-                            "suggestions": cr.suggestions,
-                        }
-                        for cr in batch_report.cluster_reports
-                    ],
-                    "recommendations": batch_report.recommendations,
-                    "generated_at": self._get_timestamp(),
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-        else:
-            raise ValueError(f"Unsupported report format: {format}")
+            return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+        raise ValueError(f"Unsupported report format: {format}")
 
     def generate(
         self,
@@ -546,154 +865,29 @@ class ReportGenerator:
 
             return json.dumps(data.to_dict(), ensure_ascii=False, indent=2)
         elif format == ReportFormat.HTML:
-            # Check if _generate_html returns path or string
-            html_result = self._generate_html(data)
-            if isinstance(html_result, Path):
-                # If path is returned (like in test mocking), check if file exists
-                if html_result.exists():
-                    return html_result.read_text()
-                else:
-                    logger.warning(f"HTML file {html_result} not found, returning default content")
-                    return self._generate_html(data)
-            return html_result
+            return self._generate_html(data)
         elif format == ReportFormat.MARKDOWN:
             return self._generate_markdown(data)
         elif format == ReportFormat.PDF:
-            return self._generate_pdf(data)
+            raise self._pdf_not_implemented()
         else:
             raise ValueError(f"Unsupported report format: {format}")
 
-    def _generate_single_html(
-        self,
-        task_data: dict[str, Any],
-        segments: list[dict] | None,
-        labels: list[dict] | None,
-        root_causes: list[dict] | None,
-        suggestions: list[str] | None,
-    ) -> str:
-        """Generate single task report in HTML format."""
-        html_template = """
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>{{ title }}</title>
-    <style>
-        body { font-family: Arial, sans-serif; line-height: 1.6; margin: 40px; }
-        h1 { color: #2c3e50; }
-        h2 { color: #34495e; border-bottom: 2px solid #eee; padding-bottom: 10px; }
-        h3 { color: #4a5568; }
-        .section { margin-bottom: 30px; }
-        .label { display: inline-block; background: #e3f2fd; padding: 5px 10px; margin: 5px; border-radius: 4px; }
-        .root-cause { background: #fff3e0; padding: 15px; border-left: 4px solid #ff9800; margin: 10px 0; }
-        .suggestion { background: #e8f5e9; padding: 10px; margin: 5px 0; border-radius: 4px; }
-        .metadata { color: #666; font-size: 0.9em; margin-top: 20px; }
-    </style>
-</head>
-<body>
-    <h1>故障复盘分析报告</h1>
+    @staticmethod
+    def _pdf_not_implemented() -> NotImplementedError:
+        """PDF 从未真实现：过去返回 HTML 内容、落盘却叫 .pdf（打不开的"成功"报告）。
 
-    <div class="section">
-        <h2>基本信息</h2>
-        <p><strong>任务ID:</strong> {{ task_id }}</p>
-        <p><strong>标题:</strong> {{ title }}</p>
-        <p><strong>概要:</strong> {{ summary }}</p>
-    </div>
-
-    {% if segments %}
-    <div class="section">
-        <h2>故障详情</h2>
-        {% for segment in segments %}
-        <h3>{{ segment.type }}</h3>
-        <p>{{ segment.content[:500] }}</p>
-        {% endfor %}
-    </div>
-    {% endif %}
-
-    {% if labels %}
-    <div class="section">
-        <h2>分类标签</h2>
-        {% for label in labels %}
-        <span class="label">
-            <strong>{{ label.name }}</strong> ({{ label.category }})
-            - 置信度: {{ "%.0f%%"|format(label.confidence * 100) }}
-            {% if label.description %} - {{ label.description }}{% endif %}
-        </span>
-        {% endfor %}
-    </div>
-    {% endif %}
-
-    {% if root_causes %}
-    <div class="section">
-        <h2>根因分析</h2>
-        {% for cause in root_causes %}
-        <div class="root-cause">
-            <h3>{{ cause.cause_type }}</h3>
-            <p>{{ cause.description }}</p>
-            <p><strong>证据:</strong></p>
-            <ul>
-            {% for evidence in cause.evidence %}
-                <li>{{ evidence }}</li>
-            {% endfor %}
-            </ul>
-        </div>
-        {% endfor %}
-    </div>
-    {% endif %}
-
-    {% if suggestions %}
-    <div class="section">
-        <h2>改进建议</h2>
-        {% for suggestion in suggestions %}
-        <div class="suggestion">{{ loop.index }}. {{ suggestion }}</div>
-        {% endfor %}
-    </div>
-    {% endif %}
-
-    <div class="metadata">
-        <p>报告生成时间: {{ metadata.generated_at }}</p>
-    </div>
-</body>
-</html>
+        仓库没有任何 PDF 依赖（reportlab / weasyprint / fpdf 全部未安装），也没有
+        HTML→PDF 的转换步骤。与其继续产出一份扩展名撒谎的文件，不如明确失败并
+        指出替代路径——HTML 用浏览器就能打印成 PDF。
         """
-        template = Template(
-            html_template
-        )  # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2
-        return str(
-            template.render(  # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2
-                task_id=task_data.get("task_id", 0),  # hardcoded template, no user-supplied paths
-                title=task_data.get("title", ""),
-                summary=task_data.get("summary", ""),
-                segments=segments or [],
-                labels=labels or [],
-                root_causes=root_causes or [],
-                suggestions=suggestions or [],
-                metadata={"generated_at": self._get_timestamp()},
-            )
+        return NotImplementedError(
+            "PDF 报告未实现（无 PDF 依赖）。请改用 format=html —— 浏览器可直接打印为 PDF。"
         )
-
-    def _generate_single_pdf(
-        self,
-        task_data: dict[str, Any],
-        segments: list[dict] | None,
-        labels: list[dict] | None,
-        root_causes: list[dict] | None,
-        suggestions: list[str] | None,
-    ) -> str:
-        """Generate single task report in PDF format (HTML wrapper)."""
-        # For now, PDF uses HTML content as wrapper
-        return self._generate_single_html(task_data, segments, labels, root_causes, suggestions)
 
     def _get_format_extension(self, format: ReportFormat) -> str:
         """Get file extension for report format."""
-        extensions = {
-            ReportFormat.MARKDOWN: "md",
-            ReportFormat.HTML: "html",
-            ReportFormat.PDF: "pdf",
-            ReportFormat.JSON: "json",
-            ReportFormat.EXCEL: "xlsx",
-        }
-        return extensions.get(format, "txt")
+        return REPORT_FILE_EXTENSIONS.get(format, "txt")
 
     def _export_excel(self, data: ReportData, output_path: Path) -> None:
         """导出 Excel 报告（GAP G11）。
@@ -776,18 +970,6 @@ class ReportGenerator:
 
             return json.dumps(value, ensure_ascii=False, default=str)
         return value
-
-    def _generate_pdf(self, data: ReportData) -> str:
-        """Generate PDF report content (HTML wrapper).
-
-        Args:
-            data: Report data structure
-
-        Returns:
-            HTML content that will be used for PDF generation
-        """
-        # For now, PDF uses HTML content as wrapper
-        return self._generate_html(data)
 
     def _generate_html(self, data: ReportData) -> str:
         """Generate HTML report content from ReportData.
@@ -872,8 +1054,11 @@ class ReportGenerator:
 </body>
 </html>
         """
+        # 内联字符串模板没有文件名可让 select_autoescape 判断，必须显式开转义：
+        # 这里渲染的是 HTML，而 tables/charts 的单元格里可能带任意文本
+        # （从故障单摘要/标题聚合而来），不转义等于允许工单内容注入标签。
         template = Template(
-            html_template
+            html_template, autoescape=True
         )  # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2
         return str(
             template.render(**data.to_dict())
@@ -945,72 +1130,6 @@ class ReportGenerator:
             return len(errors) == 0, errors
 
         return False, ["Invalid data type"]
-
-    def _render_single_markdown(
-        self,
-        task_data: dict[str, Any],
-        segments: list[dict] | None,
-        labels: list[dict] | None,
-        root_causes: list[dict] | None,
-        suggestions: list[str] | None,
-        violations: list[dict] | None = None,
-        code_change_analysis: dict[str, Any] | None = None,
-        standard_matches: list[dict] | None = None,
-        conclusion_review: dict[str, Any] | None = None,
-    ) -> str:
-        """Render single task report with default template."""
-        template = Template(
-            DEFAULT_TEMPLATE
-        )  # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2
-        return str(
-            template.render(  # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2
-                task_id=task_data.get("task_id", 0),  # hardcoded constant template
-                title=task_data.get("title", ""),
-                summary=task_data.get("summary", ""),
-                segments=segments or [],
-                labels=labels or [],
-                root_causes=root_causes or [],
-                suggestions=suggestions or [],
-                violations=violations or [],
-                code_change_analysis=code_change_analysis,
-                standard_matches=standard_matches or [],
-                conclusion_review=conclusion_review,
-                metadata={
-                    "generated_at": self._get_timestamp(),
-                },
-            )
-        )
-
-    def _render_cluster_markdown(self, cluster_report: ClusterReport) -> str:
-        """Render cluster report with default template."""
-        template = Template(
-            CLUSTER_TEMPLATE
-        )  # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2
-        return str(
-            template.render(  # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2
-                cluster_id=cluster_report.cluster_id,  # hardcoded constant template
-                task_count=cluster_report.task_count,
-                labels=cluster_report.labels,
-                common_root_causes=cluster_report.common_root_causes,
-                summary=cluster_report.summary,
-                suggestions=cluster_report.suggestions,
-            )
-        )
-
-    def _render_batch_markdown(self, batch_report: BatchReport) -> str:
-        """Render batch report with default template."""
-        template = Template(
-            BATCH_TEMPLATE
-        )  # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2
-        return str(
-            template.render(  # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2
-                total_tasks=batch_report.total_tasks,  # hardcoded constant template
-                cluster_count=batch_report.cluster_count,
-                cluster_reports=batch_report.cluster_reports,
-                recommendations=batch_report.recommendations,
-                generated_at=self._get_timestamp(),
-            )
-        )
 
     def _get_timestamp(self) -> str:
         """Get current timestamp."""

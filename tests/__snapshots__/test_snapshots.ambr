@@ -37,8 +37,11 @@
   
   
   
+  
+  
   ---
   *报告生成时间: TIMESTAMP*
+  
   '''
 # ---
 # name: TestReportSnapshot.test_single_report_snapshot
@@ -131,6 +134,8 @@
   
   
   
+  
+  
   ## 改进建议
   
   
@@ -142,5 +147,6 @@
   
   ---
   *报告生成时间: TIMESTAMP*
+  
   '''
 # ---

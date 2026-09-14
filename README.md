@@ -35,13 +35,16 @@ pre-commit install
 fault-analyzer --help
 
 # 获取故障数据
-fault-analyzer fetch --task-id 12345
+fault-analyzer fetch single 12345
 
 # 分析故障
-fault-analyzer analyze --task-id 12345
+fault-analyzer analyze single 12345
 
-# 生成报告
-fault-analyzer report --task-id 12345 --output ./reports/
+# 生成报告（渲染缓存中已有的分析结果；--format 决定内容与后缀，pdf 未实现）
+fault-analyzer report generate 12345 --output ./reports/ --format html
+
+# 批量分析并把每单报告落盘
+fault-analyzer analyze batch --output ./reports/
 ```
 
 ## 配置

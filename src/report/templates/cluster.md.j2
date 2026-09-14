@@ -31,5 +31,15 @@
 {% endfor %}
 {% endif %}
 
+{% if tasks %}
+## 成员故障单
+
+| 任务ID | 标题 |
+| --- | --- |
+{% for task in tasks %}
+| {{ task.task_id }} | {{ task.title }} |
+{% endfor %}
+{% endif %}
+
 ---
 *聚类分析报告*

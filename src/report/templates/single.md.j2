@@ -17,6 +17,73 @@
 {% endfor %}
 {% endif %}
 
+{% if code_change_analysis %}
+## 代码变更分析
+
+{% if code_change_analysis.summary %}
+### 变更概览
+
+- 提交次数: {{ code_change_analysis.summary.total_commits }}
+- 变更文件数: {{ code_change_analysis.summary.total_files_changed }}
+{% if code_change_analysis.summary.authors %}
+- 作者: {{ code_change_analysis.summary.authors | join(', ') }}
+{% endif %}
+{% if code_change_analysis.summary.modules %}
+- 涉及模块: {{ code_change_analysis.summary.modules | join(', ') }}
+{% endif %}
+{% endif %}
+
+{% if code_change_analysis.diff_stats %}
+### Diff统计
+
+- 新增行数: {{ code_change_analysis.diff_stats.total_added }}
+- 删除行数: {{ code_change_analysis.diff_stats.total_removed }}
+{% endif %}
+
+{% if code_change_analysis.detected_patterns %}
+### 检测到的代码模式
+
+{% for pattern in code_change_analysis.detected_patterns %}
+- {{ pattern.type }}
+{% endfor %}
+{% endif %}
+
+{% if code_change_analysis.analysis_text %}
+### 分析摘要
+
+{{ code_change_analysis.analysis_text }}
+{% endif %}
+{% endif %}
+
+{% if violations %}
+## 规范违规检测
+
+{% for violation in violations %}
+- **[{{ violation.severity }}] {{ violation.rule_name }}{{ ' (' + violation.rule_id + ')' if violation.rule_id }}**: {{ violation.message }}
+{% if violation.evidence %}
+  - 证据: {{ violation.evidence | join(' ｜ ') if violation.evidence is not string else violation.evidence | truncate(400) }}
+{% endif %}
+{% if violation.justification %}
+  - 认定说明: {{ violation.justification }}
+{% endif %}
+{% if violation.delphi_verdict %}
+  - Delphi 复审: {{ '共识确认' if violation.delphi_verdict == 'violation' else ('专家分歧，待人工裁决' if violation.delphi_verdict == 'diverged' else '复审撤销') }}{% if violation.delphi_reason %} — {{ violation.delphi_reason | truncate(200) }}{% endif %}
+{% endif %}
+{% endfor %}
+{% endif %}
+
+{% if standard_matches %}
+## 规范匹配
+
+故障分析结论与研发规范库的语义匹配结果：
+
+{% for match in standard_matches %}
+- **{{ match.rule_id }} {{ match.rule_title }}** [{{ '违反' if match.relation == 'violated' else '相关' }}] ({{ match.level }}) - 置信度: {{ "%.0f%%"|format(match.confidence * 100) }} - 相似度: {{ "%.2f"|format(match.similarity) }}
+  {% if match.evidence %}证据: {{ match.evidence }}{% endif %}
+
+{% endfor %}
+{% endif %}
+
 {% if labels %}
 ## 分类标签
 
@@ -39,13 +106,57 @@
 {% for evidence in cause.evidence %}
 - {{ evidence }}
 {% endfor %}
-
-置信度: {{ "%.0f%%"|format(cause.confidence * 100) }}
+{% if cause.conclusion_verdict %}
+  - 结论域复审: {{ '复审确认' if cause.conclusion_verdict == 'confirmed' else ('专家分歧，待人工裁决' if cause.conclusion_verdict == 'diverged' else '复审撤销') }}{% if cause.conclusion_reason %} — {{ cause.conclusion_reason | truncate(200) }}{% endif %}
+{% endif %}
 
 {% endfor %}
 {% endif %}
 
-{% if suggestions %}
+{% if conclusion_review %}
+## 结论域复审
+
+多专家匿名共识裁决复盘结论（Delphi）：
+
+{% if conclusion_review.conclusion_status == 'pending_rebuild' %}
+> ⚠️ 本单复盘结论已全部被复审撤销，标记**待人工重建**（不自动重算）。
+{% endif %}
+{% if conclusion_review.reviewer_error %}
+> ⚠️ 复审专家全部调用失败，结论未经真实复核（保守保留），**复审失败待人工甄别**。
+{% endif %}
+{% for item in conclusion_review.revoked or [] %}
+- **[{{ item.cause_type }}] {{ item.description | truncate(120) }}** — 复审撤销{% if item.conclusion_reason %} — {{ item.conclusion_reason | truncate(200) }}{% endif %}
+{% endfor %}
+{% if not conclusion_review.revoked %}
+- 无撤销项
+{% endif %}
+{% endif %}
+
+{% if delphi_review %}
+## 违规复审审计（Delphi）
+
+- 复审时间: {{ delphi_review.reviewed_at }} ｜ 方法: {{ delphi_review.method }} ｜ 专家: {{ delphi_review.reviewers | join(', ') }} ｜ 轮次上限: {{ delphi_review.max_rounds }}
+{% for item in delphi_review.revoked or [] %}
+- 撤销 **{{ item.rule_name or item.rule_id }}{{ ' (' + item.rule_id + ')' if item.rule_id and item.rule_name }}**: {{ item.message }} — {{ item.delphi_verdict }}{% if item.delphi_reason %} ｜ {{ item.delphi_reason | truncate(200) }}{% endif %}
+{% endfor %}
+{% if not delphi_review.revoked %}
+- 无撤销项
+{% endif %}
+{% endif %}
+
+{% if improvements %}
+## 改进建议与行动项
+
+{% for imp in improvements %}
+{{ loop.index }}. **[{{ imp.priority }}] {{ imp.measure }}**
+   - 针对根因: {{ imp.root_cause }}
+{% if imp.category %}   - 类别: {{ imp.category }}
+{% endif %}{% if imp.acceptance_criteria %}   - 验收标准: {{ imp.acceptance_criteria }}
+{% endif %}{% if imp.expected_impact %}   - 预期效果: {{ imp.expected_impact }}
+{% endif %}{% if imp.rule_ids %}   - 关联规范: {{ imp.rule_ids | join(', ') }}
+{% endif %}
+{% endfor %}
+{% elif suggestions %}
 ## 改进建议
 
 {% for suggestion in suggestions %}

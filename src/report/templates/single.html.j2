@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>故障复盘分析报告 - {{ task_id }}</title>
+<style>
+body { font-family: "Microsoft YaHei", Arial, sans-serif; line-height: 1.6; margin: 40px; color: #1a202c; }
+h1 { color: #2c3e50; }
+h2 { color: #34495e; border-bottom: 2px solid #eee; padding-bottom: 10px; }
+h3 { color: #4a5568; }
+.section { margin-bottom: 30px; }
+.label { display: inline-block; background: #e3f2fd; padding: 5px 10px; margin: 5px; border-radius: 4px; }
+.root-cause { background: #fff3e0; padding: 15px; border-left: 4px solid #ff9800; margin: 10px 0; }
+.violation { background: #fde8e8; padding: 10px 15px; border-left: 4px solid #e53e3e; margin: 8px 0; }
+.match { background: #ebf8ff; padding: 10px 15px; border-left: 4px solid #3182ce; margin: 8px 0; }
+.review { background: #edf2f7; padding: 12px 15px; border-left: 4px solid #4a5568; margin: 8px 0; }
+.improvement { background: #e8f5e9; padding: 10px 15px; margin: 5px 0; border-radius: 4px; }
+.meta { color: #666; font-size: 0.9em; }
+</style>
+</head>
+<body>
+<h1>故障复盘分析报告</h1>
+
+<div class="section">
+<h2>基本信息</h2>
+<p><strong>任务ID:</strong> {{ task_id }}</p>
+<p><strong>标题:</strong> {{ title }}</p>
+<p><strong>概要:</strong> {{ summary }}</p>
+</div>
+
+{% if segments %}
+<div class="section">
+<h2>故障详情</h2>
+{% for segment in segments %}
+<h3>{{ segment.type }}</h3>
+<p>{{ segment.content[:500] }}</p>
+{% endfor %}
+</div>
+{% endif %}
+
+{% if code_change_analysis %}
+<div class="section">
+<h2>代码变更分析</h2>
+{% if code_change_analysis.summary %}
+<h3>变更概览</h3>
+<ul>
+<li>提交次数: {{ code_change_analysis.summary.total_commits }}</li>
+<li>变更文件数: {{ code_change_analysis.summary.total_files_changed }}</li>
+{% if code_change_analysis.summary.authors %}
+<li>作者: {{ code_change_analysis.summary.authors | join(', ') }}</li>
+{% endif %}
+{% if code_change_analysis.summary.modules %}
+<li>涉及模块: {{ code_change_analysis.summary.modules | join(', ') }}</li>
+{% endif %}
+</ul>
+{% endif %}
+{% if code_change_analysis.diff_stats %}
+<h3>Diff统计</h3>
+<ul>
+<li>新增行数: {{ code_change_analysis.diff_stats.total_added }}</li>
+<li>删除行数: {{ code_change_analysis.diff_stats.total_removed }}</li>
+</ul>
+{% endif %}
+{% if code_change_analysis.detected_patterns %}
+<h3>检测到的代码模式</h3>
+<ul>
+{% for pattern in code_change_analysis.detected_patterns %}
+<li>{{ pattern.type }}</li>
+{% endfor %}
+</ul>
+{% endif %}
+{% if code_change_analysis.analysis_text %}
+<h3>分析摘要</h3>
+<p>{{ code_change_analysis.analysis_text }}</p>
+{% endif %}
+</div>
+{% endif %}
+
+{% if violations %}
+<div class="section">
+<h2>规范违规检测</h2>
+{% for violation in violations %}
+<div class="violation">
+<p><strong>[{{ violation.severity }}] {{ violation.rule_name }}{{ ' (' + violation.rule_id + ')' if violation.rule_id }}</strong>: {{ violation.message }}</p>
+{% if violation.evidence %}
+<p><strong>证据:</strong> {{ violation.evidence | join(' ｜ ') if violation.evidence is not string else violation.evidence | truncate(400) }}</p>
+{% endif %}
+{% if violation.justification %}
+<p class="meta">认定说明: {{ violation.justification }}</p>
+{% endif %}
+{% if violation.delphi_verdict %}
+<p class="meta">Delphi 复审: {{ '共识确认' if violation.delphi_verdict == 'violation' else ('专家分歧，待人工裁决' if violation.delphi_verdict == 'diverged' else '复审撤销') }}{% if violation.delphi_reason %} — {{ violation.delphi_reason | truncate(200) }}{% endif %}</p>
+{% endif %}
+</div>
+{% endfor %}
+</div>
+{% endif %}
+
+{% if standard_matches %}
+<div class="section">
+<h2>规范匹配</h2>
+<p>故障分析结论与研发规范库的语义匹配结果：</p>
+{% for match in standard_matches %}
+<div class="match">
+<p><strong>{{ match.rule_id }} {{ match.rule_title }}</strong> [{{ '违反' if match.relation == 'violated' else '相关' }}] ({{ match.level }}) - 置信度: {{ "%.0f%%"|format(match.confidence * 100) }} - 相似度: {{ "%.2f"|format(match.similarity) }}</p>
+{% if match.evidence %}
+<p class="meta">证据: {{ match.evidence }}</p>
+{% endif %}
+</div>
+{% endfor %}
+</div>
+{% endif %}
+
+{% if labels %}
+<div class="section">
+<h2>分类标签</h2>
+{% for label in labels %}
+<span class="label"><strong>{{ label.name }}</strong> ({{ label.category }}) - 置信度: {{ "%.0f%%"|format(label.confidence * 100) }}{% if label.description %} - {{ label.description }}{% endif %}</span>
+{% endfor %}
+</div>
+{% endif %}
+
+{% if root_causes %}
+<div class="section">
+<h2>根因分析</h2>
+{% for cause in root_causes %}
+<div class="root-cause">
+<h3>{{ cause.cause_type }}</h3>
+<p>{{ cause.description }}</p>
+{% if cause.evidence %}
+<p><strong>证据:</strong></p>
+<ul>
+{% for evidence in cause.evidence %}
+<li>{{ evidence }}</li>
+{% endfor %}
+</ul>
+{% endif %}
+{% if cause.conclusion_verdict %}
+<p class="meta">结论域复审: {{ '复审确认' if cause.conclusion_verdict == 'confirmed' else ('专家分歧，待人工裁决' if cause.conclusion_verdict == 'diverged' else '复审撤销') }}{% if cause.conclusion_reason %} — {{ cause.conclusion_reason | truncate(200) }}{% endif %}</p>
+{% endif %}
+</div>
+{% endfor %}
+</div>
+{% endif %}
+
+{% if conclusion_review %}
+<div class="section">
+<h2>结论域复审</h2>
+<p>多专家匿名共识裁决复盘结论（Delphi）：</p>
+{% if conclusion_review.conclusion_status == 'pending_rebuild' %}
+<p class="violation">⚠️ 本单复盘结论已全部被复审撤销，标记<strong>待人工重建</strong>（不自动重算）。</p>
+{% endif %}
+{% if conclusion_review.reviewer_error %}
+<p class="violation">⚠️ 复审专家全部调用失败，结论未经真实复核（保守保留），<strong>复审失败待人工甄别</strong>。</p>
+{% endif %}
+{% for item in conclusion_review.revoked or [] %}
+<div class="review"><p><strong>[{{ item.cause_type }}]</strong> {{ item.description | truncate(120) }} — 复审撤销{% if item.conclusion_reason %} — {{ item.conclusion_reason | truncate(200) }}{% endif %}</p></div>
+{% endfor %}
+{% if not conclusion_review.revoked %}
+<p class="meta">无撤销项</p>
+{% endif %}
+</div>
+{% endif %}
+
+{% if delphi_review %}
+<div class="section">
+<h2>违规复审审计（Delphi）</h2>
+<p class="meta">复审时间: {{ delphi_review.reviewed_at }} ｜ 方法: {{ delphi_review.method }} ｜ 专家: {{ delphi_review.reviewers | join(', ') }} ｜ 轮次上限: {{ delphi_review.max_rounds }}</p>
+{% for item in delphi_review.revoked or [] %}
+<div class="review"><p><strong>撤销 {{ item.rule_name or item.rule_id }}{{ ' (' + item.rule_id + ')' if item.rule_id and item.rule_name }}</strong>: {{ item.message }} — {{ item.delphi_verdict }}{% if item.delphi_reason %} ｜ {{ item.delphi_reason | truncate(200) }}{% endif %}</p></div>
+{% endfor %}
+{% if not delphi_review.revoked %}
+<p class="meta">无撤销项</p>
+{% endif %}
+</div>
+{% endif %}
+
+{% if improvements %}
+<div class="section">
+<h2>改进建议与行动项</h2>
+{% for imp in improvements %}
+<div class="improvement">
+<p><strong>{{ loop.index }}. [{{ imp.priority }}] {{ imp.measure }}</strong></p>
+<p class="meta">针对根因: {{ imp.root_cause }}{% if imp.category %} ｜ 类别: {{ imp.category }}{% endif %}</p>
+{% if imp.acceptance_criteria %}
+<p>验收标准: {{ imp.acceptance_criteria }}</p>
+{% endif %}
+{% if imp.expected_impact %}
+<p>预期效果: {{ imp.expected_impact }}</p>
+{% endif %}
+{% if imp.rule_ids %}
+<p class="meta">关联规范: {{ imp.rule_ids | join(', ') }}</p>
+{% endif %}
+</div>
+{% endfor %}
+</div>
+{% elif suggestions %}
+<div class="section">
+<h2>改进建议</h2>
+{% for suggestion in suggestions %}
+<div class="improvement">{{ loop.index }}. {{ suggestion }}</div>
+{% endfor %}
+</div>
+{% endif %}
+
+<div class="meta">
+<p>报告生成时间: {{ metadata.generated_at }}</p>
+</div>
+</body>
+</html>

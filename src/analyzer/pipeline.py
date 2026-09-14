@@ -512,6 +512,8 @@ class AnalysisPipeline:
                 code_change_analysis=result.code_change_analysis,
                 standard_matches=result.standard_matches,
                 conclusion_review=result.conclusion_review,
+                delphi_review=result.delphi_review,
+                improvements=result.improvements,
             )
 
     async def _review_violations_with_delphi(
@@ -1369,24 +1371,23 @@ class AnalysisPipeline:
         code_change_analysis: dict[str, Any] | None = None,
         standard_matches: list[dict] | None = None,
         conclusion_review: dict[str, Any] | None = None,
+        delphi_review: dict[str, Any] | None = None,
+        improvements: list[dict[str, Any]] | None = None,
     ) -> str:
         """Generate report for task."""
         if self._report_generator is None:
             self._report_generator = ReportGenerator()
 
-        suggestions = []
-        if root_causes:
+        # suggestions 只是"没有结构化行动项时"的兜底占位句。真实的改进措施来自
+        # _generate_improvements（result.improvements，带 priority/验收标准/关联规范），
+        # 它此前从未进过报告——报告里那几行"建议加强相关环节的质量把控"是填充句，
+        # 既不含信息也压住了真数据。违规项同样不再混进建议： violations 自有章节。
+        suggestions: list[str] = []
+        if not improvements and root_causes:
             suggestions = [
                 f"针对{rc.get('cause_type', '未知')}类型问题，建议加强相关环节的质量把控"
                 for rc in root_causes[:3]
             ]
-
-        # 如果有代码变更违规，添加针对性建议
-        if violations:
-            for v in violations[:3]:
-                suggestions.append(
-                    f"代码规范违规 [{v.get('rule_name', '')}]: {v.get('message', '')}"
-                )
 
         return self._report_generator.generate_single(
             task_data=task_data,
@@ -1399,4 +1400,6 @@ class AnalysisPipeline:
             code_change_analysis=code_change_analysis,
             standard_matches=standard_matches,
             conclusion_review=conclusion_review,
+            delphi_review=delphi_review,
+            improvements=improvements,
         )
