@@ -26,7 +26,9 @@ def _get_cache_db_path(config_path: Path | None) -> Path:
             console.print(f"[red]配置文件不存在: {config_path}[/red]")
             raise typer.Exit(1) from None
         try:
-            config = ConfigManager(config_path).load()
+            # validate=False：缓存运维是纯本地操作，只取 cache.db_path，
+            # 不应要求研发云凭据（load() 默认会 fail-closed 校验 api 段）。
+            config = ConfigManager(config_path).load(validate=False)
         except Exception as e:
             console.print(f"[red]无法加载配置文件 {config_path}: {e}[/red]")
             raise typer.Exit(1) from None

@@ -10,6 +10,7 @@ from rich.table import Table
 
 from src.analyzer import AnalysisPipeline, PipelineConfig, PipelineResult
 from src.cache import CacheManager
+from src.cli.config_entry import load_config_or_exit
 from src.config import ConfigManager
 
 app = typer.Typer(help="分析故障数据")
@@ -27,13 +28,7 @@ def analyze_single(
     """分析单个任务"""
     console.print(f"[cyan]分析任务 {task_id}...[/cyan]")
 
-    try:
-        config_manager = ConfigManager(config_path)
-        config_manager.load()
-    except ValueError as e:
-        console.print(f"[red]配置错误: {e}[/red]")
-        console.print("[yellow]请设置 .env 文件或 config/config.yaml 中的必要配置项[/yellow]")
-        raise typer.Exit(1) from None
+    config_manager = load_config_or_exit(config_path, console=console)
 
     pipeline_config = PipelineConfig(
         use_cache=use_cache,
@@ -123,12 +118,7 @@ def analyze_batch(
             return
 
         console.print(f"[cyan]从 Excel 读取到 {len(task_ids)} 个故障单号[/cyan]")
-        try:
-            config_manager = ConfigManager(config_path)
-            config = config_manager.load()
-        except ValueError as e:
-            console.print(f"[red]配置错误: {e}[/red]")
-            raise typer.Exit(1) from None
+        config_manager = load_config_or_exit(config_path, console=console)
 
         _run_batch_analysis(
             task_ids=task_ids,
@@ -140,13 +130,8 @@ def analyze_batch(
         )
         return
 
-    try:
-        config_manager = ConfigManager(config_path)
-        config = config_manager.load()
-    except ValueError as e:
-        console.print(f"[red]配置错误: {e}[/red]")
-        console.print("[yellow]请设置 .env 文件或 config/config.yaml 中的必要配置项[/yellow]")
-        raise typer.Exit(1) from None
+    config_manager = load_config_or_exit(config_path, console=console)
+    config = config_manager.get_config()
 
     cache_path = Path(config.cache.db_path)
     with CacheManager(db_path=cache_path) as cache_manager:
@@ -244,13 +229,8 @@ def analyze_clusters(
     """对缓存中的任务进行聚类分析"""
     console.print("[cyan]聚类分析...[/cyan]")
 
-    config_manager = ConfigManager(config_path)
-    try:
-        config = config_manager.load()
-    except ValueError as e:
-        console.print(f"[red]配置错误: {e}[/red]")
-        console.print("[yellow]请设置 .env 文件或 config/config.yaml 中的必要配置项[/yellow]")
-        raise typer.Exit(1) from None
+    config_manager = load_config_or_exit(config_path, console=console)
+    config = config_manager.get_config()
 
     cache_path = Path(config.cache.db_path)
     with CacheManager(db_path=cache_path) as cache_manager:

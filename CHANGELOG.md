@@ -76,6 +76,43 @@
 
 ### Changed
 
+- **feat(config)**: M5-3 配置面收口——把写好的 `ConfigValidator` 真接进 `ConfigManager.load()`
+  （默认 `validate=True`，两层一次报全：validator 管必填/跨字段一致性，pydantic 管区间/枚举）。
+  接线前三项都是"看起来有、实际不生效"：① `validator.py` 全仓零引用（仅自身测试）；
+  ② `DEFAULT_CONFIG_PATH`/`DEFAULT_CONFIG_CANDIDATES` 零读者，24 处无参 `ConfigManager()` 的
+  config_path 恒为 None，仓库那份策展配置（`review.enabled`、`llm.provider`、`min_cluster_size`、
+  `temperature`）**从来没被读过**；③ `.env` 只按 `Path.cwd()` 找且 `override=True`，换目录启动静默
+  丢配置、陈旧 `.env` 反向压过显式导出的环境变量。现统一为"仓库根优先、cwd 次之"，
+  `override=False` 落实"环境变量是唯一事实源"。空凭据由 fail-open 改 fail-closed，但**按能力分级**：
+  `api` 段无条件必填，`llm`/`embedding` 向量通道 key 留空 = 显式禁用（不分级就会把纯规则模式与离线
+  模式判成非法，这正是校验器过去不敢接进 `load()` 的原因）。据此把确实不碰研发云的入口显式降为
+  `validate=False`：`report generate`、`cache` 子命令、`image_evidence`。新增
+  `ConfigManager.load_env_for_entrypoint()`（与 `_apply_env_overrides` 共用同一份 `_load_env_file`，不双写），
+  `python -m src.api.server` 的 `main()` 先引导 `.env` 再读 `API_HOST`/`API_PORT`/`API_VALID_TOKENS`/
+  `LOG_LEVEL` 这组不在 `AppConfig` 里的开关——此前该入口从不触发 dotenv，`.env.example` 文档化的整组
+  开关只对 CLI 生效。测试：新增 `tests/config/test_default_config_sources.py` **+12**（候选优先级、
+  开关隔离、显式 `-c` 不被顶、override 方向、API 入口吃到 `.env`）、
+  `tests/config/test_repo_config_contract.py` **+5**（在库配置全凭据/纯规则两种形态合法、抹掉
+  `LLM_BASE_URL` 必须被拦、抽查曾经不生效的关键值确实流入、**凭据必须全为空串**守着
+  "`config/config.yaml` 仍在版本库内"那个坑）、重写 `tests/config/test_validator.py`（新语义 +
+  `TestRangeChecksDelegateToPydantic` 契约测试双向钉死"区间/枚举不由 validator 报、pydantic 必须报"，
+  避免 `fail_under` 式双写漂移）；`tests/conftest.py` 加 `LOAD_DEFAULT_CONFIG = False` 保持测试隔离。
+- **refactor(cli)**: 9 处逐字重复的"加载配置 + 打错误"try/except 收口为
+  `src/cli/config_entry.load_config_or_exit()`（返回已 load 过的 manager，`analyze` 系列把它交给
+  pipeline，只要字段的命令用 `.get_config()` 取 memoized `AppConfig`，不重读文件也不重复校验）。
+- **docs(config)**: `LLMConfig.temperature` 默认 0.2 → **0.1**，与 AGENTS.md / `.env.example` /
+  `config/config.yaml` / `llm_provider.py` 四处口径对齐（不配 llm 段时曾静默用高一度）。
+  同批改三处文档失真：`CLAUDE.md` 的 `min_cluster_size` "default: 3" → 5（`ge=2`）、
+  README 的 `LLM_PROVIDER` 标注为"当前仅记录用途"（`create_llm_provider()` 无视 provider，一律走
+  OpenAI 兼容客户端，端点只由 `LLM_BASE_URL` 决定；`EMBEDDING_PROVIDER` 才真实分发 → issue #28）、
+  README 补 `DEVCLOUD_TOKEN`（原先"主要配置项"里根本没有这项必填凭据）。
+- **test(config)**: 本批验证口径——全量 **2031 passed**（其中 93 个 e2e；`-m "not e2e"` 口径 **1938**，
+  批次 2 末为 1897，+41 全部落在本批改动的 config / CLI 测试文件内（本批未碰其他测试模块），覆盖率 **86.83%**
+  （阈值 82）；`ruff check src/ tests/ scripts/` 通过、`ruff format --check src/ tests/` 296 files
+  clean、`mypy src/` 130 files Success。遗留：`scripts/sanitize_output.py:43` 在 HEAD 里就是
+  unformatted（`ruff format --check scripts/` 1/33 挂），本批未碰该文件，随 M2 CI 把 lint 范围
+  扩到 `scripts/` 时一并处理。
+
 - **chore(coverage)**: 覆盖率门禁收归**单一事实源**并纠正口径——阈值此前双写且互相矛盾：
   `pyproject.toml` 是 `fail_under = 79.9`、`githooks/adapters/python.sh:89` 另硬编码
   `--cov-fail-under=79.9`（改 pyproject 门禁不跟着变，属假配置），而 `AGENTS.md` 宣称"80%"、
@@ -114,6 +151,28 @@
 
 ### Fixed
 
+- **fix(config)**: 校验视图漏掉 pydantic 字段默认值，**接线首跑就把在库合法配置判成非法**——
+  `ConfigValidator` 看的是 dict，而 `cache.db_path`、`api.api_path_prefix` 这类字段的合法值来自
+  `AppConfig` 的字段默认值；仓库根 `config/config.yaml` 的 cache 段恰好省略了 `db_path`，于是
+  "sqlite + 未写 db_path"被误报为非法。修法是 `_validated_dict()` 先取 `AppConfig().model_dump()`
+  打底、再 deep-merge 用户配置、最后套环境变量覆盖（默认值只从 `AppConfig` 取一份，不在校验器里
+  重复硬编码——同 `fail_under` 那条双写教训）。这条误判写进了
+  `tests/config/test_repo_config_contract.py` 的用例注记，作为"首跑即抓到"的证据留存。
+- **fix(cli)**: 配置校验失败时用户只看到 traceback——CLI 里 **9 处 `except ValueError` 从来接不到**
+  `ConfigValidationError`（它继承 `Exception` 而非 `ValueError`），那些分支是死的。先用探针实测坐实
+  （`exception type = ConfigValidationError`、输出里只有 loguru WARNING、没有面向用户的提示），
+  再收口为 `load_config_or_exit()`：逐项打印待修清单 + 修复指引 + 退出码 1。配套给异常加
+  `errors` property 与多行 `_format_message`，并在 docstring 写明"刻意继承 Exception、捕获方必须
+  显式列它"。新增 e2e 用例覆盖失败关闭路径（缺 `DEVCLOUD_TOKEN` → exit 1 + 逐项清单）与
+  离线命令绕过凭据检查。
+- **fix(cli)**: `config set` 的两处假防护 + 一处新开的泄漏面。① 写 schema 里没有的键会被
+  `AppConfig`（pydantic 默认 ignore extra）静默丢掉，原来的 `except KeyError` 是死分支，
+  `config set llm.temp 0.1` 这种手误会拿到一句绿色的"已设置"而实际什么都没生效——改为 set 后
+  按 `hasattr` 逐层回读验证键确实存在才 `save()`（存在性不能用"读回来是 None"判定：
+  `logging.file` 的合法默认值就是 `None`，那样会把这条合法键误拒成手误，已补 e2e 用例钉住）；② 默认路径解析后 `config set api.api_key <真token>` 写的正是
+  **仍在版本库内**的 `config/config.yaml`（`.gitignore` 从不让已跟踪文件脱管，AGENTS.md 已点名这个
+  坑），这是 M5-3 让默认路径真生效时新开的风险面，现按凭据键（`*api_key`）拒绝写入并指向对应的
+  环境变量；③ `config path` 未命中时改为打印探测过的候选路径，而不是只说一句"未找到"。
 - **docs(release)**: `docs/release-runbook.md` 紧急更正——实测其「构建」小节第 1 步
   `TREE=$(git rev-parse HEAD^{tree})` **复现不了现存交付树**：交付分支与主线双向分叉（主线有交付无
   127 条路径 / 交付有主线无 10 条路径（6 净新增 + 4 改名且改写）/ 406 个同名文件里 122 个内容被改写、18 个仅权限位不同），照该命令重建会一次性

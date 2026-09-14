@@ -10,7 +10,7 @@ from rich.table import Table
 
 from src.api import APIClient
 from src.cache import CacheManager
-from src.config import ConfigManager
+from src.cli.config_entry import load_config_or_exit
 
 app = typer.Typer(help="获取故障数据")
 console = Console()
@@ -23,13 +23,7 @@ def fetch_single(
     config_path: Path | None = typer.Option(None, "--config", "-c", help="配置文件路径"),
 ) -> None:
     """获取单个任务数据"""
-    try:
-        config_manager = ConfigManager(config_path)
-        config = config_manager.load()
-    except ValueError as e:
-        console.print(f"[red]配置错误: {e}[/red]")
-        console.print("[yellow]请设置 .env 文件或 config/config.yaml 中的必要配置项[/yellow]")
-        raise typer.Exit(1) from None
+    config = load_config_or_exit(config_path, console=console).get_config()
 
     cache_path = Path(config.cache.db_path)
     cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -77,13 +71,7 @@ def fetch_batch(
     config_path: Path | None = typer.Option(None, "--config", "-c", help="配置文件路径"),
 ) -> None:
     """批量获取任务数据"""
-    try:
-        config_manager = ConfigManager(config_path)
-        config = config_manager.load()
-    except ValueError as e:
-        console.print(f"[red]配置错误: {e}[/red]")
-        console.print("[yellow]请设置 .env 文件或 config/config.yaml 中的必要配置项[/yellow]")
-        raise typer.Exit(1) from None
+    config = load_config_or_exit(config_path, console=console).get_config()
 
     cache_path = Path(config.cache.db_path)
     cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -162,13 +150,9 @@ def cache_status(
     config_path: Path | None = typer.Option(None, "--config", "-c", help="配置文件路径"),
 ) -> None:
     """查看缓存状态"""
-    try:
-        config_manager = ConfigManager(config_path)
-        config = config_manager.load()
-    except ValueError as e:
-        console.print(f"[red]配置错误: {e}[/red]")
-        console.print("[yellow]请设置 .env 文件或 config/config.yaml 中的必要配置项[/yellow]")
-        raise typer.Exit(1) from None
+    # validate=False：stats/list 只读本地缓存，不需要研发云凭据
+    # （与 cache 子命令同口径），否则查缓存会被 api 段的必填检查拦下。
+    config = load_config_or_exit(config_path, validate=False, console=console).get_config()
 
     cache_path = Path(config.cache.db_path)
 
@@ -190,13 +174,9 @@ def cache_list(
     config_path: Path | None = typer.Option(None, "--config", "-c", help="配置文件路径"),
 ) -> None:
     """列出缓存中的任务"""
-    try:
-        config_manager = ConfigManager(config_path)
-        config = config_manager.load()
-    except ValueError as e:
-        console.print(f"[red]配置错误: {e}[/red]")
-        console.print("[yellow]请设置 .env 文件或 config/config.yaml 中的必要配置项[/yellow]")
-        raise typer.Exit(1) from None
+    # validate=False：stats/list 只读本地缓存，不需要研发云凭据
+    # （与 cache 子命令同口径），否则查缓存会被 api 段的必填检查拦下。
+    config = load_config_or_exit(config_path, validate=False, console=console).get_config()
 
     cache_path = Path(config.cache.db_path)
     with CacheManager(db_path=cache_path) as cache_manager:

@@ -138,6 +138,92 @@ class TestCLIConfigCommands:
         assert result.exit_code == 0
         assert "config" in result.output.lower()
 
+    def test_config_set_writes_and_reports_target(self, runner: CliRunner, config_file: Path):
+        """合法键应落盘，并如实打印写入的文件路径。"""
+        result = runner.invoke(
+            app, ["config", "set", "llm.provider", "qwen", "--config", str(config_file)]
+        )
+        assert result.exit_code == 0
+        assert "已设置" in result.output
+        # 终端宽度不足时 rich 会把长路径折行（且不在词间断），比对前先去掉换行
+        assert str(config_file) in result.output.replace("\n", "")
+        # save() 用 yaml.dump 整体重写，纯标量不带引号
+        assert "provider: qwen" in config_file.read_text(encoding="utf-8")
+
+    def test_config_set_rejects_unknown_key(self, runner: CliRunner, config_file: Path):
+        """schema 里没有的键不能被回显成"已设置"（pydantic 会静默丢掉它）。"""
+        result = runner.invoke(
+            app, ["config", "set", "llm.temp", "0.1", "--config", str(config_file)]
+        )
+        assert result.exit_code == 1
+        assert "无效的配置键" in result.output
+        assert "llm.temp" not in config_file.read_text(encoding="utf-8")
+
+    def test_config_set_accepts_key_whose_default_is_none(
+        self, runner: CliRunner, config_file: Path
+    ):
+        """`logging.file` 的默认值就是 None（str | None），不能被当成"键不存在"。
+
+        早先用 `getattr(node, part, None) is None` 判存在性会把这类合法键误拒；
+        现在按 hasattr 判，值是否恰为 None 与键是否存在是两件事。
+        """
+        result = runner.invoke(
+            app, ["config", "set", "logging.file", "./logs/app.log", "--config", str(config_file)]
+        )
+        assert result.exit_code == 0, result.output
+        assert "已设置" in result.output
+        assert "app.log" in config_file.read_text(encoding="utf-8")
+
+    def test_config_set_rejects_out_of_range_value(self, runner: CliRunner, config_file: Path):
+        # 用 0 而不是 -5：Click 会把 "-5" 当成选项解析
+        result = runner.invoke(
+            app, ["config", "set", "api.timeout", "0", "--config", str(config_file)]
+        )
+        assert result.exit_code == 1
+        assert "无效的配置值" in result.output
+
+    def test_config_set_refuses_credential_key(self, runner: CliRunner, config_file: Path):
+        """凭据拒绝写进配置文件——在库的 config/config.yaml 仍在版本库内。"""
+        result = runner.invoke(
+            app, ["config", "set", "api.api_key", "super-secret", "--config", str(config_file)]
+        )
+        assert result.exit_code == 1
+        assert "拒绝把凭据写入配置文件" in result.output
+        body = config_file.read_text(encoding="utf-8")
+        assert "super-secret" not in body
+        assert "DEVCLOUD_TOKEN" in result.output  # 指向正确的落处
+
+
+class TestCLIConfigFailClosed:
+    """缺凭据时的 fail-closed 渲染（改造方案 M5-3）。
+
+    命令层的 `except ValueError` 接不到 ConfigValidationError（它继承 Exception），
+    配置出错时用户看到的是一整段 traceback。这里钉住"必须是可照着改的清单"。
+    """
+
+    def test_analyze_without_credentials_prints_checklist(self, runner: CliRunner):
+        result = runner.invoke(app, ["analyze", "single", "12345"])
+        assert result.exit_code == 1
+        assert "配置校验未通过" in result.output
+        assert "DEVCLOUD_TOKEN" in result.output
+        assert "Traceback" not in result.output
+
+    def test_fetch_without_credentials_prints_checklist(self, runner: CliRunner):
+        result = runner.invoke(app, ["fetch", "single", "12345"])
+        assert result.exit_code == 1
+        assert "配置校验未通过" in result.output
+        assert "Traceback" not in result.output
+
+    def test_report_generation_not_blocked_by_credential_check(
+        self, runner: CliRunner, config_file: Path
+    ):
+        """离线渲染缓存报告不该被凭据检查拦下（report 走 validate=False）。
+
+        只断言"没被配置门槛挡住"，不断言报告内容——那是 report 模块自己的测试面。
+        """
+        result = runner.invoke(app, ["report", "generate", "--config", str(config_file)])
+        assert "配置校验未通过" not in result.output, result.output
+
 
 class TestCLICacheCommands:
     """测试 cache 子命令。"""

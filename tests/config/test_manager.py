@@ -350,9 +350,39 @@ llm:
 
     def test_load_method_with_validation(self):
         """Test load method with validation."""
-        manager = ConfigManager(config={"api": {"base_url": "https://api.example.com"}})
+        # 补 api_key：validate=True 现在会走 ConfigValidator 的必填检查（M5-3），
+        # 本用例断言"合法配置能通过校验加载"，所以输入必须真的合法。
+        manager = ConfigManager(
+            config={"api": {"base_url": "https://api.example.com", "api_key": "test-key"}}
+        )
         result = manager.load(validate=True)
         assert isinstance(result, AppConfig)
+
+    def test_load_method_missing_api_key_fails_closed(self):
+        """M5-3 接线回归：缺凭据必须在 load() 就被拦住，而不是运行期发请求才炸。"""
+        manager = ConfigManager(config={"api": {"base_url": "https://api.example.com"}})
+        with pytest.raises(ConfigValidationError) as exc:
+            manager.load()
+        assert "API key is required" in str(exc.value)
+
+    def test_load_method_invalid_config_lists_all_errors(self):
+        """M5-3 接线回归：一次报全所有错误，不是只报第一条。"""
+        manager = ConfigManager(
+            config={
+                "api": {
+                    "base_url": "not-a-valid-url",
+                    "api_key": "",
+                    "api_path_prefix": "no-slash",
+                }
+            }
+        )
+        with pytest.raises(ConfigValidationError) as exc:
+            manager.load()
+        details = exc.value.details["errors"]
+        assert len(details) >= 3
+        assert any("must start with http://" in e for e in details)
+        assert any("API key is required" in e for e in details)
+        assert any("path prefix must start with /" in e for e in details)
 
     def test_load_method_with_invalid_config(self):
         """Test load method with invalid configuration."""
@@ -366,6 +396,9 @@ llm:
         monkeypatch.setenv("API_BASE_URL", "https://override.example.com")
         monkeypatch.setenv("API_TIMEOUT", "60")
 
+        # 补 api_key（经 DEVCLOUD_TOKEN 覆盖）：load() 默认 validate=True，
+        # 空凭据会被 M5-3 的必填检查拦下，本用例测的是覆盖机制。
+        monkeypatch.setenv("DEVCLOUD_TOKEN", "override-token")
         manager = ConfigManager(config={"api": {"base_url": "https://original.example.com"}})
         result = manager.load()
         assert result.api.base_url == "https://override.example.com"
@@ -375,7 +408,8 @@ llm:
         """Test parsing boolean values from environment."""
         monkeypatch.setenv("CACHE_ENABLED", "true")
         manager = ConfigManager()
-        result = manager.load()
+        # validate=False：只测 "true" → bool 的解析，api 段为空是被测事实
+        result = manager.load(validate=False)
         assert result.cache.enabled is True
 
     def test_save_method(self, tmp_path):

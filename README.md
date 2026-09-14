@@ -54,13 +54,21 @@ cp .env.example .env
 
 主要配置项：
 - `API_BASE_URL`: 研发管理系统API地址
-- `LLM_PROVIDER`: LLM服务提供商 (openai/qwen/etc)
+- `DEVCLOUD_TOKEN`: 研发云访问令牌（**必填**，缺失时 `fetch` / `analyze` 直接拒绝启动）
+- `LLM_PROVIDER`: LLM 供应商标识（**当前仅记录用途**：所有供应商都走 OpenAI 兼容客户端，
+  实际端点由 `LLM_BASE_URL` 决定；`EMBEDDING_PROVIDER` 则真实参与分发）
 - `LLM_API_KEY`: LLM API密钥
+- `LLM_BASE_URL`: LLM 端点（填了 `LLM_API_KEY` 就必须填，否则拒绝启动——防止内部故障数据被静默送往公网）
 - `EMBEDDING_PROVIDER`: Embedding服务提供商
+
+配置解析口径：`.env` 与 `config/config.yaml` 都从**仓库根**开始找（换目录启动不再丢配置），
+且**已导出的环境变量优先于 `.env` 文件**。不使用 LLM 就把 `LLM_API_KEY` 留空（降级为纯规则模式，
+属合法配置）；凭据只写 `.env`，不要写进 `config/config.yaml`（它仍在版本库内，`config set` 已拒绝写入）。
 
 ### API 服务器配置
 
-启动 REST API 服务时需要额外配置（详见 [API 服务器文档](docs/API_SERVER_README.md)）：
+启动 REST API 服务时需要额外配置（详见 [API 服务器文档](docs/API_SERVER_README.md)）。
+`python -m src.api.server` 会先加载 `.env` 再读下面这组开关（此前该入口静默忽略 `.env`）：
 
 | 变量名 | 描述 | 默认值 |
 |-------|------|-------|

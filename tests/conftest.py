@@ -10,6 +10,12 @@ from src.preprocessor.processor import DataPreprocessor
 # Disable .env file loading globally for all tests to prevent env leakage.
 # Production code leaves LOAD_ENV_FILE=True; tests flip it off.
 ConfigManager.LOAD_ENV_FILE = False
+# 同样关掉"无参构造时兜底读仓库根 config/config.yaml"（改造方案 M5-3 新增）。
+# 不加这行，所有 `ConfigManager()` 无参构造的测试都会被动跟着本机那份
+# 在库配置文件走（provider/model/min_cluster_size/Delphi 开关……），
+# 测试断言就不再只反映 pydantic 默认值。需要测这条兜底路径的用例
+# （tests/config/test_default_config_sources.py）自己翻回 True。
+ConfigManager.LOAD_DEFAULT_CONFIG = False
 
 # All env vars that ConfigManager._apply_env_overrides() reads
 _CONFIG_ENV_VARS = [

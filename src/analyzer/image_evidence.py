@@ -106,7 +106,10 @@ class ImageEvidenceExtractor:
             return self._api_key, self._base_url
         from src.config.manager import ConfigManager
 
-        config = ConfigManager().load().llm
+        # validate=False：这里只是取 llm 段的两个字段，整套 api 段凭据检查不该由
+        # 一个子组件触发——否则"缺 DEVCLOUD_TOKEN"会报在这里，而报错的组件根本不碰
+        # 研发云。凭据校验归入口（CLI 走 load_config_or_exit；API 侧尚未接，见 issue #27）。
+        config = ConfigManager().load(validate=False).llm
         return config.api_key, config.base_url
 
     # ------------------------------------------------------------------
