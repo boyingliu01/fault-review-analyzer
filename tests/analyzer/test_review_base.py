@@ -48,7 +48,7 @@ CANDIDATE = {"name": "c1"}
 
 
 def _make_reviewer(provider: MagicMock) -> _FakeReviewer:
-    llm_cfg = LLMConfig(api_key="k", model="m")
+    llm_cfg = LLMConfig(api_key="k", model="m", base_url="https://gw.example")
     cfg = DelphiReviewConfig(
         enabled=True,
         reviewers=[ReviewerConfig(persona="p1"), ReviewerConfig(persona="p2")],
@@ -95,7 +95,7 @@ class TestCandidateFailureInvariant:
 
     @pytest.mark.asyncio
     async def test_candidate_exception_kept_as_diverged(self):
-        llm_cfg = LLMConfig(api_key="k", model="m")
+        llm_cfg = LLMConfig(api_key="k", model="m", base_url="https://gw.example")
         cfg = DelphiReviewConfig(enabled=True, reviewers=[ReviewerConfig(persona="p1")])
         reviewer = _ExplodingReviewer(llm_cfg, cfg)
         record = await reviewer.review(FAULT, [dict(CANDIDATE)])
@@ -108,14 +108,14 @@ class TestDomainHooks:
     """子类职责契约：identity 合并 / consensus_rule 参数位。"""
 
     def test_item_identity_merged_into_final_item(self):
-        llm_cfg = LLMConfig(api_key="k", model="m")
+        llm_cfg = LLMConfig(api_key="k", model="m", base_url="https://gw.example")
         cfg = DelphiReviewConfig(enabled=True, reviewers=[ReviewerConfig(persona="p1")])
         reviewer = _FakeReviewer(llm_cfg, cfg)
         item = reviewer._final_item(dict(CANDIDATE), "a", True, 1, [], "ok")
         assert item["name"] == "c1" and item["final_verdict"] == "a"
 
     def test_consensus_rule_reserved(self):
-        llm_cfg = LLMConfig(api_key="k", model="m")
+        llm_cfg = LLMConfig(api_key="k", model="m", base_url="https://gw.example")
         cfg = DelphiReviewConfig(enabled=True, reviewers=[ReviewerConfig(persona="p1")])
         reviewer = _FakeReviewer(llm_cfg, cfg, consensus_rule="unanimous")
         assert reviewer._consensus_rule == "unanimous"

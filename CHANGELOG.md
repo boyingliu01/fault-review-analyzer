@@ -136,6 +136,10 @@
 
 - **fix(deps)**: 锁定 `openai>=1.0.0,<2.25`，阻断 3.x 迁移到 httpx2 引发的 CI 类型漂移——openai 3.7.0 把 HTTP 依赖从 httpx 改为 httpx2，`AsyncOpenAI(http_client=httpx.AsyncClient)` 在 CI（mypy 严格检查）下报 `expected "httpx2._client.AsyncClient | None"` 类型不匹配；上界与本地已验证版本（2.24.0，httpx 0.28.1）对齐。
 
+### Security
+
+- **fix(analyzer)**: LLM 出站改为 fail-closed（第二轮 hunk 级摘取，回并 `fix/pre-share-blockers` 的 rank-3 数据外送防护）——`OpenAILLMProvider.__init__` 此前在 `api_key` 非空而 `base_url` 为空时静默回落公网 `https://api.openai.com/v1`，会把内部生产故障载荷（真实客户名 / 内部用户 ID / 源码 diff / 截图 OCR）在**无任何错误与日志**的情况下送往公网 LLM，运行时不可察觉、事后不可撤回；现改为抛 `ValueError` 拒绝启动（清空 `LLM_API_KEY` 即为显式禁用），默认 `temperature` 0.2 → 0.1 以对齐"复盘分析类调用温度须低于 0.2"的口径。摘取面**不含**分支侧 `generate_vision()`：其唯一调用方 `image_evidence._vision_read` 在主线是分叉的另一实现，整取会引入死代码并回退主线已有逻辑。测试：`tests/test_llm_provider.py` 新增 fail-closed 双向断言（有 key 无 base_url 必须抛、无 key 允许空 base_url），`tests/analyzer/test_delphi_reviewer.py`、`tests/analyzer/test_review_base.py` 的 provider 构造补 `base_url`；全量非 e2e **1892 passed / 85 deselected**，`ruff` 与 `mypy src/analyzer/llm_provider.py` 全绿。
+
 ## [0.3.0] - 2026-09-03
 
 ### Added

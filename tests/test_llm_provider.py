@@ -10,6 +10,7 @@ class TestOpenAILLMProvider:
         provider = OpenAILLMProvider(
             api_key="test-key",
             model="gpt-4",
+            base_url="https://test.internal/v1",
             temperature=0.7,
             max_tokens=4096,
         )
@@ -27,10 +28,15 @@ class TestOpenAILLMProvider:
 
         assert provider.base_url == "https://custom.api.com/v1"
 
-    def test_init_default_base_url(self):
-        provider = OpenAILLMProvider(api_key="test-key")
+    def test_init_fail_closed_without_base_url(self):
+        """api_key 非空但 base_url 为空时 fail-closed 拒绝启动（不再回落公网 OpenAI）。"""
+        with pytest.raises(ValueError, match="base_url"):
+            OpenAILLMProvider(api_key="test-key")
 
-        assert provider.base_url == "https://api.openai.com/v1"
+    def test_init_empty_api_key_allows_empty_base_url(self):
+        """api_key 为空（LLM 禁用）时不触发 fail-closed，base_url 保持为空。"""
+        provider = OpenAILLMProvider(api_key="")
+        assert provider.base_url == ""
 
     @pytest.mark.asyncio
     async def test_generate(self):
@@ -41,7 +47,7 @@ class TestOpenAILLMProvider:
         with patch("openai.AsyncOpenAI") as mock_client:
             mock_client.return_value.chat.completions.create = AsyncMock(return_value=mock_response)
 
-            provider = OpenAILLMProvider(api_key="test-key")
+            provider = OpenAILLMProvider(api_key="test-key", base_url="https://test.internal/v1")
             result = await provider.generate("System prompt", "User prompt")
 
             assert result == "Generated text"
@@ -55,14 +61,14 @@ class TestOpenAILLMProvider:
         with patch("openai.AsyncOpenAI") as mock_client:
             mock_client.return_value.chat.completions.create = AsyncMock(return_value=mock_response)
 
-            provider = OpenAILLMProvider(api_key="test-key")
+            provider = OpenAILLMProvider(api_key="test-key", base_url="https://test.internal/v1")
             result = await provider.generate("System prompt", "User prompt")
 
             assert result == ""
 
     @pytest.mark.asyncio
     async def test_close_releases_client_once(self):
-        provider = OpenAILLMProvider(api_key="test-key")
+        provider = OpenAILLMProvider(api_key="test-key", base_url="https://test.internal/v1")
         mock_client = MagicMock()
         mock_client.close = AsyncMock()
         provider._client = mock_client
@@ -79,7 +85,7 @@ class TestCreateLLMProvider:
         config = MagicMock()
         config.api_key = "test-key"
         config.model = "gpt-4"
-        config.base_url = ""
+        config.base_url = "https://test.internal/v1"
         config.temperature = 0.7
         config.max_tokens = 4096
 
@@ -87,6 +93,19 @@ class TestCreateLLMProvider:
 
         assert provider is not None
         assert provider.api_key == "test-key"
+        assert provider.base_url == "https://test.internal/v1"
+
+    def test_create_provider_fail_closed_without_base_url(self):
+        """api_key 非空但 base_url 空 → fail-closed 抛错，杜绝静默走公网 OpenAI。"""
+        config = MagicMock()
+        config.api_key = "test-key"
+        config.model = "gpt-4"
+        config.base_url = ""
+        config.temperature = 0.1
+        config.max_tokens = 4096
+
+        with pytest.raises(ValueError, match="base_url"):
+            create_llm_provider(config)
 
     def test_create_provider_without_api_key(self):
         config = MagicMock()
