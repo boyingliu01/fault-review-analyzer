@@ -139,6 +139,7 @@
 ### Security
 
 - **fix(analyzer)**: LLM 出站改为 fail-closed（第二轮 hunk 级摘取，回并 `fix/pre-share-blockers` 的 rank-3 数据外送防护）——`OpenAILLMProvider.__init__` 此前在 `api_key` 非空而 `base_url` 为空时静默回落公网 `https://api.openai.com/v1`，会把内部生产故障载荷（真实客户名 / 内部用户 ID / 源码 diff / 截图 OCR）在**无任何错误与日志**的情况下送往公网 LLM，运行时不可察觉、事后不可撤回；现改为抛 `ValueError` 拒绝启动（清空 `LLM_API_KEY` 即为显式禁用），默认 `temperature` 0.2 → 0.1 以对齐"复盘分析类调用温度须低于 0.2"的口径。摘取面**不含**分支侧 `generate_vision()`：其唯一调用方 `image_evidence._vision_read` 在主线是分叉的另一实现，整取会引入死代码并回退主线已有逻辑。测试：`tests/test_llm_provider.py` 新增 fail-closed 双向断言（有 key 无 base_url 必须抛、无 key 允许空 base_url），`tests/analyzer/test_delphi_reviewer.py`、`tests/analyzer/test_review_base.py` 的 provider 构造补 `base_url`；全量非 e2e **1892 passed / 85 deselected**，`ruff` 与 `mypy src/analyzer/llm_provider.py` 全绿。
+- **fix(security)**: Gate 8 密钥扫描改 fail-closed + detect-secrets 次要防线（回并 `fix/pre-share-blockers` 的 rank-3 门禁加固）——此前 gitleaks 未安装或运行出错时 Gate 8 **SKIP 放行**，未装工具的贡献者端到端无任何密钥防护；现改为缺失/错误一律 `exit 1` 阻断（附安装指引），并叠加 detect-secrets 基线比对层：`.secrets.baseline` 以 `scripts/gen_secrets_baseline.py` 跨平台重生成（94 findings / 45 文件，均为测试夹具占位符），仅拦截"基线之外的新增密钥"。`.gitleaks.toml` 同步收紧：原 bare 32-hex 规则会把 commit SHA / 内容哈希误报为 API token，改为要求 `api_token/access_token/auth_token` 关键字上下文；allowlist 从 20+ 条（含 `docs/.*` 全域豁免、`output/.*`、`__pycache__/.*` 等噪音）收缩为 3 组语义明确的豁免（夹具占位符文件、`.qoder/` 工具缓存、扫描基础设施自引用）。验证：全历史扫描 **205 commits / no leaks found / exit 0**（收紧不引入历史误报），暂存面实扫通过。
 
 ## [0.3.0] - 2026-09-03
 

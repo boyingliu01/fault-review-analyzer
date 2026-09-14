@@ -20,34 +20,23 @@ regex = '''[a-f0-9]{32}\.[A-Za-z0-9]{16,}'''
 tags = ["api-key", "zhipu"]
 
 [[rules]]
-id = "iwhalecloud-api-token"
-description = "iWhalecloud API Token"
-regex = '''[a-f0-9]{32}'''
-tags = ["api-key", "iwhalecloud"]
+id = "internal-api-token"
+description = "Internal platform API Token (requires token keyword context; bare 32-hex matches commit SHA / content hashes and is intentionally NOT covered)"
+regex = '''(?i)(api[_-]?token|access[_-]?token|auth[_-]?token)["']?\s*[:=]\s*["']?[a-f0-9]{32}\b'''
+tags = ["api-key", "internal"]
 
 [allowlist]
-description = "Global allowlist"
+description = "Minimal allowlist, three groups only: (1) tracked placeholder/sample files that intentionally contain fake credentials — no real credentials exist in-tree (includes CLAUDE.md placeholder examples); (2) .qoder/ tool-cache history — AI-generated doc cache, untracked in HEAD, contains localhost curl examples with placeholder auth headers; (3) scan-infrastructure self-references (.gitleaks.toml itself and .secrets.baseline baseline file)"
 paths = [
-    '''.env.example''',
+    '''.env\.example$''',
     '''tests/test_api\.py$''',
-    '''scripts/test/.*''',
-    '''docs/.*''',
+    '''tests/rules/test_security001_regression\.py$''',
+    '''docs/API_SERVER_README\.md$''',
+    '''docs/API\.md$''',
+    '''\.qoder/.*''',
     '''CLAUDE\.md$''',
     '''\.gitleaks\.toml$''',
-    '''\.mypy_cache/.*''',
-    '''\.pytest_cache/.*''',
-    '''\.tox/.*''',
-    '''\.venv/.*''',
-    '''node_modules/.*''',
-    '''__pycache__/.*''',
-    '''\.qoder/.*''',
-    '''output/.*''',
-    '''htmlcov/.*''',
-    '''\.ruff_cache/.*''',
-    '''\.sprint-state/.*''',
-    '''\.code-walkthrough-result\.json$''',
-    '''\.env$''',
-    '''^\.claude/worktrees/agent-[0-9a-f]+$''',
+    '''\.secrets\.baseline$''',
 ]
 regexes = [
     '''REDACTED_''',
