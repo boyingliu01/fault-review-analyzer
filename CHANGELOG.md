@@ -72,6 +72,8 @@
 
 - **feat(ui)**: 改进措施帕累托图与按措施筛选缺陷明细——Streamlit 复盘页新增"🎯 改进措施帕累托"区块（`review_data.build_improvement_summary_df` 按措施文本聚合、单内去重的"覆盖缺陷数"口径、帕累托降序 + 累计占比线终点 100%）；点选柱体联动明细表（`_improvement_selected_measure` 提取、curve_number==0 过滤累计线误触），明细筛选区扩为 5 列并新增"按改进措施筛选"控件（摘要列 `regex=False` contains 匹配，措施文本完整包含于摘要无截断误漏）；`_pareto_selected_cause` 同步加固为 `getattr` 容错（事件对象缺 selection 属性不再抛 AttributeError）。真实数据验证：181 单 6 类措施，前两项（强化代码审查 40.8% / 需求评审机制 40.4%）累计覆盖 81.2%（此组数字测于下述"改进建议跟随结论"缺陷修复之前，已失效，当前口径见该条目）。测试 +13（UI 全量 50 passed，全量 1617 passed）。
 
+- **ci(security)**: CI 新增 `security` 密钥扫描 job + offline 冒烟步骤（回并 `fix/pre-share-blockers` 的 rank-3/4 流水线防线）——`security` job 以 `fetch-depth: 0` 全量检出后跑双扫描：detect-secrets `--baseline .secrets.baseline` 审计 + gitleaks 8.18.4 固定版本二进制全历史 `detect`（`--redact --exit-code 1`，用仓库 `.gitleaks.toml` 规则；固定版本避免供应链漂移，无需 action license），补齐此前"本地 Gate 8 之外 CI 侧无 secret-scan job"的缺口；本机全历史实测 205 commits / no leaks found，硬门禁不引入历史误报。test job 末尾新增 offline smoke 步骤（rank-4）：`gen_sample_fixtures.py --out /tmp/...` 验证生成器可运行 + `align_duplicate_conclusions.py --dry-run` 用已提交合成样本跑通重复单校正链路，全程无需 API key。两脚本参数链路已本地实测。
+
 ### Fixed
 
 - **docs(release)**: `docs/release-runbook.md` 紧急更正——实测其「构建」小节第 1 步

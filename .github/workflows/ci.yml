@@ -50,6 +50,17 @@ jobs:
     - name: Run tests
       run: pytest tests/ -v --cov=src --cov-report=xml --cov-report=term
 
+    - name: Offline smoke test (fresh-clone sample_data 链路)
+      # 无需 API key，验证 fresh clone 后合成脱敏样本链路可跑通（rank4）
+      run: |
+        # 1) 生成器可运行（写临时目录，不污染已跟踪的 sample_data/）
+        python scripts/gen_sample_fixtures.py --out /tmp/smoke_sample
+        # 2) 用已提交合成样本跑重复单结论校正（dry-run 只统计不写回，含重复对 900001/900002）
+        python scripts/align_duplicate_conclusions.py \
+          --out-dir sample_data/output \
+          --cache-db sample_data/cache.db \
+          --dry-run
+
     - name: Upload coverage
       uses: codecov/codecov-action@v4
       with:
@@ -83,3 +94,32 @@ jobs:
       with:
         name: dist
         path: dist/
+
+  security:
+    name: Secret Scanning
+    runs-on: ubuntu-latest
+    # 密钥泄漏防线（rank3）：与本地 xp-gate Gate 8 对齐，全历史 + baseline 双扫描
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0   # gitleaks 全历史扫描需要完整提交树
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: detect-secrets (baseline audit)
+      # 与已提交 .secrets.baseline 比对；工作树出现新增疑似密钥则报告
+      run: |
+        pip install detect-secrets==1.4.0
+        detect-secrets scan --baseline .secrets.baseline
+
+    - name: Gitleaks (full-history secret scan)
+      # 固定版本二进制（避免供应链漂移）+ 仓库自带 .gitleaks.toml 规则；无需 action license
+      run: |
+        VERSION=8.18.4
+        curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz" -o gitleaks.tar.gz
+        tar -xzf gitleaks.tar.gz gitleaks
+        ./gitleaks detect --config .gitleaks.toml --redact --exit-code 1 --verbose
+
