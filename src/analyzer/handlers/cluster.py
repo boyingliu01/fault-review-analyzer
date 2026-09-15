@@ -151,7 +151,7 @@ class ClusterHandler:
                     cluster_labels[cluster_id] = result.summary
                 elif result.labels:
                     cluster_labels[cluster_id] = result.labels[0].name
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 单簇标签失败只丢该簇命名，其余簇与聚类结果本身仍可用
                 logger.warning(f"簇 {cluster_id} 标签生成失败: {e}")
 
         return cluster_labels

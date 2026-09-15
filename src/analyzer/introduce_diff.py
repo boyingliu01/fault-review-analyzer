@@ -47,7 +47,7 @@ async def fetch_introduce_task_diff(
 
     try:
         commits = await api_client.get_commits(int(digits))
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 引入单 diff 是补充证据，接口异常时以无 diff 继续分析
         logger.warning("拉取引入单 {} 代码变更失败(降级忽略): {}", raw_no, str(e)[:80])
         return ""
 

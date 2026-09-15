@@ -150,7 +150,13 @@ class AnalysisPipeline:
         await self.close()
 
     async def close(self) -> None:
-        """Close all owned resources."""
+        """Close all owned resources.
+
+        四段 `except BaseException` 不是吞异常：必须先让每一类资源都有机会关闭
+        （漏关会泄漏 httpx 连接与 SQLite 句柄），再把首个错误在末尾原样上抛。
+        用 BaseException 而非 Exception 是为了让 `asyncio.CancelledError`（3.8+
+        继承 BaseException）也走"关完再抛"，否则取消信号会让后面的资源永远关不上。
+        """
         api_client, self._api_client = self._api_client, None
         embedding_generator, self._embedding_generator = self._embedding_generator, None
         llm_providers, self._llm_providers = self._llm_providers, []
@@ -160,24 +166,24 @@ class AnalysisPipeline:
         if api_client is not None:
             try:
                 await api_client.close()
-            except BaseException as error:
+            except BaseException as error:  # noqa: BLE001 暂存首个关闭失败，继续关其余资源（见 docstring）
                 first_error = error
         if embedding_generator is not None:
             try:
                 await embedding_generator.close()
-            except BaseException as error:
+            except BaseException as error:  # noqa: BLE001 暂存首个关闭失败，继续关其余资源（见 docstring）
                 if first_error is None:
                     first_error = error
         for provider in llm_providers:
             try:
                 await provider.close()
-            except BaseException as error:
+            except BaseException as error:  # noqa: BLE001 暂存首个关闭失败，继续关其余资源（见 docstring）
                 if first_error is None:
                     first_error = error
         if cache_manager is not None:
             try:
                 cache_manager.close()
-            except BaseException as error:
+            except BaseException as error:  # noqa: BLE001 暂存首个关闭失败，继续关其余资源（见 docstring）
                 if first_error is None:
                     first_error = error
 
@@ -372,13 +378,16 @@ class AnalysisPipeline:
             await self._review_violations_with_delphi(task_data, result)
             self._generate_result_report(task_data, preprocessed, result)
 
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 编排兜底：任一步失败都要产出 result（对外契约是"永不抛异常"），日志只留 task_id + exception_type
             logger.bind(
                 task_id=task_id,
                 exception_type=type(error).__name__,
             ).error("Analysis pipeline failed")
             # 安全掩蔽：意外异常消息可能含敏感内容（URL/密钥/SQL），
             # 不写入对外结果；排查通过日志中的 exception_type + task_id 关联。
+            # 注：这条不变式由测试同时锁在 result 与 log 两侧
+            # （tests/analyzer/test_pipeline_refactored.py::test_run_single_redacts_unexpected_exception），
+            # 因此这里也不打 traceback/消息本体——代价与替代方案记在 #9 的遗留项里。
             result.error = "Analysis failed due to an internal error"
 
         finally:
