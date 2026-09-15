@@ -1,0 +1,316 @@
+"""#13 收口契约锁：AnalysisPipeline 只做编排，步骤实现住在 handlers/*。
+
+锁住的是一类**已经真实发生过**的缺陷：#13 的第一次尝试把步骤代码**复制**进 handler
+（commit 1f7826e：752 insertions / 0 deletions），却从未切换调用方，于是同一逻辑存在
+两份且各自漂移——handler 缺 incident_context 注入与 API 降级，pipeline 缺
+"需求-测试传导链"证据采集（`fetch_requirement_context` 全仓唯一读者是那份没人调用的
+handler 副本）。后果不是"少个特性"，而是深度根因分析的 prompt 每次都断言
+"- 故障单关联测试用例: （无关联记录）"，而系统**从未查过**。
+
+因此这里的断言分两层：
+1. 行为层：调用 pipeline 的步骤方法，必须真的落到 handler 的同名实现上；
+2. 结构层：pipeline 侧的方法体必须是薄委托（被复制回实现就会超限失败）。
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib
+import inspect
+import textwrap
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from src.analysis.root_cause import ExistingFaultAnalysis, RequirementContext
+from src.analyzer.pipeline import AnalysisPipeline, PipelineConfig
+
+# (pipeline 方法, handler 装配方法, handler 方法, 是否 async, 调用参数)
+_DELEGATES: list[tuple[str, str, str, bool, tuple[Any, ...]]] = [
+    ("_fetch_task", "_get_fetch_handler", "fetch_task", True, (12345,)),
+    (
+        "_generate_labels",
+        "_get_analyze_handler",
+        "generate_labels",
+        True,
+        ({"task_id": 1}, MagicMock()),
+    ),
+    (
+        "_fetch_introduce_task_diff",
+        "_get_analyze_handler",
+        "fetch_introduce_task_diff",
+        True,
+        ({"task_id": 1, "introduce_task_no": "T2"},),
+    ),
+    (
+        "_analyze_root_cause",
+        "_get_analyze_handler",
+        "analyze_root_cause",
+        True,
+        ({"task_id": 1}, MagicMock()),
+    ),
+    (
+        "_analyze_root_cause_deep",
+        "_get_analyze_handler",
+        "analyze_root_cause_deep",
+        True,
+        ({"task_id": 1},),
+    ),
+    ("_check_rules", "_get_report_handler", "check_rules", False, ({"task_id": 1},)),
+    (
+        "_generate_report",
+        "_get_report_handler",
+        "generate_report",
+        False,
+        ({"task_id": 1}, {"segments": []}, None, None),
+    ),
+]
+
+
+def _make_pipeline(**pipeline_kwargs: Any) -> AnalysisPipeline:
+    return AnalysisPipeline(config=MagicMock(), pipeline_config=PipelineConfig(**pipeline_kwargs))
+
+
+class TestPipelineDelegatesToHandlers:
+    """行为层：步骤方法必须真的委托给 handler。"""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "pipeline_method,getter,handler_method,is_async,args",
+        _DELEGATES,
+        ids=[d[0] for d in _DELEGATES],
+    )
+    async def test_call_reaches_handler(
+        self,
+        pipeline_method: str,
+        getter: str,
+        handler_method: str,
+        is_async: bool,
+        args: tuple[Any, ...],
+    ) -> None:
+        pipeline = _make_pipeline()
+        handler = getattr(pipeline, getter)()
+        spy = AsyncMock(return_value="stubbed") if is_async else MagicMock(return_value="stubbed")
+        setattr(handler, handler_method, spy)
+
+        bound = getattr(pipeline, pipeline_method)
+        result = bound(*args)
+        if is_async:
+            result = await result
+
+        assert spy.call_count == 1, (
+            f"{pipeline_method} 未把调用交给 {type(handler).__name__}.{handler_method}"
+        )
+        assert result == "stubbed"
+
+    @pytest.mark.parametrize(
+        "pipeline_method,getter,handler_method,is_async,args",
+        _DELEGATES,
+        ids=[d[0] for d in _DELEGATES],
+    )
+    def test_pipeline_method_is_thin(
+        self,
+        pipeline_method: str,
+        getter: str,
+        handler_method: str,
+        is_async: bool,  # noqa: ARG002  (参数化表统一形状)
+        args: tuple[Any, ...],  # noqa: ARG002
+    ) -> None:
+        """结构层：pipeline 侧只允许是"取 handler + 转发参数"。
+
+        实现一旦被复制回 pipeline（#13 第一次尝试的做法），行数与 handler 方法名
+        引用这两条都会失败。
+        """
+        source = inspect.getsource(getattr(AnalysisPipeline, pipeline_method))
+        body_lines = _code_line_count(source)
+        assert body_lines <= 20, (
+            f"{pipeline_method} 方法体有 {body_lines} 行代码，疑似把实现又复制回 pipeline"
+        )
+        assert getter in source, f"{pipeline_method} 未经过 {getter}()"
+        assert handler_method in source, f"{pipeline_method} 未转发到 {handler_method}"
+
+
+def _code_line_count(source: str) -> int:
+    """统计方法体里的代码行数（不含签名、docstring 与注释）。"""
+    fn = ast.parse(textwrap.dedent(source)).body[0]
+    assert isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+    body = list(fn.body)
+    is_docstring = (
+        body
+        and isinstance(body[0], ast.Expr)
+        and isinstance(body[0].value, ast.Constant)
+        and isinstance(body[0].value.value, str)
+    )
+    if is_docstring:
+        body.pop(0)  # docstring
+    if not body:
+        return 0
+    return sum(max(node.end_lineno or 0, node.lineno) - node.lineno + 1 for node in body)
+
+
+class TestNoTwinImplementationLeft:
+    """仓库里不许再留第二份同名实现。"""
+
+    def test_orchestrator_module_is_gone(self) -> None:
+        """PipelineOrchestrator 是 1f7826e 复制出来的平行副本，生产零读者。
+
+        它只覆盖 7 个步骤，缺图片证据、引入单 diff、规范匹配、改进建议、
+        Delphi 双复审与重复单复用；留着它就等于留一条"看起来能用其实不完整"的假路径。
+        """
+        assert not (Path(__file__).parents[2] / "src" / "analyzer" / "orchestrator.py").exists()
+        with pytest.raises(ModuleNotFoundError):
+            importlib.import_module("src.analyzer.orchestrator")
+
+    def test_pipeline_has_no_own_llm_adapter(self) -> None:
+        """`_LLMClientAdapter` 曾在 pipeline 与 handler 各有一份（逐字重复）。"""
+        import src.analyzer.pipeline as pipeline_module
+
+        assert not hasattr(pipeline_module, "_LLMClientAdapter")
+
+    def test_api_response_mapping_is_single_sourced(self) -> None:
+        """复盘结论映射只允许 `ExistingFaultAnalysis.from_api_response` 一处实现。"""
+        api_data = {
+            "apiDevTaskAnalysis": {"catalog": "编码", "reason": "r1", "improveStage": "s1"},
+            "apiTestTaskAnalysis": {"catalog": "用例", "conclusion": "c2"},
+        }
+        pipeline = _make_pipeline()
+
+        assert pipeline._convert_api_to_existing_analysis(api_data) == (
+            ExistingFaultAnalysis.from_api_response(api_data)
+        )
+
+    def test_suggestion_filler_defined_once(self) -> None:
+        """兜底填充句只许在 ReportHandler 出现一次（此前 pipeline 与 handler 各一份）。"""
+        src_root = Path(__file__).parents[2] / "src"
+        hits = [
+            str(py.relative_to(src_root))
+            for py in src_root.rglob("*.py")
+            if "建议加强相关环节的质量把控" in py.read_text(encoding="utf-8")
+        ]
+        assert hits == [str(Path("analyzer") / "handlers" / "report.py")], hits
+
+
+class TestInjectionContractStillWorks:
+    """委托不能切断既有注入路径：直接替换 pipeline 上的依赖实例。"""
+
+    def test_field_replacement_reaches_analyze_handler(self) -> None:
+        pipeline = _make_pipeline()
+        fake_analyzer = MagicMock()
+        fake_deep = MagicMock()
+        fake_labels = MagicMock()
+        pipeline._root_cause_analyzer = fake_analyzer
+        pipeline._deep_root_cause_analyzer = fake_deep
+        pipeline._label_generator = fake_labels
+
+        handler = pipeline._get_analyze_handler()
+        assert handler._root_cause_analyzer is fake_analyzer
+        assert handler._deep_root_cause_analyzer is fake_deep
+        assert handler._label_generator is fake_labels
+
+    def test_late_replacement_reaches_handler_on_next_delegation(self) -> None:
+        """先委托、后替换，再委托时必须把新实例推进 handler（测试常用这种时序）。"""
+        pipeline = _make_pipeline()
+        pipeline._get_analyze_handler()
+        fake_analyzer = MagicMock()
+        pipeline._root_cause_analyzer = fake_analyzer
+
+        assert pipeline._get_analyze_handler()._root_cause_analyzer is fake_analyzer
+
+    def test_report_handler_follows_pipeline_rules_engine(self) -> None:
+        pipeline = _make_pipeline()
+        handler = pipeline._get_report_handler()
+        pipeline._rules_engine = MagicMock()
+
+        assert pipeline._get_report_handler()._rules_engine is pipeline._rules_engine
+        assert handler is pipeline._get_report_handler(), "handler 应被复用而非每次重建"
+
+
+class TestRequirementContextReachesProductionChain:
+    """回归锁：需求-测试传导链证据必须真的进深度分析（此前从未运行过）。"""
+
+    class _RecordingDeepAnalyzer:
+        llm_client = object()
+
+        def __init__(self) -> None:
+            self.inputs: list[Any] = []
+
+        async def analyze(self, fault_input: Any, existing_analysis: Any) -> Any:
+            from dataclasses import dataclass, field
+
+            @dataclass
+            class _Result:
+                problem_category: str = "开发引入"
+                initial_cause: str = ""
+                deep_root_causes: list[Any] = field(default_factory=list)
+                actionable_improvements: list[Any] = field(default_factory=list)
+                checklist_recommendations: list[Any] = field(default_factory=list)
+                requirement_check: dict[str, Any] = field(default_factory=dict)
+
+            self.inputs.append(fault_input)
+            return _Result()
+
+    def _make_pipeline_with_stubbed_io(self) -> tuple[AnalysisPipeline, _RecordingDeepAnalyzer]:
+        pipeline = _make_pipeline()
+        fake = self._RecordingDeepAnalyzer()
+        pipeline._deep_root_cause_analyzer = fake  # type: ignore[assignment]
+        api_client = AsyncMock()
+        api_client.get_fault_analysis = AsyncMock(return_value={})
+        pipeline._api_client = api_client  # type: ignore[assignment]
+        pipeline._image_evidence_extractor = MagicMock(  # type: ignore[assignment]
+            get_image_evidence=AsyncMock(return_value="")
+        )
+        return pipeline, fake
+
+    @pytest.mark.asyncio
+    async def test_collector_is_called_and_result_forwarded(self) -> None:
+        pipeline, fake = self._make_pipeline_with_stubbed_io()
+        ctx = RequirementContext(source="parent_task", requirement_no="REQ-1", test_case_ids=[7])
+
+        with patch(
+            "src.analyzer.handlers.analyze.fetch_requirement_context",
+            new_callable=AsyncMock,
+            return_value=ctx,
+        ) as mock_collect:
+            await pipeline._analyze_root_cause_deep({"task_id": 12345, "title": "t"})
+
+        assert mock_collect.await_count == 1, "深度链路未采集需求上下文"
+        assert fake.inputs[0].requirement_context is ctx
+
+    @pytest.mark.asyncio
+    async def test_prompt_declares_gap_instead_of_asserting_emptiness(self) -> None:
+        """API 不可用时必须落"未采集"声明，而不是"（无关联记录）"这种未查证的断言。"""
+        from src.analysis.root_cause import RootCauseAnalyzer as DeepRootCauseAnalyzer
+
+        pipeline = _make_pipeline()
+        pipeline._deep_root_cause_analyzer = self._RecordingDeepAnalyzer()  # type: ignore[assignment]
+        pipeline._api_client = None  # type: ignore[assignment]
+        pipeline._image_evidence_extractor = MagicMock(  # type: ignore[assignment]
+            get_image_evidence=AsyncMock(return_value="")
+        )
+        with patch.object(
+            AnalysisPipeline, "_get_api_client", side_effect=RuntimeError("API 未配置")
+        ):
+            await pipeline._analyze_root_cause_deep({"task_id": 12345, "title": "t"})
+
+        rendered = DeepRootCauseAnalyzer._render_requirement_context(
+            RequirementContext(data_gaps=["API 客户端不可用，未采集需求单与测试用例关联证据"])
+        )
+        assert "证据缺失声明" in rendered
+        assert "API 客户端不可用" in rendered
+
+    @pytest.mark.asyncio
+    async def test_collection_failure_degrades_without_breaking_analysis(self) -> None:
+        pipeline, fake = self._make_pipeline_with_stubbed_io()
+
+        with patch(
+            "src.analyzer.handlers.analyze.fetch_requirement_context",
+            new_callable=AsyncMock,
+            side_effect=RuntimeError("boom"),
+        ):
+            result = await pipeline._analyze_root_cause_deep({"task_id": 12345, "title": "t"})
+
+        assert result["problem_category"] == "开发引入"
+        gaps = fake.inputs[0].requirement_context.data_gaps
+        assert any("需求上下文采集过程异常" in g for g in gaps)

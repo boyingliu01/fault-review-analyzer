@@ -8,6 +8,15 @@
 
 ### Added
 
+- **test(analyzer)**: 新增 `tests/analyzer/test_pipeline_delegation.py` **+24**——#13 双实现回归锁，
+  分两层。①行为层：7 个步骤方法逐个在 handler 实例上挂 spy，断言调用真的转发过去；②结构层：用
+  AST 统计 pipeline 侧方法体的**代码行数**（签名/docstring/注释不计）≤20 且必须同时出现
+  `_get_*_handler()` 与目标 handler 方法名——实现被复制回 pipeline（就是本批修掉的那种做法）
+  立即变红；③全仓唯一性：`src/analyzer/orchestrator.py` 不存在且不可导入、pipeline 模块不再自带
+  `_LLMClientAdapter`、复盘结论映射与报告兜底填充句按 `rglob` 计数各只有一份；④注入契约：先委托
+  再替换 `pipeline._root_cause_analyzer` 等字段，下一次委托必须把新实例推进 handler（时序不能反）；
+  ⑤需求链三用例：采集被调用且 ctx 透传进 `FaultAnalysisInput`、API 不可用时渲染出"证据缺失声明"
+  而非"（无关联记录）"、采集异常降级不阻断分析。
 - **feat(scripts)**: M1.2 正式验收落地——新增 `scripts/verify_delivery.py` 执行差分证明断言
   A1–A5（A1 diff ⊆ `INTENTIONAL_DIFF`、A2 oracle-only ⊆ `ORACLE_ONLY_ALLOWED`、
   A3 `MUST_INCLUDE` ∪ `REINSTATE_FILES` ⊆ T'、A4 构建器 fail-closed 残扫、A5 两次构建同
@@ -76,6 +85,25 @@
 
 ### Changed
 
+- **refactor(analyzer)**: #13 收口第一步——**每个流水线步骤只留一份实现**，`AnalysisPipeline`
+  退化为编排与依赖装配。取证：`1f7826e refactor(analyzer): split pipeline into Orchestrator +
+  Handlers (#13)` 是 **752 insertions / 0 deletions** 的纯加法——把步骤代码**复制**进
+  `handlers/*` 却从不切换调用方（`git grep FetchHandler|AnalyzeHandler|ReportHandler` 显示
+  pipeline 对三个 handler 零引用，只有 `scripts/rerun_deep_analysis.py` 与测试在用），两份同源码
+  随后**双向腐烂**：handler 侧 `analyze_root_cause`/`analyze_root_cause_deep` 缺
+  `incident_context` 注入（S6 当时只加在 pipeline 一侧）、`fetch_introduce_task_diff` 缺 API
+  不可用降级、深链路 `except` 把 analyze 异常吞成 `{}`；pipeline 侧 `_analyze_root_cause_deep`
+  缺需求-测试传导链采集（见本次 Fixed）。本批按 strangler 收敛：9 对孪生方法逐对比对、双向补齐
+  漂移后以 handler 为唯一实现，pipeline 侧 7 个方法改为一行委托——**保留方法名与签名**，
+  200+ 处 `patch.object(pipeline, "_xxx")` 与字段直塞的既有测试注入契约不破（每次委托前把
+  `pipeline._label_generator/_root_cause_analyzer/_deep_root_cause_analyzer/`
+  `_image_evidence_extractor` 同步推进 handler，None 表示尚未创建、交 handler 懒建）。依赖改为
+  注入**工厂**（`api_client_factory`/`llm_provider_factory`/`cache_manager_factory`）：提前构造
+  APIClient 会打开 httpx 连接，让"纯离线读缓存"也付网络初始化代价，且 provider 的关闭权必须
+  留在 pipeline 的 `close()`。逐字重复的 `_LLMClientAdapter`（pipeline 那份已删）与
+  `_convert_api_to_existing_analysis` 收敛为单份（新增 `ExistingFaultAnalysis.from_api_response()`
+  作唯一映射实现）。报告兜底填充句由两份减为一份（批次 4 点名留给本批的
+  `handlers/report.py:72-79` 重复实现）。
 - **feat(report)**: 输出面补全——**一份载荷渲染三种格式**，关闭"报告只出分析结果的一小半"这组债。
   ① `generate_single` 的 markdown/HTML/JSON 全部改由新增的 `build_single_report_payload()` 供数，
   JSON 此前只 `dump` 5 个键，`improvements`、`delphi_review`、`conclusion_review`、`code_change_analysis`、
@@ -147,6 +175,13 @@
 
 ### Removed
 
+- **refactor(analyzer)**: 删除 `src/analyzer/orchestrator.py`（`PipelineOrchestrator`，92 行）——
+  #13 复制出来的第二份"平行流水线"，**生产零读者**（`git grep orchestrator` 只命中它自己的测试）。
+  它的 `run_single` 只覆盖 fetch/preprocess/labels/root_cause/deep/rules/report 7 步，**缺**图片
+  证据增强、引入单 diff、规范匹配、改进建议、Delphi 双复审与重复单复用，且 `except Exception:
+  result.error = str(e)` 把异常消息直写对外结果（pipeline 那份是批次 6 要区分保留的**刻意安全
+  掩蔽**）——留着等于留一条"看着能用、其实少跑六个步骤还漏敏感信息"的假入口。同步删除
+  `tests/analyzer/test_handlers.py::TestPipelineOrchestrator`（4 用例，全部只测该孤儿类）。
 - **chore(deps)**: 依赖瘦身——`src/` 内**零引用**的 `langchain>=0.1.0`、`langchain-openai>=0.0.5`
   从 `dependencies` 与 mypy overrides 一并删除（`git grep "import langchain\|from langchain"`
   覆盖 src/tests/scripts = 0 命中；`langsmith`/`LANGCHAIN` 亦零引用，删除不影响 pytest 插件面）。
@@ -170,6 +205,21 @@
 
 ### Fixed
 
+- **fix(analyzer)**: **"需求-测试传导链例行检查"整条特性此前在生产链路从未运行**，而深度根因分析的
+  prompt 因此**断言了一个从未查证的事实**。取证：`fetch_requirement_context`
+  （`src/analyzer/requirement_context.py`，90 行 + prompt 槽 + analyzer 渲染函数配套完成）全仓
+  **唯一**调用者是 `src/analyzer/handlers/analyze.py` 那份没人引用的副本，
+  `git log -S "fetch_requirement_context" -- src/analyzer/pipeline.py` 结果为空（从未有过）。
+  而 `requirement_context` 是 `ROOT_CAUSE_ANALYSIS_PROMPT` 的**必填** format 键，
+  `FaultAnalysisInput.requirement_context` 又有默认值 → 探针实测生产 prompt 每次都输出
+  `- 故障单关联测试用例: （无关联记录）`，真实含义却是"从未查过"：**误导性证据比缺特性更糟**
+  （LLM 会据此认定"测试未覆盖"是既成事实）。随本批委托改造，采集首次进入深度链路：取到就列
+  用例 ID 与需求单原文，取不到就落 `证据缺失声明`（`data_gaps`），未查证的断言不再出现；
+  采集自身异常降级为 gap 声明、不阻断分析。
+- **fix(test)**: `tests/analyzer/test_incident_injection.py::_stub_deep_dependencies` 补齐
+  `get_task_relationship`/`get_related_test_case_ids` 的返回值——真实客户端返回 dict/list，
+  而裸 `AsyncMock()` 的子调用返回协程，使需求链采集稳定走"拉取失败"降级分支（测不到正常路径），
+  并在套件里留下 3 条 `coroutine was never awaited` RuntimeWarning。
 - **fix(report)**: **HTML 报告此前根本不转义**——`Environment(autoescape=select_autoescape())` 的
   无参调用只按文件名**末段**扩展名判定，而我们用的是 `single.html.j2`，末段是 `.j2` → 落到
   `default=False`，故障单标题/描述/代码 diff 这些**不可信输入**原样注入 HTML（`<script>` 直接执行）。

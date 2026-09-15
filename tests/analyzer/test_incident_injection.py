@@ -131,6 +131,10 @@ def _stub_deep_dependencies(pipeline: AnalysisPipeline) -> None:
     """stub 深度链路外部依赖（API client + 图片证据提取），避免真实构造。"""
     api_client = AsyncMock()
     api_client.get_fault_analysis = AsyncMock(return_value={})
+    # 需求链采集会读 relationship / 关联用例的返回值结构（真实客户端返回 dict/list）。
+    # 不显式配置时子 Mock 返回协程，采集会走"拉取失败"降级分支，测不到正常路径。
+    api_client.get_task_relationship = AsyncMock(return_value={})
+    api_client.get_related_test_case_ids = AsyncMock(return_value=[])
     pipeline._api_client = api_client  # type: ignore[assignment]
     pipeline._image_evidence_extractor = SimpleNamespace(  # type: ignore[assignment]
         get_image_evidence=AsyncMock(return_value="")

@@ -65,6 +65,29 @@ class ExistingFaultAnalysis:
     test_conclusion: str = ""
     test_improve_stage: str = ""
 
+    @classmethod
+    def from_api_response(cls, api_data: dict[str, Any]) -> ExistingFaultAnalysis:
+        """从研发云复盘结论接口响应构造（camelCase → 本模型字段）
+
+        单一实现：此前 AnalysisPipeline 与 AnalyzeHandler 各有一份逐字重复的
+        `_convert_api_to_existing_analysis`，两份同源码新增字段时必然漏改一边。
+        """
+        dev_data = api_data.get("apiDevTaskAnalysis", {})
+        test_data = api_data.get("apiTestTaskAnalysis", {})
+
+        return cls(
+            dev_catalog=dev_data.get("catalog", ""),
+            dev_catalog_detail=dev_data.get("catalogDetail", ""),
+            dev_reason=dev_data.get("reason", ""),
+            dev_conclusion=dev_data.get("conclusion", ""),
+            dev_improve_stage=dev_data.get("improveStage", ""),
+            test_catalog=test_data.get("catalog", ""),
+            test_catalog_detail=test_data.get("catalogDetail", ""),
+            test_reason=test_data.get("reason", ""),
+            test_conclusion=test_data.get("conclusion", ""),
+            test_improve_stage=test_data.get("improveStage", ""),
+        )
+
 
 @dataclass
 class RootCause:
