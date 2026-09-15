@@ -14,13 +14,15 @@ from loguru import logger
 
 from src.analysis.root_cause import ExistingFaultAnalysis, FaultAnalysisInput, RequirementContext
 from src.analysis.root_cause import RootCauseAnalyzer as DeepRootCauseAnalyzer
-from src.analysis.root_cause.prompts import ROOT_CAUSE_SYSTEM_PROMPT
+from src.analysis.root_cause.prompts import ROOT_CAUSE_SYSTEM_PROMPT, render_incident_context
 from src.analyzer.introduce_diff import fetch_introduce_task_diff
 from src.analyzer.labeling import LabelGenerator
 from src.analyzer.reasoning import RootCauseAnalyzer
 from src.analyzer.requirement_context import fetch_requirement_context
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from src.preprocessor.models import ProcessedTask
 
 
@@ -38,8 +40,13 @@ class _LLMClientAdapter:
 class AnalyzeHandler:
     """Handles LLM-based analysis tasks.
 
-    Encapsulates label generation and root cause analysis logic
-    previously embedded in AnalysisPipeline.
+    这里是标签生成 / 根因分析 / 深度根因分析 / 引入单 diff 的**唯一实现**，
+    AnalysisPipeline 通过委托使用它（#13 收口：此前 pipeline 与 handler 各有一份，
+    已经双向腐烂 —— handler 缺 incident_context 注入、缺 API 不可用降级，
+    pipeline 缺需求-测试传导链采集）。
+
+    依赖支持两种注入形态：实例（脚本/测试直接喂）或工厂（pipeline 按配置懒建，
+    并自己持有关闭权 —— provider 的生命周期属于 pipeline 的 close()）。
     """
 
     def __init__(
@@ -48,12 +55,48 @@ class AnalyzeHandler:
         label_generator: LabelGenerator | None = None,
         root_cause_analyzer: RootCauseAnalyzer | None = None,
         api_client: Any | None = None,
+        llm_provider_factory: Callable[[], Any] | None = None,
+        api_client_factory: Callable[[], Any] | None = None,
+        image_evidence_extractor: Any | None = None,
     ) -> None:
         self._llm_provider = llm_provider
         self._label_generator = label_generator
         self._root_cause_analyzer = root_cause_analyzer
         self._deep_root_cause_analyzer: DeepRootCauseAnalyzer | None = None
         self._api_client = api_client
+        self._llm_provider_factory = llm_provider_factory
+        self._api_client_factory = api_client_factory
+        self._image_evidence_extractor = image_evidence_extractor
+
+    def _resolve_llm_provider(self) -> Any | None:
+        """返回 LLM provider（注入优先，其次工厂懒建并记忆）。"""
+        if self._llm_provider is None and self._llm_provider_factory is not None:
+            self._llm_provider = self._llm_provider_factory()
+        return self._llm_provider
+
+    def _resolve_api_client(self) -> Any | None:
+        """返回 API 客户端（注入优先，其次工厂懒建）；不可用时返回 None 而非抛出。
+
+        深度根因链路的每处 API 取证都是"有则更好、无则降级"，所以这里把构造失败
+        也归一成 None + 一条 warning；调用方一律走 Optional 分支，不再有第二条路径。
+        """
+        if self._api_client is not None:
+            return self._api_client
+        if self._api_client_factory is not None:
+            try:
+                self._api_client = self._api_client_factory()
+            except Exception as e:
+                logger.warning("API 客户端不可用，相关证据采集降级: {}", str(e)[:80])
+                return None
+        return self._api_client
+
+    def _get_image_evidence_extractor(self) -> Any:
+        """返回图片证据提取器（未注入时自建一个）。"""
+        if self._image_evidence_extractor is None:
+            from src.analyzer.image_evidence import ImageEvidenceExtractor
+
+            self._image_evidence_extractor = ImageEvidenceExtractor()
+        return self._image_evidence_extractor
 
     async def generate_labels(
         self,
@@ -70,7 +113,7 @@ class AnalyzeHandler:
             List of label dicts with name, confidence, category, description.
         """
         if self._label_generator is None:
-            self._label_generator = LabelGenerator(llm_provider=self._llm_provider)
+            self._label_generator = LabelGenerator(llm_provider=self._resolve_llm_provider())
 
         if not self._label_generator.is_available:
             return []
@@ -91,14 +134,19 @@ class AnalyzeHandler:
         ]
 
     async def fetch_introduce_task_diff(self, task_data: dict[str, Any]) -> str:
-        """拉取引入缺陷任务单的代码变更 diff（辅助代码走查，失败时降级为空串）。"""
-        return await fetch_introduce_task_diff(self._api_client, task_data)
+        """拉取引入缺陷任务单的代码变更 diff（辅助代码走查，失败时降级为空串）。
+
+        API 客户端拿不到（未配置 / 构造失败）同样降级为空串 —— 该守卫此前只存在于
+        pipeline 那份副本里，本副本没有，两边行为不一致。
+        """
+        return await fetch_introduce_task_diff(self._resolve_api_client(), task_data)
 
     async def analyze_root_cause(
         self,
         task_data: dict[str, Any],
         preprocessed: ProcessedTask,
         introduce_task_diff: str = "",
+        incident_context: dict[str, Any] | None = None,
     ) -> list[dict]:
         """Analyze root cause for a task using LLM.
 
@@ -107,12 +155,15 @@ class AnalyzeHandler:
             preprocessed: Preprocessed task data.
             introduce_task_diff: 引入缺陷任务单的代码变更 diff
                 （缺陷引入的直接候选证据；空串表示无引入单号）。
+            incident_context: 复盘文件附带的关联 Incident 信息（S6, design.md §5；
+                None 时分析行为与注入前逐字节一致）。
 
         Returns:
             List of root cause dicts with cause_type, description, evidence.
         """
         if self._root_cause_analyzer is None:
-            self._root_cause_analyzer = RootCauseAnalyzer(llm_provider=self._llm_provider)
+            provider = self._resolve_llm_provider()
+            self._root_cause_analyzer = RootCauseAnalyzer(llm_provider=provider)
 
         if not self._root_cause_analyzer.is_available:
             return []
@@ -121,6 +172,12 @@ class AnalyzeHandler:
         if introduce_task_diff:
             # 引入单 diff 作为独立 segment 注入（标签映射见 reasoning.generator）
             segments.append({"type": "introduce_task_diff", "content": introduce_task_diff})
+        if incident_context:
+            # 关联 Incident 信息作为独立 segment 注入（S6, design.md §5；
+            # DR-007 人工结论列在 render_incident_context 内过滤）
+            segments.append(
+                {"type": "incident", "content": render_incident_context(incident_context)}
+            )
 
         result = await self._root_cause_analyzer.analyze(task_data, segments)
 
@@ -141,16 +198,37 @@ class AnalyzeHandler:
         self._root_cause_analyzer = None
         self._deep_root_cause_analyzer = None
 
+    def set_label_generator(self, generator: LabelGenerator) -> None:
+        """Set or replace the label generator (调用方已持有实例时注入)。"""
+        self._label_generator = generator
+
+    def set_root_cause_analyzer(self, analyzer: RootCauseAnalyzer) -> None:
+        """Set or replace the root cause analyzer."""
+        self._root_cause_analyzer = analyzer
+
+    def set_deep_root_cause_analyzer(self, analyzer: DeepRootCauseAnalyzer) -> None:
+        """Set or replace the deep (5-layer) root cause analyzer."""
+        self._deep_root_cause_analyzer = analyzer
+
+    def set_image_evidence_extractor(self, extractor: Any) -> None:
+        """Set or replace the image evidence extractor（与主链路共用实例）。"""
+        self._image_evidence_extractor = extractor
+
     async def analyze_root_cause_deep(
         self,
         task_data: dict[str, Any],
         prior_root_causes: list[dict[str, Any]] | None = None,
         introduce_task_diff: str = "",
+        incident_context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Perform enhanced 5-layer deep root cause analysis.
 
         Fetches existing fault analysis from the API (复盘结论), builds a
         FaultAnalysisInput, and runs the DeepRootCauseAnalyzer.
+
+        证据采集三件套（复盘结论 / 截图 / 需求-测试传导链）任一取不到都只降级，
+        但 analyzer.analyze() 本身失败**照常抛出** —— 由调用方决定如何处理，
+        不在这里静默换成空结果（沿用 AnalysisPipeline 既有语义）。
 
         Args:
             task_data: Task data as dict.
@@ -158,12 +236,14 @@ class AnalyzeHandler:
                 作为深度分析的事实锚点，防止从描述文本脑补机制概念。
             introduce_task_diff: 引入缺陷任务单的代码变更 diff
                 （缺陷引入的直接候选证据；空串表示无引入单号）。
+            incident_context: 复盘文件附带的关联 Incident 信息（S6, design.md §5；
+                None 时 prompt 与注入前字节级一致）。
 
         Returns:
             Deep root cause analysis result dict, or empty dict if unavailable.
         """
         analyzer = self._get_deep_root_cause_analyzer()
-        if analyzer is None:
+        if analyzer is None or analyzer.llm_client is None:
             return {}
 
         # TaskInfo.model_dump() 后的字段名是 task_id（不是 task_no/taskId）
@@ -173,11 +253,13 @@ class AnalyzeHandler:
         if not task_no:
             return {}
 
+        api_client = self._resolve_api_client()
+
         # 获取现有故障复盘结论（API 不可用时降级为空）
         existing_analysis = ExistingFaultAnalysis()
-        if self._api_client is not None:
+        if api_client is not None:
             try:
-                existing_api_data = await self._api_client.get_fault_analysis(task_no)
+                existing_api_data = await api_client.get_fault_analysis(task_no)
                 existing_analysis = self._convert_api_to_existing_analysis(existing_api_data)
             except Exception as e:
                 logger.warning(f"获取故障复盘结论失败，使用空结论: {e}")
@@ -186,9 +268,8 @@ class AnalyzeHandler:
         # 使 5 层深挖基于完整信息（描述+截图）而非残缺文本。
         description = task_data.get("description", "")
         try:
-            from src.analyzer.image_evidence import ImageEvidenceExtractor
-
-            evidence = await ImageEvidenceExtractor().get_image_evidence(task_data)
+            # 与主分析链路共用同一实例（缓存与限流状态同源）
+            evidence = await self._get_image_evidence_extractor().get_image_evidence(task_data)
             if evidence:
                 description = f"{description}\n\n## 故障单截图证据\n{evidence}"
         except Exception as e:
@@ -197,7 +278,7 @@ class AnalyzeHandler:
         # 需求-测试传导链证据采集（例行检查输入，失败时降级为 gap 声明）
         requirement_ctx = RequirementContext()
         try:
-            requirement_ctx = await fetch_requirement_context(self._api_client, task_data)
+            requirement_ctx = await fetch_requirement_context(api_client, task_data)
         except Exception as e:
             logger.warning(f"需求上下文采集失败(降级忽略): {str(e)[:80]}")
             requirement_ctx.data_gaps.append("需求上下文采集过程异常")
@@ -216,41 +297,28 @@ class AnalyzeHandler:
             prior_root_causes=prior_root_causes or [],
             introduce_task_diff=introduce_task_diff,
             requirement_context=requirement_ctx,
+            incident_context=incident_context,
         )
 
-        try:
-            result = await analyzer.analyze(fault_input, existing_analysis)
-            return asdict(result)
-        except Exception as e:
-            logger.error(f"深度根因分析失败: {e}")
-            return {}
+        result = await analyzer.analyze(fault_input, existing_analysis)
+        return asdict(result)
 
     def _get_deep_root_cause_analyzer(self) -> DeepRootCauseAnalyzer | None:
         """Get or create DeepRootCauseAnalyzer."""
         if self._deep_root_cause_analyzer is not None:
             return self._deep_root_cause_analyzer
 
-        if self._llm_provider is None:
+        provider = self._resolve_llm_provider()
+        if provider is None:
             return None
 
-        adapter = _LLMClientAdapter(self._llm_provider)
+        adapter = _LLMClientAdapter(provider)
         self._deep_root_cause_analyzer = DeepRootCauseAnalyzer(adapter)
         return self._deep_root_cause_analyzer
 
     def _convert_api_to_existing_analysis(self, api_data: dict[str, Any]) -> ExistingFaultAnalysis:
-        """Convert API response to ExistingFaultAnalysis model."""
-        dev_data = api_data.get("apiDevTaskAnalysis", {})
-        test_data = api_data.get("apiTestTaskAnalysis", {})
+        """Convert API response to ExistingFaultAnalysis model.
 
-        return ExistingFaultAnalysis(
-            dev_catalog=dev_data.get("catalog", ""),
-            dev_catalog_detail=dev_data.get("catalogDetail", ""),
-            dev_reason=dev_data.get("reason", ""),
-            dev_conclusion=dev_data.get("conclusion", ""),
-            dev_improve_stage=dev_data.get("improveStage", ""),
-            test_catalog=test_data.get("catalog", ""),
-            test_catalog_detail=test_data.get("catalogDetail", ""),
-            test_reason=test_data.get("reason", ""),
-            test_conclusion=test_data.get("conclusion", ""),
-            test_improve_stage=test_data.get("improveStage", ""),
-        )
+        实现已收敛到 `ExistingFaultAnalysis.from_api_response()`，这里只是保留既有调用面。
+        """
+        return ExistingFaultAnalysis.from_api_response(api_data)

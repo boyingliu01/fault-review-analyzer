@@ -1,25 +1,23 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from loguru import logger
 
 from src.analysis.code_change_analyzer import CodeChangeAnalyzer
 from src.analysis.improvement_recommender import ImprovementRecommender
-from src.analysis.root_cause import ExistingFaultAnalysis, FaultAnalysisInput
+from src.analysis.root_cause import ExistingFaultAnalysis
 from src.analysis.root_cause import RootCauseAnalyzer as DeepRootCauseAnalyzer
-from src.analysis.root_cause.prompts import ROOT_CAUSE_SYSTEM_PROMPT, render_incident_context
 from src.analysis.standards_matcher import StandardsMatcher
 from src.analysis.violation_detector import ViolationDetector
 from src.analyzer.duplicate.detector import DuplicateDetector, candidate_from_task
 from src.analyzer.duplicate.reuser import apply_reused_conclusion
+from src.analyzer.handlers import AnalyzeHandler, FetchHandler, ReportHandler
 from src.analyzer.image_evidence import ImageEvidenceExtractor
-from src.analyzer.introduce_diff import fetch_introduce_task_diff
 from src.analyzer.labeling import LabelGenerator
 from src.analyzer.llm_provider import create_llm_provider
-from src.analyzer.reasoning import RootCauseAnalyzer
 from src.analyzer.review import (
     FAILURE_REASON_PREFIXES,
     ConclusionReviewer,
@@ -42,16 +40,10 @@ from src.report.generator import ReportFormat, ReportGenerator
 from src.rules.engine import RulesEngine
 from src.utils.diff_utils import extract_added_lines
 
-
-class _LLMClientAdapter:
-    """Adapter that converts generate(system, user) to generate(prompt)."""
-
-    def __init__(self, provider: Any) -> None:
-        self._provider = provider
-
-    async def generate(self, prompt: str) -> str:
-        """Generate using the provider with combined system and user prompt."""
-        return str(await self._provider.generate(system=ROOT_CAUSE_SYSTEM_PROMPT, user=prompt))
+if TYPE_CHECKING:
+    # 仅用于 __init__ 里的属性注解：函数体内 `self.x: T = ...` 的注解运行时不求值，
+    # 而本类已不再在运行时构造 RootCauseAnalyzer（实现搬进 AnalyzeHandler）。
+    from src.analyzer.reasoning import RootCauseAnalyzer
 
 
 @dataclass
@@ -137,6 +129,11 @@ class AnalysisPipeline:
         self._improvement_recommender: ImprovementRecommender | None = None
         self._delphi_reviewer: DelphiViolationReviewer | None = None
         self._conclusion_reviewer: ConclusionReviewer | None = None
+        # #13 收口：步骤实现住在 handlers/*，本类只做编排与依赖装配。
+        # 三个 handler 懒建（建 handler 不该触发任何 IO）。
+        self._fetch_handler: FetchHandler | None = None
+        self._analyze_handler: AnalyzeHandler | None = None
+        self._report_handler: ReportHandler | None = None
 
     async def __aenter__(self) -> "AnalysisPipeline":
         return self
@@ -190,6 +187,58 @@ class AnalysisPipeline:
         if provider is not None:
             self._llm_providers.append(provider)
         return provider
+
+    # ------------------------------------------------------------------
+    # Handler 装配（#13 收口）
+    #
+    # 每个分析步骤的**实现**住在 src/analyzer/handlers/*，本类只负责按配置装配
+    # 依赖（懒建、生命周期归本类 close()）与编排顺序。handler 需要"用时才建"的
+    # 依赖，因此注入的是工厂而不是实例：提前建 APIClient 会打开 httpx 连接，
+    # 让"纯离线读缓存"也付网络初始化的代价。
+    # ------------------------------------------------------------------
+
+    def _get_fetch_handler(self) -> FetchHandler:
+        """Get or create the fetch handler."""
+        if self._fetch_handler is None:
+            self._fetch_handler = FetchHandler(
+                use_cache=self._pipeline_config.use_cache,
+                max_concurrency=self._pipeline_config.max_concurrency,
+                api_client_factory=self._get_api_client,
+                cache_manager_factory=self._get_cache_manager,
+            )
+        return self._fetch_handler
+
+    def _get_analyze_handler(self) -> AnalyzeHandler:
+        """Get or create the analyze handler, synced with pipeline-held analyzers."""
+        if self._analyze_handler is None:
+            self._analyze_handler = AnalyzeHandler(
+                llm_provider_factory=lambda: self._create_llm_provider(
+                    self._config.get_config().llm
+                ),
+                api_client_factory=self._get_api_client,
+            )
+        handler = self._analyze_handler
+        # 图片证据提取器必须与主分析链路共用同一实例（缓存/限流状态同源）；
+        # 其余三个：调用方（含测试）会直接替换 pipeline 上的实例，每次委托前同步，
+        # 让那条既有注入路径继续生效。None 表示尚未创建，交给 handler 懒建。
+        handler.set_image_evidence_extractor(self._image_evidence_extractor)
+        if self._label_generator is not None:
+            handler.set_label_generator(self._label_generator)
+        if self._root_cause_analyzer is not None:
+            handler.set_root_cause_analyzer(self._root_cause_analyzer)
+        if self._deep_root_cause_analyzer is not None:
+            handler.set_deep_root_cause_analyzer(self._deep_root_cause_analyzer)
+        return handler
+
+    def _get_report_handler(self) -> ReportHandler:
+        """Get or create the report handler, synced with pipeline-owned collaborators."""
+        if self._report_handler is None:
+            self._report_handler = ReportHandler(rules_engine=self._rules_engine)
+        handler = self._report_handler
+        handler.set_rules_engine(self._rules_engine)
+        if self._report_generator is not None:
+            handler.set_report_generator(self._report_generator)
+        return handler
 
     async def run_single(
         self, task_id: int, *, incident_context: dict[str, Any] | None = None
@@ -959,24 +1008,10 @@ class AnalysisPipeline:
     async def _fetch_task(self, task_id: int) -> TaskInfo | None:
         """Fetch task from API or cache.
 
-        使用 get_full_task 以同时获取代码变更（development）和生产信息（production）。
+        实现住在 FetchHandler（使用 get_full_task 以同时获取代码变更 development
+        与生产信息 production）。本方法只是既有调用面（含测试注入点）。
         """
-        import asyncio
-
-        if self._pipeline_config.use_cache:
-            cache = self._get_cache_manager()
-            cached = await asyncio.to_thread(cache.load_task, task_id)
-            if cached:
-                return TaskInfo(**cached)
-
-        api = self._get_api_client()
-        task = await api.get_full_task(task_id)
-
-        if self._pipeline_config.use_cache:
-            cache = self._get_cache_manager()
-            await asyncio.to_thread(cache.save_task, task_id, task.model_dump(mode="json"))
-
-        return task
+        return await self._get_fetch_handler().fetch_task(task_id)
 
     def _get_code_change_analyzer(self) -> CodeChangeAnalyzer:
         """Get or create code change analyzer."""
@@ -1043,38 +1078,12 @@ class AnalysisPipeline:
         task_data: dict[str, Any],
         preprocessed: ProcessedTask,
     ) -> list[dict]:
-        """Generate labels for task."""
-        if self._label_generator is None:
-            llm_config = self._config.get_config().llm
-            provider = self._create_llm_provider(llm_config) if llm_config.api_key else None
-            self._label_generator = LabelGenerator(llm_provider=provider)
-
-        if not self._label_generator.is_available:
-            return []
-
-        result = await self._label_generator.generate(
-            task_data,
-            [{"type": s.type, "content": s.content} for s in preprocessed.segments],
-        )
-
-        return [
-            {
-                "name": label.name,
-                "confidence": label.confidence,
-                "category": label.category,
-                "description": label.description,
-            }
-            for label in result.labels
-        ]
+        """Generate labels for task (implementation: AnalyzeHandler.generate_labels)."""
+        return await self._get_analyze_handler().generate_labels(task_data, preprocessed)
 
     async def _fetch_introduce_task_diff(self, task_data: dict[str, Any]) -> str:
-        """拉取引入缺陷任务单的代码变更 diff（辅助代码走查，失败时降级为空串）。"""
-        try:
-            api = self._get_api_client()
-        except Exception as e:
-            logger.warning("API 客户端不可用，跳过引入单代码变更拉取: {}", str(e)[:80])
-            return ""
-        return await fetch_introduce_task_diff(api, task_data)
+        """拉取引入缺陷任务单的代码变更 diff（实现: AnalyzeHandler，失败降级为空串）。"""
+        return await self._get_analyze_handler().fetch_introduce_task_diff(task_data)
 
     async def _analyze_root_cause(
         self,
@@ -1083,54 +1092,21 @@ class AnalysisPipeline:
         introduce_task_diff: str = "",
         incident_context: dict[str, Any] | None = None,
     ) -> list[dict]:
-        """Analyze root cause for task."""
-        if self._root_cause_analyzer is None:
-            llm_config = self._config.get_config().llm
-            provider = self._create_llm_provider(llm_config) if llm_config.api_key else None
-            self._root_cause_analyzer = RootCauseAnalyzer(llm_provider=provider)
-
-        if not self._root_cause_analyzer.is_available:
-            return []
-
-        segments = [{"type": s.type, "content": s.content} for s in preprocessed.segments]
-        if introduce_task_diff:
-            # 引入单 diff 作为独立 segment 注入（标签映射见 reasoning.generator）
-            segments.append({"type": "introduce_task_diff", "content": introduce_task_diff})
-        if incident_context:
-            # 关联 Incident 信息作为独立 segment 注入（S6, design.md §5；
-            # DR-007 人工结论列在 render_incident_context 内过滤）
-            segments.append(
-                {"type": "incident", "content": render_incident_context(incident_context)}
-            )
-
-        result = await self._root_cause_analyzer.analyze(task_data, segments)
-
-        return [
-            {
-                "cause_type": rc.cause_type,
-                "description": rc.description,
-                "evidence": rc.evidence,
-            }
-            for rc in result.root_causes
-        ]
+        """Analyze root cause for task (implementation: AnalyzeHandler.analyze_root_cause)."""
+        return await self._get_analyze_handler().analyze_root_cause(
+            task_data,
+            preprocessed,
+            introduce_task_diff=introduce_task_diff,
+            incident_context=incident_context,
+        )
 
     def _convert_api_to_existing_analysis(self, api_data: dict[str, Any]) -> ExistingFaultAnalysis:
-        """Convert API response to ExistingFaultAnalysis model."""
-        dev_data = api_data.get("apiDevTaskAnalysis", {})
-        test_data = api_data.get("apiTestTaskAnalysis", {})
+        """Convert API response to ExistingFaultAnalysis model.
 
-        return ExistingFaultAnalysis(
-            dev_catalog=dev_data.get("catalog", ""),
-            dev_catalog_detail=dev_data.get("catalogDetail", ""),
-            dev_reason=dev_data.get("reason", ""),
-            dev_conclusion=dev_data.get("conclusion", ""),
-            dev_improve_stage=dev_data.get("improveStage", ""),
-            test_catalog=test_data.get("catalog", ""),
-            test_catalog_detail=test_data.get("catalogDetail", ""),
-            test_reason=test_data.get("reason", ""),
-            test_conclusion=test_data.get("conclusion", ""),
-            test_improve_stage=test_data.get("improveStage", ""),
-        )
+        映射实现已收敛到 `ExistingFaultAnalysis.from_api_response()`（此前本方法与
+        AnalyzeHandler 里那份逐字重复）。
+        """
+        return ExistingFaultAnalysis.from_api_response(api_data)
 
     async def _analyze_root_cause_deep(
         self,
@@ -1139,96 +1115,22 @@ class AnalysisPipeline:
         introduce_task_diff: str = "",
         incident_context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """Perform enhanced 5-layer root cause analysis.
+
+        实现住在 AnalyzeHandler.analyze_root_cause_deep（唯一一份）。委托后本链路
+        才吃到该实现里的"需求-测试传导链证据采集"——该特性此前只存在于 handler 副本，
+        pipeline 这份副本从未调用过 fetch_requirement_context（见 #13 收口说明）。
         """
-        Perform enhanced 5-layer root cause analysis.
-
-        Uses the new root cause analysis module with fault analysis input
-        and existing analysis from the API.
-        """
-        if self._deep_root_cause_analyzer is None:
-            llm_config = self._config.get_config().llm
-            provider = self._create_llm_provider(llm_config) if llm_config.api_key else None
-            if provider is not None:
-                adapter = _LLMClientAdapter(provider)
-                self._deep_root_cause_analyzer = DeepRootCauseAnalyzer(adapter)
-            else:
-                return {}
-
-        if (
-            self._deep_root_cause_analyzer is None
-            or self._deep_root_cause_analyzer.llm_client is None
-        ):
-            return {}
-
-        # TaskInfo.model_dump() 后的字段名是 task_id（不是 task_no/taskId）
-        task_no = str(
-            task_data.get("task_no") or task_data.get("taskId") or task_data.get("task_id") or ""
-        )
-        if not task_no:
-            return {}
-
-        # Get existing fault analysis from API
-        api = self._get_api_client()
-        try:
-            existing_api_data = await api.get_fault_analysis(task_no)
-        except Exception:
-            existing_api_data = {}
-
-        existing_analysis = self._convert_api_to_existing_analysis(existing_api_data)
-
-        # 图片证据注入：把故障单截图提取内容并入描述，
-        # 使 5 层深挖基于完整信息（描述+截图）而非残缺文本。
-        description = task_data.get("description", "")
-        try:
-            # 复用共享实例，避免重复创建（与主分析链路共用缓存）
-            evidence = await self._image_evidence_extractor.get_image_evidence(task_data)
-            if evidence:
-                description = f"{description}\n\n## 故障单截图证据\n{evidence}"
-        except Exception as e:
-            logger.warning(
-                "urId={} 图片证据注入失败(降级为纯描述): {}",
-                task_data.get("task_id"),
-                str(e)[:80],
-            )
-
-        # Build fault analysis input
-        fault_input = FaultAnalysisInput(
-            task_no=task_no,
-            title=task_data.get("title", ""),
-            description=description,
-            task_src=task_data.get("task_src", ""),
-            created_date=task_data.get("created_date", task_data.get("createdDate", "")),
-            finish_date=task_data.get("finish_date", task_data.get("finishDate", "")),
-            product_module_id=task_data.get("product_module_id")
-            or task_data.get("productModuleId"),
-            product_version_id=task_data.get("product_version_id")
-            or task_data.get("productVersionId"),
-            prior_root_causes=prior_root_causes or [],
+        return await self._get_analyze_handler().analyze_root_cause_deep(
+            task_data,
+            prior_root_causes=prior_root_causes,
             introduce_task_diff=introduce_task_diff,
             incident_context=incident_context,
         )
 
-        # Perform deep root cause analysis
-        result = await self._deep_root_cause_analyzer.analyze(fault_input, existing_analysis)
-
-        from dataclasses import asdict
-
-        return asdict(result)
-
     def _check_rules(self, task_data: dict[str, Any]) -> list[dict]:
-        """Check rules for task."""
-        violations = self._rules_engine.check(task_data)
-
-        return [
-            {
-                "rule_id": v.rule_id,
-                "rule_name": v.rule_name,
-                "severity": v.severity,
-                "message": v.message,
-                "evidence": v.evidence,
-            }
-            for v in violations
-        ]
+        """Check rules for task (implementation: ReportHandler.check_rules)."""
+        return self._get_report_handler().check_rules(task_data)
 
     def _get_violation_detector(self) -> ViolationDetector:
         """Get or create ViolationDetector with real standards."""
@@ -1374,32 +1276,21 @@ class AnalysisPipeline:
         delphi_review: dict[str, Any] | None = None,
         improvements: list[dict[str, Any]] | None = None,
     ) -> str:
-        """Generate report for task."""
-        if self._report_generator is None:
-            self._report_generator = ReportGenerator()
+        """Generate report for task.
 
-        # suggestions 只是"没有结构化行动项时"的兜底占位句。真实的改进措施来自
-        # _generate_improvements（result.improvements，带 priority/验收标准/关联规范），
-        # 它此前从未进过报告——报告里那几行"建议加强相关环节的质量把控"是填充句，
-        # 既不含信息也压住了真数据。违规项同样不再混进建议： violations 自有章节。
-        suggestions: list[str] = []
-        if not improvements and root_causes:
-            suggestions = [
-                f"针对{rc.get('cause_type', '未知')}类型问题，建议加强相关环节的质量把控"
-                for rc in root_causes[:3]
-            ]
-
-        return self._report_generator.generate_single(
-            task_data=task_data,
-            segments=preprocessed.get("segments", []),
-            labels=labels or [],
-            root_causes=root_causes or [],
-            suggestions=suggestions,
-            format=self._pipeline_config.report_format,
+        实现住在 ReportHandler.generate_report（唯一一份）：兜底填充句只在那一处
+        生成，且仅当没有结构化 improvements 时才使用。
+        """
+        return self._get_report_handler().generate_report(
+            task_data,
+            preprocessed,
+            labels,
+            root_causes,
             violations=violations,
             code_change_analysis=code_change_analysis,
             standard_matches=standard_matches,
             conclusion_review=conclusion_review,
             delphi_review=delphi_review,
             improvements=improvements,
+            format=self._pipeline_config.report_format,
         )

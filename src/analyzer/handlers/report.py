@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.report.generator import ReportGenerator
+from src.report.generator import ReportFormat, ReportGenerator
 from src.rules.engine import RulesEngine
 
 
@@ -25,6 +25,14 @@ class ReportHandler:
     ) -> None:
         self._rules_engine = rules_engine or RulesEngine()
         self._report_generator = report_generator
+
+    def set_rules_engine(self, engine: RulesEngine) -> None:
+        """Set or replace the rules engine."""
+        self._rules_engine = engine
+
+    def set_report_generator(self, generator: ReportGenerator) -> None:
+        """Set or replace the report generator."""
+        self._report_generator = generator
 
     def check_rules(self, task_data: dict[str, Any]) -> list[dict]:
         """Check rules for a task.
@@ -54,14 +62,34 @@ class ReportHandler:
         preprocessed: dict[str, Any],
         labels: list[dict] | None = None,
         root_causes: list[dict] | None = None,
+        violations: list[dict] | None = None,
+        code_change_analysis: dict[str, Any] | None = None,
+        standard_matches: list[dict] | None = None,
+        conclusion_review: dict[str, Any] | None = None,
+        delphi_review: dict[str, Any] | None = None,
+        improvements: list[dict[str, Any]] | None = None,
+        format: ReportFormat = ReportFormat.MARKDOWN,
     ) -> str:
         """Generate a report for a task.
+
+        这是报告渲染的**唯一实现**（AnalysisPipeline 通过委托使用它）。此前本方法
+        自己现造一份"针对 X 类型问题，建议加强相关环节的质量把控"的填充句，与
+        pipeline 那份逐字重复——两份同源码迟早分叉，故只在这里保留**一处**，且只在
+        确实没有结构化行动项（improvements）时才用作兜底。违规项不混进建议：
+        violations 自有章节。
 
         Args:
             task_data: Task data as dict.
             preprocessed: Preprocessed task data dict.
             labels: Generated labels (optional).
             root_causes: Identified root causes (optional).
+            violations: Rule violations (optional).
+            code_change_analysis: Code change analysis result (optional).
+            standard_matches: Standards match results (optional).
+            conclusion_review: 结论域 Delphi 复审记录 (optional).
+            delphi_review: 违规域 Delphi 复审记录 (optional).
+            improvements: 结构化改进措施（优先于兜底填充句）(optional).
+            format: 输出格式，默认 markdown。
 
         Returns:
             Generated report as string.
@@ -69,8 +97,8 @@ class ReportHandler:
         if self._report_generator is None:
             self._report_generator = ReportGenerator()
 
-        suggestions = []
-        if root_causes:
+        suggestions: list[str] = []
+        if not improvements and root_causes:
             suggestions = [
                 f"针对{rc.get('cause_type', '未知')}类型问题，建议加强相关环节的质量把控"
                 for rc in root_causes[:3]
@@ -82,4 +110,11 @@ class ReportHandler:
             labels=labels or [],
             root_causes=root_causes or [],
             suggestions=suggestions,
+            format=format,
+            violations=violations,
+            code_change_analysis=code_change_analysis,
+            standard_matches=standard_matches,
+            conclusion_review=conclusion_review,
+            delphi_review=delphi_review,
+            improvements=improvements,
         )
