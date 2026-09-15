@@ -6,13 +6,11 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from src.analysis.code_change_analyzer import CodeChangeAnalyzer
-from src.analysis.improvement_recommender import ImprovementRecommender
+from src.analysis.improvement_recommender import regenerate_improvements
 from src.analysis.root_cause import ExistingFaultAnalysis
 from src.analysis.root_cause import RootCauseAnalyzer as DeepRootCauseAnalyzer
 from src.analysis.standards_matcher import StandardsMatcher
 from src.analysis.violation_detector import ViolationDetector
-from src.analyzer.duplicate.detector import DuplicateDetector, candidate_from_task
-from src.analyzer.duplicate.reuser import apply_reused_conclusion
 from src.analyzer.handlers import (
     AnalyzeHandler,
     ClusterHandler,
@@ -20,19 +18,14 @@ from src.analyzer.handlers import (
     FetchHandler,
     PreprocessHandler,
     ReportHandler,
+    ReuseHandler,
+    ReviewHandler,
+    StandardsHandler,
 )
 from src.analyzer.image_evidence import ImageEvidenceExtractor
 from src.analyzer.labeling import LabelGenerator
 from src.analyzer.llm_provider import create_llm_provider
-from src.analyzer.review import (
-    FAILURE_REASON_PREFIXES,
-    ConclusionReviewer,
-    DelphiViolationReviewer,
-    apply_conclusion_review,
-    apply_review,
-    build_conclusion_fault_info,
-    build_violation_fault_info,
-)
+from src.analyzer.review import ConclusionReviewer, DelphiViolationReviewer
 from src.api.client import APIClient
 from src.api.models import TaskInfo
 from src.cache.manager import CacheManager
@@ -131,15 +124,17 @@ class AnalysisPipeline:
         self._violation_detector: ViolationDetector | None = None
         self._standards_matcher: StandardsMatcher | None = None
         self._report_generator: ReportGenerator | None = None
-        self._improvement_recommender: ImprovementRecommender | None = None
         self._delphi_reviewer: DelphiViolationReviewer | None = None
         self._conclusion_reviewer: ConclusionReviewer | None = None
         # #13 收口：步骤实现住在 handlers/*，本类只做编排与依赖装配。
-        # 六个 handler 懒建（建 handler 不该触发任何 IO）。
+        # 各 handler 懒建（建 handler 不该触发任何 IO）。
         self._fetch_handler: FetchHandler | None = None
         self._preprocess_handler: PreprocessHandler | None = None
         self._cluster_handler: ClusterHandler | None = None
         self._code_analysis_handler: CodeAnalysisHandler | None = None
+        self._reuse_handler: ReuseHandler | None = None
+        self._review_handler: ReviewHandler | None = None
+        self._standards_handler: StandardsHandler | None = None
         self._analyze_handler: AnalyzeHandler | None = None
         self._report_handler: ReportHandler | None = None
 
@@ -261,6 +256,36 @@ class AnalysisPipeline:
         if not llm_config.api_key:
             return None
         return self._create_llm_provider(llm_config)
+
+    def _get_reuse_handler(self) -> ReuseHandler:
+        """Get or create the duplicate-reuse handler (cache manager resolved per call)."""
+        if self._reuse_handler is None:
+            # lambda 读当前属性：`pipeline._cache_manager = None/MagicMock()` 是
+            # 既有注入路径，构造期取实例会让它失效。
+            self._reuse_handler = ReuseHandler(cache_manager_factory=lambda: self._cache_manager)
+        return self._reuse_handler
+
+    def _get_review_handler(self) -> ReviewHandler:
+        """Get or create the Delphi review handler, wired to pipeline's reviewers."""
+        if self._review_handler is None:
+            # 工厂写 lambda：复审器在本类按配置懒建（provider 要登记进
+            # `_llm_providers` 由 `close()` 收尾），且 `pipeline._conclusion_reviewer
+            # = fake` 这类注入必须每次调用重新解析。
+            self._review_handler = ReviewHandler(
+                violation_reviewer_factory=lambda: self._get_delphi_reviewer(),
+                conclusion_reviewer_factory=lambda: self._get_conclusion_reviewer(),
+            )
+        return self._review_handler
+
+    def _get_standards_handler(self) -> StandardsHandler:
+        """Get or create the standards handler (matcher resolved per call)."""
+        if self._standards_handler is None:
+            # lambda 而不是绑定方法：`patch.object(pipeline, "_get_standards_matcher")`
+            # 是既有注入点，构造期取绑定方法会把 patch 之前的实现冻在 handler 里。
+            self._standards_handler = StandardsHandler(
+                matcher_factory=lambda: self._get_standards_matcher()
+            )
+        return self._standards_handler
 
     def _ensure_label_generator(self) -> LabelGenerator:
         """Build the label generator once, reusing the pipeline's LLM provider factory.
@@ -433,75 +458,27 @@ class AnalysisPipeline:
                     incident_context=incident_context,
                 )
 
-    def _get_cache_tasks(self) -> list[dict[str, Any]]:
-        """读取缓存任务清单供重复单识别（无缓存或读取失败时空列表降级）。"""
-        if self._cache_manager is None:
-            return []
-        try:
-            return list(self._cache_manager.get_all_tasks() or [])
-        except Exception as e:
-            logger.warning("读取缓存任务清单失败，重复单识别跳过: {}", str(e)[:100])
-            return []
-
     async def _try_reuse_related_conclusion(
         self, task_dict: dict[str, Any], result: PipelineResult
     ) -> bool:
-        """重复单结论复用：识别关联主单，命中 strong 即直接取其复盘结论。
+        """重复单结论复用：命中即跳过根因 LLM（识别与裁决实现住在 ReuseHandler）。
 
-        三层识别优先级见 DuplicateDetector：issue no 相同（确定性，不比对
-        内容）、显式 relationship、内容相似度。主单须已有复盘结论方可作为
-        复用来源；borderline 仅记录不自动复用（由批量校正脚本出清单人工
-        确认）。未命中返回 False，流程照常走根因 LLM。
+        本方法只保留两处编排判断：灰度开关关掉就整步跳过、复用记录写回哪几个字段。
         """
         if not self._pipeline_config.reuse_related_conclusion:
             return False
-        concl_provider = self._pipeline_config.related_conclusion_provider
-        issue_provider = self._pipeline_config.issue_no_provider
-
-        def _record(tid: int) -> dict[str, Any] | None:
-            if concl_provider is None:
-                return None
-            try:
-                return concl_provider(tid)
-            except Exception as e:
-                logger.warning("urId={} 关联结论查询失败: {}", tid, str(e)[:100])
-                return None
-
-        def _issue_no(tid: int) -> str:
-            if issue_provider is None:
-                return ""
-            try:
-                return str(issue_provider(tid) or "")
-            except Exception as e:
-                logger.warning("urId={} issue no 查询失败: {}", tid, str(e)[:100])
-                return ""
-
-        task_id = int(task_dict.get("task_id", 0) or 0)
-        target = candidate_from_task(task_dict, None, _issue_no(task_id))
-        candidates = [
-            candidate_from_task(t, _record(tid), _issue_no(tid))
-            for t in self._get_cache_tasks()
-            if (tid := int(t.get("task_id", 0) or 0)) != target.task_id
-        ]
-        pair = DuplicateDetector().find_related(target, candidates)
-        if pair is None or pair.verdict != "strong":
+        reused = await self._get_reuse_handler().try_reuse(
+            task_dict,
+            conclusion_provider=self._pipeline_config.related_conclusion_provider,
+            issue_no_provider=self._pipeline_config.issue_no_provider,
+        )
+        if reused is None:
             return False
-        master_rec = _record(pair.master_id)
-        if not master_rec or not master_rec.get("root_causes"):
-            # 主单结论缺失（如缓存清理过）：宁可重盘不空转
-            return False
-        reused = apply_reused_conclusion({}, master_rec, pair)
         result.root_causes = reused["root_causes"]
         result.improvements = reused["improvements"]  # 随结论复用，防旧建议脱节
         result.conclusion_review = reused["conclusion_review"]
         if reused.get("deep_root_causes"):
             result.deep_root_causes = reused["deep_root_causes"]
-        logger.info(
-            "urId={} 复用关联单 {} 的复盘结论（source={}，跳过根因 LLM 与结论域复审）",
-            task_id,
-            pair.master_id,
-            pair.source,
-        )
         return True
 
     async def _analyze_code_changes(self, task_data: TaskInfo, result: PipelineResult) -> None:
@@ -575,33 +552,19 @@ class AnalysisPipeline:
     async def _review_violations_with_delphi(
         self, task_data: TaskInfo, result: PipelineResult
     ) -> None:
-        """Delphi 复审：多专家共识裁决违规初筛候选。
+        """Delphi 复审违规初筛候选（裁决实现住在 ReviewHandler）。
 
-        共识误报/证据不足 -> 撤销（记入复审审计）；共识成立 -> 保留附专家
-        依据；轮次用尽仍分歧 -> 保留并标记 diverged 待人工裁决。复审失败时
-        保守保留全部候选，不影响主分析流程。
+        本方法只保留两处编排判断：没有候选就不必建复审器、复审结果写回哪两个字段。
         """
         violations = result.violations or []
         if not violations:
             return
-        reviewer = self._get_delphi_reviewer()
-        if reviewer is None:
+        outcome = await self._get_review_handler().review_violations(
+            task_data.model_dump(mode="json"), violations
+        )
+        if outcome is None:  # 复审器未启用/无凭据：保守保留全部候选
             return
-
-        # 证据材料统一入口（rank 5）：违规域 code_snippet 仅新增行，对齐初筛命中面
-        fault_info = build_violation_fault_info(task_data.model_dump(mode="json"))
-        review = await reviewer.review(fault_info, violations)
-        kept, revoked = apply_review(violations, review)
-        if revoked:
-            logger.info(
-                "urId={} Delphi 复审撤销 {} 条违规: {}",
-                task_data.task_id,
-                len(revoked),
-                [v.get("rule_id") for v in revoked],
-            )
-        result.violations = kept
-        review["revoked"] = revoked
-        result.delphi_review = review
+        result.violations, result.delphi_review = outcome
 
     def _get_delphi_reviewer(self) -> DelphiViolationReviewer | None:
         """懒创建 Delphi 复审器（未启用或无 LLM 凭据时返回 None）。"""
@@ -619,12 +582,10 @@ class AnalysisPipeline:
     async def _review_conclusions_with_delphi(
         self, task_data: TaskInfo, result: PipelineResult
     ) -> None:
-        """结论域 Delphi 复审：多专家共识裁决复盘结论。
+        """结论域 Delphi 复审（裁决与标注实现住在 ReviewHandler）。
 
-        refuted/证据不足 -> 移出主列表（记入 revoked 审计，全撤时标记
-        pending_rebuild 待人工重建）；diverged/复审失败 -> 保守保留附
-        conclusion_verdict 待人工标记。存在撤销且已有深度结论时附
-        deep_impact 标注；全专家连续失败时附 reviewer_error 可观测标注。
+        本方法保留的是三条编排判断：复用自主单的结论其复审状态已一并继承、
+        没有结论就不必建复审器、裁决结果写回哪两个字段。
         """
         if (result.conclusion_review or {}).get("reused_from"):
             # 结论复用自主单（reused_from 审计在案），复审状态一并继承，
@@ -633,39 +594,15 @@ class AnalysisPipeline:
         conclusions = result.root_causes or []
         if not conclusions:
             return
-        reviewer = self._get_conclusion_reviewer()
-        if reviewer is None:
-            return
-
-        # 证据材料统一入口（rank 5）：结论域 code_snippet 含新增+删除行，并透传
-        # 截图 OCR（image_evidence）——INV-3 反证锚定面必须与脚本侧同源，否则
-        # 锚定面偏小会把 refuted 降级为 insufficient_evidence 而误撤有效结论
-        fault_info = build_conclusion_fault_info(
-            task_data.model_dump(mode="json"), result.image_evidence
+        outcome = await self._get_review_handler().review_conclusions(
+            task_data.model_dump(mode="json"),
+            conclusions,
+            image_evidence=result.image_evidence,
+            has_deep_conclusions=bool(result.deep_root_causes),
         )
-        review = await reviewer.review(fault_info, conclusions)
-        kept, revoked = apply_conclusion_review(conclusions, review)
-        if revoked:
-            logger.info(
-                "urId={} 结论域 Delphi 复审撤销 {} 条复盘结论: {}",
-                task_data.task_id,
-                len(revoked),
-                [c.get("cause_type") for c in revoked],
-            )
-        result.root_causes = kept
-        review["revoked"] = revoked
-        if not kept:
-            # 全单撤销：结论待人工重建（不自动重算，见 sprint 决策记录）
-            review["conclusion_status"] = "pending_rebuild"
-        if revoked and result.deep_root_causes:
-            review["deep_impact"] = f"本单 {len(revoked)} 条复盘结论被撤销，深度结论可能受影响"
-        opinions = [op for item in review.get("items", []) for op in item.get("opinions", [])]
-        if opinions and all(
-            str(op.get("reason", "")).startswith(FAILURE_REASON_PREFIXES) for op in opinions
-        ):
-            # 全专家连续失败：结论未被真实复核（均为兜底 diverged），标注供人工甄别
-            review["reviewer_error"] = True
-        result.conclusion_review = review
+        if outcome is None:  # 复审器未启用/无凭据：结论原样保留
+            return
+        result.root_causes, result.conclusion_review = outcome
 
     def _get_conclusion_reviewer(self) -> ConclusionReviewer | None:
         """懒创建结论域复审器（未启用或无 LLM 凭据时返回 None）。"""
@@ -681,105 +618,47 @@ class AnalysisPipeline:
         return self._conclusion_reviewer
 
     async def _match_standards(self, task_data: TaskInfo, result: PipelineResult) -> None:
-        """将故障分析结论与研发规范库做语义匹配（embedding召回+LLM精排）。
+        """将分析结论与研发规范库做语义匹配（实现住在 StandardsHandler）。
 
-        查询文本由分析结论构成：故障标题 + 标签 + 根因 + 代码变更分析，
-        确保匹配由"结论"驱动而非仅由原始故障描述驱动。
+        本方法只保留两处编排判断：开关关掉整步跳过、命中结果写回哪个字段
+        （无命中时不覆写，保留复用/上游已有的匹配记录）。
         """
         if not self._pipeline_config.match_standards:
             return
 
-        query_text = self._build_standards_query(task_data, result)
-        if not query_text:
-            return
-
-        matcher = self._get_standards_matcher()
-        match_result = await matcher.match(query_text)
-
-        if match_result.matches:
-            result.standard_matches = [m.to_dict() for m in match_result.matches]
-            violated = [m.rule_id for m in match_result.violated]
-            if violated:
-                logger.info(f"规范匹配命中违规条款: {violated}")
+        matches = await self._get_standards_handler().match(
+            task_data,
+            labels=result.labels,
+            root_causes=result.root_causes,
+            code_change_analysis=result.code_change_analysis,
+        )
+        if matches:
+            result.standard_matches = matches
 
     def _build_standards_query(self, task_data: TaskInfo, result: PipelineResult) -> str:
-        """构造规范匹配查询文本（分析结论驱动）。"""
-        parts: list[str] = [task_data.title or ""]
-
-        for label in result.labels or []:
-            parts.append(f"{label.get('name', '')} {label.get('description', '')}")
-
-        for rc in result.root_causes or []:
-            parts.append(f"{rc.get('cause_type', '')} {rc.get('description', '')}")
-
-        if result.code_change_analysis:
-            analysis_text = result.code_change_analysis.get("analysis_text", "")
-            if analysis_text:
-                parts.append(analysis_text[:1000])
-
-        # 结论不足时补充故障描述，保证召回效果
-        if sum(len(p) for p in parts) < 100 and task_data.description:
-            parts.append(task_data.description[:1000])
-
-        return "\n".join(p for p in parts if p).strip()
+        """构造规范匹配查询文本（实现住在 StandardsHandler，本方法留在既有调用面上）。"""
+        return self._get_standards_handler().build_query(
+            task_data,
+            labels=result.labels,
+            root_causes=result.root_causes,
+            code_change_analysis=result.code_change_analysis,
+        )
 
     def _generate_improvements(self, result: PipelineResult) -> None:
-        """基于根因和违规项生成改进建议与行动项（GAP G4）。
+        """基于当前复盘结论与违规项生成改进建议（GAP G4）。
 
-        将高频根因映射到可落地的改进措施，作为流水线输出（PipelineResult.improvements）。
+        组装口径的唯一实现是 `regenerate_improvements`（cause_type 优先、违规
+        rule_name 关联 rule_id、top_n=5、"证据不足"类结论不参与映射）。本方法只
+        保留两条编排判断：已被复用结论填充过就不覆盖、结果写回哪个字段。
         """
         if result.improvements is not None:
             return
-
-        # 收集根因文本
-        root_causes: list[str] = []
-        for rc in result.root_causes or []:
-            cause = rc.get("cause_type") or rc.get("description")
-            if cause:
-                root_causes.append(str(cause))
-
-        if not root_causes:
-            result.improvements = []
-            return
-
-        # 收集违规根因（带 rule_id 的违规项）
-        violation_causes: list[str] = []
-        rule_ids_by_cause: dict[str, list[str]] = {}
-        for v in result.violations or []:
-            name = v.get("rule_name") or v.get("rule_id")
-            if name:
-                name_str = str(name)
-                violation_causes.append(name_str)
-                rule_id = v.get("rule_id")
-                if rule_id:
-                    rule_ids_by_cause.setdefault(name_str, []).append(str(rule_id))
-
-        recommender = self._get_improvement_recommender()
-        measures = recommender.recommend_measures(
-            root_causes=root_causes,
-            violation_causes=violation_causes or None,
-            top_n=5,
-            rule_ids_by_cause=rule_ids_by_cause or None,
-        )
-
-        result.improvements = [
+        result.improvements = regenerate_improvements(
             {
-                "root_cause": m.root_cause,
-                "measure": m.measure,
-                "acceptance_criteria": m.acceptance_criteria,
-                "expected_impact": m.expected_impact,
-                "priority": m.priority,
-                "category": m.category,
-                "rule_ids": m.rule_ids,
+                "root_causes": result.root_causes or [],
+                "violations": result.violations or [],
             }
-            for m in measures
-        ]
-
-    def _get_improvement_recommender(self) -> ImprovementRecommender:
-        """Get or create ImprovementRecommender."""
-        if self._improvement_recommender is None:
-            self._improvement_recommender = ImprovementRecommender()
-        return self._improvement_recommender
+        )
 
     def _get_standards_matcher(self) -> StandardsMatcher:
         """Get or create StandardsMatcher（复用embedding与LLM配置）。"""

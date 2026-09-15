@@ -8,6 +8,22 @@
 
 ### Added
 
+- **test(analyzer)**: #13 收口第四步的测试面 **+49**（全量 2195 passed、覆盖率 88.58%）。① 新增
+  `tests/analyzer/test_handlers_review_reuse_standards.py`（25 用例，满足 #13 AC「每个 Handler
+  有独立单元测试」）——不经过 pipeline 直接驱动三个新 handler：复审两域的四种结局（无复审器→
+  返回 `None` 让调用方原样保留、共识误报→撤销并落 `review["revoked"]` 审计、全单撤销→
+  `pending_rebuild`、部分撤销→保留其余并附 `deep_impact`）、证据入口逐位锚定（`build_violation_fault_info(task_data)`
+  与 `build_conclusion_fault_info(task_data, image_evidence)` 的实参断言，INV-3 锚定面与脚本侧同源）、
+  `reviewer_error` 的可观测性（全专家失败才标注，掺进一条真实意见即消警）、缓存清单三态（无缓存 /
+  读失败降级空列表 / 工厂每次重解析）、复用命中回传四字段与 `reused_from.source == "issue_no"`、
+  主单结论缺失不复用、空查询不建 matcher、规范查询文本由**结论**构成且不足 100 字才补描述。②
+  `test_pipeline_delegation.py` +24：`_build_standards_query` 进委托表；新增
+  `TestOrchestrationOnlyDelegates`——四个"handler 返回 None 或需解包写回"的委托逐个锁「调用确实
+  发生 + 字段落点正确 + 门控不误触依赖」（`_DELEGATES` 的结果透传断言对它们不适用）；
+  `_UNIQUE_STAGE_MARKERS` 加 3 条新 handler 专属文案；反孪生锁 +4：pipeline 源码不得再出现
+  `DuplicateDetector`/`candidate_from_task`/`FAILURE_REASON_PREFIXES` 与各步指纹、`recommend_measures(`
+  在 `src/` 与 `scripts/` 的唯一读者就是 `regenerate_improvements` 自己、
+  `_get_improvement_recommender`/`_get_cache_tasks` 不再存在、三个校正脚本必须复用唯一口径。
 - **test(analyzer)**: 新增 `tests/analyzer/test_pipeline_delegation.py` **+24**——#13 双实现回归锁，
   分两层。①行为层：7 个步骤方法逐个在 handler 实例上挂 spy，断言调用真的转发过去；②结构层：用
   AST 统计 pipeline 侧方法体的**代码行数**（签名/docstring/注释不计）≤20 且必须同时出现
@@ -111,6 +127,23 @@
 
 ### Changed
 
+- **refactor(analyzer)**: #13 收口第四步（本 issue 收口）——**把最后四块步骤实现搬出 pipeline**
+  （1092 → 971 行）。收口后 pipeline 只剩三类东西：编排（`run_single` 40 行、`run_clustering` 31、
+  `_analyze_with_llm` 31）、依赖装配（`__init__` 与 9 个 `_get_*`）、生命周期（`close`）。搬出内容：
+  ① Delphi 双域复审 → 新建 `handlers/review.py`（`ReviewHandler`：裁决 + `pending_rebuild`/
+  `deep_impact`/`reviewer_error` 三类人工甄别标注）；② 重复单识别与主单结论复用 → 新建
+  `handlers/reuse.py`（`ReuseHandler`：三层识别、`_cache_tasks` 读失败降级）；③ 规范查询构造与
+  条款召回 → 新建 `handlers/standards.py`（`StandardsHandler`）；④ 改进建议组装改调
+  `regenerate_improvements`（见本次 Fixed）。两处**不设 handler** 并写明判据：向量化已在
+  `src/embedding/generator.py`（pipeline 侧只剩 1 行调用）、改进建议已在
+  `src/analysis/improvement_recommender.py`——#13 要的是"pipeline 只留编排"，不是"每步配一个壳"。
+  复审器与 matcher 的**创建权仍留 pipeline**（`_get_delphi_reviewer`/`_get_conclusion_reviewer` 要把
+  LLM provider 登记进 `_llm_providers` 交给 `close()` 收尾，属依赖装配而非步骤实现），handler 只按
+  工厂取用；工厂一律写成 `lambda: self._get_xxx()` / `lambda: self._cache_manager` 而非绑定方法或
+  构造期取值——`pipeline._cache_manager = None`、`pipeline._conclusion_reviewer = fake` 这类既有注入
+  发生在委托**之后**，冻结取值会让注入静默失效（退回真实 LLM/SQLite）。5 个既有测试注入点
+  （`_review_conclusions_with_delphi` 被 patch 9 次、`_get_delphi_reviewer` 3 次等）保留方法名与
+  签名改为一行转发，200+ 处 `patch.object(pipeline, ...)` 不破。
 - **refactor(analyzer)**: #13 收口第一步——**每个流水线步骤只留一份实现**，`AnalysisPipeline`
   退化为编排与依赖装配。取证：`1f7826e refactor(analyzer): split pipeline into Orchestrator +
   Handlers (#13)` 是 **752 insertions / 0 deletions** 的纯加法——把步骤代码**复制**进
@@ -238,6 +271,15 @@
 
 ### Removed
 
+- **refactor(analyzer, scripts)**: 删除三处"看起来在用、其实是被替换掉的第二份"：①
+  `scripts/rerun_improvements.py::compute_improvements`（44 行，pipeline stale 副本的复制，
+  改调 `regenerate_improvements`，见本次 Fixed）；② `AnalysisPipeline._get_improvement_recommender`
+  与它持有的 `ImprovementRecommender` 实例（口径唯一实现不需要流水线养一份推荐器）；③
+  `AnalysisPipeline._get_cache_tasks`（缓存清单读取由 `ReuseHandler._cache_tasks` 承接，异常降级
+  语义不变）。三者删后 `git grep` 全仓零读者。同步删掉 pipeline 侧随实现搬走的 9 个 import
+  （`DuplicateDetector`/`candidate_from_task`/`apply_reused_conclusion`/`apply_review`/
+  `apply_conclusion_review`/`build_*_fault_info`/`FAILURE_REASON_PREFIXES`/`ImprovementRecommender`）——
+  留着它们就是"pipeline 还管这些"的假信号。
 - **refactor(analyzer)**: 删除 `src/analyzer/orchestrator.py`（`PipelineOrchestrator`，92 行）——
   #13 复制出来的第二份"平行流水线"，**生产零读者**（`git grep orchestrator` 只命中它自己的测试）。
   它的 `run_single` 只覆盖 fetch/preprocess/labels/root_cause/deep/rules/report 7 步，**缺**图片
@@ -272,6 +314,20 @@
 
 ### Fixed
 
+- **fix(analyzer)**: **改进建议组装有三份实现，pipeline 那份从未拿到"证据不足不参与映射"的策略
+  修正**——同一单在线复盘与离线校正会给出**不同的** improvements，且在线版会把人工引向错误的整改
+  方向。取证链：`regenerate_improvements` 的 `INSUFFICIENT_CAUSE` 过滤由 `08ddb95`(2026-09-04) 引入，
+  pipeline 的 `_generate_improvements` 那份来自更早的 `97cc92e`，`git log -S INSUFFICIENT_CAUSE`
+  限定 `src/analyzer/pipeline.py` 结果为空（修正从未同步过来）；第三份是
+  `scripts/rerun_improvements.py` 里自称"复现 pipeline._generate_improvements" 的
+  `compute_improvements`。缺陷后果（逐环核对）：
+  复盘结论 `cause_type="证据不足"` 不是可行动根因，却被当根因送进映射 →
+  `_categorize_root_cause` 关键词全不命中 → 落 `DEFAULT_CATEGORY = "代码类"` → 产出
+  「强化代码审查，引入静态代码分析工具」这类与结论内容毫无关系的建议；离线脚本自 `08ddb95` 起
+  已按"宁缺毋滥"（全单只剩证据不足就返回空）规避。本批收敛为 `regenerate_improvements` 唯一实现，
+  pipeline 只保留两条编排判断：已被复用结论填充过就不覆盖、结果写回 `result.improvements`。
+  `rerun_improvements.py` 随之与权威校正脚本同口径（副作用：单内结论全为「证据不足」时不再产出
+  错配建议，而是清空）。
 - **fix(analyzer)**: **"需求-测试传导链例行检查"整条特性此前在生产链路从未运行**，而深度根因分析的
   prompt 因此**断言了一个从未查证的事实**。取证：`fetch_requirement_context`
   （`src/analyzer/requirement_context.py`，90 行 + prompt 槽 + analyzer 渲染函数配套完成）全仓
