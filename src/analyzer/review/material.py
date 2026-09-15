@@ -31,7 +31,11 @@ from typing import Any
 
 from src.utils.diff_utils import extract_added_lines, extract_removed_lines
 
-__all__ = ["build_conclusion_fault_info", "build_violation_fault_info"]
+__all__ = [
+    "build_conclusion_fault_info",
+    "build_violation_diff_content",
+    "build_violation_fault_info",
+]
 
 # description 进入 fault_info 的统一截断长度。材料层（_build_material）还会
 # 再截断到 200 字，此处仅约束字典体积，避免超长描述在多处重复承载。
@@ -83,6 +87,21 @@ def _build_code_snippet(task_data: Any, *, include_removed: bool) -> str:
             if removed:
                 parts.append(removed)
     return "\n".join(parts)
+
+
+def build_violation_diff_content(task_data: Any) -> str:
+    """初筛违规检测的 diff 证据文本（= 违规域 code_snippet，同一实现）。
+
+    收口的第二份实现：`AnalysisPipeline._collect_diff_content` 曾自带一份
+    `"\\n".join(extract_added_lines(c.diff) ...)`，与本模块 `_build_code_snippet
+    (include_removed=False)` 同语义不同代码——rank-5 只把**复审侧**收敛到单一入口，
+    **初筛侧**漏网。两份对"某 commit 无新增行"的处理不同（旧的一份留下空元素，即多出
+    一个空行；本函数按段跳过），收敛后以此为唯一口径。
+
+    Args:
+        task_data: ``TaskInfo.model_dump(mode="json")`` 或缓存反序列化的 dict。
+    """
+    return _build_code_snippet(task_data, include_removed=False)
 
 
 def build_violation_fault_info(task_data: Any) -> dict[str, Any]:

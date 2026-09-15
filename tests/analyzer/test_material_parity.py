@@ -11,7 +11,8 @@ image_evidence。ConclusionReviewer 的 INV-3 反证锚定面
 1. 同一单据 pipeline 路径与脚本路径的 fault_info 与 evidence_raw 逐字一致；
 2. 结论域 code_snippet 含删除行、违规域不含（两域语义边界）；
 3. 截图 OCR 进入结论域锚定面；
-4. 锚定在修复前代码（删除行）上的 refuted 不再被 INV-3 门槛误降级。
+4. 锚定在修复前代码（删除行）上的 refuted 不再被 INV-3 门槛误降级；
+5. 初筛违规检测的 diff 证据与违规域 code_snippet 同源（#13 收口前各一份）。
 """
 
 from datetime import datetime
@@ -116,6 +117,25 @@ class TestDomainSemantics:
     def test_violation_fault_info_has_no_image_evidence(self):
         """违规裁决只基于代码证据，不纳入截图 OCR。"""
         assert "image_evidence" not in build_violation_fault_info(_task_dict())
+
+    def test_prescreen_evidence_is_same_source_as_violation_domain(self):
+        """初筛喂给 ViolationDetector 的证据必须 == 违规域 code_snippet。
+
+        #13 收口前 `AnalysisPipeline._collect_diff_content` 自带一份 `"\\n".join(
+        extract_added_lines(...))`，rank-5 只收敛了复审侧。两份对"commit 无新增行"
+        的处理不同（旧的留空元素 → 多一个空行），意味着初筛与复审看到的证据并不
+        相同，而它们的输出（候选 vs 裁决）被下游当成同一件事。
+        """
+        from src.analyzer.handlers.code_analysis import CodeAnalysisHandler
+        from src.analyzer.review.material import build_violation_diff_content
+
+        task_dict = _task_dict()
+
+        assert (
+            build_violation_diff_content(task_dict)
+            == build_violation_fault_info(task_dict)["code_snippet"]
+        )
+        assert CodeAnalysisHandler.collect_diff_content(TaskInfo(**task_dict)) == ADDED_LINE
 
 
 class TestAnchoringSurface:

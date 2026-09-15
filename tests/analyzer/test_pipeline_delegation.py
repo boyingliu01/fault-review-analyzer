@@ -82,6 +82,20 @@ _DELEGATES: list[tuple[str, str, str, bool, tuple[Any, ...]]] = [
         True,
         ([], [], []),
     ),
+    (
+        "_detect_violations",
+        "_get_code_analysis_handler",
+        "detect_violations",
+        False,
+        ("+ int a = 1;", MagicMock()),
+    ),
+    (
+        "_llm_analyze_code_diff",
+        "_get_code_analysis_handler",
+        "llm_analyze_code_diff",
+        True,
+        ([],),
+    ),
 ]
 
 # 步骤专属文案：出现两次就说明同一逻辑又被复制了一份（#13 第一次尝试的做法）
@@ -89,6 +103,8 @@ _UNIQUE_STAGE_MARKERS = [
     ('"source": "cos_images"', "preprocess.py"),
     ("[代码变更分析]", "cluster.py"),
     ("噪声点：不归属于任何聚类簇", "cluster.py"),
+    ('"files_changed": commit.changes', "code_analysis.py"),
+    ("你是一个资深代码审查专家", "code_analysis.py"),
 ]
 
 
@@ -335,8 +351,8 @@ class TestPrepareTaskDataOrderContract:
             return {"task_id": 12345, "combined_text": "", "segments": ["image_evidence"]}
 
         handler.process = MagicMock(side_effect=_process)
-        # setattr 而非直接赋值：async 方法的签名类型不允许塞裸函数（本文件既有写法）
-        setattr(handler, "enrich_with_image_evidence", _enrich)
+        # 裸函数替换 async 方法：签名里的 self 与形参名不同，mypy 按赋值报 incompatible
+        handler.enrich_with_image_evidence = _enrich  # type: ignore[assignment]
         handler.to_result_dict = MagicMock(side_effect=_to_result_dict)
 
         task_data = TaskInfo(
@@ -360,6 +376,120 @@ class TestPrepareTaskDataOrderContract:
         source = inspect.getsource(AnalysisPipeline._prepare_task_data)
         assert '"combined_text"' not in source
         assert "s.metadata" not in source
+
+
+class TestCodeAnalysisOrchestration:
+    """`_analyze_code_changes` 只留编排：判断该不该做、按什么顺序做、结果怎么合并。"""
+
+    @staticmethod
+    def _task(diff: str) -> TaskInfo:
+        from src.api.models import CommitInfo, DevelopmentInfo
+
+        return TaskInfo(
+            task_id=12345,
+            title="t",
+            description="d",
+            create_time=datetime(2026, 8, 23),
+            is_commit_code="Y",
+            development=DevelopmentInfo(
+                commits=[
+                    CommitInfo(
+                        commit_id="abc123",
+                        message="fix: npe",
+                        time=datetime(2026, 8, 23),
+                        diff=diff,
+                    )
+                ]
+            ),
+        )
+
+    @staticmethod
+    def _analyzer(analysis_text: str = "diff 摘要") -> MagicMock:
+        analyzer = MagicMock()
+        analyzer.analyze_code_changes.return_value = {
+            "summary": "s",
+            "diff_stats": {"files": 1},
+            "detected_patterns": ["p"],
+        }
+        analyzer.generate_analysis_text.return_value = analysis_text
+        return analyzer
+
+    def test_pipeline_keeps_no_copy_of_the_step_code(self) -> None:
+        """提交映射、diff 文本、violation 字典转换都不许在 pipeline 里留副本。"""
+        module_file = Path(inspect.getfile(importlib.import_module("src.analyzer.pipeline")))
+        text = module_file.read_text(encoding="utf-8")
+        assert "extract_added_lines" not in text, (
+            "新增行提取已收敛到 review.material.build_violation_diff_content"
+        )
+        assert not hasattr(AnalysisPipeline, "_collect_diff_content"), (
+            "_collect_diff_content 与复审侧 code_snippet 曾是两份同语义实现，已合并"
+        )
+        assert "files_changed" not in inspect.getsource(AnalysisPipeline._analyze_code_changes)
+
+    @pytest.mark.asyncio
+    async def test_gating_short_circuits_before_any_handler_call(self) -> None:
+        """业务规则 1 留在 pipeline：无代码变更时不得触碰任何分析依赖。"""
+        pipeline = _make_pipeline()
+        handler = pipeline._get_code_analysis_handler()
+        spy = MagicMock()
+        handler.build_commits_data = spy
+        task = self._task("+ int a;")
+        task.is_commit_code = "N"
+        task.development = None
+
+        await pipeline._analyze_code_changes(task, PipelineResult(task_id=12345))
+
+        assert spy.call_count == 0
+        assert pipeline._code_change_analyzer is None, "不该被拉去建 CodeChangeAnalyzer"
+
+    @pytest.mark.asyncio
+    async def test_step_injection_points_are_honored(self) -> None:
+        """`_llm_analyze_code_diff` / `_detect_violations` 必须仍由本类方法名走。
+
+        它们是既有测试的注入点（test_gap_fixes 直接 patch `_detect_violations`）；
+        若把这两步改成 handler 内部直调，patch 会静默失效——真实 ViolationDetector
+        连带 StandardsManager 被拉进单测。
+        """
+        pipeline = _make_pipeline(use_llm=True)
+        task = self._task('+ System.out.println("x");')
+        result = PipelineResult(task_id=12345)
+
+        with (
+            patch.object(pipeline, "_get_code_change_analyzer", return_value=self._analyzer()),
+            patch.object(pipeline, "_llm_analyze_code_diff", new_callable=AsyncMock) as mock_llm,
+            patch.object(
+                pipeline, "_detect_violations", return_value=[{"rule_id": "J000080"}]
+            ) as mock_detect,
+        ):
+            mock_llm.return_value = "LLM结论"
+            await pipeline._analyze_code_changes(task, result)
+
+        assert mock_llm.await_count == 1
+        assert mock_detect.call_count == 1
+        assert result.code_change_analysis is not None
+        assert result.code_change_analysis["llm_analysis"] == "LLM结论"
+        assert result.code_change_analysis["analysis_text"].endswith("; LLM分析: LLM结论")
+        assert result.violations == [{"rule_id": "J000080"}], (
+            "初筛违规须并入而非覆盖既有 violations"
+        )
+
+    @pytest.mark.asyncio
+    async def test_pure_deletion_diff_skips_violation_screening(self) -> None:
+        """删除行不是"本次引入的代码"：证据为空就不该送去初筛（11964851 误报根因）。"""
+        pipeline = _make_pipeline(use_llm=True)
+        task = self._task('@@ -1,3 +1,2 @@\n- System.out.println("x");\n ctx')
+        result = PipelineResult(task_id=12345)
+
+        with (
+            patch.object(pipeline, "_get_code_change_analyzer", return_value=self._analyzer()),
+            patch.object(pipeline, "_llm_analyze_code_diff", new_callable=AsyncMock) as mock_llm,
+            patch.object(pipeline, "_detect_violations") as mock_detect,
+        ):
+            await pipeline._analyze_code_changes(task, result)
+
+        assert mock_llm.await_count == 0
+        assert mock_detect.call_count == 0
+        assert result.code_change_analysis is not None, "分析本身仍应产出，只是没有新增行证据"
 
 
 class TestRequirementContextReachesProductionChain:

@@ -28,6 +28,21 @@
   进委托表；三条**步骤专属文案**（`"source": "cos_images"`、`[代码变更分析]`、噪声点文案）按
   `rglob` 断言全仓唯一且必须住在 handler 文件；`_prepare_task_data` 的四步写入顺序锁；
   `ClusterHandler` 依赖工厂的"先建 handler、后 patch"时序锁（正是上面判据 ② 的复发防护）。
+- **test(analyzer)**: #13 收口第三步的测试面 **+33**（全量 2146 passed）。① 新增
+  `tests/analyzer/test_handlers_code_analysis.py`（24 用例，#13 AC「每个 Handler 有独立单测」）——
+  不经过 pipeline 直接驱动 `CodeAnalysisHandler`：8 键提交映射逐键核对（含 `time=None` 落空串而
+  非字符串 `"None"`）、业务规则 1 的四象限（`is_commit_code` × 有无 commits）、新增行证据口径、
+  `build_analysis` 的"LLM 文本既并进人读摘要又单列机器可读键"、`rule_details` 逐规则对齐与
+  `violated_rules` 兜底拆分（`"J000066:empty_catch"` / 裸标签两种形态）、LLM 的四条降级路径
+  （无 provider / 无 diff / 结果截 500 字 / 调用异常只记 warning）、依赖未装配立即 `RuntimeError`、
+  provider 只建一次（每次新建会把连接泄漏给 `close()` 收不到的地方）。② 委托表补
+  `_detect_violations`/`_llm_analyze_code_diff`（行为 + 结构两层锁各 2 条），新增
+  `TestCodeAnalysisOrchestration` 4 条：pipeline 侧不再出现 `extract_added_lines` 与
+  `_collect_diff_content`、门控为假时**不触碰任何分析依赖**（`_code_change_analyzer` 仍为 None）、
+  两个步骤注入点必须仍走 pipeline 方法名、纯删除 diff 不得送初筛；`_UNIQUE_STAGE_MARKERS` 加
+  `"files_changed": commit.changes` 与 diff 分析 system prompt 两条文案唯一性锁。③
+  `test_material_parity.py` +1：初筛证据文本 == 违规域 `code_snippet`（rank-5 只收敛了复审侧，
+  初筛侧漏网的那一份从此有锁）。
 - **feat(scripts)**: M1.2 正式验收落地——新增 `scripts/verify_delivery.py` 执行差分证明断言
   A1–A5（A1 diff ⊆ `INTENTIONAL_DIFF`、A2 oracle-only ⊆ `ORACLE_ONLY_ALLOWED`、
   A3 `MUST_INCLUDE` ∪ `REINSTATE_FILES` ⊆ T'、A4 构建器 fail-closed 残扫、A5 两次构建同
@@ -132,6 +147,26 @@
   **静默失效**并退回"用真实 hdbscan 跑真 embedding"。同批把 `_label_generator` 的懒建连同
   LLM provider 创建权抽成 `AnalysisPipeline._ensure_label_generator()`：provider 必须登记进
   `_llm_providers` 由 `close()` 收尾，这段装配不能下沉给 handler。
+- **refactor(analyzer)**: #13 收口第三步——**代码变更分析与违规初筛搬进 handler**。新增
+  `src/analyzer/handlers/code_analysis.py`（242 行：模块级 `to_analysis_commits()` + `CodeAnalysisHandler`
+  的 `has_code_changes`/`build_commits_data`/`collect_diff_content`/`build_analysis`/
+  `detect_violations`/`llm_analyze_code_diff`），pipeline 侧 `_detect_violations`（58 行）与
+  `_llm_analyze_code_diff`（64 行）改为单行委托、`_analyze_code_changes` 从 65 行降到 36 行
+  （其中代码 21 行）且只剩
+  "该不该做 + 顺序 + 结果并入 `PipelineResult`"，1204 → 1092 行，随之卸下 `extract_added_lines`
+  import。三处重复实现的收口：① `CommitInfo` → 分析器 dict 的 8 键映射曾在 pipeline 与聚类侧
+  **逐字各一份**（`changes` → `files_changed` 这类改名要在两处同改），现唯一实现 `to_analysis_commits()`
+  且 `ClusterHandler.build_cluster_texts` 改为调它——聚类的"代码变更增强文本"与代码分析本就该看
+  同一份提交视图；② `_collect_diff_content` 与 `review/material.py` 的违规域 `code_snippet` 是
+  同语义两份实现（rank-5 只把复审侧收敛到单一入口、初筛侧漏网），新增
+  `build_violation_diff_content()` 作两者的唯一入口，初筛与复审看到的证据文本不再可能分叉；
+  ③ `ViolationDetection` → violation dict 的逐规则对齐转换只留 handler 一份。一处刻意**不**下沉：
+  `_analyze_code_changes` 仍经 `self._llm_analyze_code_diff`/`self._detect_violations` 交棒而不是
+  直调 handler——这两个方法名是 `tests/analyzer/test_gap_fixes.py:309` 的注入点，直调会让 patch
+  静默失效并把真实 `ViolationDetector` 连带 `StandardsManager` 的磁盘加载拉进单测。LLM provider 的
+  创建权留在 pipeline（新增 `_get_code_analysis_llm_provider()` 保住"无 api_key 不建连接"门槛并登记
+  进 `_llm_providers`），工厂一律写成 `lambda: self._get_xxx()` 以保住既有 patch 时序。搬家过程中
+  发现的"纯删除型变更从未被 LLM 分析"属既存语义、不属本批范围，记为 **issue #29**。
 - **feat(report)**: 输出面补全——**一份载荷渲染三种格式**，关闭"报告只出分析结果的一小半"这组债。
   ① `generate_single` 的 markdown/HTML/JSON 全部改由新增的 `build_single_report_payload()` 供数，
   JSON 此前只 `dump` 5 个键，`improvements`、`delphi_review`、`conclusion_review`、`code_change_analysis`、
@@ -210,6 +245,10 @@
   result.error = str(e)` 把异常消息直写对外结果（pipeline 那份是批次 6 要区分保留的**刻意安全
   掩蔽**）——留着等于留一条"看着能用、其实少跑六个步骤还漏敏感信息"的假入口。同步删除
   `tests/analyzer/test_handlers.py::TestPipelineOrchestrator`（4 用例，全部只测该孤儿类）。
+- **refactor(analyzer)**: 删除 `AnalysisPipeline._collect_diff_content`（8 行）——证据文本在
+  `build_violation_diff_content()` 收口后它**零读者**（`_analyze_code_changes` 改调 handler）。
+  留一个没人调的私有别名，就是下一次"两份各改一半"的起点：本批之前它正是与复审侧同语义不同代码
+  的那一份。同批删掉 pipeline 的 `from src.utils.diff_utils import extract_added_lines` import。
 - **chore(deps)**: 依赖瘦身——`src/` 内**零引用**的 `langchain>=0.1.0`、`langchain-openai>=0.0.5`
   从 `dependencies` 与 mypy overrides 一并删除（`git grep "import langchain\|from langchain"`
   覆盖 src/tests/scripts = 0 命中；`langsmith`/`LANGCHAIN` 亦零引用，删除不影响 pytest 插件面）。
@@ -248,6 +287,14 @@
   `get_task_relationship`/`get_related_test_case_ids` 的返回值——真实客户端返回 dict/list，
   而裸 `AsyncMock()` 的子调用返回协程，使需求链采集稳定走"拉取失败"降级分支（测不到正常路径），
   并在套件里留下 3 条 `coroutine was never awaited` RuntimeWarning。
+- **fix(analyzer)**: **初筛与复审读的其实不是同一段代码证据**（随 #13 第三步一并关闭）。
+  `AnalysisPipeline._collect_diff_content` 用 `"\n".join(生成器)` 且**每个有 diff 的 commit 都留一个
+  元素**——"某 commit 只删不加"会产生一个空字符串元素，证据里于是多出一个空行；而**全部** commit
+  都只删不加且 commit 数 ≥2 时结果是 `"\n"`：非空的**空证据**，`if all_diff_content:` 判真，
+  拿"没有任何新增代码"的单据去跑 `ViolationDetector`。它与 `review/material._build_code_snippet`
+  （按段跳过空结果）同语义不同代码，两份的差集恰好落在"删除行不得混入初筛"这条边界上
+  （11964851 误报的另一半）。现两者统一走新增的 `build_violation_diff_content()`，由
+  `test_material_parity.py` 的同源锁与 `test_pure_deletion_diff_skips_violation_screening` 钉住。
 - **fix(report)**: **HTML 报告此前根本不转义**——`Environment(autoescape=select_autoescape())` 的
   无参调用只按文件名**末段**扩展名判定，而我们用的是 `single.html.j2`，末段是 `.j2` → 落到
   `default=False`，故障单标题/描述/代码 diff 这些**不可信输入**原样注入 HTML（`<script>` 直接执行）。
