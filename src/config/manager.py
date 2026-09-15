@@ -6,7 +6,7 @@ from typing import Any
 
 import yaml
 
-from src.config.models import AppConfig
+from src.config.models import AppConfig, LoggingConfig
 from src.config.validator import ConfigValidator
 
 # 仓库根：src/config/manager.py → parents[0]=src/config, [1]=src, [2]=仓库根。
@@ -223,6 +223,12 @@ class ConfigManager:
             elif overwrite or key not in target:
                 target[key] = deepcopy(value)
 
+    def _ensure_loaded(self) -> None:
+        """首次调用时把默认/指定的配置文件读进 `_config`（`load()` 与
+        `load_logging_config()` 共用，避免"取整棵 vs 取一段"两条装载路径走岔）。"""
+        if self.config_path and self.config_path.exists() and not self._config:
+            self.load_from_file(str(self.config_path))
+
     def _validated_dict(self) -> dict[str, Any]:
         """取"文件 + 环境变量覆盖 + pydantic 默认值"之后的配置字典（校验视图，
         不回写 `self._config`）。
@@ -310,6 +316,7 @@ class ConfigManager:
             "OUTPUT_FORMAT": ("output", "format"),
             "OUTPUT_DIRECTORY": ("output", "directory"),
             "LOG_LEVEL": ("logging", "level"),
+            "LOG_FORMAT": ("logging", "format"),
             "LOG_FILE": ("logging", "file"),
         }
 
@@ -349,8 +356,7 @@ class ConfigManager:
         确实不需要访问研发云的离线命令（`cache` / `config` 子命令、sample_data
         冒烟）**必须**显式传 `validate=False`，否则会被 api 段的无条件必填检查误伤。
         """
-        if self.config_path and self.config_path.exists() and not self._config:
-            self.load_from_file(str(self.config_path))
+        self._ensure_loaded()
 
         if not validate:
             return self._get_app_config()
@@ -366,6 +372,22 @@ class ConfigManager:
                 "Configuration validation failed", {"errors": [str(e)]}
             ) from e
 
+    def load_logging_config(self) -> LoggingConfig:
+        """只取 `logging` 段，不构造整棵 `AppConfig`（#12：API 入口装配日志用）。
+
+        为什么要有这个方法：日志装配必须经 `ConfigManager` 取值 —— 旁路成
+        `os.getenv("LOG_FORMAT")` 就等于把"配置面必须真被读"劈成两套口径（M5-3 反例）。
+        但装配日志不该为一件与日志无关的脏值（`LLM_TEMPERATURE=not-a-number`）拒绝起服务：
+        `load()` 会构造整棵 `AppConfig`，任何一段的字段级脏值都在这儿抛，而 API 服务面的
+        配置校验口径是 #27 要定的事，不由这里顺手决定。
+
+        代价说清楚：本方法只保证 **logging 段自身**合法（含 `format` 白名单），其余段
+        原样不校验。两条读法的 logging 段取值必须一致，由
+        `tests/utils/test_logger.py` 的同源用例锁住。
+        """
+        self._ensure_loaded()
+        return LoggingConfig(**dict(self._validated_dict().get("logging") or {}))
+
     @property
     def app_config(self) -> AppConfig:
         """Get AppConfig instance."""
@@ -380,9 +402,11 @@ class ConfigManager:
         """为**不读 AppConfig 的进程入口**加载 .env（同 M5-3 口径，见 `_load_env_file`）。
 
         API 服务入口 `src.api.server.main()` 读的 `API_HOST` / `API_PORT` /
-        `API_VALID_TOKENS` / `API_ALLOW_UNAUTHENTICATED` / `API_JOBS_DB_PATH` /
-        `LOG_LEVEL` 都不在 `AppConfig` 里，而是直接 `os.getenv`。`.env.example`
-        把它们与 `DEVCLOUD_TOKEN` 文档化成同一份配置，但 dotenv 过去只在
+        `API_VALID_TOKENS` / `API_ALLOW_UNAUTHENTICATED` / `API_JOBS_DB_PATH` 不在
+        `AppConfig` 里，而是直接 `os.getenv`（它们是服务自身的绑定/认证/限流参数）。
+        `LOG_*` 曾也在这一组里旁路读取，#12 起改由 `AppConfig.logging` 承载——
+        旁路读取正是"config.yaml 里的 logging 段永不被读"的成因。
+        `.env.example` 把它们与 `DEVCLOUD_TOKEN` 文档化成同一份配置，但 dotenv 过去只在
         `_apply_env_overrides` 里触发——于是不走配置管理器的入口就静默忽略 .env，
         只有 CLI 命令才会吃到。仍受 `LOAD_ENV_FILE` 门控，测试据此与真实 .env 隔离。
         """

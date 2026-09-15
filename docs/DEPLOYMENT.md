@@ -112,7 +112,11 @@
 | 变量名 | 描述 | 默认值 | 必填 |
 |-------|------|-------|------|
 | `LOG_LEVEL` | 日志级别 | INFO | 否 |
-| `LOG_FILE` | 日志文件路径 | ./logs/app.log | 否 |
+| `LOG_FORMAT` | 日志形态：`console`（彩色单行）/ `json`（每行一条 JSON，生产推荐） | console | 否 |
+| `LOG_FILE` | 额外的文件 sink 路径（不设则只写 stderr），10 MB 轮转、保留 7 天 | 空 | 否 |
+
+三项由 CLI 与 API 两个入口在启动时各装配一次（读 `config/config.yaml` 的 `logging` 段，
+env 覆盖 yaml）。取值集合与校验见 `docs/observability_guide.md`。
 
 #### API 服务配置
 

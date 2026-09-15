@@ -59,4 +59,10 @@ output:
   directory: "./output/"
 
 logging:
+  # #12：这三项由 src/utils/logger.py::setup_logging 消费，CLI 与 API 两个进程入口各自
+  # 启动时装配一次。format 是"选内置形态"而非裸 loguru 格式串：console=DEV 彩色单行
+  # （含 correlation_id 列），json=PROD 每行一条 JSON（loguru serialize，含完整 traceback）。
+  # 可用 LOG_LEVEL / LOG_FORMAT / LOG_FILE 环境变量覆盖（见 .env.example）。
   level: "INFO"
+  format: "console"
+  file: null

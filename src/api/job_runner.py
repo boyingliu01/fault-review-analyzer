@@ -25,6 +25,7 @@ from src.api import job_store
 from src.api.job_store import Job, JobStore, JobTask
 from src.report.generator import export_batch_summary_xlsx, render_batch_review_report
 from src.report.models import BatchReviewReport, BatchReviewTaskEntry
+from src.utils.logger import use_correlation_id
 
 
 class PipelineLike(Protocol):
@@ -132,38 +133,48 @@ class JobRunner:
         job = self._store.get_job(job_id)
         if job is None:
             raise ValueError(f"job not found: {job_id}")
-        pending_ids = [
-            task.task_id
-            for task in self._store.get_job_tasks(job_id)
-            if task.status == job_store.TASK_PENDING
-        ]
-        if not pending_ids:
-            # delphi R1-B2：恢复"全部单已 skipped 的 pending job"（cancel 后崩溃）
-            # 应落 cancelled 而非 failed/completed；全 skipped 只可能源于取消
-            counts = self._store.get_task_counts(job_id)
-            total_tasks = sum(counts.values())
-            all_skipped = total_tasks > 0 and counts.get(job_store.TASK_SKIPPED, 0) == total_tasks
-            await self._finalize_job(job_id, cancelled=all_skipped or self._is_cancelled(job_id))
-            return
-
-        self._store.update_job_status(job_id, job_store.JOB_RUNNING)
-        queue: asyncio.Queue[int | None] = asyncio.Queue()
-        for task_id in pending_ids:
-            queue.put_nowait(task_id)
-        worker_count = min(self._concurrency, len(pending_ids))
-        workers = [
-            asyncio.create_task(
-                self._worker(
-                    job_id, queue, job.options_digest, job.incident_meta or {}, job.options
+        # #12：job 才是这里"一次执行"的所有者，而 job_id 已是它的对外标识（状态端点、
+        # 下载 URL 都用它）——直接拿它当 correlation_id，日志与 API 响应不需要对照表就能 join。
+        # 绑在 submit 而不是 _run_task：`asyncio.create_task` 在创建时复制当前上下文，
+        # 因此 worker / supervisor / finalize / 终态导出的全部日志都归到同一个 id 下；
+        # 逐单粒度仍由 logger 里已有的 task_id 字段承载。
+        with use_correlation_id(job_id):
+            pending_ids = [
+                task.task_id
+                for task in self._store.get_job_tasks(job_id)
+                if task.status == job_store.TASK_PENDING
+            ]
+            if not pending_ids:
+                # delphi R1-B2：恢复"全部单已 skipped 的 pending job"（cancel 后崩溃）
+                # 应落 cancelled 而非 failed/completed；全 skipped 只可能源于取消
+                counts = self._store.get_task_counts(job_id)
+                total_tasks = sum(counts.values())
+                all_skipped = (
+                    total_tasks > 0 and counts.get(job_store.TASK_SKIPPED, 0) == total_tasks
                 )
-            )
-            for _ in range(worker_count)
-        ]
-        for _ in workers:
-            queue.put_nowait(None)  # sentinel：worker 收到后退出
-        supervisor = asyncio.create_task(self._supervise(job_id, workers))
-        self._supervisors.add(job_id)
-        self._track(supervisor)
+                await self._finalize_job(
+                    job_id, cancelled=all_skipped or self._is_cancelled(job_id)
+                )
+                return
+
+            self._store.update_job_status(job_id, job_store.JOB_RUNNING)
+            queue: asyncio.Queue[int | None] = asyncio.Queue()
+            for task_id in pending_ids:
+                queue.put_nowait(task_id)
+            worker_count = min(self._concurrency, len(pending_ids))
+            workers = [
+                asyncio.create_task(
+                    self._worker(
+                        job_id, queue, job.options_digest, job.incident_meta or {}, job.options
+                    )
+                )
+                for _ in range(worker_count)
+            ]
+            for _ in workers:
+                queue.put_nowait(None)  # sentinel：worker 收到后退出
+            supervisor = asyncio.create_task(self._supervise(job_id, workers))
+            self._supervisors.add(job_id)
+            self._track(supervisor)
 
     async def cancel(self, job_id: str) -> bool:
         """取消：未领取单置 skipped；在途单由 worker 复查取消标志后跳过启动。

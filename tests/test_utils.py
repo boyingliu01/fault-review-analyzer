@@ -1,7 +1,3 @@
-import gc
-
-from loguru import logger
-
 from src.utils.helpers import (
     chunk_text,
     count_tokens_estimate,
@@ -13,35 +9,9 @@ from src.utils.helpers import (
     sanitize_text,
     truncate_text,
 )
-from src.utils.logger import get_logger, setup_logger
 
-
-class TestLogger:
-    def test_setup_logger(self, temp_dir):
-        log_file = temp_dir / "test.log"
-
-        setup_logger(level="DEBUG", log_file=str(log_file))
-
-        test_logger = get_logger("test")
-        test_logger.info("Test message")
-
-        assert log_file.exists()
-        logger.remove()
-        gc.collect()
-
-    def test_logger_level(self, temp_dir):
-        log_file = temp_dir / "test.log"
-        setup_logger(level="WARNING", log_file=str(log_file))
-
-        test_logger = get_logger("test")
-        test_logger.debug("Debug message")
-        test_logger.warning("Warning message")
-
-        content = log_file.read_text()
-        assert "Debug message" not in content
-        assert "Warning message" in content
-        logger.remove()
-        gc.collect()
+# 日志装配（setup_logging / correlation_id / 文件 sink / 级别过滤）的用例已整体搬到
+# tests/utils/test_logger.py ——#12 起那是日志面的唯一事实源，此处不再留第二份。
 
 
 class TestHelpers:

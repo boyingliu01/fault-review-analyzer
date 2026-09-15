@@ -429,16 +429,27 @@ def main() -> None:
     import uvicorn
 
     from src.config.manager import ConfigManager
-    from src.utils.logger import setup_logger
+    from src.utils.logger import setup_logging
 
-    # M5-3：先把 .env 注入进程环境，再读下面这组 API_*/LOG_* 开关。
-    # 它们不在 AppConfig 里（是服务自身的绑定/认证/限流参数），dotenv 过去只在
-    # ConfigManager 覆盖环境变量时触发，而这个入口从不构造 ConfigManager ——
-    # 结果 `python -m src.api.server` 会静默忽略 .env.example 里文档化的整组配置。
+    # M5-3：先把 .env 注入进程环境，再读下面这组 API_* 开关。
+    # 它们不在 AppConfig 里（是服务自身的绑定/认证/限流参数），而写这条注释时本入口根本不构造
+    # ConfigManager —— dotenv 只在 ConfigManager 覆盖环境变量时触发，结果 `python -m src.api.server`
+    # 会静默忽略 .env.example 里文档化的整组配置。（#12 之后本入口会为 logging 段构造一次，但 API_*
+    # 这组仍按 env 直读，所以这次显式引导不能省。）
     ConfigManager.load_env_for_entrypoint()
 
-    # delphi R1-C：启动接线日志级别/文件（.env.example 同步文档）
-    setup_logger(level=os.getenv("LOG_LEVEL", "INFO"), log_file=os.getenv("LOG_FILE"))
+    # #12：日志形态/级别/文件取自配置的 logging 段（仓库根 config.yaml + LOG_* env 覆盖）。
+    # 原先这里是 `os.getenv("LOG_LEVEL")` 旁路且从不传 json_format —— 于是 config.yaml 的
+    # logging 段永不被读、AC 要的"生产 JSON"从未生效。
+    # 用 `load_logging_config()` 而不是 `load().logging`：后者会构造整棵 AppConfig，
+    # 一个与日志无关的脏值（`LLM_TEMPERATURE=abc`）就会让这个入口起不来——服务面的配置校验
+    # 口径属 #27，不由日志装配顺手决定（`tests/config/test_default_config_sources.py` 锁着这条）。
+    logging_cfg = ConfigManager().load_logging_config()
+    setup_logging(
+        level=logging_cfg.level,
+        log_format=logging_cfg.format,
+        log_file=logging_cfg.file,
+    )
 
     # 从环境变量获取配置
     host = os.getenv("API_HOST", "0.0.0.0")

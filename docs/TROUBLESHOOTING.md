@@ -577,18 +577,26 @@ ls -la logs
 
 **症状**：日志输出不符合设置的 LOG_LEVEL。
 
-**原因**：日志配置加载顺序问题。
+**原因**：装配发生在**进程入口**，取值的优先级是 `env` > `config/config.yaml` > 字段默认值。
+所以两种情况会看起来"不生效"：
+
+1. 你在 `config/config.yaml` 里写了 `logging.level`，但环境里存在同名 `LOG_LEVEL`（env 赢）；
+2. 你绕过入口直接 import 库用（`python -c "from src... import ..."`、自己写的脚本），
+   那没有任何人调用 `setup_logging()`，loguru 用的是它的默认 sink（stderr，级别 INFO）。
 
 **解决方案**：
-```python
-# 在代码中手动设置日志级别
-from loguru import logger
-import sys
 
-logger.remove()
-logger.add(sys.stderr, level="DEBUG")
-logger.add("logs/app.log", level="DEBUG")
+```python
+# 需要的形态/级别一律经唯一装配入口设置，不要自己 logger.remove()/add()
+# ——那等于给全仓造第二个装配点，级别与格式会在两处互相覆盖
+from src.utils.logger import setup_logging
+
+setup_logging(level="DEBUG", log_format="console", log_file="./logs/app.log")
 ```
+
+排查顺序：`echo $LOG_LEVEL` → `config/config.yaml` 的 `logging` 段 → 确认走的是
+`fault-analyzer` / `python -m src.api.server` 入口。日志文件为空时先看 `LOG_FILE` 是否被
+注释掉（不设就只写 stderr）；`logs/` 目录不存在不用管，文件 sink 会自建父目录。
 
 ## 测试问题
 

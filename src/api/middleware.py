@@ -9,11 +9,16 @@ from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from loguru import logger
 
+from src.utils.logger import use_correlation_id
+
 _CLEANUP_BATCH_SIZE: Final = 64
 # 加权记账单位（design §4.6: weight × 5 整数记账——GET 每次 +1，POST/UPLOAD 每次 +5，
 # 阈值 = requests_per_minute × 5 ≈ 60 POST/min；remaining 头按 ÷5 取整返回等效 POST 数）
 _WEIGHT_UNIT: Final = 5
 _GET_WEIGHT: Final = 1
+#: 回写给调用方的关联 id 头。常量而非字面量：调用方（与测试）要引用同一个名字，
+#: 否则"响应里那个 id 和日志里那个 id 是不是同一个"就得靠两处字符串碰巧相等。
+CORRELATION_ID_HEADER: Final = "X-Correlation-ID"
 
 
 class RateLimiter:
@@ -195,31 +200,39 @@ def setup_middleware(
 
     @app.middleware("http")
     async def logging_middleware(request: Request, call_next: Callable) -> Any:
-        """日志中间件"""
+        """日志中间件：一次请求一个 correlation_id，并把 id 回写给调用方。
+
+        本中间件注册在 `auth_middleware` 之后，Starlette 里后注册的在外层——因此它包住了
+        鉴权/限流的早退分支，那些 401/403/429 的 warning 日志也归到同一个 id 下。
+        """
         start_time = time.time()
 
-        # 记录请求
-        logger.info(
-            f"Request: {request.method} {request.url.path} "
-            f"from {request.client.host if request.client else 'unknown'}"
-        )
-
-        try:
-            response = await call_next(request)
-            process_time = (time.time() - start_time) * 1000
-
-            # 记录响应
+        # 不采纳调用方自带的 id：接受任意输入等于给日志开一个注入口，而"跨服务串同一条链路"
+        # 是分布式追踪的范畴（要采样、要传播规范），另事。
+        with use_correlation_id() as cid:
+            # 记录请求
             logger.info(
-                f"Response: {response.status_code} for {request.method} {request.url.path} "
-                f"in {process_time:.2f}ms"
+                f"Request: {request.method} {request.url.path} "
+                f"from {request.client.host if request.client else 'unknown'}"
             )
 
-            return response
+            try:
+                response = await call_next(request)
+                process_time = (time.time() - start_time) * 1000
 
-        except Exception as e:
-            process_time = (time.time() - start_time) * 1000
-            logger.error(
-                f"Error processing {request.method} {request.url.path}: {str(e)} "
-                f"in {process_time:.2f}ms"
-            )
-            raise
+                # 记录响应
+                logger.info(
+                    f"Response: {response.status_code} for {request.method} {request.url.path} "
+                    f"in {process_time:.2f}ms"
+                )
+
+                response.headers[CORRELATION_ID_HEADER] = cid
+                return response
+
+            except Exception as e:
+                process_time = (time.time() - start_time) * 1000
+                logger.error(
+                    f"Error processing {request.method} {request.url.path}: {str(e)} "
+                    f"in {process_time:.2f}ms"
+                )
+                raise

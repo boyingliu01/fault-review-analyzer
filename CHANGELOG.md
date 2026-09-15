@@ -8,6 +8,28 @@
 
 ### Added
 
+- **test(utils,analyzer,api)**: #12 日志接线批次的测试面 **+44**、作废旧用例 21（全量 2239 passed、
+  覆盖率 88.78%）。① `tests/utils/test_logger.py` **整体重写**（34 用例，替掉原 11 条"调用一下不抛
+  异常"式断言——那种写法正是"JSON 形态写了三年从未生效"没人发现的直接原因）：contextvar 的绑定 /
+  继承 / 异常还原 / asyncio 任务隔离；console 行里 grep 得到 correlation_id、JSON 行可
+  `json.loads`、`logger.exception` 保住完整 traceback；配置层与装配层的取值集合同源（`LOG_FORMAT`
+  env → `LoggingConfig` → `setup_logging` → stderr 与文件**两侧**都按 PROD JSON 出字；
+  `load_logging_config()` 与 `load().logging` 两条读法必须相等；无关段脏值不得拦住日志装配；
+  `LOG_FORMAT=yaml` 必须当场拒）。② **三道防复发结构锁一律走 AST**：全仓只有 `src/utils/logger.py`
+  触碰 loguru handler、只有 `server.py` / `config_entry.py` 两个进程入口调 `setup_logging()`、
+  已删的 `setup_logger` / `get_logger` / `StructuredLogger` / `get_correlation_id` 不得复活。
+  不能用文本正则：模块与模型的 docstring 本来就要写这些历史名字来解释取舍，扫文本会把
+  "说明为什么删"判成"又有人用了一遍"（与 #9 门禁里 `# noqa` 误报同一类坑）。③ 跨模块传递只有站在
+  别的模块里才证明得了，生产侧锁因此放在被接线的模块：
+  `tests/analyzer/test_pipeline_refactored.py::TestCorrelationIdBinding` **+5**（三个 pipeline 入口
+  各绑一个 id、`run_batch` 三单共用一个 id、外层已绑则继承不重置、pipeline 自己的日志行确实带 id；
+  观测点站在**被委托出去的** `FetchHandler` 内读 `current_correlation_id()`，读到非空值同时证明
+  "编排进了 with 块"与"字段跨模块可见"）、`tests/api/test_job_runner.py::TestCorrelationIdScope`
+  **+2**（同作业两单与 job_runner 自己的 `"Job task crashed"` 行同 cid、两作业并行不串台）、
+  `tests/api/test_middleware.py::TestRequestCorrelationId` **+3**（响应头 `X-Correlation-ID` 与日志
+  同源、401 拒绝路径的 warning 归同一 id、两次请求各自成段）。④ 删 `tests/test_logger_enhanced.py`
+  （8 用例，全部围绕已删 API）与 `tests/test_utils.py::TestLogger`（2 用例）——同一职责留两份测试
+  就是留第二份事实源，改 API 时它们只会互相打脸。
 - **test(analyzer)**: #9 异常体系批次新增 `tests/test_broad_except_hygiene.py` **+8** 与
   `tests/test_llm_provider.py` 的 `TestGenerateFailureSemantics` **+6**（全量 2216 passed、
   覆盖率 88.70%）。① 卫生门禁三条：`src/analyzer/**` 的 24 处 blind except 逐个必须带
@@ -139,6 +161,43 @@
 
 ### Changed
 
+- **refactor(utils)**: #12 结构化日志收口——取证结论同样是"能力早就写好、生产面零接线"：JSON
+  输出、`StructuredLogger`、`get_correlation_id` 三年前就在、也配了单测，但唯一装配点
+  `src/api/server.py::main` 从不传 `json_format`（于是 JSON 形态从未生效），`correlation_id` 在
+  `src/` 与 `scripts/` 的产线代码里零使用，`AppConfig.logging`（level/format/file）零读者。收敛为
+  三条判据并全部落地（判据与理由记在 `src/utils/logger.py` 模块 docstring）。① **单一装配入口**
+  `setup_logging()`，旧 `setup_logger()` 删除——两个装配函数并存等于"日志格式由谁定"有两种答案。
+  ② **correlation_id 走 contextvar + loguru 全局 patcher**，不沿调用链传 logger 对象（后者要给每个
+  函数加参数，与刚收口的"pipeline 只留编排"直接相冲）；patcher 在 **import 时**装好而不是等
+  `setup_logging()`——把"块内所有模块都带上它"的承诺挂在装配上，遇到"没走进程入口直接当库用"的路径
+  就静默失灵（绑了字段、没人注入）。③ 不再提供 `StructuredLogger` / `get_logger`：loguru 的
+  `logger.bind(**fields)` 就是同一件事，且实测调用点 kwargs 也会进 `record["extra"]`，留两套写法
+  只会让字段名在两处漂移。④ JSON 形态改用 loguru 原生 `serialize=True`（旧自带序列化器丢
+  traceback，见 Fixed）。⑤ **绑定点 4 处**：`run_single` / `run_batch` / `run_clustering`
+  （**已绑定则继承不重置**，所以一次批量执行仍是一条链路——这是对 AC#2 "每个 Pipeline 执行生成唯一
+  id" 的有意偏离，取舍记在关单验收 comment 里）；`JobRunner.submit`（**cid 直接用 `job_id`**：它已
+  是该作业的对外标识，日志与 API 响应不需要对照表就能 join；绑在 `submit` 而非 `_run_task`，因为
+  `asyncio.create_task` 在创建时复制当前上下文，worker / supervisor / finalize / 终态导出的全部日志
+  都归到同一个 id 下，逐单粒度仍由 `task_id` 字段承载）；`logging_middleware`（一次请求一个 id 并
+  回写 `X-Correlation-ID`；它注册在 auth 之后即最外层，因此 401/403/429 的 warning 也归同一条链路，
+  且**不采纳**调用方自带的 id —— 接受任意输入等于给日志开注入口）。⑥ 配套新增
+  `ConfigManager.load_logging_config()`：API 入口要读 logging 段，但**不该**为此构造整棵
+  `AppConfig`——一个 `LLM_TEMPERATURE=not-a-number` 的无关脏值就让服务起不来，等于让日志装配替 #27
+  做决定。这条被我自己的注释写反（"日志装配不该决定服务生死"却实现成决定生死），是既有契约测试
+  `tests/config/test_default_config_sources.py::test_bootstrap_injects_but_does_not_validate`
+  当场抓出来的，不是事后复盘发现的。
+- **refactor(config)**: `LoggingConfig.format` 的取值从"一串裸 loguru 格式串"（默认值即
+  `<green>{time:YYYY-MM-DD HH:mm:ss}</green> | {message}`，且整个 logging 段零读者）改成受校验的
+  形态开关 `console` | `json` + `field_validator` 白名单；`ConfigManager._apply_env_overrides` 补
+  `LOG_FORMAT → ("logging", "format")` 映射（`LOG_LEVEL` / `LOG_FILE` 本就在表里，但从未被任何
+  消费者读过）；`config/config.yaml` 的 `logging` 段补 `format` / `file` 及注释、`.env.example` 补
+  `LOG_FORMAT`。文档同步：`docs/observability_guide.md` 的 Logger 章节按新 API 重写（含 `serialize`
+  的真实行形状、"完整 traceback 在顶层 `text` 而非 `record.exception.text`"这类实测事实、以及
+  metrics 段"模块可用但产线零读者"的现状说明）；`docs/DEPLOYMENT.md` 日志 env 表补 `LOG_FORMAT`，
+  并把 `LOG_FILE` 的默认值从 `./logs/app.log` 纠正为"空（不设则只写 stderr）"；
+  `docs/TROUBLESHOOTING.md`"日志级别不生效"的解法从"自己 `logger.remove()` / `logger.add()`"改为
+  走 `setup_logging()`（照原文做就是给全仓再造一个装配点），并列出今天真会踩的两种原因（env 覆盖
+  yaml、绕过进程入口直接 import 时无人装配）。
 - **refactor(analyzer)**: #9 异常体系收口——先取证再动手，结论是"体系早就建了，债在没人用"。
   ① 事实核对：`src/core/exceptions.py`（11 类、配套 `tests/test_exceptions.py` 20 用例）自 #9 立项即在，AC#5 的
   "携带 task_id/operation/details" 由基类 `error_code`/`context`/`to_dict()` 满足；AC#3 点名的
@@ -295,6 +354,12 @@
 
 ### Removed
 
+- **refactor(utils)**: #12 删掉日志侧的四个"第二种答案"：`setup_logger`（与 `setup_logging`
+  并存 = 装配入口有两个）、`get_logger`（loguru 全局 logger 本来就够）、`StructuredLogger`
+  （`logger.bind(**fields)` 是同一件事）、`get_correlation_id`（"未绑定即自动生成"会把一次
+  `run_batch` 打散成 N 段 id，与 AC#3 要的"串得起来"相反）。全仓唯一残留调用点是根目录
+  `example_observability.py` —— 它不 lint、不测、CI 不看（成因与处置见 issue #34），已改写到新
+  API 并实测跑通（console 与 json 两态各出一行、cid 在 `extra` 里）。
 - **refactor(analyzer, scripts)**: 删除三处"看起来在用、其实是被替换掉的第二份"：①
   `scripts/rerun_improvements.py::compute_improvements`（44 行，pipeline stale 副本的复制，
   改调 `regenerate_improvements`，见本次 Fixed）；② `AnalysisPipeline._get_improvement_recommender`
@@ -338,6 +403,15 @@
 
 ### Fixed
 
+- **fix(utils,api)**: #12 取证挖出的三处"配置面/文档面说有、实际不生效"。① `src/api/server.py`
+  的日志装配是 `os.getenv("LOG_LEVEL")` 旁路 + 从不传 JSON 开关，于是 `config/config.yaml` 的整个
+  `logging` 段永不被读、AC#1 要的"生产 JSON 输出"从写下那天起从未生效过一次；现在两入口都经
+  `ConfigManager` 取 `logging` 段并按 `log_format` 装配。② `LOG_FORMAT` 此前根本不存在（不在 env
+  映射表、`.env.example` 未文档化、`setup_logging` 无对应参数），DEV/PROD 切换只能改代码；现在
+  env > yaml > 字段默认 三级都真接通并有读者。③ 旧自带 JSON 序列化器把异常压成
+  `str(exception)` —— **traceback 整体丢失**，线上排障拿不到栈；换 loguru 原生 `serialize=True`
+  后 `record.exception` 给 `{type, value, traceback: true}`（可聚合）、完整栈在顶层 `text` 尾部
+  （采集端按这个形状取）。防复发锁：`test_exception_keeps_the_full_traceback`。
 - **fix(analyzer)**: `OpenAILLMProvider.generate` 的失败语义三处缺陷（#9 取证的 C/D 类真缺陷，
   原码 `for attempt in range(3)` + `except Exception: if attempt == 2: raise`）。① **无差别重试**：
   鉴权 401、请求非法 400、以及 `AttributeError` 一类代码缺陷都被当"网络/限流"重试满 3 次——
