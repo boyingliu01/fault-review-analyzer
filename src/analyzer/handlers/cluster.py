@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from loguru import logger
 
+from src.analyzer.handlers.code_analysis import to_analysis_commits
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -79,20 +81,8 @@ class ClusterHandler:
             # 如果有代码变更数据，生成代码分析文本并合并
             code_analysis_text = ""
             if task.development and task.development.commits:
-                commits_data = []
-                for commit in task.development.commits:
-                    commits_data.append(
-                        {
-                            "commit_id": commit.commit_id,
-                            "author": commit.author,
-                            "message": commit.message,
-                            "diff": commit.diff,
-                            "files_changed": commit.changes,
-                            "branch": commit.branch,
-                            "repository": commit.repository,
-                            "timestamp": commit.time.isoformat() if commit.time else "",
-                        }
-                    )
+                # 与代码变更分析共用同一提交视图（to_analysis_commits 是唯一映射）
+                commits_data = to_analysis_commits(task.development.commits)
 
                 # 只有当有diff数据时才生成代码分析文本
                 if any(c.get("diff", "") for c in commits_data):

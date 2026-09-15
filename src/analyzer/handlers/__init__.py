@@ -6,6 +6,7 @@
 - FetchHandler: API/cache 取数
 - PreprocessHandler: 文本预处理与图片证据增强
 - ClusterHandler: 聚类文本构造、簇分配、簇语义标签与结果组装
+- CodeAnalysisHandler: 代码变更分析、违规初筛、diff 的 LLM 语义分析
 - AnalyzeHandler: LLM 分析（标签、普通/深度根因、引入单 diff）
 - ReportHandler: 规范规则检查与报告渲染
 
@@ -20,6 +21,7 @@ handler 缺 incident_context 注入与 API 降级，pipeline 缺需求-测试传
 
 from src.analyzer.handlers.analyze import AnalyzeHandler
 from src.analyzer.handlers.cluster import ClusterHandler
+from src.analyzer.handlers.code_analysis import CodeAnalysisHandler
 from src.analyzer.handlers.fetch import FetchHandler
 from src.analyzer.handlers.preprocess import PreprocessHandler
 from src.analyzer.handlers.report import ReportHandler
@@ -27,6 +29,7 @@ from src.analyzer.handlers.report import ReportHandler
 __all__ = [
     "AnalyzeHandler",
     "ClusterHandler",
+    "CodeAnalysisHandler",
     "FetchHandler",
     "PreprocessHandler",
     "ReportHandler",

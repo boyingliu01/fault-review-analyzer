@@ -16,6 +16,7 @@ from src.analyzer.duplicate.reuser import apply_reused_conclusion
 from src.analyzer.handlers import (
     AnalyzeHandler,
     ClusterHandler,
+    CodeAnalysisHandler,
     FetchHandler,
     PreprocessHandler,
     ReportHandler,
@@ -43,7 +44,6 @@ from src.preprocessor.models import ProcessedTask
 from src.preprocessor.processor import DataPreprocessor
 from src.report.generator import ReportFormat, ReportGenerator
 from src.rules.engine import RulesEngine
-from src.utils.diff_utils import extract_added_lines
 
 if TYPE_CHECKING:
     # 仅用于 __init__ 里的属性注解：函数体内 `self.x: T = ...` 的注解运行时不求值，
@@ -135,10 +135,11 @@ class AnalysisPipeline:
         self._delphi_reviewer: DelphiViolationReviewer | None = None
         self._conclusion_reviewer: ConclusionReviewer | None = None
         # #13 收口：步骤实现住在 handlers/*，本类只做编排与依赖装配。
-        # 五个 handler 懒建（建 handler 不该触发任何 IO）。
+        # 六个 handler 懒建（建 handler 不该触发任何 IO）。
         self._fetch_handler: FetchHandler | None = None
         self._preprocess_handler: PreprocessHandler | None = None
         self._cluster_handler: ClusterHandler | None = None
+        self._code_analysis_handler: CodeAnalysisHandler | None = None
         self._analyze_handler: AnalyzeHandler | None = None
         self._report_handler: ReportHandler | None = None
 
@@ -240,6 +241,26 @@ class AnalysisPipeline:
         if self._label_generator is not None:
             handler.set_label_generator(self._label_generator)
         return handler
+
+    def _get_code_analysis_handler(self) -> CodeAnalysisHandler:
+        """Get or create the code analysis handler, wired to pipeline's lazy factories."""
+        if self._code_analysis_handler is None:
+            self._code_analysis_handler = CodeAnalysisHandler(
+                code_change_analyzer_factory=lambda: self._get_code_change_analyzer(),
+                violation_detector_factory=lambda: self._get_violation_detector(),
+                llm_provider_factory=lambda: self._get_code_analysis_llm_provider(),
+            )
+        # 依赖全部写成 lambda 而不是绑定方法：`patch.object(pipeline,
+        # "_get_code_change_analyzer")`、`patch.object(pipeline, "_create_llm_provider")`
+        # 都是既有注入点，捕获绑定方法会把 patch 之前的实现冻在建 handler 那一刻。
+        return self._code_analysis_handler
+
+    def _get_code_analysis_llm_provider(self) -> Any | None:
+        """diff 语义分析用的 LLM provider；未配置 api_key 时返回 None（不建连接）。"""
+        llm_config = self._config.get_config().llm
+        if not llm_config.api_key:
+            return None
+        return self._create_llm_provider(llm_config)
 
     def _ensure_label_generator(self) -> LabelGenerator:
         """Build the label generator once, reusing the pipeline's LLM provider factory.
@@ -486,60 +507,31 @@ class AnalysisPipeline:
     async def _analyze_code_changes(self, task_data: TaskInfo, result: PipelineResult) -> None:
         """分析代码变更（diff分析、模式检测、规范检查、LLM语义分析）。
 
+        本方法只保留**编排**：该不该做、按什么顺序做、结果怎么并入 `PipelineResult`；
+        每步的算法住在 `CodeAnalysisHandler`（#13 收口③）。
+
         业务规则 1：只有标记为有代码变更（is_commit_code=Y）或存在 commits 的
         故障单才进行违规检测。is_commit_code 字段未填充时（默认 'N'），
         降级为检查 development.commits 是否存在，保证向后兼容。
+
+        LLM 分析与违规初筛走 `self._llm_analyze_code_diff` / `self._detect_violations`
+        而不是 handler 直调：这两个方法名是既有测试的注入点。
         """
-        has_commits = False
-        if task_data.development is not None:
-            has_commits = bool(task_data.development.commits)
-        has_code_changes = task_data.is_commit_code == "Y" or has_commits
-        if not has_code_changes:
+        handler = self._get_code_analysis_handler()
+        if not handler.has_code_changes(task_data):
             return
 
-        development = task_data.development
-        if development is None:
-            return
-
-        # 构建commit字典列表供CodeChangeAnalyzer使用
-        commits_data = []
-        for commit in development.commits:
-            commit_dict = {
-                "commit_id": commit.commit_id,
-                "author": commit.author,
-                "message": commit.message,
-                "diff": commit.diff,
-                "files_changed": commit.changes,
-                "branch": commit.branch,
-                "repository": commit.repository,
-                "timestamp": commit.time.isoformat() if commit.time else "",
-            }
-            commits_data.append(commit_dict)
+        commits_data = handler.build_commits_data(task_data)
         # 只保留新增行：删除行/上下文行是历史或被移除代码，
         # 混入违规检测会把它们误判为本次引入（见 11964851 误报）
-        all_diff_content = self._collect_diff_content(task_data)
-
-        # 使用CodeChangeAnalyzer进行diff分析和模式检测
-        analyzer = self._get_code_change_analyzer()
-        analysis_result = analyzer.analyze_code_changes(commits_data)
-
-        # 生成分析文本（不含LLM，后面单独处理LLM）
-        analysis_text = analyzer.generate_analysis_text(commits_data)
+        all_diff_content = handler.collect_diff_content(task_data)
 
         # 异步LLM代码分析（解决同步方法中无法await的问题）
         llm_analysis = ""
         if self._pipeline_config.use_llm and all_diff_content:
             llm_analysis = await self._llm_analyze_code_diff(commits_data)
-            if llm_analysis:
-                analysis_text = f"{analysis_text}; LLM分析: {llm_analysis}"
 
-        result.code_change_analysis = {
-            "summary": analysis_result["summary"],
-            "diff_stats": analysis_result["diff_stats"],
-            "detected_patterns": analysis_result["detected_patterns"],
-            "analysis_text": analysis_text,
-            "llm_analysis": llm_analysis,
-        }
+        result.code_change_analysis = handler.build_analysis(commits_data, llm_analysis)
 
         # 使用ViolationDetector进行Java规范违规检测
         if all_diff_content:
@@ -687,15 +679,6 @@ class AnalysisPipeline:
             self._llm_providers.extend(reviewer.providers)
             self._conclusion_reviewer = reviewer
         return self._conclusion_reviewer
-
-    def _collect_diff_content(self, task_data: TaskInfo) -> str:
-        """收集全部 commit 的新增行内容（与初筛违规检测输入一致）。"""
-        development = task_data.development
-        if development is None:
-            return ""
-        return "\n".join(
-            extract_added_lines(commit.diff) for commit in development.commits if commit.diff
-        )
 
     async def _match_standards(self, task_data: TaskInfo, result: PipelineResult) -> None:
         """将故障分析结论与研发规范库做语义匹配（embedding召回+LLM精排）。
@@ -1050,6 +1033,8 @@ class AnalysisPipeline:
     def _detect_violations(self, diff_content: str, task_data: TaskInfo) -> list[dict]:
         """使用ViolationDetector检测Java代码规范违规。
 
+        实现在 CodeAnalysisHandler.detect_violations（唯一一份）。
+
         Args:
             diff_content: 所有commit的diff内容合并
             task_data: 任务信息
@@ -1057,60 +1042,14 @@ class AnalysisPipeline:
         Returns:
             违规列表，每项包含rule_id/rule_name/severity/message/evidence
         """
-        detector = self._get_violation_detector()
-        fault_info = {
-            "task_id": task_data.task_id if hasattr(task_data, "task_id") else 0,
-            "title": task_data.title if hasattr(task_data, "title") else "",
-            "description": task_data.description if hasattr(task_data, "description") else "",
-            "code_snippet": diff_content,
-        }
-
-        detection = detector.detect(fault_info)
-        if not detection.is_violation:
-            return []
-
-        # 将ViolationDetection转换为统一的violation字典格式。
-        # 优先用 rule_details（逐规则对齐）：旧实现所有规则共用
-        # violation_types[0] 作为 message，多规则命中时 message 与
-        # rule_id 错位（如 SEC-J00033 显示"非线程安全集合"）。
-        violations = []
-        if detection.rule_details:
-            for detail in detection.rule_details:
-                violations.append(
-                    {
-                        "rule_id": detail.get("rule_id", ""),
-                        # 展示用可读名称（中文描述），对齐 RulesEngine 路径
-                        "rule_name": detail.get("description", ""),
-                        "severity": "warning",
-                        "message": detail.get("description", ""),
-                        "evidence": detail.get("evidence", []),
-                    }
-                )
-            return violations
-
-        for rule_label in detection.violated_rules:
-            # rule_label 格式: "J000066:empty_catch" 或 "empty_catch"
-            parts = rule_label.split(":", 1) if ":" in rule_label else ["", rule_label]
-            rule_id = parts[0] if len(parts) > 1 else ""
-            rule_name = parts[1] if len(parts) > 1 else parts[0]
-
-            violations.append(
-                {
-                    "rule_id": rule_id,
-                    "rule_name": rule_name,
-                    "severity": "warning",
-                    "message": detection.violation_type or "",
-                    "evidence": [detection.evidence] if detection.evidence else [],
-                }
-            )
-
-        return violations
+        return self._get_code_analysis_handler().detect_violations(diff_content, task_data)
 
     async def _llm_analyze_code_diff(self, commits: list[dict[str, Any]]) -> str:
         """异步调用LLM分析代码变更diff。
 
-        解决了CodeChangeAnalyzer._llm_analyze_changes()在同步方法中
-        无法await异步LLM调用的问题。
+        实现在 CodeAnalysisHandler.llm_analyze_code_diff（唯一一份）：那边是同步的
+        `CodeChangeAnalyzer.generate_analysis_text`，无法 await 异步 LLM 调用，
+        所以这一步独立成方法。
 
         Args:
             commits: commit信息列表（含diff）
@@ -1118,58 +1057,7 @@ class AnalysisPipeline:
         Returns:
             LLM分析结果摘要（最多500字符）
         """
-        llm_config = self._config.get_config().llm
-        if not llm_config.api_key:
-            return ""
-
-        provider = self._create_llm_provider(llm_config)
-        if provider is None:
-            return ""
-
-        # 构建diff内容
-        diffs_summary = []
-        for c in commits:
-            diff = c.get("diff", "")
-            if diff:
-                diff_preview = diff[:3000]
-                diffs_summary.append(
-                    f"Commit: {c.get('message', '')}\n"
-                    f"Files: {', '.join(c.get('files_changed', []))}\n"
-                    f"Diff preview:\n{diff_preview}"
-                )
-
-        if not diffs_summary:
-            return ""
-
-        combined = "\n---\n".join(diffs_summary[:5])
-
-        system_prompt = (
-            "你是一个资深代码审查专家。请**仅基于代码变更（diff）本身**进行分析。\n"
-            "重要原则：\n"
-            "- 代码变更是唯一可信的证据，不要根据故障描述做推测\n"
-            "- 区分'删除代码'和'将代码移入条件分支'是完全不同的操作\n"
-            "- 如果diff中删除的行和新增的行内容相似，通常是代码移动/重组，而非删除\n"
-            "- 只描述代码实际做了什么，不要臆测业务背景\n"
-            "请用简短的中文回答。"
-        )
-        user_prompt = (
-            "请分析以下代码变更，仅基于diff内容：\n"
-            "1. 代码实际做了什么改动（区分新增/删除/移动）\n"
-            "2. 修改前后的行为差异\n"
-            "3. 这个改动的核心目的\n"
-            "4. 潜在风险（包括可能的副作用）\n\n"
-            f"代码变更：\n{combined}\n\n"
-            "请用3-5句话总结。"
-        )
-
-        try:
-            result = await provider.generate(system=system_prompt, user=user_prompt)
-            return str(result)[:500]
-        except Exception as e:
-            from loguru import logger
-
-            logger.warning(f"LLM代码分析失败: {e}")
-            return ""
+        return await self._get_code_analysis_handler().llm_analyze_code_diff(commits)
 
     def _generate_report(
         self,
