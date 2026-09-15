@@ -18,6 +18,7 @@ import ast
 import importlib
 import inspect
 import textwrap
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -25,7 +26,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.analysis.root_cause import ExistingFaultAnalysis, RequirementContext
-from src.analyzer.pipeline import AnalysisPipeline, PipelineConfig
+from src.analyzer.pipeline import AnalysisPipeline, PipelineConfig, PipelineResult
+from src.api.models import TaskInfo
 
 # (pipeline 方法, handler 装配方法, handler 方法, 是否 async, 调用参数)
 _DELEGATES: list[tuple[str, str, str, bool, tuple[Any, ...]]] = [
@@ -66,6 +68,27 @@ _DELEGATES: list[tuple[str, str, str, bool, tuple[Any, ...]]] = [
         False,
         ({"task_id": 1}, {"segments": []}, None, None),
     ),
+    (
+        "_enrich_with_image_evidence",
+        "_get_preprocess_handler",
+        "enrich_with_image_evidence",
+        True,
+        (MagicMock(), MagicMock()),
+    ),
+    (
+        "_generate_cluster_labels",
+        "_get_cluster_handler",
+        "generate_cluster_labels",
+        True,
+        ([], [], []),
+    ),
+]
+
+# 步骤专属文案：出现两次就说明同一逻辑又被复制了一份（#13 第一次尝试的做法）
+_UNIQUE_STAGE_MARKERS = [
+    ('"source": "cos_images"', "preprocess.py"),
+    ("[代码变更分析]", "cluster.py"),
+    ("噪声点：不归属于任何聚类簇", "cluster.py"),
 ]
 
 
@@ -191,6 +214,30 @@ class TestNoTwinImplementationLeft:
         ]
         assert hits == [str(Path("analyzer") / "handlers" / "report.py")], hits
 
+    @pytest.mark.parametrize("marker,owner", _UNIQUE_STAGE_MARKERS)
+    def test_stage_marker_defined_once(self, marker: str, owner: str) -> None:
+        """步骤专属文案全仓唯一，且必须住在 handler 里。
+
+        文案是"实现在哪"的最省事指纹：把它复制回 pipeline，两份会在不同时间被
+        各自改掉，而输出差异没人能察觉——本批要锁的就是这种退化。
+        """
+        src_root = Path(__file__).parents[2] / "src"
+        hits = [
+            str(py.relative_to(src_root))
+            for py in src_root.rglob("*.py")
+            if marker in py.read_text(encoding="utf-8")
+        ]
+        assert hits == [str(Path("analyzer") / "handlers" / owner)], hits
+
+    def test_pipeline_no_longer_builds_cluster_result(self) -> None:
+        """聚类结果 dict 的键集合已搬进 ClusterHandler.build_result。"""
+        source = inspect.getsource(AnalysisPipeline.run_clustering)
+        assert '"noise_tasks": noise_tasks' not in source
+        assert '"clustering_mode"' not in source
+        assert not hasattr(AnalysisPipeline, "_has_code_analysis"), (
+            "_has_code_analysis 已迁为 ClusterHandler.has_code_analysis，不许留两套"
+        )
+
 
 class TestInjectionContractStillWorks:
     """委托不能切断既有注入路径：直接替换 pipeline 上的依赖实例。"""
@@ -225,6 +272,94 @@ class TestInjectionContractStillWorks:
 
         assert pipeline._get_report_handler()._rules_engine is pipeline._rules_engine
         assert handler is pipeline._get_report_handler(), "handler 应被复用而非每次重建"
+
+    def test_preprocess_handler_follows_pipeline_instances(self) -> None:
+        """`patch.object(pipeline._preprocessor, "process")` 依赖 handler 共用同一实例。"""
+        pipeline = _make_pipeline()
+        fake_preprocessor = MagicMock()
+        fake_extractor = MagicMock()
+        pipeline._preprocessor = fake_preprocessor
+        pipeline._image_evidence_extractor = fake_extractor
+
+        handler = pipeline._get_preprocess_handler()
+        assert handler._preprocessor is fake_preprocessor
+        assert handler._image_evidence_extractor is fake_extractor
+
+    def test_cluster_handler_resolves_late_patched_getters(self) -> None:
+        """先建 handler、后 patch `_get_*`：委托时仍须拿到 patch 后的实现。
+
+        工厂若写成绑定方法就会被冻在建 handler 的那一刻，这类既有测试注入点会静默
+        失效——退回"用真实 ClusterAnalyzer 跑真 embedding"，慢且不确定。
+        """
+        pipeline = _make_pipeline()
+        handler = pipeline._get_cluster_handler()
+        fake_cluster = MagicMock()
+
+        with patch.object(pipeline, "_get_cluster_analyzer", return_value=fake_cluster):
+            handler.assign_clusters([[0.1], [0.2]])
+
+        assert fake_cluster.fit_predict.call_count == 1
+
+    def test_cluster_handler_follows_pipeline_label_generator(self) -> None:
+        pipeline = _make_pipeline()
+        fake_labels = MagicMock()
+        fake_labels.is_available = False
+        pipeline._label_generator = fake_labels
+
+        assert pipeline._get_cluster_handler()._label_generator is fake_labels
+
+
+class TestPrepareTaskDataOrderContract:
+    """`_prepare_task_data` 是编排，但写入顺序本身是对外契约，必须锁住。"""
+
+    @pytest.mark.asyncio
+    async def test_steps_run_in_contract_order(self) -> None:
+        pipeline = _make_pipeline()
+        handler = pipeline._get_preprocess_handler()
+        processed = MagicMock()
+        processed.task_id = 12345
+        order: list[str] = []
+
+        def _process(_task_data: Any) -> Any:
+            order.append("process")
+            return processed
+
+        async def _enrich(_task_data: Any, preprocessed: Any) -> str:
+            order.append("enrich")
+            assert preprocessed is processed, "图片证据必须注入刚产出的 ProcessedTask"
+            return "截图里的报错文本"
+
+        def _to_result_dict(preprocessed: Any) -> dict[str, Any]:
+            order.append("to_result_dict")
+            assert preprocessed is processed, "展平必须在证据注入之后"
+            return {"task_id": 12345, "combined_text": "", "segments": ["image_evidence"]}
+
+        handler.process = MagicMock(side_effect=_process)
+        # setattr 而非直接赋值：async 方法的签名类型不允许塞裸函数（本文件既有写法）
+        setattr(handler, "enrich_with_image_evidence", _enrich)
+        handler.to_result_dict = MagicMock(side_effect=_to_result_dict)
+
+        task_data = TaskInfo(
+            task_id=12345,
+            title="t",
+            description="d",
+            create_time=datetime(2026, 8, 23),
+        )
+        result = PipelineResult(task_id=12345)
+        returned = await pipeline._prepare_task_data(task_data, result)
+
+        assert order == ["process", "enrich", "to_result_dict"]
+        assert returned is processed
+        assert result.task_data == task_data.model_dump()
+        assert result.image_evidence == "截图里的报错文本"
+        assert result.preprocessed is not None
+        assert result.preprocessed["segments"] == ["image_evidence"]
+
+    def test_pipeline_does_not_flatten_preprocessed_itself(self) -> None:
+        """dict 形态的组装住在 PreprocessHandler.to_result_dict，pipeline 不留副本。"""
+        source = inspect.getsource(AnalysisPipeline._prepare_task_data)
+        assert '"combined_text"' not in source
+        assert "s.metadata" not in source
 
 
 class TestRequirementContextReachesProductionChain:

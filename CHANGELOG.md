@@ -17,6 +17,17 @@
   再替换 `pipeline._root_cause_analyzer` 等字段，下一次委托必须把新实例推进 handler（时序不能反）；
   ⑤需求链三用例：采集被调用且 ctx 透传进 `FaultAnalysisInput`、API 不可用时渲染出"证据缺失声明"
   而非"（无关联记录）"、采集异常降级不阻断分析。
+- **test(analyzer)**: #13 收口第二步的测试面 **+35**。① 新增 `tests/analyzer/test_handlers_preprocess_cluster.py`
+  （22 用例，满足 #13 AC「每个 Handler 有独立单元测试」）——**不经过 pipeline** 直接驱动两个 handler：
+  图片证据的三条路径（有证据须同时追加 `image_evidence` 段并同步 `combined_text`、无证据不得改动
+  任务、读图异常降级为空串而非向上抛）、`to_result_dict` 的键集合契约、`build_cluster_texts`
+  的"有提交但 diff 全空不得谎报 `code_change_enhanced`"、commits 字段映射逐键核对、
+  `assign_clusters` 必须收到 `np.ndarray`、簇标签的 summary/labels 兜底与"单簇失败不牵连其他簇"、
+  `build_result` 的完整键集合与 `text[:200]` 有界回传、依赖未装配时 `_build` 立即报错。
+  ② `test_pipeline_delegation.py` +13：`_enrich_with_image_evidence`/`_generate_cluster_labels`
+  进委托表；三条**步骤专属文案**（`"source": "cos_images"`、`[代码变更分析]`、噪声点文案）按
+  `rglob` 断言全仓唯一且必须住在 handler 文件；`_prepare_task_data` 的四步写入顺序锁；
+  `ClusterHandler` 依赖工厂的"先建 handler、后 patch"时序锁（正是上面判据 ② 的复发防护）。
 - **feat(scripts)**: M1.2 正式验收落地——新增 `scripts/verify_delivery.py` 执行差分证明断言
   A1–A5（A1 diff ⊆ `INTENTIONAL_DIFF`、A2 oracle-only ⊆ `ORACLE_ONLY_ALLOWED`、
   A3 `MUST_INCLUDE` ∪ `REINSTATE_FILES` ⊆ T'、A4 构建器 fail-closed 残扫、A5 两次构建同
@@ -104,6 +115,23 @@
   `_convert_api_to_existing_analysis` 收敛为单份（新增 `ExistingFaultAnalysis.from_api_response()`
   作唯一映射实现）。报告兜底填充句由两份减为一份（批次 4 点名留给本批的
   `handlers/report.py:72-79` 重复实现）。
+- **refactor(analyzer)**: #13 收口第二步——**预处理与聚类的实现搬进 handler**（搬家，不是再复制
+  一份）。新增 `src/analyzer/handlers/preprocess.py`（`process`/`process_batch`/`to_result_dict`/
+  `enrich_with_image_evidence`）与 `cluster.py`（`build_cluster_texts`/`assign_clusters`/
+  `generate_cluster_labels`/`build_result`/`has_code_analysis`），pipeline 侧对应改为委托：
+  `run_clustering` 从 114 行降到 56 行、只剩"限流取数 + `use_llm`/`generate_labels` 开关判断 +
+  逐步交棒"，`_prepare_task_data` 只剩结果字段的写入顺序（那顺序本身是契约：证据段必须先注入
+  再展平，否则 `preprocessed.segments` 少一段而 `image_evidence` 有内容），
+  `_has_code_analysis` 在 pipeline **零读者**故直接删除（迁为 handler 的
+  `has_code_analysis`）。pipeline 随之卸下 `import numpy as np` 与 `TextSegment` import，
+  1297 → 1205 行。两处判据：① 向量化一步**不设 handler**——实现本就在
+  `src/embedding/generator.py`，pipeline 只有 1 行调用，再包一层是空壳（#13 要的是"pipeline
+  只留编排"，不是"每步配一个壳"）；② `ClusterHandler` 的依赖工厂一律写成
+  `lambda: self._get_xxx()` 而非捕获绑定方法——`patch.object(pipeline, "_get_cluster_analyzer")`
+  换的是实例属性，传绑定方法会把 patch 之前的旧实现冻在建 handler 那一刻，那批既有注入点会
+  **静默失效**并退回"用真实 hdbscan 跑真 embedding"。同批把 `_label_generator` 的懒建连同
+  LLM provider 创建权抽成 `AnalysisPipeline._ensure_label_generator()`：provider 必须登记进
+  `_llm_providers` 由 `close()` 收尾，这段装配不能下沉给 handler。
 - **feat(report)**: 输出面补全——**一份载荷渲染三种格式**，关闭"报告只出分析结果的一小半"这组债。
   ① `generate_single` 的 markdown/HTML/JSON 全部改由新增的 `build_single_report_payload()` 供数，
   JSON 此前只 `dump` 5 个键，`improvements`、`delphi_review`、`conclusion_review`、`code_change_analysis`、
