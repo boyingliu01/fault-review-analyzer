@@ -12,10 +12,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from loguru import logger
 
 from src.analyzer.pipeline import PipelineResult
 from src.api.job_runner import JobRunner, PipelineLike
 from src.api.job_store import JobStore
+from src.utils.logger import current_correlation_id
 
 
 def _ok_result(task_id: int, **extra: Any) -> PipelineResult:
@@ -735,3 +737,76 @@ class TestDelphiR1Fixes:
             assert loaded.status == "cancelled"
         finally:
             await runner.shutdown()
+
+
+class TestCorrelationIdScope:
+    """#12：异步作业的 correlation_id 就是 job_id。
+
+    选 job_id 而不是另造一个 id：job_id 已经是这个作业的对外标识（状态端点、结果下载 URL
+    都用它），日志再带一次同值字符串就能与 API 响应直接 join，不需要对照表。
+    """
+
+    async def test_every_task_of_a_job_logs_under_the_same_job_id(self, store: JobStore) -> None:
+        job = _make_job(store, [1, 2])
+        seen: list[str | None] = []
+
+        class _CidRecordingPipeline(FakePipeline):
+            async def run_single(
+                self, task_id: int, *, incident_context: dict[str, Any] | None = None
+            ) -> PipelineResult:
+                seen.append(current_correlation_id())
+                return await super().run_single(task_id, incident_context=incident_context)
+
+        # 让第 2 单在 run_single 里抛：job_runner 自己那行 "Job task crashed" 就是必到的
+        # 生产日志点——用它证明 cid 真进了日志（contextvar 里有值 ≠ patcher 把它注入了）。
+        def factory(options: dict[str, Any] | None = None) -> PipelineLike:
+            return _CidRecordingPipeline(raise_for={2})
+
+        lines: list[str] = []
+        sink_id = logger.add(
+            lines.append, level="ERROR", format="{extra[correlation_id]}|{message}"
+        )
+        runner = JobRunner(store=store, pipeline_factory=factory, job_max_concurrency=2)
+        try:
+            await runner.submit(job.job_id)
+            await runner.drain()
+        finally:
+            logger.remove(sink_id)
+            await runner.shutdown()
+
+        assert seen == [job.job_id, job.job_id]  # 并发两单同属一个作业
+        crashed = [line for line in lines if "Job task crashed" in line]
+        assert len(crashed) == 1
+        assert crashed[0].split("|", 1)[0] == job.job_id
+
+    async def test_two_jobs_do_not_share_a_correlation_id(self, store: JobStore) -> None:
+        """串台检查：两个作业同时在跑时，各自的日志只能落在自己的 id 下。"""
+        job_a = _make_job(store, [1])
+        job_b = _make_job(store, [2])
+        seen: dict[str, list[str | None]] = {"a": [], "b": []}
+
+        def _pipeline(bucket: str) -> FakePipeline:
+            class _Recording(FakePipeline):
+                async def run_single(
+                    self, task_id: int, *, incident_context: dict[str, Any] | None = None
+                ) -> PipelineResult:
+                    seen[bucket].append(current_correlation_id())
+                    return await super().run_single(task_id, incident_context=incident_context)
+
+            return _Recording()
+
+        runners = [
+            JobRunner(store=store, pipeline_factory=lambda *_: _pipeline("a")),  # type: ignore[arg-type,misc]
+            JobRunner(store=store, pipeline_factory=lambda *_: _pipeline("b")),  # type: ignore[arg-type,misc]
+        ]
+        try:
+            await runners[0].submit(job_a.job_id)
+            await runners[1].submit(job_b.job_id)
+            await runners[0].drain()
+            await runners[1].drain()
+        finally:
+            for runner in runners:
+                await runner.shutdown()
+
+        assert seen["a"] == [job_a.job_id]
+        assert seen["b"] == [job_b.job_id]

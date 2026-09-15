@@ -1,11 +1,12 @@
 """API 中间件测试"""
 
 import time
+from typing import Any
 
 from fastapi.testclient import TestClient
 from loguru import logger
 
-from src.api.middleware import RateLimiter, TokenValidator
+from src.api.middleware import CORRELATION_ID_HEADER, RateLimiter, TokenValidator
 from src.api.server import create_app
 
 
@@ -292,3 +293,75 @@ class TestMiddlewareErrorHandling:
 
         assert response.status_code == 429
         assert all(token not in message for message in messages)
+
+
+class TestRequestCorrelationId:
+    """请求级 correlation_id 测试（#12 AC#3：日志与响应头同源）"""
+
+    @staticmethod
+    def _capture_logs() -> tuple[list[tuple[str, str]], int]:
+        """抓 (消息, correlation_id) 对：读装配的实际产出，不碰 contextvar 内部结构。"""
+        captured: list[tuple[str, str]] = []
+
+        def sink(message: Any) -> None:
+            captured.append(
+                (str(message.record["message"]), str(message.record["extra"]["correlation_id"]))
+            )
+
+        return captured, logger.add(sink, level="DEBUG", format="{message}")
+
+    def test_response_header_and_log_lines_share_one_id(self):
+        """回给调用方的 id 必须就是日志里那个：否则调用方报障时无从定位。"""
+        captured, sink_id = self._capture_logs()
+        app = create_app(valid_tokens={"test_token"})
+
+        try:
+            with TestClient(app) as client:
+                captured.clear()  # 只留本次请求；启动期日志不属这条链路
+                response = client.get("/clusters", headers={"X-API-Token": "test_token"})
+                # 停机日志在 with 退出时才打（那时已离开请求上下文），故当场取快照
+                request_logs = list(captured)
+        finally:
+            logger.remove(sink_id)
+
+        assert response.status_code == 200
+        cid = response.headers[CORRELATION_ID_HEADER]
+        assert len(cid) == 12
+        assert [c for _, c in request_logs] == [cid] * len(request_logs)
+        assert len(request_logs) >= 2  # Request 行与 Response 行同属一条链路
+
+    def test_rejected_request_logs_under_the_same_id(self):
+        """鉴权早退分支也要串起来：日志中间件在外层，401 的 warning 归同一个 id。"""
+        captured, sink_id = self._capture_logs()
+        app = create_app(valid_tokens={"test_token"})
+
+        try:
+            with TestClient(app) as client:
+                captured.clear()
+                response = client.get("/clusters")
+                request_logs = list(captured)
+        finally:
+            logger.remove(sink_id)
+
+        assert response.status_code == 401
+        cid = response.headers[CORRELATION_ID_HEADER]
+        assert [c for _, c in request_logs] == [cid] * len(request_logs)
+        assert any("Missing API token" in message for message, _ in request_logs)
+
+    def test_each_request_gets_its_own_id(self):
+        """请求之间不复用：复用了就没法把一次失败从一段访问里挑出来。"""
+        captured, sink_id = self._capture_logs()
+        app = create_app(allow_unauthenticated=True)
+
+        try:
+            with TestClient(app) as client:
+                captured.clear()
+                first = client.get("/health").headers[CORRELATION_ID_HEADER]
+                second = client.get("/health").headers[CORRELATION_ID_HEADER]
+                request_logs = list(captured)
+        finally:
+            logger.remove(sink_id)
+
+        assert first != second
+        # 两次请求各自成段，且没有第三条链路混进来
+        assert {c for _, c in request_logs} == {first, second}

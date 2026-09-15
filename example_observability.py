@@ -1,39 +1,38 @@
 """可观测性功能使用示例"""
 
-from src.utils.logger import StructuredLogger, get_correlation_id, get_logger, setup_logger
+from loguru import logger
+
+from src.utils.logger import setup_logging, use_correlation_id, use_log_fields
 from src.utils.metrics import MetricsCollector, get_metrics_collector
 
 
-def example_logger():
-    """结构化日志使用示例"""
+def example_logger() -> None:
+    """结构化日志使用示例（DEV console / PROD JSON 两态 + 全链路 correlation_id）"""
     print("=== 结构化日志使用示例 ===")
 
-    # 设置日志记录器，使用 JSON 格式
-    setup_logger(level="INFO", json_format=True)
+    # DEV 形态：彩色单行，固定带 correlation_id 列
+    setup_logging(level="INFO", log_format="console")
 
-    # 方式1: 使用 get_logger
-    logger = get_logger("api")
-    correlation_id = get_correlation_id()
+    # 绑定一次执行的 correlation_id：块内**任意模块**的裸 logger.info 都自动带上它，
+    # 不需要沿调用链传 logger 对象，也不需要逐条手写 correlation_id=...
+    with use_correlation_id() as correlation_id:
+        logger.bind(endpoint="/api/tasks", method="GET").info(
+            "Request received", task_id="12345"
+        )
+        # 同一执行里的后续步骤：外层已绑定，再进 with 是继承而不是另起一段
+        with use_correlation_id():
+            logger.info("Clustering completed", cluster_count=5, task_count=100)
 
-    logger.info(
-        "Request received",
-        task_id="12345",
-        correlation_id=correlation_id,
-        endpoint="/api/tasks",
-        method="GET",
-    )
+    print(f"本次执行的 correlation_id: {correlation_id}")
 
-    # 方式2: 使用 StructuredLogger
-    structured_logger = StructuredLogger("analysis")
-    structured_logger.info(
-        "Clustering completed",
-        cluster_count=5,
-        task_count=100,
-        correlation_id=correlation_id,
-    )
+    # PROD 形态：每行一条 JSON（loguru 原生 serialize，异常保留完整 traceback）
+    # 生产里由进程入口按 AppConfig.logging / LOG_FORMAT 装配一次，这里只是演示切换
+    setup_logging(level="INFO", log_format="json")
+    with use_log_fields(task_id="12345"), use_correlation_id():
+        logger.info("machine readable line")
 
 
-def example_metrics():
+def example_metrics() -> None:
     """性能指标使用示例"""
     print("\n=== 性能指标使用示例 ===")
 
@@ -64,7 +63,7 @@ def example_metrics():
     print("-" * 60)
 
 
-def example_global_metrics():
+def example_global_metrics() -> None:
     """全局指标收集器示例"""
     print("\n=== 全局指标收集器示例 ===")
 

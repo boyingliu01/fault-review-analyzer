@@ -46,6 +46,7 @@ _CONFIG_ENV_VARS = [
     "OUTPUT_FORMAT",
     "OUTPUT_DIRECTORY",
     "LOG_LEVEL",
+    "LOG_FORMAT",
     "LOG_FILE",
 ]
 

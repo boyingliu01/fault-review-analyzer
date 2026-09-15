@@ -15,6 +15,7 @@ import typer
 from rich.console import Console
 
 from src.config import ConfigManager, ConfigValidationError
+from src.utils.logger import setup_logging
 
 _console = Console()
 
@@ -28,6 +29,9 @@ def load_config_or_exit(
     console: Console | None = None,
 ) -> ConfigManager:
     """加载配置，失败则打印逐项清单并以退出码 1 结束。
+
+    副作用：按加载到的 `AppConfig.logging` 装配 loguru（级别 / DEV-console 或 PROD-json /
+    可选文件）——配置到手即生效，不留"看着能配、实际没人读"的旋钮（#12）。
 
     返回**已加载过的 manager**，不是 AppConfig：`analyze` 系列要把同一个 manager
     交给 `AnalysisPipeline`，而只要字段的命令用 `manager.get_config()` 取——它命中
@@ -53,4 +57,13 @@ def load_config_or_exit(
         out.print(f"[red]配置错误: {e}[/red]")
         out.print(f"[yellow]{_FIX_HINT}[/yellow]")
         raise typer.Exit(1) from None
+    # #12：日志装配挂在这里而不是 `src/cli/main.py` 的 callback，因为 callback 看不见
+    # 子命令的 `--config/-c`——在那里装配就等于让 `-c 别的配置` 跑分析时仍按默认日志级别
+    # 输出（配置面存在但不生效，正是 M5-3 判过的假配置）。
+    logging_cfg = manager.get_config().logging
+    setup_logging(
+        level=logging_cfg.level,
+        log_format=logging_cfg.format,
+        log_file=logging_cfg.file,
+    )
     return manager

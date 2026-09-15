@@ -128,10 +128,18 @@ class OutputConfig(BaseModel):
 
 
 class LoggingConfig(BaseModel):
+    """日志装配参数，`src.utils.logger.setup_logging()` 的唯一来源（#12）。
+
+    `format` 的语义是"选哪种内置形态"，不再是裸 loguru 格式串：裸串既表达不了 DEV/PROD
+    之分，也从来没有读者（本类此前在 src/ 与 scripts/ 零消费，正是 M5-3 判过的"配置面为假"），
+    留着只会让人以为改它就有效。取值集合与 `setup_logging` 的常量由
+    `tests/utils/test_logger.py` 的契约锁对齐，防两处漂移。
+    """
+
     level: str = Field(default="INFO", description="日志级别")
     format: str = Field(
-        default="<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>",
-        description="日志格式",
+        default="console",
+        description="日志形态：console（DEV，彩色单行）| json（PROD，每行一条 JSON）",
     )
     file: str | None = Field(default=None, description="日志文件路径")
 
@@ -143,6 +151,15 @@ class LoggingConfig(BaseModel):
         if v_upper not in allowed:
             raise ValueError(f"level must be one of {allowed}")
         return v_upper
+
+    @field_validator("format")
+    @classmethod
+    def validate_format(cls, v: str) -> str:
+        allowed = ["console", "json"]
+        v_lower = v.lower()
+        if v_lower not in allowed:
+            raise ValueError(f"format must be one of {allowed}")
+        return v_lower
 
 
 class ReviewerConfig(BaseModel):

@@ -37,6 +37,7 @@ from src.preprocessor.models import ProcessedTask
 from src.preprocessor.processor import DataPreprocessor
 from src.report.generator import ReportFormat, ReportGenerator
 from src.rules.engine import RulesEngine
+from src.utils.logger import use_correlation_id
 
 if TYPE_CHECKING:
     # 仅用于 __init__ 里的属性注解：函数体内 `self.x: T = ...` 的注解运行时不求值，
@@ -353,45 +354,49 @@ class AnalysisPipeline:
         result = PipelineResult(task_id=task_id)
         start_time = time.perf_counter()
 
-        try:
-            task_data = await self._fetch_task_data(task_id)
-            if not task_data:
-                result.error = f"Task {task_id} not found"
-                return result
+        # #12：一次执行一个 correlation_id，本次执行内所有模块的日志都带上它（机制见
+        # src/utils/logger.py 的 contextvar + patcher）。外层已绑定时继承不重置——
+        # run_batch / job worker 才是"一次执行"的所有者，内层自造 id 会把链路切碎。
+        with use_correlation_id():
+            try:
+                task_data = await self._fetch_task_data(task_id)
+                if not task_data:
+                    result.error = f"Task {task_id} not found"
+                    return result
 
-            preprocessed = await self._prepare_task_data(task_data, result)
+                preprocessed = await self._prepare_task_data(task_data, result)
 
-            # 代码变更分析（新增）
-            await self._analyze_code_changes(task_data, result)
+                # 代码变更分析（新增）
+                await self._analyze_code_changes(task_data, result)
 
-            await self._analyze_with_llm(
-                task_data, preprocessed, result, incident_context=incident_context
-            )
-            # 结论域 Delphi 复审：紧跟根因生成、先于规范匹配——被撤销的复盘
-            # 结论不再传导至规范匹配与改进建议（两者读 result.root_causes）
-            await self._review_conclusions_with_delphi(task_data, result)
-            await self._match_standards(task_data, result)
-            self._generate_improvements(result)
-            self._apply_rule_checks(task_data, result)
-            # Delphi 复审：对全部初筛候选（规则引擎+违规检测器）做多专家共识裁决，
-            # 共识误报撤销、共识成立保留附依据、专家分歧保留并标记待人工
-            await self._review_violations_with_delphi(task_data, result)
-            self._generate_result_report(task_data, preprocessed, result)
+                await self._analyze_with_llm(
+                    task_data, preprocessed, result, incident_context=incident_context
+                )
+                # 结论域 Delphi 复审：紧跟根因生成、先于规范匹配——被撤销的复盘
+                # 结论不再传导至规范匹配与改进建议（两者读 result.root_causes）
+                await self._review_conclusions_with_delphi(task_data, result)
+                await self._match_standards(task_data, result)
+                self._generate_improvements(result)
+                self._apply_rule_checks(task_data, result)
+                # Delphi 复审：对全部初筛候选（规则引擎+违规检测器）做多专家共识裁决，
+                # 共识误报撤销、共识成立保留附依据、专家分歧保留并标记待人工
+                await self._review_violations_with_delphi(task_data, result)
+                self._generate_result_report(task_data, preprocessed, result)
 
-        except Exception as error:  # noqa: BLE001 编排兜底：任一步失败都要产出 result（对外契约是"永不抛异常"），日志只留 task_id + exception_type
-            logger.bind(
-                task_id=task_id,
-                exception_type=type(error).__name__,
-            ).error("Analysis pipeline failed")
-            # 安全掩蔽：意外异常消息可能含敏感内容（URL/密钥/SQL），
-            # 不写入对外结果；排查通过日志中的 exception_type + task_id 关联。
-            # 注：这条不变式由测试同时锁在 result 与 log 两侧
-            # （tests/analyzer/test_pipeline_refactored.py::test_run_single_redacts_unexpected_exception），
-            # 因此这里也不打 traceback/消息本体——代价与替代方案记在 #9 的遗留项里。
-            result.error = "Analysis failed due to an internal error"
+            except Exception as error:  # noqa: BLE001 编排兜底：任一步失败都要产出 result（对外契约是"永不抛异常"），日志只留 task_id + exception_type
+                logger.bind(
+                    task_id=task_id,
+                    exception_type=type(error).__name__,
+                ).error("Analysis pipeline failed")
+                # 安全掩蔽：意外异常消息可能含敏感内容（URL/密钥/SQL），
+                # 不写入对外结果；排查通过日志中的 correlation_id + exception_type + task_id 关联。
+                # 注：这条不变式由测试同时锁在 result 与 log 两侧
+                # （tests/analyzer/test_pipeline_refactored.py::test_run_single_redacts_unexpected_exception），
+                # 因此这里也不打 traceback/消息本体——代价与替代方案记在 #9 的遗留项里（#31）。
+                result.error = "Analysis failed due to an internal error"
 
-        finally:
-            result.processing_time = time.perf_counter() - start_time
+            finally:
+                result.processing_time = time.perf_counter() - start_time
 
         return result
 
@@ -700,17 +705,20 @@ class AnalysisPipeline:
         """Run analysis pipeline for multiple tasks concurrently."""
         import asyncio
 
-        semaphore = asyncio.Semaphore(self._pipeline_config.max_concurrency)
+        # #12：批量是**一次**执行——在这里绑定，N 个 run_single 继承同一个 id
+        # （单条日志仍带 task_id，两个粒度都查得到）。
+        with use_correlation_id():
+            semaphore = asyncio.Semaphore(self._pipeline_config.max_concurrency)
 
-        async def run_with_limit(task_id: int) -> PipelineResult:
-            async with semaphore:
-                return await self.run_single(task_id)
+            async def run_with_limit(task_id: int) -> PipelineResult:
+                async with semaphore:
+                    return await self.run_single(task_id)
 
-        results = await asyncio.gather(
-            *[run_with_limit(task_id) for task_id in task_ids],
-            return_exceptions=False,
-        )
-        return list(results)
+            results = await asyncio.gather(
+                *[run_with_limit(task_id) for task_id in task_ids],
+                return_exceptions=False,
+            )
+            return list(results)
 
     async def run_clustering(
         self,
@@ -726,48 +734,51 @@ class AnalysisPipeline:
         """
         import asyncio
 
-        semaphore = asyncio.Semaphore(self._pipeline_config.max_concurrency)
+        # #12：与 run_single 同一规则——外层已绑定就继承，否则本次聚类执行新建一个 id，
+        # 取数/向量化/分簇/标签各步的日志（含 handler 与 embedding 模块内部）都归到它下面。
+        with use_correlation_id():
+            semaphore = asyncio.Semaphore(self._pipeline_config.max_concurrency)
 
-        async def fetch_with_limit(task_id: int) -> TaskInfo | None:
-            async with semaphore:
-                return await self._fetch_task(task_id)
+            async def fetch_with_limit(task_id: int) -> TaskInfo | None:
+                async with semaphore:
+                    return await self._fetch_task(task_id)
 
-        fetch_tasks = [fetch_with_limit(task_id) for task_id in task_ids]
-        fetched = await asyncio.gather(*fetch_tasks)
-        tasks_data: list[TaskInfo] = [t for t in fetched if t is not None]
+            fetch_tasks = [fetch_with_limit(task_id) for task_id in task_ids]
+            fetched = await asyncio.gather(*fetch_tasks)
+            tasks_data: list[TaskInfo] = [t for t in fetched if t is not None]
 
-        if not tasks_data:
-            return {"error": "No tasks to cluster", "missing_tasks": task_ids}
+            if not tasks_data:
+                return {"error": "No tasks to cluster", "missing_tasks": task_ids}
 
-        processed_tasks = self._get_preprocess_handler().process_batch(tasks_data)
+            processed_tasks = self._get_preprocess_handler().process_batch(tasks_data)
 
-        # 生成聚类文本：结合故障描述和代码变更分析
-        texts, has_code_data = self._get_cluster_handler().build_cluster_texts(
-            tasks_data, processed_tasks
-        )
-
-        embedding_gen = self._get_embedding_generator()
-        embeddings = await embedding_gen.embed_batch(texts)
-
-        labels_list = self._get_cluster_handler().assign_clusters(embeddings)
-
-        # G2: 为每个非噪声簇生成语义标签（需 LLM；无 LLM 时跳过）
-        cluster_labels: dict[int, str] = {}
-        if self._pipeline_config.use_llm and self._pipeline_config.generate_labels:
-            cluster_labels = await self._generate_cluster_labels(
-                tasks_data, processed_tasks, labels_list
+            # 生成聚类文本：结合故障描述和代码变更分析
+            texts, has_code_data = self._get_cluster_handler().build_cluster_texts(
+                tasks_data, processed_tasks
             )
 
-        # G18: 噪声点（cluster_id=-1）在结果里单独列出，供下游逐单根因分析
-        return self._get_cluster_handler().build_result(
-            task_ids=task_ids,
-            tasks_data=tasks_data,
-            processed_tasks=processed_tasks,
-            texts=texts,
-            labels_list=labels_list,
-            cluster_labels=cluster_labels,
-            has_code_data=has_code_data,
-        )
+            embedding_gen = self._get_embedding_generator()
+            embeddings = await embedding_gen.embed_batch(texts)
+
+            labels_list = self._get_cluster_handler().assign_clusters(embeddings)
+
+            # G2: 为每个非噪声簇生成语义标签（需 LLM；无 LLM 时跳过）
+            cluster_labels: dict[int, str] = {}
+            if self._pipeline_config.use_llm and self._pipeline_config.generate_labels:
+                cluster_labels = await self._generate_cluster_labels(
+                    tasks_data, processed_tasks, labels_list
+                )
+
+            # G18: 噪声点（cluster_id=-1）在结果里单独列出，供下游逐单根因分析
+            return self._get_cluster_handler().build_result(
+                task_ids=task_ids,
+                tasks_data=tasks_data,
+                processed_tasks=processed_tasks,
+                texts=texts,
+                labels_list=labels_list,
+                cluster_labels=cluster_labels,
+                has_code_data=has_code_data,
+            )
 
     async def _generate_cluster_labels(
         self,

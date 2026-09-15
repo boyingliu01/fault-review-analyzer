@@ -12,6 +12,7 @@ from loguru import logger
 from src.analyzer.pipeline import AnalysisPipeline, PipelineConfig, PipelineResult
 from src.api.models import TaskInfo
 from src.config.manager import ConfigManager
+from src.utils.logger import current_correlation_id, use_correlation_id
 
 
 class TestAnalysisPipelineRefactored:
@@ -439,3 +440,146 @@ class _StubReviewer:
             "max_rounds": 2,
             "items": items,
         }
+
+
+class TestCorrelationIdBinding:
+    """#12 AC#2/#3 的生产侧锁：一次执行一个 correlation_id，且它在别的模块里也读得到。
+
+    观测点放在**被委托出去的第一步**（`_fetch_task_data` / `_fetch_task`）里读
+    `current_correlation_id()`：那些代码跑在 `FetchHandler` 内、不在 `pipeline.py` 里，所以
+    读到非空值就同时证明了两件事——编排确实进了 `with` 块、字段确实跨模块可见。
+    比"解析日志行里有没有那串 id"更直接，也不依赖输出格式。
+    """
+
+    @pytest.fixture
+    def config_manager(self):
+        """日志与编排不读 api/llm 段，空配置即可（上面那些分析用例才需要大份配置）。"""
+        return ConfigManager(config={})
+
+    @pytest.fixture
+    def pipeline_config(self):
+        return PipelineConfig(
+            use_cache=False,
+            use_llm=False,
+            generate_labels=False,
+            analyze_root_cause=False,
+            check_rules=False,
+            generate_report=False,
+        )
+
+    @staticmethod
+    def _record_and_return_none(seen: list[str | None]):
+        """替身：在 pipeline 之外的调用栈里记下当前 cid，然后按"取不到单"早退。"""
+
+        async def fake(self, task_id: int):  # noqa: ANN001, ARG002 - 替身签名需匹配被替换方法
+            seen.append(current_correlation_id())
+            return None
+
+        return fake
+
+    @pytest.mark.asyncio
+    async def test_each_run_single_execution_gets_its_own_id(
+        self, config_manager, pipeline_config, monkeypatch
+    ):
+        seen: list[str | None] = []
+        monkeypatch.setattr(
+            AnalysisPipeline,
+            "_fetch_task_data",
+            self._record_and_return_none(seen),
+        )
+        pipeline = AnalysisPipeline(config_manager, pipeline_config)
+
+        await pipeline.run_single(12345)
+        await pipeline.run_single(12346)
+
+        assert all(cid is not None for cid in seen)
+        assert len(set(seen)) == 2
+
+    @pytest.mark.asyncio
+    async def test_run_batch_keeps_one_id_for_the_whole_batch(
+        self, config_manager, pipeline_config, monkeypatch
+    ):
+        """N 个单一次执行：批量 owner 绑一次，内层必须继承而不是各自造 id。"""
+        seen: list[str | None] = []
+        monkeypatch.setattr(
+            AnalysisPipeline,
+            "_fetch_task_data",
+            self._record_and_return_none(seen),
+        )
+        pipeline = AnalysisPipeline(config_manager, pipeline_config)
+
+        await pipeline.run_batch([1, 2, 3])
+
+        assert len(seen) == 3
+        assert len(set(seen)) == 1
+        assert seen[0] is not None
+
+    @pytest.mark.asyncio
+    async def test_run_clustering_binds_an_id_for_its_steps(
+        self, config_manager, pipeline_config, monkeypatch
+    ):
+        seen: list[str | None] = []
+        monkeypatch.setattr(
+            AnalysisPipeline,
+            "_fetch_task",
+            self._record_and_return_none(seen),
+        )
+        pipeline = AnalysisPipeline(config_manager, pipeline_config)
+
+        result = await pipeline.run_clustering([1, 2])
+
+        assert seen  # 确实进到步骤内部了（否则早退会让本用例空过）
+        assert all(cid is not None for cid in seen)
+        assert len(set(seen)) == 1
+        assert "error" in result  # 全单取不到 → 早退，与本用例无关但确认没走半程
+
+    @pytest.mark.asyncio
+    async def test_outer_binding_is_inherited_not_replaced(
+        self, config_manager, pipeline_config, monkeypatch
+    ):
+        """API job worker 就是外层 owner：它绑过，pipeline 就不能另起一段。"""
+        seen: list[str | None] = []
+        monkeypatch.setattr(
+            AnalysisPipeline,
+            "_fetch_task_data",
+            self._record_and_return_none(seen),
+        )
+        pipeline = AnalysisPipeline(config_manager, pipeline_config)
+
+        with use_correlation_id("aaaaaaaaaaaa") as outer:
+            await pipeline.run_single(12345)
+
+        assert seen == [outer]
+
+    @pytest.mark.asyncio
+    async def test_pipeline_own_log_line_carries_the_execution_id(
+        self, config_manager, pipeline_config, monkeypatch
+    ):
+        """AC#3 的最强形态：pipeline 自己打的那行日志，cid 与步骤内部观测到的同一个。
+
+        这条同时锁住"patcher 在生产路径上真的装好了"——少了它，字段只在 contextvar 里、
+        永远进不了日志行，而 #12 立项时的实际状况正是这样。
+        """
+        sentinel = RuntimeError("boom")
+        seen: list[str | None] = []
+
+        async def failing_fetch(self, task_id: int):  # noqa: ANN001 - 替身签名匹配被替换方法
+            seen.append(current_correlation_id())
+            raise sentinel
+
+        monkeypatch.setattr(AnalysisPipeline, "_fetch_task_data", failing_fetch)
+        pipeline = AnalysisPipeline(config_manager, pipeline_config)
+
+        lines: list[str] = []
+        sink_id = logger.add(
+            lines.append, level="ERROR", format="{extra[correlation_id]}|{message}"
+        )
+        try:
+            await pipeline.run_single(12345)
+        finally:
+            logger.remove(sink_id)
+
+        assert len(lines) == 1
+        logged_cid, message = lines[0].split("|", 1)
+        assert message.strip() == "Analysis pipeline failed"
+        assert logged_cid == seen[0] != "-"
