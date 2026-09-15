@@ -1,5 +1,49 @@
 from typing import Any
 
+from loguru import logger
+
+from src.core.exceptions import LLMError
+
+# 单次请求的最大尝试次数（含首次）。本地模型偶发空响应，重试比直接降级更省一次分析。
+_MAX_ATTEMPTS = 3
+
+
+def _retryable_exceptions() -> tuple[type[BaseException], ...]:
+    """可重试的传输类异常类型。
+
+    只包含"再试一次可能成功"的故障：连接失败/超时（``APITimeoutError`` 是
+    ``APIConnectionError`` 子类）、限流 429、网关 5xx、httpx 传输层错误。
+    鉴权 401、请求非法 400、权限 403 一类重试永远不会有不同结果，
+    必须立即上抛（原实现把它们一起静默重试 3 次）。
+    """
+    types: list[type[BaseException]] = []
+    try:
+        import openai
+
+        types.extend([openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError])
+    except ImportError:  # pragma: no cover - openai 缺失时 _get_client 已先报错
+        pass
+    try:
+        import httpx
+
+        types.append(httpx.TransportError)
+    except ImportError:  # pragma: no cover
+        pass
+    return tuple(types)
+
+
+def _content_of(response: Any) -> str:
+    """取 ``choices[0].message.content``，畸形响应归一为空串。
+
+    原实现靠 ``except Exception`` 顺手吃掉 ``choices`` 为空时的 IndexError；
+    这里显式表达"畸形响应等同空响应"——重试、仍空则降级，不当作通道故障。
+    """
+    choices = getattr(response, "choices", None) or []
+    if not choices:
+        return ""
+    content = getattr(getattr(choices[0], "message", None), "content", None)
+    return content if isinstance(content, str) else ""
+
 
 class OpenAILLMProvider:
     """OpenAI LLM provider implementation."""
@@ -63,10 +107,17 @@ class OpenAILLMProvider:
 
         本地 LLM 模型偶发返回空响应（约 20% 概率），此处在返回空时
         自动重试，保证分析结果的完整性与正确性。
+
+        失败语义（#9）：
+        - 可重试的传输类故障逐次重试，最后一次仍失败 → ``LLMError``（保留 ``__cause__``）；
+        - 不可重试故障（鉴权/非法请求/代码缺陷）立即 ``LLMError``，不做无意义重试；
+        - 连续空响应不算异常：告警后返回 ""，由调用方按"缺 LLM 证据"降级。
         """
         client = self._get_client()
+        retryable = _retryable_exceptions()
 
-        for attempt in range(3):
+        for attempt in range(1, _MAX_ATTEMPTS + 1):
+            final = attempt == _MAX_ATTEMPTS
             try:
                 response = await client.chat.completions.create(
                     model=self.model,
@@ -77,16 +128,43 @@ class OpenAILLMProvider:
                     temperature=self.temperature,
                     max_tokens=self.max_tokens,
                 )
-                content = response.choices[0].message.content or ""
-                # 空响应重试
-                if content.strip():
-                    return content
-            except Exception:
-                # 网络/限流等异常也重试
-                if attempt == 2:
-                    raise
+            except Exception as e:  # noqa: BLE001 必须按类型判定可重试性；两条出路分别是"告警后重试"与"类型化上抛"，不吞栈
+                can_retry = not final and isinstance(e, retryable)
+                if can_retry:
+                    logger.warning(
+                        "LLM 调用失败（{} 第 {}/{} 次，可重试）: {}",
+                        self.model,
+                        attempt,
+                        _MAX_ATTEMPTS,
+                        type(e).__name__,
+                    )
+                    continue
+                raise LLMError(
+                    f"LLM 调用失败: {type(e).__name__}",
+                    context={
+                        "model": self.model,
+                        "attempts": attempt,
+                        "exception_type": type(e).__name__,
+                        "retryable": isinstance(e, retryable),
+                    },
+                ) from e
 
-        # 3 次尝试后仍为空，返回空字符串（调用方降级处理）
+            content = _content_of(response)
+            if content.strip():
+                return content
+            if not final:
+                logger.warning(
+                    "LLM 返回空响应（{} 第 {}/{} 次），重试",
+                    self.model,
+                    attempt,
+                    _MAX_ATTEMPTS,
+                )
+
+        logger.warning(
+            "LLM 连续 {} 次返回空响应（{}），降级为空串由调用方按缺证据处理",
+            _MAX_ATTEMPTS,
+            self.model,
+        )
         return ""
 
 

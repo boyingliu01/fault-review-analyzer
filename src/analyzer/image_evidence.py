@@ -153,7 +153,7 @@ class ImageEvidenceExtractor:
                         urid=urid,
                         status=r.status_code,
                     )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 单张图下载失败继续下一张；COS 侧网络/证书/解码异常类型不可枚举
                 logger.warning("[图片证据] {urid} 图片下载异常: {err}", urid=urid, err=str(e)[:80])
         return paths
 
@@ -191,7 +191,7 @@ class ImageEvidenceExtractor:
                 return response.choices[0].message.content or ""
             finally:
                 await client.close()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 有意覆盖 openai 未安装(ImportError)、网关异常与响应结构异常，读图失败退化为无该图证据
             logger.warning(
                 "[图片证据] 视觉读图失败 {path}: {err}", path=image_path.name, err=str(e)[:80]
             )
@@ -217,7 +217,21 @@ class ImageEvidenceExtractor:
             return ""
         try:
             data = json.loads(fp.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception as e:  # noqa: BLE001 缓存不可读只影响本单证据补全，降级重提取；不记日志会让"这张单没截图"与"缓存坏了"在结果上完全不可区分
+            logger.warning(
+                "[图片证据] {urid} 证据缓存不可读，按无证据重新提取: {path} ({err})",
+                urid=urid,
+                path=str(fp),
+                err=f"{type(e).__name__}: {e}"[:120],
+            )
+            return ""
+        if not isinstance(data, dict):
+            # JSON 合法但结构非预期（历史版本/人工改动）：读它会在这里或下游炸掉
+            logger.warning(
+                "[图片证据] {urid} 证据缓存结构非预期({kind})，忽略并重新提取",
+                urid=urid,
+                kind=type(data).__name__,
+            )
             return ""
         # 描述 hash 不一致 → 缓存陈旧（任务单后来补传/修改了内容），失效
         cached_hash = data.get("description_hash", "")

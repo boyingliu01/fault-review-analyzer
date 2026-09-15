@@ -56,7 +56,7 @@ async def fetch_requirement_context(
     if isinstance(internal_id, int) or (isinstance(internal_id, str) and internal_id.isdigit()):
         try:
             ctx.test_case_ids = await api_client.get_related_test_case_ids(int(internal_id))
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 接口异常面不可控，且失败已如实登记进 data_gaps 供下游声明证据缺口
             logger.warning("拉取故障单 {} 关联测试用例失败(降级忽略): {}", task_no, str(e)[:80])
             ctx.data_gaps.append("关联测试用例列表拉取失败")
 
@@ -70,7 +70,7 @@ async def fetch_requirement_context(
         if isinstance(candidate, dict) and candidate.get("taskNo"):
             parent = candidate
             source = "parent_task"
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001 relationship 字段在部分项目空间根本不存在；失败后仍会走引入单号回退并登记 gap
         logger.warning("拉取故障单 {} relationship 失败(降级忽略): {}", task_no, str(e)[:80])
         ctx.data_gaps.append("单据关系（relationship）拉取失败")
 
@@ -99,7 +99,7 @@ async def fetch_requirement_context(
             req_task = await api_client.get_task(ctx.requirement_no)
             ctx.requirement_title = ctx.requirement_title or req_task.title
             ctx.requirement_desc = (req_task.description or "").strip()[:MAX_REQUIREMENT_DESC_CHARS]
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 需求描述只是例行检查的辅助证据；失败登记 gap，不阻断故障单自身分析
             logger.warning("拉取需求单 {} 详情失败(降级忽略): {}", ctx.requirement_no, str(e)[:80])
             ctx.data_gaps.append("需求/任务单详情拉取失败，需求描述证据缺失")
 

@@ -237,6 +237,6 @@ class CodeAnalysisHandler:
         try:
             result = await provider.generate(system=system_prompt, user=user_prompt)
             return str(result)[:500]
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 LLM 摘要只是加速人工阅读，失败返回空串由规则引擎结论兜底
             logger.warning(f"LLM代码分析失败: {e}")
             return ""

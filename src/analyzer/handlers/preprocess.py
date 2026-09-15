@@ -106,7 +106,7 @@ class PreprocessHandler:
                 len(evidence),
             )
             return evidence
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 图片证据缺失只降低信息完整度，预处理产物本身已就绪
             logger.warning(
                 "urId={} 图片证据提取失败，降级为无图片证据: {}",
                 task_data.task_id,

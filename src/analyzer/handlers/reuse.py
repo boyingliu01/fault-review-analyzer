@@ -40,7 +40,7 @@ class ReuseHandler:
             return []
         try:
             return list(cache.get_all_tasks() or [])
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 缓存清单读不到时整步跳过（可能是未建库/文件锁），重复单识别本就依赖缓存存在
             logger.warning("读取缓存任务清单失败，重复单识别跳过: {}", str(e)[:100])
             return []
 
@@ -64,7 +64,7 @@ class ReuseHandler:
                 return None
             try:
                 return conclusion_provider(tid)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 provider 由调用方注入、异常面不可控；查不到关联结论即无候选
                 logger.warning("urId={} 关联结论查询失败: {}", tid, str(e)[:100])
                 return None
 
@@ -73,7 +73,7 @@ class ReuseHandler:
                 return ""
             try:
                 return str(issue_no_provider(tid) or "")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 provider 由调用方注入、异常面不可控；缺 issue no 只关掉第〇层确定性关联
                 logger.warning("urId={} issue no 查询失败: {}", tid, str(e)[:100])
                 return ""
 

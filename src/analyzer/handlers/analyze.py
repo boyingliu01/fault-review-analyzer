@@ -85,7 +85,7 @@ class AnalyzeHandler:
         if self._api_client_factory is not None:
             try:
                 self._api_client = self._api_client_factory()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 工厂构造期异常类型不可枚举（配置/网络/依赖），归一成 None 走降级路径
                 logger.warning("API 客户端不可用，相关证据采集降级: {}", str(e)[:80])
                 return None
         return self._api_client
@@ -261,7 +261,7 @@ class AnalyzeHandler:
             try:
                 existing_api_data = await api_client.get_fault_analysis(task_no)
                 existing_analysis = self._convert_api_to_existing_analysis(existing_api_data)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 接口返回结构不可控，取不到既有结论时以空结论继续分析即可
                 logger.warning(f"获取故障复盘结论失败，使用空结论: {e}")
 
         # 图片证据注入：把故障单截图提取内容并入描述，
@@ -272,14 +272,14 @@ class AnalyzeHandler:
             evidence = await self._get_image_evidence_extractor().get_image_evidence(task_data)
             if evidence:
                 description = f"{description}\n\n## 故障单截图证据\n{evidence}"
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 截图证据是增强项（提取器内部已逐图降级），失败退化为纯文本描述
             logger.warning(f"图片证据注入失败(忽略，降级为纯描述): {str(e)[:80]}")
 
         # 需求-测试传导链证据采集（例行检查输入，失败时降级为 gap 声明）
         requirement_ctx = RequirementContext()
         try:
             requirement_ctx = await fetch_requirement_context(api_client, task_data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 采集内部已逐字段降级，这里兜住未预期异常并显式记 gap，不让整单失败
             logger.warning(f"需求上下文采集失败(降级忽略): {str(e)[:80]}")
             requirement_ctx.data_gaps.append("需求上下文采集过程异常")
 

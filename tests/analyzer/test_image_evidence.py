@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from loguru import logger
+
 from src.analyzer.image_evidence import (
     ImageEvidenceExtractor,
     extract_image_refs,
@@ -89,6 +91,40 @@ def test_failed_download_returns_empty(tmp_path: Path, monkeypatch: pytest.Monke
 
 def test_extractor_importable() -> None:
     assert callable(ImageEvidenceExtractor)
+
+
+def test_corrupted_cache_is_loud_not_silent(tmp_path: Path) -> None:
+    """缓存损坏必须留日志：静默返回 "" 时，"这张单没截图"与"缓存坏了"不可区分（#9）。"""
+    urid_dir = tmp_path / "123"
+    urid_dir.mkdir(parents=True)
+    (urid_dir / "image_evidence.json").write_text("{这个文件被截断了", encoding="utf-8")
+
+    ext = ImageEvidenceExtractor(out_dir=tmp_path)
+    messages: list[str] = []
+    sink_id = logger.add(messages.append, format="{message}")
+    try:
+        assert ext._load_cached_evidence(123, "somehash") == ""
+    finally:
+        logger.remove(sink_id)
+
+    assert any("缓存不可读" in m and "JSONDecodeError" in m for m in messages)
+
+
+def test_non_dict_cache_degrades_instead_of_crashing(tmp_path: Path) -> None:
+    """JSON 合法但顶层是列表：以前会在 data.get 处炸成 AttributeError，现在忽略并告警。"""
+    urid_dir = tmp_path / "456"
+    urid_dir.mkdir(parents=True)
+    (urid_dir / "image_evidence.json").write_text("[1, 2, 3]", encoding="utf-8")
+
+    ext = ImageEvidenceExtractor(out_dir=tmp_path)
+    messages: list[str] = []
+    sink_id = logger.add(messages.append, format="{message}")
+    try:
+        assert ext._load_cached_evidence(456, "somehash") == ""
+    finally:
+        logger.remove(sink_id)
+
+    assert any("结构非预期" in m for m in messages)
 
 
 def asyncio_run(coro):

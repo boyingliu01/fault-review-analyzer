@@ -8,6 +8,18 @@
 
 ### Added
 
+- **test(analyzer)**: #9 异常体系批次新增 `tests/test_broad_except_hygiene.py` **+8** 与
+  `tests/test_llm_provider.py` 的 `TestGenerateFailureSemantics` **+6**（全量 2216 passed、
+  覆盖率 88.70%）。① 卫生门禁三条：`src/analyzer/**` 的 24 处 blind except 逐个必须带
+  `# noqa: BLE001` **加非空理由**（数量还锁等值 24——加一处就得写理由，减一处要下调基线）；
+  接住的异常必须被"处置"——就地 `raise`、记日志、或把异常对象存下来交出去（`close()` 的
+  "关完全部资源再上抛首个错误"属第三种）；降级消息串不得混用 `{}` 与 `{name}` 占位符
+  （loguru 会把整条日志吞成 handler 内部错误，本批新增告警时真踩过）。② **异常类必须挣到
+  自己的位置**：`src/core/exceptions.py` 每个类要么在 `src/`+`scripts/` 有 raise 点，要么进
+  豁免表并写明"失败当前怎么表现"；豁免表只减不增，再建一个没人抛的装饰类会直接失败
+  （#30 跟踪清账）。③ `LLMError` 的失败语义用例：可重试故障试满 3 次后 `raise ... from`
+  保留原异常、不可重试故障 1 次即上抛不烧配额、一次失败后成功不得报成失败、连续空响应降级
+  但必须留告警、`choices` 为空的畸形响应等同空响应、错误消息与 context 不含 prompt 正文。
 - **test(analyzer)**: #13 收口第四步的测试面 **+49**（全量 2195 passed、覆盖率 88.58%）。① 新增
   `tests/analyzer/test_handlers_review_reuse_standards.py`（25 用例，满足 #13 AC「每个 Handler
   有独立单元测试」）——不经过 pipeline 直接驱动三个新 handler：复审两域的四种结局（无复审器→
@@ -126,6 +138,18 @@
 - **ci(security)**: CI 新增 `security` 密钥扫描 job + offline 冒烟步骤（回并 `fix/pre-share-blockers` 的 rank-3/4 流水线防线）——`security` job 以 `fetch-depth: 0` 全量检出后跑双扫描：detect-secrets `--baseline .secrets.baseline` 审计 + gitleaks 8.18.4 固定版本二进制全历史 `detect`（`--redact --exit-code 1`，用仓库 `.gitleaks.toml` 规则；固定版本避免供应链漂移，无需 action license），补齐此前"本地 Gate 8 之外 CI 侧无 secret-scan job"的缺口；本机全历史实测 205 commits / no leaks found，硬门禁不引入历史误报。test job 末尾新增 offline smoke 步骤（rank-4）：`gen_sample_fixtures.py --out /tmp/...` 验证生成器可运行 + `align_duplicate_conclusions.py --dry-run` 用已提交合成样本跑通重复单校正链路，全程无需 API key。两脚本参数链路已本地实测。
 
 ### Changed
+
+- **refactor(analyzer)**: #9 异常体系收口——先取证再动手，结论是"体系早就建了，债在没人用"。
+  ① 事实核对：`src/core/exceptions.py`（11 类、配套 `tests/test_exceptions.py` 20 用例）自 #9 立项即在，AC#5 的
+  "携带 task_id/operation/details" 由基类 `error_code`/`context`/`to_dict()` 满足；AC#3 点名的
+  `labeling`/`reasoning` 已是窄 except（`(json.JSONDecodeError, KeyError, ValueError)`）；
+  `ChromaDBError` 无组件可绑（全仓 `import chromadb` 零命中）。② **不新建 `src/exceptions.py`**：
+  同一职责不留第二份事实源（#13 的教训），判据写进模块 docstring 并由
+  `tests/test_exceptions.py::TestSingleSourceOfTruth` 锁死。③ **只补有真实抛出点的 `LLMError`，
+  不建 `PipelineError`**：pipeline 唯一的 broad catch 是 `run_single` 的刻意掩蔽且从不上抛，
+  为它建类只是把"零抛出点装饰类"从 9 个加到 10 个。④ 24 处 blind except 逐条分类并就地标注理由（编排兜底 1、
+  资源清理暂存后统一上抛 4、真缺陷 2 已修、刻意降级 17）。⑤ 三条超范围发现另立 issue：
+  #30 零抛出点类接线或删类、#31 兜底丢 traceback 的代价、#32 降级标记未贯通到对外产物。
 
 - **refactor(analyzer)**: #13 收口第四步（本 issue 收口）——**把最后四块步骤实现搬出 pipeline**
   （1092 → 971 行）。收口后 pipeline 只剩三类东西：编排（`run_single` 40 行、`run_clustering` 31、
@@ -314,6 +338,28 @@
 
 ### Fixed
 
+- **fix(analyzer)**: `OpenAILLMProvider.generate` 的失败语义三处缺陷（#9 取证的 C/D 类真缺陷，
+  原码 `for attempt in range(3)` + `except Exception: if attempt == 2: raise`）。① **无差别重试**：
+  鉴权 401、请求非法 400、以及 `AttributeError` 一类代码缺陷都被当"网络/限流"重试满 3 次——
+  这类故障重试永远不会有不同结果，却把单次失败的暴露时间放大三倍、对配额受限的网关额外烧掉
+  两次调用。② **零日志**：前两次失败走 `except` 后直接 `continue`，一条都不记，运维只看到第三次
+  抛出的裸异常；连续 3 次空响应也是静默 `return ""`——"模型通道断了"与"模型返回空"在日志上
+  完全不可区分。③ **未类型化 + 畸形响应混水**：最后一次 `raise` 抛的是 openai 内部异常，调用方
+  只能按 broad catch 处理；而 `response.choices[0]` 在 `choices` 为空时抛的 `IndexError` 也被同一个
+  `except Exception` 顺手吃掉，按传输故障重试。现按类型判定可重试性
+  （`APIConnectionError`/`RateLimitError`/`InternalServerError` + `httpx.TransportError`，
+  用函数惰性取类型以免 openai 缺失时 import 期炸），不可重试立即上抛；两条出路各有专属
+  `logger.warning`；`_content_of` 显式把畸形响应归一为空串（等同空响应，不当通道故障）；
+  失败统一以 `LLMError(...) from e` 保留 `__cause__`。context 只带
+  `model/attempts/exception_type/retryable`——**不带 base_url**，免内网网关地址随错误序列化外流。
+- **fix(analyzer)**: `image_evidence._load_cached_evidence` 把"缓存坏了"伪装成"这张单没截图"
+  （#9 取证 C 类）。原码 `except Exception: return ""` 无任何日志：缓存 JSON 被截断/权限不可读时，
+  返回值与"该单本就无证据"逐字节相同，复盘时无法归因，只会得到一句"这单缺图片证据"。
+  同函数另一处更硬：`except` 只挡 JSON 解析失败，**文件合法但顶层是 list/str**（历史版本格式或
+  人工改过）时照样往下走，`data.get("description_hash")` 立刻 `AttributeError`，被
+  `handlers/preprocess.py:109` 的兜底接住后只剩 `'list' object has no attribute 'get'` 这 100 字，
+  不带 urid 与缓存路径——现场无从定位是哪个文件。现两处各自 `logger.warning`（带 urid、路径、
+  异常类型）并显式 `isinstance(data, dict)` 守卫后按无证据重提取。
 - **fix(analyzer)**: **改进建议组装有三份实现，pipeline 那份从未拿到"证据不足不参与映射"的策略
   修正**——同一单在线复盘与离线校正会给出**不同的** improvements，且在线版会把人工引向错误的整改
   方向。取证链：`regenerate_improvements` 的 `INSUFFICIENT_CAUSE` 过滤由 `08ddb95`(2026-09-04) 引入，
