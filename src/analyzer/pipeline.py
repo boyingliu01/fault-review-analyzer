@@ -3,7 +3,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
 from loguru import logger
 
 from src.analysis.code_change_analyzer import CodeChangeAnalyzer
@@ -14,7 +13,13 @@ from src.analysis.standards_matcher import StandardsMatcher
 from src.analysis.violation_detector import ViolationDetector
 from src.analyzer.duplicate.detector import DuplicateDetector, candidate_from_task
 from src.analyzer.duplicate.reuser import apply_reused_conclusion
-from src.analyzer.handlers import AnalyzeHandler, FetchHandler, ReportHandler
+from src.analyzer.handlers import (
+    AnalyzeHandler,
+    ClusterHandler,
+    FetchHandler,
+    PreprocessHandler,
+    ReportHandler,
+)
 from src.analyzer.image_evidence import ImageEvidenceExtractor
 from src.analyzer.labeling import LabelGenerator
 from src.analyzer.llm_provider import create_llm_provider
@@ -34,7 +39,7 @@ from src.clustering.analyzer import ClusterAnalyzer
 from src.config.manager import ConfigManager
 from src.embedding.generator import EmbeddingGenerator
 from src.knowledge.manager import StandardsManager
-from src.preprocessor.models import ProcessedTask, TextSegment
+from src.preprocessor.models import ProcessedTask
 from src.preprocessor.processor import DataPreprocessor
 from src.report.generator import ReportFormat, ReportGenerator
 from src.rules.engine import RulesEngine
@@ -130,8 +135,10 @@ class AnalysisPipeline:
         self._delphi_reviewer: DelphiViolationReviewer | None = None
         self._conclusion_reviewer: ConclusionReviewer | None = None
         # #13 收口：步骤实现住在 handlers/*，本类只做编排与依赖装配。
-        # 三个 handler 懒建（建 handler 不该触发任何 IO）。
+        # 五个 handler 懒建（建 handler 不该触发任何 IO）。
         self._fetch_handler: FetchHandler | None = None
+        self._preprocess_handler: PreprocessHandler | None = None
+        self._cluster_handler: ClusterHandler | None = None
         self._analyze_handler: AnalyzeHandler | None = None
         self._report_handler: ReportHandler | None = None
 
@@ -207,6 +214,44 @@ class AnalysisPipeline:
                 cache_manager_factory=self._get_cache_manager,
             )
         return self._fetch_handler
+
+    def _get_preprocess_handler(self) -> PreprocessHandler:
+        """Get or create the preprocess handler, synced with pipeline-owned instances."""
+        if self._preprocess_handler is None:
+            self._preprocess_handler = PreprocessHandler()
+        handler = self._preprocess_handler
+        # 每次委托前同步：调用方（含测试）替换的是 pipeline 上的这两个实例，
+        # 不同步就会有一半人拿到旧对象。
+        handler.set_preprocessor(self._preprocessor)
+        handler.set_image_evidence_extractor(self._image_evidence_extractor)
+        return handler
+
+    def _get_cluster_handler(self) -> ClusterHandler:
+        """Get or create the cluster handler, wired to pipeline's lazy factories."""
+        if self._cluster_handler is None:
+            self._cluster_handler = ClusterHandler(
+                cluster_analyzer_factory=lambda: self._get_cluster_analyzer(),
+                code_change_analyzer_factory=lambda: self._get_code_change_analyzer(),
+                label_generator_factory=lambda: self._ensure_label_generator(),
+            )
+        handler = self._cluster_handler
+        # 工厂写成 lambda 而不是绑定方法：patch.object(pipeline, "_get_cluster_analyzer")
+        # 换的是实例属性，捕获绑定方法会把 patch 之前的旧实现冻在 handler 里。
+        if self._label_generator is not None:
+            handler.set_label_generator(self._label_generator)
+        return handler
+
+    def _ensure_label_generator(self) -> LabelGenerator:
+        """Build the label generator once, reusing the pipeline's LLM provider factory.
+
+        LLM provider 的创建权与关闭权都在本类（`_create_llm_provider` 会登记进
+        `_llm_providers`，由 `close()` 收尾），所以这段装配逻辑不下沉到 handler。
+        """
+        if self._label_generator is None:
+            llm_config = self._config.get_config().llm
+            provider = self._create_llm_provider(llm_config) if llm_config.api_key else None
+            self._label_generator = LabelGenerator(llm_provider=provider)
+        return self._label_generator
 
     def _get_analyze_handler(self) -> AnalyzeHandler:
         """Get or create the analyze handler, synced with pipeline-held analyzers."""
@@ -302,60 +347,30 @@ class AnalysisPipeline:
     async def _prepare_task_data(
         self, task_data: TaskInfo, result: PipelineResult
     ) -> ProcessedTask:
-        """Prepare task data by converting to dict and preprocessing."""
+        """Prepare task data by converting to dict and preprocessing.
+
+        编排顺序即契约：先落 `task_data`，再预处理，再注入图片证据，最后把
+        含证据段的 preprocessed 展平落盘——顺序颠倒会让 `result.preprocessed`
+        少掉 image_evidence 段而 `result.image_evidence` 却有内容。
+        """
+        handler = self._get_preprocess_handler()
         result.task_data = task_data.model_dump()
-        preprocessed = self._preprocessor.process(task_data)
+        preprocessed = handler.process(task_data)
         # 图片证据增强：若有占位符图片，下载 + 视觉读图，追加为 image_evidence segment
         result.image_evidence = await self._enrich_with_image_evidence(task_data, preprocessed)
-        result.preprocessed = {
-            "task_id": preprocessed.task_id,
-            "combined_text": preprocessed.combined_text,
-            "segments": [
-                {"type": s.type, "content": s.content, "metadata": s.metadata}
-                for s in preprocessed.segments
-            ],
-        }
+        result.preprocessed = handler.to_result_dict(preprocessed)
         return preprocessed
 
     async def _enrich_with_image_evidence(
         self, task_data: TaskInfo, preprocessed: ProcessedTask
     ) -> str:
-        """下载并读取故障单中的占位符图片，把图片证据追加为 segment。
-
-        图片证据使 LLM 能基于完整信息（描述 + 截图内容）做根因分析，
-        避免因读不到图片而得出"信息不足/无法定位"的结论。
+        """下载并读取占位符图片，把图片证据追加为 segment（实现住在 PreprocessHandler）。
 
         无占位符图片或提取失败时返回空串，不影响主分析流程。
         """
-        try:
-            evidence = await self._image_evidence_extractor.get_image_evidence(
-                task_data.model_dump()
-            )
-            if not evidence:
-                return ""
-            preprocessed.segments.append(
-                TextSegment(
-                    task_id=preprocessed.task_id,
-                    type="image_evidence",
-                    content=evidence,
-                    metadata={"source": "cos_images"},
-                )
-            )
-            # 同步更新合并文本（供规范匹配等下游使用）
-            preprocessed.combined_text = f"{preprocessed.combined_text}\n\n[图片证据]\n{evidence}"
-            logger.info(
-                "urId={} 已注入图片证据（{} 字符）",
-                task_data.task_id,
-                len(evidence),
-            )
-            return evidence
-        except Exception as e:
-            logger.warning(
-                "urId={} 图片证据提取失败，降级为无图片证据: {}",
-                task_data.task_id,
-                str(e)[:100],
-            )
-            return ""
+        return await self._get_preprocess_handler().enrich_with_image_evidence(
+            task_data, preprocessed
+        )
 
     async def _analyze_with_llm(
         self,
@@ -830,10 +845,13 @@ class AnalysisPipeline:
         self,
         task_ids: list[int],
     ) -> dict[str, Any]:
-        """Run clustering analysis on tasks.
+        """Run clustering analysis on tasks（纯编排）。
 
-        当有代码变更数据时，将代码变更分析结果与故障文本结合进行聚类。
-        否则降级到纯文本聚类。
+        本方法只做三件事：限流取数、按配置开关决定是否要簇标签、把各步交给
+        handler。"怎么构造聚类文本 / 怎么分簇 / 结果长什么样"的实现住在
+        ClusterHandler，"怎么切段"住在 PreprocessHandler。
+
+        向量化留在本方法：实现已在 `src/embedding/generator.py`，这里只有 1 行调用。
         """
         import asyncio
 
@@ -850,54 +868,17 @@ class AnalysisPipeline:
         if not tasks_data:
             return {"error": "No tasks to cluster", "missing_tasks": task_ids}
 
-        processed_tasks = self._preprocessor.process_batch(tasks_data)
+        processed_tasks = self._get_preprocess_handler().process_batch(tasks_data)
 
         # 生成聚类文本：结合故障描述和代码变更分析
-        code_analyzer = self._get_code_change_analyzer()
-        texts = []
-        has_code_data = False
-
-        for i, task in enumerate(tasks_data):
-            base_text = processed_tasks[i].combined_text if i < len(processed_tasks) else ""
-
-            # 如果有代码变更数据，生成代码变更分析文本并合并
-            code_analysis_text = ""
-            if task.development and task.development.commits:
-                commits_data = []
-                for commit in task.development.commits:
-                    commits_data.append(
-                        {
-                            "commit_id": commit.commit_id,
-                            "author": commit.author,
-                            "message": commit.message,
-                            "diff": commit.diff,
-                            "files_changed": commit.changes,
-                            "branch": commit.branch,
-                            "repository": commit.repository,
-                            "timestamp": commit.time.isoformat() if commit.time else "",
-                        }
-                    )
-
-                # 只有当有diff数据时才生成代码分析文本
-                if any(c.get("diff", "") for c in commits_data):
-                    code_analysis_text = code_analyzer.generate_analysis_text(commits_data)
-                    has_code_data = True
-
-            if code_analysis_text:
-                # 代码变更分析权重更高，放在前面
-                combined = f"[代码变更分析] {code_analysis_text} [故障描述] {base_text}"
-            else:
-                combined = base_text
-
-            texts.append(combined)
+        texts, has_code_data = self._get_cluster_handler().build_cluster_texts(
+            tasks_data, processed_tasks
+        )
 
         embedding_gen = self._get_embedding_generator()
         embeddings = await embedding_gen.embed_batch(texts)
 
-        cluster_analyzer = self._get_cluster_analyzer()
-        embeddings_array = np.array(embeddings)
-        cluster_result = cluster_analyzer.fit_predict(embeddings_array)
-        labels_list = cluster_result.labels
+        labels_list = self._get_cluster_handler().assign_clusters(embeddings)
 
         # G2: 为每个非噪声簇生成语义标签（需 LLM；无 LLM 时跳过）
         cluster_labels: dict[int, str] = {}
@@ -906,40 +887,16 @@ class AnalysisPipeline:
                 tasks_data, processed_tasks, labels_list
             )
 
-        # G18: 识别噪声点（cluster_id=-1），供独立下游分析
-        noise_tasks = [
-            {
-                "task_id": tasks_data[i].task_id,
-                "title": processed_tasks[i].metadata.get("title", "")
-                if i < len(processed_tasks)
-                else tasks_data[i].title or "",
-                "reason": "噪声点：不归属于任何聚类簇，建议单独进行根因分析",
-            }
-            for i, label in enumerate(labels_list)
-            if label == -1 and i < len(tasks_data)
-        ]
-
-        return {
-            "tasks": [
-                {
-                    "task_id": t.task_id,
-                    "cluster_id": int(labels_list[i]),
-                    "title": processed_tasks[i].metadata.get("title", "")
-                    if i < len(processed_tasks)
-                    else "",
-                    "text": texts[i][:200],
-                    "has_code_analysis": self._has_code_analysis(tasks_data, i),
-                }
-                for i, t in enumerate(processed_tasks)
-            ],
-            "cluster_count": len(set(labels_list)) - (1 if -1 in labels_list else 0),
-            "noise_count": sum(1 for label in labels_list if label == -1),
-            "noise_tasks": noise_tasks,
-            "cluster_labels": cluster_labels,
-            "total_requested": len(task_ids),
-            "total_found": len(tasks_data),
-            "clustering_mode": "code_change_enhanced" if has_code_data else "text_only",
-        }
+        # G18: 噪声点（cluster_id=-1）在结果里单独列出，供下游逐单根因分析
+        return self._get_cluster_handler().build_result(
+            task_ids=task_ids,
+            tasks_data=tasks_data,
+            processed_tasks=processed_tasks,
+            texts=texts,
+            labels_list=labels_list,
+            cluster_labels=cluster_labels,
+            has_code_data=has_code_data,
+        )
 
     async def _generate_cluster_labels(
         self,
@@ -947,63 +904,14 @@ class AnalysisPipeline:
         processed_tasks: list[Any],
         labels_list: list[int],
     ) -> dict[int, str]:
-        """为每个非噪声聚类簇生成语义标签（GAP G2）。
-
-        复用 LabelGenerator.generate_for_cluster；无 LLM provider 时返回空字典。
+        """为每个非噪声聚类簇生成语义标签（GAP G2，实现住在 ClusterHandler）。
 
         Returns:
-            dict[cluster_id, cluster_label]
+            dict[cluster_id, cluster_label]；无可用 LLM 时为空字典。
         """
-        if self._label_generator is None:
-            llm_config = self._config.get_config().llm
-            provider = self._create_llm_provider(llm_config) if llm_config.api_key else None
-            self._label_generator = LabelGenerator(llm_provider=provider)
-
-        if not self._label_generator.is_available:
-            return {}
-
-        # 按簇分组任务
-        cluster_members: dict[int, list[dict[str, Any]]] = {}
-        for i, label in enumerate(labels_list):
-            if label == -1:
-                continue  # 噪声点不生成簇标签
-            if i >= len(tasks_data):
-                continue
-            title = (
-                processed_tasks[i].metadata.get("title", "")
-                if i < len(processed_tasks)
-                else tasks_data[i].title or ""
-            )
-            cluster_members.setdefault(int(label), []).append(
-                {
-                    "cluster_id": int(label),
-                    "title": title,
-                    "description": tasks_data[i].description or "",
-                }
-            )
-
-        cluster_labels: dict[int, str] = {}
-        for cluster_id, members in cluster_members.items():
-            try:
-                result = await self._label_generator.generate_for_cluster(members)
-                if result.summary:
-                    cluster_labels[cluster_id] = result.summary
-                elif result.labels:
-                    cluster_labels[cluster_id] = result.labels[0].name
-            except Exception as e:
-                logger.warning(f"簇 {cluster_id} 标签生成失败: {e}")
-
-        return cluster_labels
-
-    @staticmethod
-    def _has_code_analysis(tasks_data: list[TaskInfo], index: int) -> bool:
-        """Check if a task has code analysis data."""
-        if index >= len(tasks_data):
-            return False
-        dev = tasks_data[index].development
-        if dev is None or not dev.commits:
-            return False
-        return any(c.diff for c in dev.commits)
+        return await self._get_cluster_handler().generate_cluster_labels(
+            tasks_data, processed_tasks, labels_list
+        )
 
     async def _fetch_task(self, task_id: int) -> TaskInfo | None:
         """Fetch task from API or cache.
