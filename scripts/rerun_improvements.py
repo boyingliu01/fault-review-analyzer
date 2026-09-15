@@ -3,8 +3,8 @@
 背景：ImprovementRecommender 按 (category, priority) 选模板，不同根因文本
 命中同一模板时产生重复措施（93/181 单存在单内重复）。生成层已增加
 _merge_duplicate_measures 合并逻辑，本脚本从 progress 中的 root_causes +
-violations 离线重算 improvements 并就地更新（与 pipeline._generate_improvements
-逻辑一致），无需重跑 LLM。
+violations 离线重算 improvements 并就地更新（走 regenerate_improvements——
+与流水线在线生成同一份口径，不在此复现映射逻辑），无需重跑 LLM。
 
 用法:
     python scripts/rerun_improvements.py
@@ -19,53 +19,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from src.analysis.improvement_recommender import ImprovementRecommender  # noqa: E402
+from src.analysis.improvement_recommender import regenerate_improvements  # noqa: E402
 from src.utils import atomic_write_json  # noqa: E402
 
 OUT = ROOT / "output"
-
-
-def compute_improvements(rec: dict) -> list[dict]:
-    """复现 pipeline._generate_improvements（改进后含合并去重）。"""
-    root_causes: list[str] = []
-    for rc in rec.get("root_causes") or []:
-        cause = rc.get("cause_type") or rc.get("description")
-        if cause:
-            root_causes.append(str(cause))
-    if not root_causes:
-        return []
-
-    violation_causes: list[str] = []
-    rule_ids_by_cause: dict[str, list[str]] = {}
-    for v in rec.get("violations") or []:
-        name = v.get("rule_name") or v.get("rule_id")
-        if not name:
-            continue
-        name_str = str(name)
-        violation_causes.append(name_str)
-        rule_id = v.get("rule_id")
-        if rule_id:
-            rule_ids_by_cause.setdefault(name_str, []).append(str(rule_id))
-
-    recommender = ImprovementRecommender()
-    measures = recommender.recommend_measures(
-        root_causes=root_causes,
-        violation_causes=violation_causes or None,
-        top_n=5,
-        rule_ids_by_cause=rule_ids_by_cause or None,
-    )
-    return [
-        {
-            "root_cause": m.root_cause,
-            "measure": m.measure,
-            "acceptance_criteria": m.acceptance_criteria,
-            "expected_impact": m.expected_impact,
-            "priority": m.priority,
-            "category": m.category,
-            "rule_ids": m.rule_ids,
-        }
-        for m in measures
-    ]
 
 
 def has_duplicate(imps: list[dict]) -> bool:
@@ -104,7 +61,7 @@ def main() -> None:
         if has_duplicate(old_imps):
             dup_before += 1
 
-        new_imps = compute_improvements(rec)
+        new_imps = regenerate_improvements(rec)
         if has_duplicate(new_imps):
             dup_after += 1
 

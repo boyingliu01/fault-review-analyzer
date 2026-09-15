@@ -341,13 +341,14 @@ class ImprovementRecommender:
 def regenerate_improvements(rec: dict[str, Any]) -> list[dict[str, Any]]:
     """基于单据当前 root_causes / violations 重算 improvements。
 
-    与 pipeline._generate_improvements 同口径（cause_type 优先、
-    violation rule_name 关联 rule_id、top_n=5）。结论缺失、全部为
+    **全仓唯一一份 improvements 组装口径**：`AnalysisPipeline._generate_improvements`
+    （流水线在线生成）与 `rerun_conclusions` / `regenerate_improvements` /
+    `rerun_improvements` 三个存量校正脚本都走这里，不再各自复现一遍。
+    口径：cause_type 优先、violation rule_name 关联 rule_id、top_n=5。结论缺失、全部为
     "证据不足"时返回空（宁缺毋滥：无可落地结论即无改进建议）；
     混合场景下"证据不足"条目不参与映射（其非可行动根因，避免被
     默认归类为代码类产出"强化代码审查"这类错配建议）。
-    返回新列表，不修改入参。供存量修复脚本与结论重审/重建链路复用，
-    保证改进建议始终与当前复盘结论对应。
+    返回新列表，不修改入参。
     """
     actionable: list[str] = []
     for rc in rec.get("root_causes") or []:

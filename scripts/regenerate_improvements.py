@@ -6,8 +6,8 @@
 与 rerun_conclusions 已补齐增量链路；本脚本一次性校正存量。
 
 行为契约（tests/scripts/test_regenerate_improvements.py 锁定）：
-1. 重算口径：每单 improvements = regenerate_improvements(rec)（与
-   pipeline._generate_improvements 同口径；"证据不足"根因不参与映射），
+1. 重算口径：每单 improvements = regenerate_improvements(rec)（与流水线在线生成
+   同一份实现；"证据不足"根因不参与映射），
    建议引用的根因始终 ⊆ 当前 cause_type 集合
 2. 幂等：重算结果与现值相同（JSON 等价）→ 跳过不写，重跑零变更
 3. 备份：写回前先复制原文件到 improvements_regen_backup_<ts>/

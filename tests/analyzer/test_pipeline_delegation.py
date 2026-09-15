@@ -96,6 +96,13 @@ _DELEGATES: list[tuple[str, str, str, bool, tuple[Any, ...]]] = [
         True,
         ([],),
     ),
+    (
+        "_build_standards_query",
+        "_get_standards_handler",
+        "build_query",
+        False,
+        (MagicMock(), PipelineResult(task_id=1)),
+    ),
 ]
 
 # 步骤专属文案：出现两次就说明同一逻辑又被复制了一份（#13 第一次尝试的做法）
@@ -105,11 +112,20 @@ _UNIQUE_STAGE_MARKERS = [
     ("噪声点：不归属于任何聚类簇", "cluster.py"),
     ('"files_changed": commit.changes', "code_analysis.py"),
     ("你是一个资深代码审查专家", "code_analysis.py"),
+    ('review["conclusion_status"] = "pending_rebuild"', "review.py"),
+    ("读取缓存任务清单失败，重复单识别跳过", "reuse.py"),
+    ("规范匹配命中违规条款", "standards.py"),
 ]
 
 
 def _make_pipeline(**pipeline_kwargs: Any) -> AnalysisPipeline:
     return AnalysisPipeline(config=MagicMock(), pipeline_config=PipelineConfig(**pipeline_kwargs))
+
+
+def _awaited(mock: AsyncMock) -> Any:
+    """最近一次 await 的调用记录（`await_args` 在类型上是 `_Call | None`）。"""
+    assert mock.await_args is not None, "被委托的 handler 方法没有被 await"
+    return mock.await_args
 
 
 class TestPipelineDelegatesToHandlers:
@@ -253,6 +269,49 @@ class TestNoTwinImplementationLeft:
         assert not hasattr(AnalysisPipeline, "_has_code_analysis"), (
             "_has_code_analysis 已迁为 ClusterHandler.has_code_analysis，不许留两套"
         )
+
+    def test_pipeline_holds_no_copy_of_review_reuse_standards_logic(self) -> None:
+        """复审裁决、重复单识别、规范召回的指纹文本都不许在 pipeline 出现。"""
+        module_file = Path(inspect.getfile(importlib.import_module("src.analyzer.pipeline")))
+        text = module_file.read_text(encoding="utf-8")
+        for marker, owner in _UNIQUE_STAGE_MARKERS:
+            assert marker not in text, f"{marker!r} 属于 {owner} 的实现，pipeline 不许留副本"
+        for symbol in ("DuplicateDetector", "candidate_from_task", "FAILURE_REASON_PREFIXES"):
+            assert symbol not in text, f"{symbol} 已归 ReuseHandler/ReviewHandler 使用"
+
+    def test_improvement_assembly_has_single_implementation(self) -> None:
+        """改进建议组装口径只许 `regenerate_improvements` 一份（曾在三处各写一遍）。
+
+        pipeline 那份是 08ddb95 引入"证据不足不参与映射"时漏改的 stale 副本：
+        同一单在线复盘与离线脚本会给出不同建议。
+        """
+        src_root = Path(__file__).parents[2] / "src"
+        repo_root = Path(__file__).parents[2]
+        scripts_root = repo_root / "scripts"
+        callers = [
+            str(py.relative_to(repo_root))
+            for py in list(src_root.rglob("*.py")) + list(scripts_root.rglob("*.py"))
+            if "recommend_measures(" in py.read_text(encoding="utf-8")
+        ]
+        assert callers == [str(Path("src") / "analysis" / "improvement_recommender.py")], (
+            "recommend_measures 只允许被 regenerate_improvements 调用"
+        )
+        assert not hasattr(AnalysisPipeline, "_get_improvement_recommender")
+        assert "ImprovementRecommender" not in inspect.getsource(
+            importlib.import_module("src.analyzer.pipeline")
+        )
+        for script in (
+            "rerun_improvements.py",
+            "regenerate_improvements.py",
+            "rerun_conclusions.py",
+        ):
+            text = (scripts_root / script).read_text(encoding="utf-8")
+            assert "def compute_improvements" not in text, f"{script} 又写了一份口径"
+            assert "regenerate_improvements(" in text, f"{script} 应复用唯一实现"
+
+    def test_cache_task_listing_moved_to_reuse_handler(self) -> None:
+        """`_get_cache_tasks` 曾既在 pipeline 又在别处各读一遍缓存清单。"""
+        assert not hasattr(AnalysisPipeline, "_get_cache_tasks"), "已迁为 ReuseHandler._cache_tasks"
 
 
 class TestInjectionContractStillWorks:
@@ -579,3 +638,212 @@ class TestRequirementContextReachesProductionChain:
         assert result["problem_category"] == "开发引入"
         gaps = fake.inputs[0].requirement_context.data_gaps
         assert any("需求上下文采集过程异常" in g for g in gaps)
+
+
+class TestOrchestrationOnlyDelegates:
+    """handler 返回 None / 需要解包写回的委托：`_DELEGATES` 的"结果透传"断言套不上，单独锁。
+
+    这几步的形态是"问 handler 要裁决，再把裁决落到 PipelineResult 的指定字段"，
+    编排判断（该不该做）与写回目标都在 pipeline。因此既不能只比返回值，也不能只看
+    行数——要锁的是"调用确实发生 + 字段落点对 + 门控不误触依赖"。
+    """
+
+    # (方法名, getter, handler 方法, 让 handler 返回 None 时的预期字段)
+    _THIN = [
+        "_review_violations_with_delphi",
+        "_review_conclusions_with_delphi",
+        "_try_reuse_related_conclusion",
+        "_match_standards",
+    ]
+
+    @staticmethod
+    def _task() -> TaskInfo:
+        return TaskInfo(
+            task_id=1, title="订单导出超时", description="d", create_time=datetime(2026, 8, 23)
+        )
+
+    @pytest.mark.parametrize("method", _THIN)
+    def test_delegate_body_stays_thin(self, method: str) -> None:
+        source = inspect.getsource(getattr(AnalysisPipeline, method))
+        assert _code_line_count(source) <= 20, f"{method} 方法体把实现又写回来了"
+
+    @pytest.mark.asyncio
+    async def test_violation_review_outcome_is_unpacked_into_two_fields(self) -> None:
+        pipeline = _make_pipeline()
+        handler = pipeline._get_review_handler()
+        kept = [{"rule_id": "J000066", "delphi_reason": "确有"}]
+        spy = AsyncMock(return_value=(kept, {"revoked": []}))
+        handler.review_violations = spy
+
+        result = PipelineResult(task_id=1, violations=[{"rule_id": "J000066"}])
+        await pipeline._review_violations_with_delphi(self._task(), result)
+
+        assert _awaited(spy).args[1] == [{"rule_id": "J000066"}]
+        assert result.violations == kept
+        assert result.delphi_review == {"revoked": []}
+
+    @pytest.mark.asyncio
+    async def test_violation_review_skipped_when_no_candidates(self) -> None:
+        """没候选就不该建复审器：`_get_delphi_reviewer` 会拉 LLM 配置并登记 provider。"""
+        pipeline = _make_pipeline()
+        spy = AsyncMock()
+        pipeline._get_review_handler().review_violations = spy
+
+        with patch.object(pipeline, "_get_delphi_reviewer") as getter:
+            await pipeline._review_violations_with_delphi(self._task(), PipelineResult(task_id=1))
+
+        assert spy.await_count == 0
+        assert getter.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_unavailable_reviewer_keeps_all_candidates(self) -> None:
+        """handler 返回 None（未启用/无凭据）= 不复审，pipeline 必须原样保留。"""
+        pipeline = _make_pipeline()
+        handler = pipeline._get_review_handler()
+        handler.review_violations = AsyncMock(return_value=None)
+
+        result = PipelineResult(task_id=1, violations=[{"rule_id": "J000066"}])
+        await pipeline._review_violations_with_delphi(self._task(), result)
+
+        assert result.violations == [{"rule_id": "J000066"}]
+        assert result.delphi_review is None
+
+    @pytest.mark.asyncio
+    async def test_conclusion_review_forwards_evidence_context(self) -> None:
+        pipeline = _make_pipeline()
+        spy = AsyncMock(return_value=([{"cause_type": "设计缺陷"}], {"reviewed_at": "t"}))
+        pipeline._get_review_handler().review_conclusions = spy
+
+        result = PipelineResult(
+            task_id=1,
+            root_causes=[{"cause_type": "设计缺陷"}],
+            image_evidence="截图里的报错",
+            deep_root_causes={"problem_category": "开发引入"},
+        )
+        await pipeline._review_conclusions_with_delphi(self._task(), result)
+
+        kwargs = _awaited(spy).kwargs
+        assert kwargs["image_evidence"] == "截图里的报错"
+        assert kwargs["has_deep_conclusions"] is True
+        assert result.root_causes == [{"cause_type": "设计缺陷"}]
+        assert result.conclusion_review == {"reviewed_at": "t"}
+
+    @pytest.mark.asyncio
+    async def test_reused_conclusion_is_not_reviewed_twice(self) -> None:
+        """复用自主单的结论其复审状态已一并继承，不得再消耗一次复审配额。"""
+        pipeline = _make_pipeline()
+        spy = AsyncMock()
+        pipeline._get_review_handler().review_conclusions = spy
+
+        result = PipelineResult(
+            task_id=1,
+            root_causes=[{"cause_type": "设计缺陷"}],
+            conclusion_review={"reused_from": {"master_id": 200}},
+        )
+        await pipeline._review_conclusions_with_delphi(self._task(), result)
+
+        assert spy.await_count == 0
+        assert result.conclusion_review == {"reused_from": {"master_id": 200}}
+
+    @pytest.mark.asyncio
+    async def test_reuse_hit_writes_back_every_reused_field(self) -> None:
+        conclusion_provider = MagicMock()
+        issue_no_provider = MagicMock()
+        pipeline = _make_pipeline(
+            reuse_related_conclusion=True,
+            related_conclusion_provider=conclusion_provider,
+            issue_no_provider=issue_no_provider,
+        )
+        reused = {
+            "root_causes": [{"cause_type": "设计缺陷"}],
+            "improvements": [{"measure": "补充设计评审"}],
+            "conclusion_review": {"reviewed_at": "t"},
+            "deep_root_causes": {"problem_category": "开发引入"},
+        }
+        spy = AsyncMock(return_value=reused)
+        pipeline._get_reuse_handler().try_reuse = spy
+
+        result = PipelineResult(task_id=1)
+        assert await pipeline._try_reuse_related_conclusion({"task_id": 1}, result) is True
+        assert _awaited(spy).kwargs["conclusion_provider"] is conclusion_provider
+        assert _awaited(spy).kwargs["issue_no_provider"] is issue_no_provider
+        assert result.root_causes == reused["root_causes"]
+        assert result.improvements == reused["improvements"], "旧建议不得与新结论脱节"
+        assert result.conclusion_review == reused["conclusion_review"]
+        assert result.deep_root_causes == reused["deep_root_causes"]
+
+    @pytest.mark.asyncio
+    async def test_reuse_flag_off_never_touches_the_cache(self) -> None:
+        """灰度默认关闭：整步跳过，不该读缓存清单（读一次就是一次 SQLite 打开）。"""
+        pipeline = _make_pipeline()
+        spy = AsyncMock()
+        pipeline._get_reuse_handler().try_reuse = spy
+
+        result = PipelineResult(task_id=1)
+        assert await pipeline._try_reuse_related_conclusion({"task_id": 1}, result) is False
+        assert spy.await_count == 0
+        assert pipeline._cache_manager is None, "不该为跳过的步骤建 CacheManager"
+
+    @pytest.mark.asyncio
+    async def test_reuse_miss_keeps_the_pipeline_going(self) -> None:
+        pipeline = _make_pipeline(reuse_related_conclusion=True)
+        pipeline._get_reuse_handler().try_reuse = AsyncMock(return_value=None)
+
+        result = PipelineResult(task_id=1)
+        assert await pipeline._try_reuse_related_conclusion({"task_id": 1}, result) is False
+        assert result.root_causes is None
+
+    @pytest.mark.asyncio
+    async def test_standards_match_only_overwrites_on_hit(self) -> None:
+        """无命中不覆写：复用链路带来的既有匹配记录不能被空列表冲掉。"""
+        pipeline = _make_pipeline()
+        pipeline._get_standards_handler().match = AsyncMock(return_value=[])
+        existing = [{"rule_id": "S1"}]
+        result = PipelineResult(task_id=1, standard_matches=existing)
+
+        await pipeline._match_standards(self._task(), result)
+
+        assert result.standard_matches == existing
+
+    @pytest.mark.asyncio
+    async def test_standards_switch_off_skips_matcher_construction(self) -> None:
+        pipeline = _make_pipeline(match_standards=False)
+        spy = AsyncMock()
+        pipeline._get_standards_handler().match = spy
+
+        await pipeline._match_standards(self._task(), PipelineResult(task_id=1))
+
+        assert spy.await_count == 0
+        assert pipeline._standards_matcher is None, (
+            "开关关掉就不该建 matcher（连带 embedding 配置）"
+        )
+
+    def test_improvements_delegate_uses_the_single_implementation(self) -> None:
+        """在线复盘与离线脚本必须同源：口径写在 regenerate_improvements 里。"""
+        from src.analysis.improvement_recommender import regenerate_improvements
+
+        pipeline = _make_pipeline()
+        result = PipelineResult(
+            task_id=1,
+            root_causes=[{"cause_type": "证据不足", "description": "d"}],
+            violations=[{"rule_id": "J000066", "rule_name": "空捕获"}],
+        )
+
+        pipeline._generate_improvements(result)
+
+        assert result.improvements == regenerate_improvements(
+            {"root_causes": result.root_causes, "violations": result.violations}
+        )
+
+    def test_reused_improvements_are_not_regenerated(self) -> None:
+        """复用来的建议随主单结论一并落地，重算会让它们与主单复审状态脱节。"""
+        pipeline = _make_pipeline()
+        result = PipelineResult(
+            task_id=1,
+            root_causes=[{"cause_type": "设计缺陷", "description": "d"}],
+            improvements=[{"measure": "主单原建议"}],
+        )
+
+        pipeline._generate_improvements(result)
+
+        assert result.improvements == [{"measure": "主单原建议"}]
