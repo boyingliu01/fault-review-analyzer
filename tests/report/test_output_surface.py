@@ -141,6 +141,23 @@ def _task_data() -> dict[str, object]:
     return {"task_id": 900001, "title": "合成标题", "summary": "合成概要"}
 
 
+@pytest.fixture(autouse=True)
+def _frozen_generated_at(monkeypatch: pytest.MonkeyPatch) -> None:
+    """冻结报告时间戳：本文件比的是**模板**，不是时钟。
+
+    `test_default_template_is_only_fallback` 断言"包内 .j2"与"内联兜底常量"渲染结果**全等**，
+    而正文带着 `*报告生成时间: {{ metadata.generated_at }}*`（`generator.py:286`，值来自
+    `_get_timestamp()` 的 `%Y-%m-%d %H:%M:%S`）。两次 `generate_single()` 之间只要跨过一秒边界
+    就会不相等——这是提交门禁实跑抓到的一条概率性红（同一份代码，前后两轮一轮红一轮绿）。
+    与 #14 快照基线同源的做法：冻源头，不洗输出。
+    """
+
+    def _frozen_timestamp() -> str:
+        return "FROZEN-GENERATED-AT"
+
+    monkeypatch.setattr(ReportGenerator, "_get_timestamp", staticmethod(_frozen_timestamp))
+
+
 class TestSinglePayloadIsSingleSource:
     """四种格式共用一份载荷，任何格式都不可能再漏字段。"""
 

@@ -178,6 +178,20 @@
 
 ### Changed
 
+- **docs(rules,config)**: #7 核对装载链路时铲掉三处与事实相反的说法（**本批只改口径，接线另案
+  #36**）：① `docs/ARCHITECTURE.md` §5 规范检查整段重写，画出真实链路（客户 PDF 被 `.gitignore`
+  排除 → 已入库的 `docs/规范库内容.txt` → `parse_standards.py` → 已入库的 production standards
+  JSON → `StandardsManager`（production 优先、mock 回退）→ 检测与匹配），并写明 `AppConfig.rules`
+  在 `src/` 内零读者；② `src/rules/custom/example_custom_rules.yaml` 第 2 行原承诺"复制到
+  `data/rules/custom/` 后 RulesEngine 会自动加载"是假的（`load_custom_rules()` 需显式传目录，
+  产线从不调用；唯一会 hot-reload 的 `EnhancedRulesEngine` 零构造），改为如实说明并指向 #36；
+  ③ `.env.example` 的 `RULES_*` 两项补"当前不生效"标注（`RULES_CUSTOM_PATH` 连 env 映射表都没
+  进，`manager.py` 只列 `RULES_BUILTIN_ENABLED`）。同时建 **#36** 记规则装载面债务：配置面、数据
+  文件、文档三样都在，唯独装载路径是假的（含 `BUILTIN_RULES` 常量与两份 builtin YAML 三份事实源、
+  `RuleEngine` 单数包装的 `register_rule()` 从不喂给内部引擎）。同时建 **#37** 记规范链路另一侧的
+  无锁面：`data/standards/production/*.json`（实测 183 条）从未被任何测试加载过
+  （`tests/knowledge/conftest.py` 用的是 `tmp_path` 下手工复刻的 mock）、`parse_standards.py` 与
+  `StandardsMatcher` 零专属测试。
 - **refactor(utils,analyzer,report)**: #14 建基线时牵出的归一化收口——**唯一实现早就存在，只是
   没人复用**：`normalize_evidence()`（兼容 list / str / None）写在 `src/analyzer/review/base.py`，
   只有 Delphi 复审的两个 reviewer 在用。① 搬到 `src/utils/helpers.py`：消费方现在是两个域
@@ -381,6 +395,23 @@
 
 ### Removed
 
+- **refactor(rules)**: #7 要求的"PDF 规范解析"没有接线，而是**删除** `src/rules/pdf_parser.py`
+  （180 行）与 `tests/test_pdf_parser.py`（8 用例，全量 2250 → **2242 passed**、覆盖率
+  88.78% → 88.89%、7 条基线不变）——它要的**能力**早已由另一条
+  真正在跑的链路满足（`docs/规范库内容.txt` → `scripts/parse_standards.py` →
+  `data/standards/production/*_standards.json` → `StandardsManager` →
+  `ViolationDetector`/`StandardsMatcher`），而 `PDFRuleParser` 是同一职责的第二份实现且**从未被
+  任何生产代码调用**（`git grep PDFRuleParser|pdf_parser` 只命中自身与它的测试）。决定性证据：用
+  `fitz` 抽仓库内两份真实规范库 PDF 的正文（160,119 + 232,394 字符）喂它的
+  `_parse_rules_from_text`，返回 **rules=0**；它原有 8 条测试全部喂它自己假定的
+  `规则名称:/描述:/严重级别:` 排版，属自证式测试。接线等于交付一个"AC 全部打勾、规则数 0"的假
+  集成，还要为这条死路径引入未声明的重依赖（`pymupdf` 不在 `dependencies`，`fitz` 只出现在
+  `pyproject.toml` 的 mypy overrides —— 与批次2 的 scikit-learn 同类问题），故连同该 override
+  一并删除。要接入新的规范来源，请扩 `scripts/parse_standards.py`，理由与链路图记在
+  `docs/ARCHITECTURE.md` §5。删除的连带效应由 #9 门禁**当场抓出**：`DataProcessingError` 的 3 个
+  `raise` 全在该文件里，删后即成全仓零抛出点，`test_each_class_is_raised_or_exempt_with_reason`
+  立即变红；按门禁指引把它记入 `_EXEMPT_NO_RAISE_SITE` 并写明"分组基类 + 两个子类同样零抛出"，
+  计数变化已回记 #30。
 - **refactor(utils)**: #12 删掉日志侧的四个"第二种答案"：`setup_logger`（与 `setup_logging`
   并存 = 装配入口有两个）、`get_logger`（loguru 全局 logger 本来就够）、`StructuredLogger`
   （`logger.bind(**fields)` 是同一件事）、`get_correlation_id`（"未绑定即自动生成"会把一次
@@ -430,6 +461,15 @@
 
 ### Fixed
 
+- **test(report)**: 批次4 自己埋的**时间 flake**，由提交门禁抓出（本地全量那轮恰好没撞上）。
+  `tests/report/test_output_surface.py::TestTemplateSourceContract::test_default_template_is_only_fallback`
+  断言"包内 `.j2`"与"内联兜底常量"渲染结果**全等**，而报告正文带着
+  `*报告生成时间: {{ metadata.generated_at }}*`（`generator.py:286` ← `_get_timestamp()` 的
+  `%H:%M:%S`）：两次 `generate_single()` 之间只要跨过一秒边界就不等，症状是同一份代码"一轮红一轮绿"。
+  修法与 #14 同范式——**冻结源头**（新增文件级 autouse fixture `_frozen_generated_at`），不做输出
+  正则洗：本文件比的是模板单一事实源，时钟不该进判据。反证已做：把夹具换成"每次调用递增"的假时间戳，
+  该用例立即以 `TICK-1` vs `TICK-2` 的差异失败，证明红的确实是时间字段而非模板漂移。
+  同类排查：全仓 `tests/` 再无"两次渲染结果互相比较"的用例（`git grep` 逐条核对），快照侧已冻结。
 - **fix(report)**: 根因证据被**逐字符**渲染成 bullet（#14 建快照基线时抓回，非新代码引入）。
   `RootCause.evidence` 注解是 `list[str]`，但 LLM 常按 prompt 里"证据列表"的字面理解输出一整段
   字符串，`dataclass` 不做运行时校验，字符串便一路传到模板的
