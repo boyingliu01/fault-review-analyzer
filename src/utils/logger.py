@@ -126,6 +126,19 @@ _CONSOLE_FORMAT: Final = (
 )
 
 
+def _write_to_current_stderr(message: object) -> None:
+    """写进**写入时**的 `sys.stderr`，而不是装配时的哪一个。
+
+    `logger.add(sys.stderr, ...)` 把 sink 绑死在调用那一刻的流对象上。任何后续换掉或关掉
+    `sys.stderr` 的人（重定向日志的库用户、每次测试换一对捕获流的 pytest）都会让这个 handler
+    撞在已关闭的流上，loguru 于是把整段「Logging error」traceback 打进当时的 stderr ——
+    实测会污染 CLI 的 fail-closed 清单输出（#14 全量回归抓到，`config_entry.py` 在校验失败时
+    尚未装配日志，那条 warning 就用了别人留下的死 handler）。改成运行时取流，handler 就对
+    流的生死免疫。
+    """
+    sys.stderr.write(str(message))
+
+
 def setup_logging(
     *,
     level: str = "INFO",
@@ -155,7 +168,7 @@ def setup_logging(
     # 处注释），`remove()` 不动 core 配置，因此这里重复 configure 只会造出第二个装配点。
 
     logger.add(
-        sys.stderr,
+        _write_to_current_stderr,
         level=level,
         format=_CONSOLE_FORMAT,
         colorize=not serialize,

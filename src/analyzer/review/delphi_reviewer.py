@@ -34,9 +34,9 @@ from src.analyzer.review.base import (
     DIVERGED,
     DelphiReviewerBase,
     build_context_window,
-    normalize_evidence,
     parse_verdict_json,
 )
+from src.utils.helpers import normalize_evidence
 
 __all__ = [
     "DIVERGED",

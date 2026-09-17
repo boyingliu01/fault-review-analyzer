@@ -8,6 +8,8 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader, Template, select_autoescape
 from loguru import logger
 
+from src.utils.helpers import normalize_evidence
+
 from .models import BatchReport, BatchReviewReport, ClusterReport
 
 
@@ -625,7 +627,14 @@ def build_single_report_payload(
         "summary": task_data.get("summary", ""),
         "segments": segments or [],
         "labels": labels or [],
-        "root_causes": root_causes or [],
+        # 证据形状归一（#14）：`RootCause.evidence` 注解是 list[str]，但 LLM 常输出一整段
+        # 字符串，而 dataclass 不做运行时校验 —— 字符串一路传到模板的
+        # `{% for ev in cause.evidence %}` 就**逐字符**成条（旧的快照基线正是把这个渲染
+        # 当成了正确结果）。归一放在载荷这一层：四种格式都从这里出，历史缓存里的脏形状也
+        # 一并覆盖，不必在 markdown/HTML 两份模板各写一遍 string 判断。不改调用方对象。
+        "root_causes": [
+            {**rc, "evidence": normalize_evidence(rc.get("evidence"))} for rc in (root_causes or [])
+        ],
         "suggestions": suggestions or [],
         "improvements": improvements or [],
         "violations": violations or [],

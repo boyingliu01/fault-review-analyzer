@@ -869,23 +869,26 @@ crontab -e
 
 #### 日志文件轮转
 
-使用 `loguru` 的日志轮转功能：
+装配 loguru 的唯一入口是 `src.utils.logger.setup_logging()`（#12）——两个进程入口已经按
+`AppConfig.logging` 调它，级别/形态/文件都由配置决定，不要再手写 `logger.remove()` +
+`logger.add()`：
+
+```bash
+# 环境变量口径（等价于 config.yaml 的 logging 段）
+export LOG_LEVEL=INFO
+export LOG_FORMAT=json          # 生产：每行一条 JSON，可被采集器直接 parse
+export LOG_FILE=./logs/app.log  # 可选文件 sink：10 MB 轮转、保留 7 天
+```
 
 ```python
-from loguru import logger
-import sys
+from src.utils.logger import setup_logging
 
-# 配置日志
-logger.remove()
-logger.add(sys.stderr, level="INFO")
-logger.add(
-    "logs/app_{time:YYYY-MM-DD}.log",
-    rotation="00:00",  # 每天午夜轮转
-    retention="30 days",  # 保留 30 天
-    compression="zip",  # 压缩旧日志
-    level="INFO"
-)
+setup_logging(level="INFO", log_format="json", log_file="./logs/app.log")
 ```
+
+> 不要照抄 `logger.add(sys.stderr, ...)` 这种手工装配：它把 sink 绑死在装配那一刻的流对象上，
+> 任何后续重定向/关闭 `sys.stderr` 的动作都会让这个 handler 撞在已关闭流上，loguru 会把整段
+> "Logging error" traceback 打进当前的 stderr（`setup_logging()` 内部用运行时取流的 sink 规避）。
 
 ### 健康检查
 

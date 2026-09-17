@@ -13,6 +13,7 @@
 
 import ast
 import asyncio
+import io
 import json
 import sys
 from pathlib import Path
@@ -259,6 +260,31 @@ class TestSetupLoggingContract:
         setup_logging(level="INFO", log_format=log_format)
         logger.info("smoke")
         assert "smoke" in capsys.readouterr().err
+
+    def test_sink_survives_the_stream_it_was_configured_under(
+        self,
+        restore_loguru: None,
+        capsys,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """装配之后把当时的 stderr 关掉，日志仍要写得出去（#12 接线引入、#14 全量回归抓回）。
+
+        `logger.add(sys.stderr, ...)` 绑的是**装配那一刻**的流对象。谁在此之后换掉或关掉
+        `sys.stderr`——重定向日志的库用户、每用例换一对捕获流的 pytest——这个 handler 就废了：
+        每条日志撞在已关闭流上，loguru 把整段「Logging error + Traceback」打进**当时的** stderr。
+        实测形状是 CLI fail-closed 清单后面挂一坨 traceback（`load_config_or_exit` 在校验失败
+        时还没走到装配，于是用的是别人留下的死 handler）。
+        """
+        stale = io.StringIO()
+        monkeypatch.setattr(sys, "stderr", stale)
+        setup_logging(level="INFO")  # 此刻 sink 拿到的就是 stale
+        stale.close()
+        monkeypatch.undo()  # sys.stderr 回到本用例的捕获流；stale 已死
+        logger.info("logged after the configured stream died")
+        err = capsys.readouterr().err
+        assert "logged after the configured stream died" in err
+        assert "Logging error" not in err
+        assert "I/O operation on closed file" not in err
 
 
 class TestConfigLayerMatchesAssembly:
