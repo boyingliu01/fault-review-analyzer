@@ -36,8 +36,8 @@ from src.analyzer.review.base import (
     DIVERGED,
     DelphiReviewerBase,
     build_context_window,
-    normalize_evidence,
 )
+from src.utils.helpers import normalize_evidence
 
 __all__ = ["ConclusionReviewer", "apply_conclusion_review"]
 

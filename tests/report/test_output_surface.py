@@ -15,6 +15,7 @@
 import json
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -173,6 +174,50 @@ class TestSinglePayloadIsSingleSource:
             **kwargs,  # type: ignore[arg-type]
         )
         assert "2026-09-01" in json.loads(raw)["code_change_analysis"]["generated"]
+
+
+class TestRootCauseEvidenceShape:
+    """根因证据形状归一（#14 建快照基线时发现的渲染缺陷）。
+
+    `RootCause.evidence` 注解是 `list[str]`，但 dataclass 不校验运行时形状：LLM 输出一整段
+    字符串时，模板的 `{% for ev in cause.evidence %}` 会**逐字符**成条。归一化放在
+    `build_single_report_payload`（四种格式的唯一载荷出口），因此这里既锁形状也锁"不越界"：
+    违规项证据自有模板处理（`violation_detector` 有意 join 成整段），不在归一范围内。
+    """
+
+    @staticmethod
+    def _evidence_of(root_cause: dict[str, Any]) -> list[str]:
+        payload = build_single_report_payload(_task_data(), root_causes=[root_cause])
+        evidence: list[str] = payload["root_causes"][0]["evidence"]
+        return evidence
+
+    def test_string_evidence_becomes_one_line_per_row(self) -> None:
+        assert self._evidence_of({"evidence": "第 42 行未判空"}) == ["第 42 行未判空"]
+        assert self._evidence_of({"evidence": "第一行\n第二行"}) == ["第一行", "第二行"]
+
+    def test_list_evidence_keeps_order_and_drops_blanks(self) -> None:
+        assert self._evidence_of({"evidence": ["b", "  ", "a"]}) == ["b", "a"]
+
+    def test_none_evidence_becomes_empty_list(self) -> None:
+        assert self._evidence_of({"evidence": None}) == []
+
+    def test_normalization_does_not_mutate_caller_dicts(self) -> None:
+        """载荷构造不能改写调用方的对象：pipeline 之后还要用同一份 root_causes 生成改进措施。"""
+        root_cause: dict[str, Any] = {
+            "cause_type": "代码缺陷",
+            "description": "未判空",
+            "evidence": "整段字符串",
+        }
+
+        build_single_report_payload(_task_data(), root_causes=[root_cause])
+
+        assert root_cause["evidence"] == "整段字符串"
+
+    def test_violation_evidence_is_left_untouched(self) -> None:
+        """越界即双份口径：违规证据的形状由 violation_detector 决定，模板已兼容两种。"""
+        violations = [{"rule_id": "R-001", "evidence": "a\nb"}]
+        payload = build_single_report_payload(_task_data(), violations=violations)  # type: ignore[arg-type]
+        assert payload["violations"][0]["evidence"] == "a\nb"
 
 
 class TestSingleHtmlAndMarkdownSurface:

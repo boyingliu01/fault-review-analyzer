@@ -8,6 +8,23 @@
 
 ### Added
 
+- **test(report,analyzer)**: #14 快照批次 **+11**（全量 2250 passed、覆盖率 88.78%、7 条基线
+  入库）。① `tests/test_snapshots.py` **整体重写**（8 用例 / 7 条基线，替掉原 3 用例）：单故障
+  报告的 markdown / HTML / JSON 三形态 + 空产物 + 批量报告，输入是**生产真实形状**（segments /
+  improvements / violations / code_change_analysis / standard_matches / conclusion_review /
+  delphi_review 逐章节覆盖），而不是旧测试手工拼的最小 dict；`LabelGenerationResult` 与
+  `RootCauseAnalysisResult` 各锁**整个 `dataclasses.asdict(result)`**（AC#3 此前完全不存在，旧
+  labeling 快照只挑 4 个字段——结果模型加字段、改名、换语义都测不出来）。时间戳改为**冻结
+  `ReportGenerator._get_timestamp`**，不用事后正则洗：故障单正文本身就含日期，洗时间戳会连真漂移
+  一起洗掉。② `tests/report/test_output_surface.py::TestRootCauseEvidenceShape` **+5**：str→单条、
+  多行按行拆、list 保序去空白、None→`[]`、**归一不得改写调用方 dict**、violations 的证据刻意
+  **不**归一（`violation_detector` 有意 join 成整段，模板已兼容，越界即双份口径）。
+  ③ 行为锁用断言而非快照：`test_string_evidence_renders_as_one_bullet`——要防的正是"快照把
+  缺陷认成基线"。
+- **test(utils)**: #12 收尾后由本批全量回归抓回的死 handler 补锁
+  `tests/utils/test_logger.py::TestSetupLoggingContract::test_sink_survives_the_stream_it_was_configured_under`
+  **+1**：装配之后把当时的 `sys.stderr` 关掉再打日志，输出必须落在**写入时**的流上且不得出现
+  `Logging error`。实测把 sink 换回 `sys.stderr` 该用例立即失败，症状与生产一模一样。
 - **test(utils,analyzer,api)**: #12 日志接线批次的测试面 **+44**、作废旧用例 21（全量 2239 passed、
   覆盖率 88.78%）。① `tests/utils/test_logger.py` **整体重写**（34 用例，替掉原 11 条"调用一下不抛
   异常"式断言——那种写法正是"JSON 形态写了三年从未生效"没人发现的直接原因）：contextvar 的绑定 /
@@ -160,6 +177,16 @@
 - **ci(security)**: CI 新增 `security` 密钥扫描 job + offline 冒烟步骤（回并 `fix/pre-share-blockers` 的 rank-3/4 流水线防线）——`security` job 以 `fetch-depth: 0` 全量检出后跑双扫描：detect-secrets `--baseline .secrets.baseline` 审计 + gitleaks 8.18.4 固定版本二进制全历史 `detect`（`--redact --exit-code 1`，用仓库 `.gitleaks.toml` 规则；固定版本避免供应链漂移，无需 action license），补齐此前"本地 Gate 8 之外 CI 侧无 secret-scan job"的缺口；本机全历史实测 205 commits / no leaks found，硬门禁不引入历史误报。test job 末尾新增 offline smoke 步骤（rank-4）：`gen_sample_fixtures.py --out /tmp/...` 验证生成器可运行 + `align_duplicate_conclusions.py --dry-run` 用已提交合成样本跑通重复单校正链路，全程无需 API key。两脚本参数链路已本地实测。
 
 ### Changed
+
+- **refactor(utils,analyzer,report)**: #14 建基线时牵出的归一化收口——**唯一实现早就存在，只是
+  没人复用**：`normalize_evidence()`（兼容 list / str / None）写在 `src/analyzer/review/base.py`，
+  只有 Delphi 复审的两个 reviewer 在用。① 搬到 `src/utils/helpers.py`：消费方现在是两个域
+  （复审组装材料、报告渲染载荷），留在 analyzer 会让 `src/report` 反向依赖 `src/analyzer`；
+  `review/base.py` 直接删定义（**不留转发 wrapper**——那等于把"两种写法"换个形式留下），
+  两个 reviewer 改从 utils 导入，`delphi_reviewer.__all__` 与 `review/__init__` 的公开面不变、
+  其测试零改动。② 归一一点放在 `src/report/generator.py::build_single_report_payload` 的
+  `root_causes[].evidence` 上：四种格式都从这一份载荷出，历史缓存里的脏形状因此一并覆盖，
+  不必在 markdown / HTML 两份模板 + 两份内联常量各写一遍 string 判断。
 
 - **refactor(utils)**: #12 结构化日志收口——取证结论同样是"能力早就写好、生产面零接线"：JSON
   输出、`StructuredLogger`、`get_correlation_id` 三年前就在、也配了单测，但唯一装配点
@@ -403,6 +430,23 @@
 
 ### Fixed
 
+- **fix(report)**: 根因证据被**逐字符**渲染成 bullet（#14 建快照基线时抓回，非新代码引入）。
+  `RootCause.evidence` 注解是 `list[str]`，但 LLM 常按 prompt 里"证据列表"的字面理解输出一整段
+  字符串，`dataclass` 不做运行时校验，字符串便一路传到模板的
+  `{% for ev in cause.evidence %}` —— 报告里出现 `- 第` / `- 4` / `- 2` / `- 行`…一条一行。
+  链路取证：`reasoning/generator.py:204` 原样透传 → `analyze.py:188` → `handlers/report.py:107`
+  → markdown 与 HTML 两份模板 + 两份内联常量全部受影响。修复点见本批 Changed 的载荷层归一。
+  ⚠️ **旧的 `TestReportSnapshot.test_single_report_snapshot` 基线把这个渲染当成了正确结果**，
+  等于用快照给缺陷盖章；三份旧基线因此**整体删除并重建**（`--snapshot-update` 的 prune 输出里
+  可见被删名字），不是静默覆盖。
+- **fix(utils)**: `setup_logging()` 把 sink 绑在**装配那一刻**的 `sys.stderr` 对象上（#12 接线引入，
+  由本批全量回归抓回）。此后任何人换掉或关闭该流——重定向日志的库用户、每用例换一对捕获流的
+  pytest——都会让这个 handler 撞在已关闭流上，loguru 把整段 `Logging error + Traceback` 打进
+  **当时的** stderr。实跑症状：CLI 的 fail-closed 配置清单后面挂一坨 traceback，
+  `tests/e2e/cli` 两条用例红（`load_config_or_exit` 在校验失败时还没装配日志，那条
+  `validator.py:56` 的 warning 于是用的是别人留下的死 handler）。改成写入时取流的 sink；
+  `docs/DEPLOYMENT.md` 与 `docs/DEVELOPMENT.md` 里手抄 `logger.add(sys.stderr, ...)` 的两段
+  配方同步换成 `setup_logging()`，否则文档在教人复现这个坑。
 - **fix(utils,api)**: #12 取证挖出的三处"配置面/文档面说有、实际不生效"。① `src/api/server.py`
   的日志装配是 `os.getenv("LOG_LEVEL")` 旁路 + 从不传 JSON 开关，于是 `config/config.yaml` 的整个
   `logging` 段永不被读、AC#1 要的"生产 JSON 输出"从写下那天起从未生效过一次；现在两入口都经

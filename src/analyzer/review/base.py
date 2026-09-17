@@ -86,16 +86,6 @@ class ExpertOpinion:
         }
 
 
-def normalize_evidence(evidence: Any) -> list[str]:
-    """evidence 归一化为行列表（兼容 list/str/None）。"""
-    if evidence is None:
-        return []
-    if isinstance(evidence, list):
-        return [str(x) for x in evidence if str(x).strip()]
-    text = str(evidence).strip()
-    return [line for line in text.splitlines() if line.strip()] if text else []
-
-
 def build_context_window(
     code_snippet: str, evidence_lines: list[str], context_lines: int, fallback_lines: int = 60
 ) -> str:

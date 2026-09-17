@@ -542,13 +542,12 @@ def test_analyze_task_with_mock():
 ### 1. 启用调试日志
 
 ```bash
-# 设置环境变量
+# 设置环境变量（config.yaml 的 logging 段同效）
 export LOG_LEVEL=DEBUG
 
-# 或在代码中设置
-from loguru import logger
-logger.remove()
-logger.add(sys.stderr, level="DEBUG")
+# 或在代码里走唯一装配入口（不要手写 logger.remove()/logger.add()）
+from src.utils.logger import setup_logging
+setup_logging(level="DEBUG")
 ```
 
 ### 2. 使用日志记录调试信息
