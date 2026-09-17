@@ -1,5 +1,8 @@
 # 自定义规则示例
-# 复制此文件到 data/rules/custom/ 目录并按需修改，RulesEngine 会自动加载
+# ⚠️ 目前**不会**被自动加载：`RulesEngine.load_custom_rules()` 需要调用方显式传目录，
+# 而生产链路（pipeline / handlers / CLI）没有任何地方调用它，`AppConfig.rules.custom_paths`
+# 也没有读者。复制本文件到 data/rules/custom/ 不会产生任何效果。
+# 装载面接线的整体方案见 issue #36；在它就绪前，本文件只作为 YAML 字段格式的参考。
 # 字段说明：
 #   id          : 唯一标识，建议使用 <前缀>-<编号> 格式，不可与内置规则重复
 #   name        : 规则名称（中文友好）

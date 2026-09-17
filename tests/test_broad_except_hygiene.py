@@ -157,6 +157,7 @@ _EXEMPT_NO_RAISE_SITE: Final = {
     "RootCauseError": "根因分析失败当前以 INSUFFICIENT_CAUSE 结论呈现，无人抛；#30 决断",
     "ReportGenerationError": "报告失败当前抛 ValueError 或底层异常（如缺 openpyxl）；#30 决断",
     "ConfigurationError": "配置校验走 validator 返回错误列表，不抛异常；#30 决断",
+    "DataProcessingError": "#7 删 pdf_parser.py 带走其唯一 3 个 raise 点；现仅作下面两类的分组基类，两者同样零抛出；#30 决断",
     "EmbeddingError": "向量化失败当前 record_failure 后原样上抛，未经类型化；#30 决断",
     "PreprocessingError": "src/preprocessing 零 except，预处理失败原样上抛；#30 决断",
     "RulesEngineError": "规则正则执行失败当前只 warning 后跳过该条规则，无人抛；#30 决断",

@@ -115,16 +115,42 @@ API 服务提供了 RESTful 接口，允许其他系统或工具通过 HTTP 与�
 
 ### 5. 规范检查
 
-**路径**: `src/rules/`
+**路径**: `src/rules/`、`src/knowledge/`、`src/analysis/`
 
-规范检查模块负责检查代码变更是否符合开发规范。
+规范检查模块负责检查故障与代码变更是否符合开发规范。
 
 **核心组件**:
-- `engine.py`: 规范检查引擎
-- `models.py`: 规范检查数据模型
-- `categories.py`: 规范类别定义
-- `builtin/`: 内置规范
-- `custom/`: 自定义规范
+- `engine.py`: `RulesEngine`——内置规则（`BUILTIN_RULES` 常量）+ 正则/条件检查，产线由
+  `AnalysisPipeline` 与 `ReportHandler` 构造
+- `models.py` / `categories.py`: 规则模型与故障类别定义
+- `src/knowledge/manager.py`: `StandardsManager`——装载规范库 JSON（优先
+  `data/standards/production/`，缺失时回退 `data/standards/mock/`）
+- `src/analysis/violation_detector.py` / `standards_matcher.py`: 基于 `StandardsManager`
+  的违规初筛与规范语义匹配（产线实际使用的两个消费者）
+
+**规范库的装载链路（"PDF 规范"如何进到分析里）**:
+
+```
+docs/浩鲸在线规范库*.pdf  （客户文档，`.gitignore` 排除，不入库）
+  → docs/规范库内容.txt    （PDF 提取的文本，已入库，392 KB）
+  → scripts/parse_standards.py （规则切分、跨行标题拼接、【J*】编号、强制/推荐分级）
+  → data/standards/production/*_standards.json （已入库，实测 183 条：java_coding 143 + security 40）
+  → StandardsManager → ViolationDetector / StandardsMatcher
+```
+
+> 曾有第二份实现 `src/rules/pdf_parser.py`（`PDFRuleParser`：按 `规则名称:`/`描述:`/`严重级别:`
+> 这类字段行切规则）——**已删除**。它对真实规范库 PDF 提取结果为 0 条（实测两份 PDF 共 39 万字符
+> 无一命中），产线也从没 import 它，其单测全部喂它自己假定出来的文本格式，属于"自我实现、自我
+> 验证"的死代码。要接入新的规范来源，请扩 `scripts/parse_standards.py` 或新增一个产出
+> `*_standards.json` 同形状的脚本，不要再往 `RulesEngine` 里加第二条装载路径。
+
+> ⚠️ 尚未接线的配置面（**issue #36**）：`AppConfig.rules`（`builtin_enabled` / `custom_paths`）
+> 在 `src/` 内零读者；`src/rules/builtin/*.yaml` 与 `engine_enhanced.py` 的
+> `EnhancedRulesEngine.load_custom_rules()` 都不在生产调用链上。
+>
+> ⚠️ 上述装载链路的**数据侧尚无测试读**（**issue #37**）：`tests/knowledge/` 用的是 `tmp_path`
+> 下手工复刻的 mock，`data/standards/production/` 那 183 条、`scripts/parse_standards.py` 与
+> `StandardsMatcher` 都还没有回归锁。改规范库数据或解析脚本时不会有任何测试变红，需人工核对。
 
 ### 6. 报告生成
 
