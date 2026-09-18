@@ -343,7 +343,8 @@ Quality gate before commits:
 ruff check src/ tests/     # Linting
 ruff format src/ tests/    # Formatting
 mypy src/                  # Type checking
-pytest tests/ -v --cov=src # Tests (gate reads fail_under from pyproject.toml, currently 82%)
+pytest tests/ -v --cov=src # 自己跑这条命令时读 pyproject 的 fail_under（现 82）；
+                           # ⚠️ 提交门禁实际用的阈值不可追溯（打出 79.9% 且报告记 N/A 仍判绿）→ #45
 ```
 
 ## Known Issues

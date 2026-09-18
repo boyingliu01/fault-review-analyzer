@@ -8,6 +8,17 @@
 
 ### Added
 
+- **test(scripts)**: `tests/test_scripts_type_scope.py` +1 用例（该文件 6 → 7，全量 2180 → 2181）：
+  `TestScriptsDeclaredDependencies::test_no_undeclared_third_party_import`——tracked `scripts/*.py`
+  的第三方 import 必须落在 pyproject 声明面内。判据用 `importlib.metadata.packages_distributions()`
+  反查"模块由哪个包提供"，而不是手写 module→包名别名表（`dotenv`→python-dotenv、
+  `sklearn`→scikit-learn 这类表写一次就开始腐烂）；未安装的模块反查为空，同样判未声明。
+  这是 type job 的**互补面**：`mypy scripts/` 只保证类型可检查，不保证依赖存在。
+  反证已做：往 `resolve_cos_images.py` 追加 `import requests` → 该用例精确红并点名
+  `['requests']`（**首次反证是无效的**：PowerShell 的 `-replace '^import httpx$'` 未开
+  multiline，模式没匹配上、文件没被改，于是"注入后仍绿"——改用 `Add-Content` 追加并先
+  `Select-String` 确认改动真的落盘，才拿到这次的红）。
+
 - **docs(roadmap)**: 新建 `docs/ROADMAP.md`——面板处置判据表（§0：七种情形 → 动作映射，关单必须留
   逐条 AC 的判据注释、人工验收类永不因"看起来测过了"而关）+ 收纳 6 条从未开工的特性（§1~§6，
   每条写「当前代码已具备什么（实测 `file:line`）/ 缺口 / 重启条件」）+ §7 刻意不关清单。
@@ -241,7 +252,8 @@
   main/master push 时跑）。合并成单 job 时 PR 页面只见"CI 红了"不见哪一面红，且前面步骤超时会让
   后面的密钥扫描**压根不跑**——security 被 test 挡住等于密钥门禁形同虚设。三处口径改判并写明理由：
   ① type job **不做"先告警"**（warn-only 与本仓正在铲的摆设是同一类东西），`mypy src/` + `mypy scripts/`
-  双硬，本机实测 134 / 41 个源文件零错；② 覆盖率阈值**不在 CI 命令行重抄**，唯一事实源是
+  双硬，本机实测 134 / 41 个源文件零错（**此半句已失效**：e13 复跑 `mypy scripts/` 抓到 1 条
+  红项，`requests` 是未声明依赖，见 Fixed 节"幽灵依赖"条目）；② 覆盖率阈值**不在 CI 命令行重抄**，唯一事实源是
   `pyproject [tool.coverage.report] fail_under`（现 82），写两份必然漂移；③ lint 补上 `scripts/`
   （`ruff check` + `ruff format --check` 同范围），test 排除 e2e。security 一面 gitleaks 固定 8.30.1
   与本机 Gate 8 对齐（版本不锁死则本地绿 / CI 红的规则差异无从解释），另一面换成
@@ -566,6 +578,20 @@
 
 ### Fixed
 
+- **fix(scripts,deps)**: e13 全量回归抓到的一条**幽灵依赖**，并据此纠偏批次 11 的一条记录。
+  `mypy scripts/` 对 HEAD 实跑判红 1 条
+  （`scripts/resolve_cos_images.py:29` `Library stubs not installed for "requests"`），
+  追下去发现 `requests` **既不在 `dependencies` 也不在任何 extras**：本机因别的包传递装上
+  才跑得起来，新克隆/CI 环境不保证——即"本地绿 / CI 红"与"脚本在新环境 ImportError"同源。
+  改用已声明的 `httpx`（本脚本用到的 `get/status_code/headers/content` 与 requests 同构），
+  `follow_redirects=True` **显式写出**（requests 恒跟随跳转，httpx 各版本默认值变过），
+  `--help` 冒烟通过。**批次 11 的"本机实测 134 / 41 个源文件零错"不成立**，
+  当时该文件早已是这个 import，红的是我的核对方式（没独立复跑那条命令就把两次的结论合成了一句）。
+  同判据推到 `src/` 又得 3 条未声明依赖（`shap`、`matplotlib`、`watchdog`），并顺带抓到
+  `src/analysis/explainability.py:16-24` 把 matplotlib 与**已声明的** plotly 捆在同一个
+  `try`：本机 plotly 装好但 `px`/`go` 仍是 `None`（连带告警"Plotting libraries not installed"
+  在这台机器上是假话）→ issue #44。另记录一条门禁债：本地 Gate 5 的覆盖率阈值不可追溯
+  （打 79.9%，pyproject 是 82）且报告记 `coverage: N/A` 仍判绿 → issue #45。
 - **fix(ci,scripts)**: 两处"跑绿了但什么都没检查"的门禁。① CI security 旧步骤写的是
   `detect-secrets scan --baseline .secrets.baseline`——该命令只把**更新后的基线打到 stdout**、
   恒退出 0（1.5.x 还删了 `diff` 子命令），所以基线早已落后 4 处（批次 3/7 新写的

@@ -51,7 +51,14 @@ output/               # 生成报告 (可安全清理)
     `llm.provider` 是从不生效的装饰字段 → issue #28；`llm.temperature` 的"< 0.2"也只是文档约定。
     三项的处置与理由见 `docs/研发云集成改造方案.md` §4-3 末尾。
 - Windows 注意: `scripts/sprint-gate.sh` 与 xp-gate 适配器按 `python` / `python3` 探测解释器，仅装 `py` 启动器（PATH 无 `python`）会触发 `Gate MS: working python/python3 not found in PATH` 并阻断；先激活虚拟环境或把 `.venv/Scripts` 加入 PATH。
-- 质量门禁: 本仓库使用 **xp-gate** hooks（`.git/hooks/pre-commit` 由 xp-gate 生成，加载 `githooks/gate-*.sh`），随仓库开箱生效、**无需手动安装**。
+- 质量门禁: 本仓库使用 **xp-gate** hooks，随仓库开箱生效、**无需手动安装**。
+  - ⚠️ **"哪份钩子在跑"必须先确认**：`git config --global core.hooksPath` 在本机指向
+    `~/.config/xp-gate/hooks`，此时 `.git/hooks/pre-commit` **不被执行**，且该目录下的
+    `adapters/python.sh` 优先于仓库的 `githooks/adapters/python.sh`（查找顺序
+    global flat → global nested → project）。实测后果：本地 Gate 5 输出的覆盖率阈值
+    （`79.9%`）在本机任何可见配置里都不存在（`pyproject.toml` 是 82），且报告记
+    `"coverage": "N/A"` 仍判绿 → issue #45。**推论：判"某门禁是否生效"时，先看执行的是哪份
+    适配器，再读它的内容；改 `githooks/` 不等于改了本机实际跑的代码。**
   - ⚠️ **不要运行 `pre-commit install`** —— 它会覆盖 xp-gate 的 `.git/hooks/pre-commit`，导致全部质量/安全门禁（含 Gate 8 密钥扫描）失效。`.pre-commit-config.yaml` 当前为 INACTIVE 备用参考。
 
 ## Build, Test, and Development Commands
