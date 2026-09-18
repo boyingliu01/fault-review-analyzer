@@ -1,0 +1,111 @@
+"""交付政策清单（scripts/delivery_policy.py）的静态自一致性锁。
+
+为什么需要：清单是**手工记账**的账本。核对它与实物是否相符只有 verify_delivery.py，
+而那个脚本依赖 `fix/pre-share-blockers` 与 `internal-open-source` 两条 ref、跑一次要
+重构两遍全树，只适合交付前手工执行。账本内部先自相矛盾（同一路径既"必须入包"又"被排除"、
+既"覆盖成 oracle 版"又"登记为有意差异"）却是纯文本就能判定的，这类违例越早拦下越便宜——
+它们不会让构建立刻产出错东西，只会让**下次手工核对时**报出一堆看不出原因的红。
+
+本文件只测"不需要 git ref 就能判定"的子集；覆盖是否为 no-op、清单是否漏记真实漂移，
+分别由 build_delivery_tree 的 fail-closed 断言与 verify_delivery.py 负责。
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts import delivery_policy as P  # noqa: E402
+from scripts.build_delivery_tree import is_excluded  # noqa: E402
+
+# 构建器保证出现在交付树 T' 里的路径面：它们与排除面互斥是政策文件的基本前提
+_MUST_APPEAR_IN_T: tuple[str, ...] = ("MUST_INCLUDE", "REINSTATE_FILES", "OVERRIDE_FILES")
+
+
+def _paths_of(face_name: str) -> frozenset[str]:
+    return frozenset(getattr(P, face_name))
+
+
+@pytest.mark.parametrize("face_name", _MUST_APPEAR_IN_T)
+def test_must_appear_faces_are_not_excluded(face_name: str) -> None:
+    """写进"必须入包"面、又被排除规则命中且无例外放行 = 两条记录互相抵消。
+
+    失效方向很安静：构建走排除分支把文件丢掉，A3 完整性断言随即报"缺失"，
+    改的人只看到"清单说要有、代码说不要"，不知道是哪一条记录写错。
+    """
+    offenders = {
+        path
+        for path in _paths_of(face_name)
+        if is_excluded(path) and path not in P.EXCLUDE_FILE_EXCEPTIONS
+    }
+    assert not offenders, f"{face_name} 中的路径被排除面命中且未例外放行：{sorted(offenders)}"
+
+
+def test_intentional_diff_has_no_excluded_path() -> None:
+    """INTENTIONAL_DIFF 描述"T' 与 oracle 两侧都在、内容不同"，被排除的路径压根不进 T'。
+
+    条目还留在清单里说明该路径的裁定变了却没改账：下次真需要它入包时，排除面会赢
+    （构建先判排除），清单里写着的理由就成了假话。
+    """
+    offenders = {path for path in P.INTENTIONAL_DIFF if is_excluded(path)}
+    assert not offenders, f"INTENTIONAL_DIFF 含被排除路径：{sorted(offenders)}"
+
+
+def test_override_and_intentional_diff_are_disjoint() -> None:
+    """OVERRIDE_FILES 的目的是"取 pre-share 版以复现 oracle 字节"，与"有意不同"矛盾。
+
+    这条锁的是本批真实踩到的耦合：把某路径从 OVERRIDE 摘掉，它会立刻变成
+    T' ↔ oracle 的新差异，必须同步登记进 INTENTIONAL_DIFF；反向（登记了却留着覆盖）
+    同样错。两个动作只做其一，交付核对就会报出与原因无关的红。
+    """
+    both = P.OVERRIDE_FILES & P.INTENTIONAL_DIFF
+    assert not both, f"路径既被覆盖为 pre-share 版又登记为有意差异：{sorted(both)}"
+
+
+def test_the_two_oracle_comparison_faces_are_disjoint() -> None:
+    """ORACLE_ONLY_ALLOWED 是"oracle 有、T' 无"，INTENTIONAL_DIFF 是"两侧都有、内容不同"。
+
+    同一路径不可能同时属于两者，交集非空必是记账错误。
+    """
+    both = P.ORACLE_ONLY_ALLOWED & P.INTENTIONAL_DIFF
+    assert not both, f"路径同时登记为「T' 无」与「T' 有」：{sorted(both)}"
+
+
+def test_exceptions_still_correspond_to_a_real_exclusion() -> None:
+    """EXCLUDE_FILE_EXCEPTIONS 只在路径确实被 EXCLUDE_DIRS 命中时才有意义。
+
+    若目录不再被排除（例如 review/ 从 EXCLUDE_DIRS 摘掉），放行条目就成了无主例外；
+    它还会反向掩盖该路径此后被 EXCLUDE_FILES 精确排除的意图（例外优先于一切排除）。
+    """
+    for path in sorted(P.EXCLUDE_FILE_EXCEPTIONS):
+        hit_by_dir = any(path == d or path.startswith(d + "/") for d in P.EXCLUDE_DIRS)
+        assert hit_by_dir, f"例外放行 {path} 已不对应任何 EXCLUDE_DIRS 条目，属失效记录"
+        assert path not in P.EXCLUDE_FILES, (
+            f"{path} 被 EXCLUDE_FILES 精确排除，例外放行掩盖了该意图"
+        )
+
+
+@pytest.mark.parametrize(
+    "face_name",
+    ("MUST_INCLUDE", "REINSTATE_FILES", "INTENTIONAL_DIFF", "EXCLUDE_FILES"),
+)
+def test_ledger_entries_point_at_existing_paths(face_name: str) -> None:
+    """清单按路径记账；主线改名/删除后条目会静默失效。
+
+    失效表现：verify_delivery 不再报该路径（它已两侧都不在），于是清单"变干净了"，
+    而实际是账本指着一个不存在的文件。构建不会报错，因为它按源树遍历、清单只是查表。
+
+    两个面不在此列：OVERRIDE_FILES 允许主线上没有该文件（`githooks/pre-commit`
+    正是交付专属，构建有专门的补漏循环取 pre-share 版），ORACLE_ONLY_ALLOWED 记的
+    本就是"oracle 有而主线可能根本没有"的路径。
+    """
+    missing = sorted(path for path in _paths_of(face_name) if not (REPO_ROOT / path).exists())
+    assert not missing, (
+        f"{face_name} 指向工作树中不存在的路径（已改名或删除？请同步清单）：{missing}"
+    )

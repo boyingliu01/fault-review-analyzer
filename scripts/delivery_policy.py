@@ -135,27 +135,28 @@ RENAME_DIRS: tuple[tuple[str, str], ...] = (
 
 # ---------------------------------------------------------------------------
 # 版本覆盖（源 = fix/pre-share-blockers@5f2b16b，其树与 a0aedc7 完全相同）。
-# 仅限"自包含、与主线无调用耦合"的文件：
+# 仅限"自包含、与主线无调用耦合、且两侧内容确实不同"的文件：
 #   - githooks/pre-commit        交付专属（master 从未入库），runbook 核对项要求 755
-#   - .secrets.baseline / .gitleaks.toml / githooks/gate-8.sh   门禁三件套的 pre-share 版本
-#     （M1.0 已裁定暂不入主线、随 M4 落地；主线侧 post-M1.0 仅 chmod 无内容漂移，覆盖不丢内容）
 #   - scripts/resolve_cos_images.py   独立工具脚本，pre-share 结构性改写（master 未演进）
 # 其余 pre-share 结构性改写（requirement_context API 重构、image_evidence.py、client.py、
 # .env.example 编辑性差异等）一律**不覆盖**——T' 随主线现内容脱敏，差异进有意差异清单。
+#
+# ⚠️ 2026-09-17 移除 4 条（M2 落地时实测）：`.github/workflows/ci.yml`、`.gitleaks.toml`、
+#    `githooks/gate-8.sh`、`.secrets.baseline`。前三条当时已是 **no-op**
+#    （`git diff fix/pre-share-blockers HEAD -- <path>` 为空），第四条两侧内容确实不同。
+#    no-op 的问题不是"当下无效"，而是它会**静默把交付物冻结在旧版**：一旦主线演进（CI 五 job
+#    改造、M4 的 Gate 8 fail-closed 与 .gitleaks.toml 收紧），覆盖仍会取 pre-share 的旧内容，
+#    而 pre-share 分支不会跟着主线走 —— 于是主线做的门禁改进永远进不了交付包，且无人报错。
+#    现在由 build_delivery_tree 对 no-op override 直接 fail-closed 拦下，防同类冻结复发。
+#    ci.yml 与 .secrets.baseline 由此成为 T' ↔ oracle 的真实差异，已登记进 INTENTIONAL_DIFF。
 # ---------------------------------------------------------------------------
 
 OVERRIDE_REF = "fix/pre-share-blockers"
 OVERRIDE_FILES: frozenset[str] = frozenset(
     {
         "githooks/pre-commit",
-        ".secrets.baseline",
-        ".gitleaks.toml",
-        "githooks/gate-8.sh",
         "scripts/resolve_cos_images.py",
         # ---- 2026-09-11 M1.1 parity 循环新增（交付侧独立演进、master 版本陈旧或冗余）----
-        # ci.yml：交付版含 rank-3 security job（detect-secrets+gitleaks 全历史）与 rank-4
-        #   离线冒烟 job；master 未回并（M1.0 裁定门禁面随 M4 落地）。交付面按实物保留。
-        ".github/workflows/ci.yml",
         # test_api.py：交付版改为 env 注入（API_BASE_URL/DEVCLOUD_TOKEN），master 版硬编码占位端点。
         "scripts/test_api.py",
         # ui-iteration-design.md：交付版反映最终设计（RDEV_DETAIL_URL_TEMPLATE 长路径 + 示例客户
@@ -401,14 +402,31 @@ MUST_INCLUDE: frozenset[str] = frozenset(
 # 断言由 scripts/verify_delivery.py 执行：A1 diff ⊆ INTENTIONAL_DIFF；
 # A2 o_only ⊆ ORACLE_ONLY_ALLOWED；A3 MUST_INCLUDE ∪ REINSTATE_FILES ⊆ T'；
 # A4 残扫 = 构建器 fail-closed exit 0；A5 幂等同 tree hash。
-# 改写集 109 的构成由 A1+A2 联合锁死：109 = 60 硬相等 + 48 本清单 + 1 AGENTS.md（o_only）。
+# 改写集 109 的构成由 A1+A2 联合锁死（M1.2 当时口径）：109 = 60 硬相等 + 48 本清单
+# + 1 AGENTS.md（o_only）。2026-09-17 实测已随主线演进变为 diff 100 / equal 308 /
+# T'-only 39 / oracle-only 8，本清单未跟上——见 INTENTIONAL_DIFF 头部的重基线告警。
 # 清单之外任何 blob 不等/缺失即缺陷；master 演进产生新差异时，先把该路径**连同理由**
 # 加进本清单并回写方案文档，再算验收通过。
 # ---------------------------------------------------------------------------
 
-# T' 与 oracle 两侧都在、blob 不等的允许面（M1.1 实测 48）。
+# T' 与 oracle 两侧都在、blob 不等的允许面（M1.1 实测 48；2026-09-17 M2 后清单 51）。
+# ⚠️ **本清单已陈旧，下次交付构建前必须重基线**（见 issue #41）：
+#    `python scripts/verify_delivery.py` 对 HEAD 实测 A1 清单外不等 **53** 条、A2 意外缺失
+#    **4** 条（`src/analyzer/orchestrator.py`、`src/rules/pdf_parser.py`、
+#    `tests/test_logger_enhanced.py`、`tests/test_pdf_parser.py` —— 均为批次 5/9 主动删除的
+#    死代码，属正当删除，但需登记进允许面）。逐条登记前，任何交付验收结果都不可信。
 INTENTIONAL_DIFF: frozenset[str] = frozenset(
     {
+        # ---- 2026-09-17 M2/lint 新增（3）：这些路径原先被 OVERRIDE 或"与 oracle 恰好等值"
+        #      遮住，主线演进后必须显式记账 ----
+        # ci.yml：五 job 拆分 + security 改用 gen_secrets_baseline --check（pre-share 版的
+        #   detect-secrets 步骤恒退出 0，是摆设）。随 M2 在主线演进，故取消覆盖、取主线版本。
+        ".github/workflows/ci.yml",
+        # .secrets.baseline：生成物，必须跟主线内容走。pre-share 副本对分叉后新增/改写的文件
+        #   必然缺项，pin 住它等于让交付树的密钥基线永久陈旧。
+        ".secrets.baseline",
+        # sanitize_output.py：仅 ruff format 重排（此前该文件不在 ruff 检查面内），内容语义不变。
+        "scripts/sanitize_output.py",
         # ---- 交付侧结构性重构未回并主线（21）——master 版自洽，强行取交付版会造
         #      调用方/被调方错配（config 治理 rank-1/3/7、URL 模板 env 化、e2e env 化）----
         "README.md",

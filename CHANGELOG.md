@@ -8,6 +8,29 @@
 
 ### Added
 
+- **test(scripts,ci)**: 批次 11（M2 CI 拆五 job + M1.3 runbook 脚本化）锁面 **+3 文件 / +24 用例**
+  （非 e2e 口径 2180 passed / 93 deselected、覆盖率 88.89%；含 e2e 为 2273，与上批 2249 的差 24
+  即本批新增）。① 新 `tests/test_scripts_type_scope.py`（6）：`mypy scripts/` 转硬门禁后的豁免边界——
+  条目数只准变短（上限 2）、只准豁免 `scripts/` 直属模块、条目指向的文件必须仍存在、豁免文件必须同时
+  在 `[tool.ruff] exclude` 内（让 pyproject 那句"与 ruff 同一批文件"成为可验证命题而不是注释许愿）、
+  `scripts/temp/` 必须在 mypy `exclude`（未跟踪草稿只存在本机，不排除就是"本地红 / CI 绿"）。
+  反证两次：复制一条既有豁免 → 精确红在"条目从 2 涨到 3"；把条目换成 `scripts.*` → **起初漏过
+  "禁止通配"那条断言**（去掉 `scripts.` 前缀后只剩 `*`，不含点），只被"文件必须存在"以
+  "指向不存在的 scripts/*.py" 的误导性报错顺带拦下，据此把通配拆成独立判据（字符集 `*?[`）并复跑到
+  该当的用例报红。② 新 `tests/scripts/test_gen_secrets_baseline_check.py`（7）：`--check` 五条契约
+  （基线外新 finding → 1 且点名文件；全已知 → 0；**同 `(filename, hashed_secret)` 只挪行号仍为 0**；
+  基线缺失 → 2；工具版本与基线版本不一致 → 2 且不得报成"新密钥"；`--check` 必须在写盘前短路）。
+  反证：把版本比对改成恒假 → 版本用例立即红且 stdout 打印"✅ 基线核对通过"——正是本门禁要防的静默放行。
+  ③ 新 `tests/scripts/test_delivery_policy_consistency.py`（11）：交付账本自一致性——必须入包的面
+  （`MUST_INCLUDE`/`REINSTATE_FILES`/`OVERRIDE_FILES`）不得同时被排除、`INTENTIONAL_DIFF` 不得含被排除
+  路径、**`OVERRIDE_FILES ∩ INTENTIONAL_DIFF = ∅`**（锁住本批真实踩到的耦合：把某路径从覆盖里摘掉就
+  立刻制造一条新差异，必须同步登记）、两个 oracle 对照面互斥、例外放行仍对应一条真实排除、清单路径
+  仍存在（`OVERRIDE_FILES` 与 `ORACLE_ONLY_ALLOWED` 不参与存在性检查，理由写进 docstring——前者含
+  主线本就不有的交付专属文件）。反证：把 `.secrets.baseline` 加回 OVERRIDE → 互斥用例精确报红。
+- **ci(actions)**: 新增 `.github/actions/setup-env/` composite action——五个 job 此前各抄一份
+  "装 Python + 装依赖 + 缓存"，版本与安装参数一旦漂移就会出现"lint 用的解释器和 test 不是同一个"
+  这类无从解释的红；pin 的解释器版本与依赖安装参数从此只有一处。
+
 - **test(api,feedback)**: #17 批次 **+1 文件 / +7 用例**（含参数化展开；全量 2249 passed、
   覆盖率 89.09%、7 条基线不变）。① 新 `tests/api/test_route_shadowing.py`：
   遍历 app 全部路由，任何**后续**的纯静态路径都不得被**前面**的参数化路径匹配到——这类缺陷不锁住
@@ -188,6 +211,45 @@
 - **ci(security)**: CI 新增 `security` 密钥扫描 job + offline 冒烟步骤（回并 `fix/pre-share-blockers` 的 rank-3/4 流水线防线）——`security` job 以 `fetch-depth: 0` 全量检出后跑双扫描：detect-secrets `--baseline .secrets.baseline` 审计 + gitleaks 8.18.4 固定版本二进制全历史 `detect`（`--redact --exit-code 1`，用仓库 `.gitleaks.toml` 规则；固定版本避免供应链漂移，无需 action license），补齐此前"本地 Gate 8 之外 CI 侧无 secret-scan job"的缺口；本机全历史实测 205 commits / no leaks found，硬门禁不引入历史误报。test job 末尾新增 offline smoke 步骤（rank-4）：`gen_sample_fixtures.py --out /tmp/...` 验证生成器可运行 + `align_duplicate_conclusions.py --dry-run` 用已提交合成样本跑通重复单校正链路，全程无需 API key。两脚本参数链路已本地实测。
 
 ### Changed
+
+- **ci**: `.github/workflows/ci.yml` 从"单 job 串所有步骤"重写为**五个能独立失败的 job**
+  （lint / type / test / smoke / security）+ 一个 `build`（`needs` 全部五个、只在
+  main/master push 时跑）。合并成单 job 时 PR 页面只见"CI 红了"不见哪一面红，且前面步骤超时会让
+  后面的密钥扫描**压根不跑**——security 被 test 挡住等于密钥门禁形同虚设。三处口径改判并写明理由：
+  ① type job **不做"先告警"**（warn-only 与本仓正在铲的摆设是同一类东西），`mypy src/` + `mypy scripts/`
+  双硬，本机实测 134 / 41 个源文件零错；② 覆盖率阈值**不在 CI 命令行重抄**，唯一事实源是
+  `pyproject [tool.coverage.report] fail_under`（现 82），写两份必然漂移；③ lint 补上 `scripts/`
+  （`ruff check` + `ruff format --check` 同范围），test 排除 e2e。security 一面 gitleaks 固定 8.30.1
+  与本机 Gate 8 对齐（版本不锁死则本地绿 / CI 红的规则差异无从解释），另一面换成
+  `python scripts/gen_secrets_baseline.py --check`。smoke 消费已入库的 `sample_data/` 合成 fixture
+  跑离线链路并**断言内容而非退出码**（`--dry-run` 返回 0 却识别出 0 对重复单这种红不算红）。
+- **docs(release,scripts)**: M1.3 ——`docs/release-runbook.md`「构建」小节的 `TREE=$(git rev-parse
+  HEAD^{tree})` 系命令换成两段式脚本流程：第 1 步只读 `build_delivery_tree.py --verify` +
+  `verify_delivery.py`（A1–A5），第 2 步才匿名提交并移动交付分支指针，`TREE` 改取**构建报告里的 tree**
+  而不再取主线树。⛔ 告警**没有撤，只是换了理由**：构建本体早已不会把真实数据带回交付包，现在的阻断项
+  是**验收清单未重基线**——`verify_delivery.py` 对 HEAD（`2080fb96…`）实测 A1 清单外不等 **53** 条、
+  A2 意外缺失 **4** 条（批次 5/9 主动删的死代码），均系主线正当演进但未逐条登记，已立 **issue #41**
+  并同步 `delivery_policy` 头部告警、AGENTS.md ⛔ 段、方案文档 D-R1（标"已闭合 + 换了阻断理由"）。
+  同时把两处"照做会出错"的机制写进 runbook：verify 的构建源是 **HEAD 已提交树**（工作区改动不可见，
+  计数会随提交漂移，不能引用上次粘贴的数字）；A1 只查单向（`diff ⊆ 清单`），**清单里的陈旧项不判红**、
+  只打一条"提示（非违例）"，本次清单就是这么静默腐化的。
+- **chore(delivery)**: 交付政策的 no-op 覆盖改为 **fail-closed**。`OVERRIDE_FILES` 8 条里实测 **3 条是
+  no-op**（`.gitleaks.toml`、`githooks/gate-8.sh`、`.github/workflows/ci.yml` 与 pre-share 分支逐字节
+  相同），`git diff` 为空却在构建时仍从那条不跟随主线的分支取内容——**M2/M4 的门禁改进永远进不了交付包
+  且无人报错**。处置：4 条覆盖全部摘除（`.secrets.baseline` 是真差异，摘除后交付面改用主线版），
+  `build_delivery_tree.py` 遇到"覆盖后内容与源树相同"直接 `_fail` 退出非零（正控 clean build `exit 0 /
+  override 4`；反控把 `.gitleaks.toml` 加回去 → `BUILD_EXIT=2` 并打出完整理由文案）；
+  `INTENTIONAL_DIFF` 48→51 各带理由；`is_excluded()` 从私有方法提为模块级**唯一事实源**，让
+  自一致性测试与构建主循环验证同一套排除语义（测试另写一份就是在检查一个构建根本不用的规则）。
+- **docs(security)**: **推翻并重记本批自己先写下的一条结论**。批次 11 首跑 gitleaks 复现时用的是
+  `LLM_API_KEY=sk-proj-TESTONLYaBcDeFg…`，未命中便记成"M2 验收按字面未达成、门禁抓不到该形态"。
+  二次逐形态实测（8.30.1，规则原文取自 v8.30.1 默认配置）证明**判别器是值的熵而不是 key 的名**：
+  高熵随机值配 `*_API_KEY=` 上下文由 `generic-api-key` 命中、旧式 `sk-<20>T3BlbkFJ<20>` 与新式
+  `sk-proj-<74>T3BlbkFJ<74>` 由 `openai-api-key` 命中；真正漏的是**无 `key=` 上下文的裸 key**
+  （默认规则把 `T3BlbkFJ` 同时用作 keywords 预筛与正则必需片段，现发行的 `sk-proj-<40位随机>` 不含它）
+  与**低熵值**。M2 验收原文据此判定**已达成**，AGENTS.md / 方案文档落地实况 ③ 三处错判文案已改写，
+  残余缺口与"验证样本必须用真随机高熵值、扫描目录在别的 git 仓工作区内时必须加 `--no-git`"
+  两条方法论教训记入 **issue #40**。
 
 - **docs(gap-analysis,feedback)**: `docs/FUNCTIONAL_GAP_ANALYSIS.md:148` 原称"…Excel 导出、
   反馈复发检测等输出产物**现均可通过流水线/API/CLI 产生**"——复发检测部分与事实相反：全仓生产代码里
@@ -480,6 +542,15 @@
 
 ### Fixed
 
+- **fix(ci,scripts)**: 两处"跑绿了但什么都没检查"的门禁。① CI security 旧步骤写的是
+  `detect-secrets scan --baseline .secrets.baseline`——该命令只把**更新后的基线打到 stdout**、
+  恒退出 0（1.5.x 还删了 `diff` 子命令），所以基线早已落后 4 处（批次 3/7 新写的
+  `src/cli/commands/config.py` 里 3 个 `"llm.api_key": "LLM_API_KEY"` 环境变量名字面量 +
+  `docs/observability_guide.md` 的日志样例）而 CI 一直全绿。改为 `gen_secrets_baseline.py --check`
+  （出现基线外 finding 退 1、版本不一致退 2）并重生成基线；**首跑即以 exit 1 点名那 4 处**，
+  重生成后 exit 0。② `scripts/test_api_server.py` 的"路由校验"既无断言、又踩新版 FastAPI 惰性
+  `include_router`（遍历 `app.routes` 只拿到 `_IncludedRouter` 占位），无论对错都打印成功——
+  删掉该段并在 docstring 写明它为什么曾经是假的。
 - **fix(api,feedback)**: #17 取证把复发检测的唯一产线出口从"看起来存在"修成真的可用，三处缺陷
   各配能当场失败的锁面：① **路由遮蔽**——`src/api/routes/feedback.py` 里
   `GET /{feedback_id}` 写在 `GET /recurrences` **之前**，匹配按声明顺序首个命中即返回，于是
