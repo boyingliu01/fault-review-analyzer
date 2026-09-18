@@ -53,8 +53,12 @@ EXCLUDE_FILES: frozenset[str] = frozenset(
         "task_11745664_full_data.json",
         "task_11748712_full_data.json",
         "config/config.yaml",  # 含 api_key 键位（当前空串），A 类口径不入包
-        "replacements.txt",
-        "故障单列表.xlsx",
+        # 曾在此列 "replacements.txt" 与 "故障单列表.xlsx"，2026-09-18 删除：两者
+        # 被 .gitignore 排除、HEAD/a0aedc7/internal-open-source 三棵树的 ls-tree 都
+        # 没有它们，而构建器只按 git 树遍历（build_delivery_tree.ls_tree/blob），
+        # 从不看工作树 —— 这两条在任何构建源里都排除不了任何东西，是死账。
+        # 它们之所以一直没暴露，是因为一致性锁当时按 `Path.exists()` 判：本机有这两个
+        # gitignored 残留就绿，fresh checkout（CI）没有就红。锁的判据已改为 git 索引。
         "EOF",
         # 内部过程文档 / 工具链私有（脱敏清单 §1、§2）
         "CLAUDE.md",

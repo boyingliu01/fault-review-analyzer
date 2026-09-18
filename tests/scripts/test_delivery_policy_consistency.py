@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import functools
+import subprocess
 import sys
 from pathlib import Path
 
@@ -91,6 +93,28 @@ def test_exceptions_still_correspond_to_a_real_exclusion() -> None:
         )
 
 
+@functools.lru_cache(maxsize=1)
+def _tracked_paths() -> frozenset[str]:
+    """一次签出能拿到的路径全集 = git 索引。
+
+    判据为什么必须是索引而不是 `Path.exists()`：构建器只按 git 树遍历
+    （`build_delivery_tree.ls_tree` / `blob`），从不看工作树。本机那些
+    **被 .gitignore 排除的残留文件**会让 `.exists()` 判绿，而它们在任何构建源里
+    都不存在 —— 2026-09-18 CI 实测正是这样红出来的（`replacements.txt`、
+    `故障单列表.xlsx` 本机有、fresh checkout 无）。
+
+    必须走 `-z`：git 默认 `core.quotePath=true` 会把非 ASCII 路径转义成
+    `"docs/\\347\\240\\224..."`，与清单原文对不上，会把已跟踪的路径误判成死账。
+    """
+    raw = subprocess.run(  # noqa: S603 - 固定 argv，无 shell 注入面
+        ["git", "ls-files", "-z"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=True,
+    ).stdout
+    return frozenset(entry for entry in raw.decode("utf-8").split("\0") if entry)
+
+
 @pytest.mark.parametrize(
     "face_name",
     ("MUST_INCLUDE", "REINSTATE_FILES", "INTENTIONAL_DIFF", "EXCLUDE_FILES"),
@@ -105,7 +129,9 @@ def test_ledger_entries_point_at_existing_paths(face_name: str) -> None:
     正是交付专属，构建有专门的补漏循环取 pre-share 版），ORACLE_ONLY_ALLOWED 记的
     本就是"oracle 有而主线可能根本没有"的路径。
     """
-    missing = sorted(path for path in _paths_of(face_name) if not (REPO_ROOT / path).exists())
+    tracked = _tracked_paths()
+    missing = sorted(path for path in _paths_of(face_name) if path not in tracked)
     assert not missing, (
-        f"{face_name} 指向工作树中不存在的路径（已改名或删除？请同步清单）：{missing}"
+        f"{face_name} 指向 git 索引里没有的路径（已改名或删除？还是本就被 .gitignore "
+        f"排除、任何构建源都拿不到？请同步清单）：{missing}"
     )

@@ -376,11 +376,16 @@ class TestSingleAssemblyPoint:
     """
 
     #: 允许调用 `setup_logging()` 的进程入口（装配点必须显式列举，多一个就要在此说明理由）
+    #: 路径一律用正斜杠的 posix 形态，与 `_files_calling` 产出的形态同源。
+    #: 此前这里写死反斜杠、那边用 `str(relative_to(...))`（平台形态），于是 Windows
+    #: 两侧都是 `src\api\server.py` 恒绿，Linux（CI 的 test matrix）实际侧变成
+    #: `src/api/server.py` → 两个用例在 3.10/3.12 三个 job 同时红（2026-09-18 实测）。
+    #: 判据不该随执行平台变，故统一 as_posix()。
     _ASSEMBLY_ENTRYPOINTS: frozenset[str] = frozenset(
-        {"src\\api\\server.py", "src\\cli\\config_entry.py"}
+        {"src/api/server.py", "src/cli/config_entry.py"}
     )
     #: loguru 全局态（handler / core 配置）只准在本模块内触碰
-    _HANDLER_OWNER: str = "src\\utils\\logger.py"
+    _HANDLER_OWNER: str = "src/utils/logger.py"
     _HANDLER_METHODS: frozenset[str] = frozenset({"add", "remove", "configure"})
     _REMOVED_SHIMS: frozenset[str] = frozenset(
         {"setup_logger", "get_logger", "StructuredLogger", "get_correlation_id"}
@@ -421,7 +426,7 @@ class TestSingleAssemblyPoint:
                     # 任意对象的 .add()（如 set.add、list.append 语义的自定义容器）也算进来
                     called = f"{func.value.id}.{func.attr}" if func.value.id == "logger" else None
                 if called and called in names:
-                    hits.add(str(path.relative_to(REPO_ROOT)))
+                    hits.add(path.relative_to(REPO_ROOT).as_posix())
                     break
         return hits
 
@@ -454,5 +459,5 @@ class TestSingleAssemblyPoint:
                 if name is not None:
                     used.add(name)
             if used & self._REMOVED_SHIMS:
-                hits.add(str(path.relative_to(REPO_ROOT)))
+                hits.add(path.relative_to(REPO_ROOT).as_posix())
         assert hits == set()
