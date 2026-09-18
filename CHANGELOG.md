@@ -8,6 +8,21 @@
 
 ### Added
 
+- **docs(roadmap)**: 新建 `docs/ROADMAP.md`——面板处置判据表（§0：七种情形 → 动作映射，关单必须留
+  逐条 AC 的判据注释、人工验收类永不因"看起来测过了"而关）+ 收纳 6 条从未开工的特性（§1~§6，
+  每条写「当前代码已具备什么（实测 `file:line`）/ 缺口 / 重启条件」）+ §7 刻意不关清单。
+  立此文档时顺带纠偏三处"面板里的假现状"：**#16 的图片读图早已在生产链路**
+  （`src/analyzer/image_evidence.py:118`/`:163`，调用点 `preprocess.py:88` 与 `analyze.py:272`），
+  未开工的只是"入向量空间"；**#25 的异步作业子系统已存在**（`src/api/routes/reviews`、
+  `job_runner`/`job_store`/`notifier`/`worker_lease`），关掉后重启须以 #36 的装载面为硬前置。
+- **issue(chore)**: 批次 12 面板处置——**关 8 条**（#11/#8/#10/#15/#16/#23/#24/#25，每条附逐条 AC
+  判据注释，其中 #8 的"删除行语义"缺口以注释指向已另立的 #29）、**收窄 1 条**（#18 四条 AC 实测
+  1 达成 3 未达成，UI 只有帕累托 `go.Scatter` 折线、无 `download_button`，故改标题换正文成剩余缺口）、
+  **加注 2 条**（#1/#2 写明边界与阻塞源）、**新立 2 条**：#42（`src/` 内 17 处 `# type: ignore`
+  实跑 `--warn-unused-ignores` 抓到 **8 处已失效**，配置未开该开关所以无人报错）、
+  #43（`ClusterScatterVisualizer` 含 UMAP 与 `_build_hover_text` **生产零引用**，只有自身 9 个测试
+  在用——它正是 #18 AC1 未达成的真因）。面板 open 32 → 26。
+
 - **test(scripts,ci)**: 批次 11（M2 CI 拆五 job + M1.3 runbook 脚本化）锁面 **+3 文件 / +24 用例**
   （非 e2e 口径 2180 passed / 93 deselected、覆盖率 88.89%；含 e2e 为 2273，与上批 2249 的差 24
   即本批新增）。① 新 `tests/test_scripts_type_scope.py`（6）：`mypy scripts/` 转硬门禁后的豁免边界——
@@ -212,6 +227,15 @@
 
 ### Changed
 
+- **docs(agents,claude,runbook,plan,scripts)**: 从 AGENTS.md、`docs/release-runbook.md`、
+  `docs/研发云集成改造方案.md`（两处）、`scripts/delivery_policy.py`（仅注释）系统性**移除钉死的
+  计数**（`verify_delivery.py` 的 A1 条数、equal/diff/T'-only 计数）——构建源是 HEAD，每个改到未登记
+  文件的提交都会推高这些数字，写进文档就是自埋一条会腐烂的事实源；改为指向脚本当场输出，并在
+  AGENTS.md 新增「Issue 面板与功能路标」节把该判据固化。同批复核 `CLAUDE.md` 的 Known Issues
+  四条：**三条是假的**——"Duplicate ClusteringResult"（全仓 `class ClusteringResult` 0 命中）、
+  "Pre-commit 需要 API key"（`githooks/` 全目录 0 命中，Gate 8 是扫描密钥、方向相反）、
+  "test_excel 依赖真实 xlsx"（`tests/test_excel.py:14` 自建 temp 工作簿，实测 collect 3 tests）；
+  仅 E2E 依赖一条成立，四条全部改写为带证据的结论。
 - **ci**: `.github/workflows/ci.yml` 从"单 job 串所有步骤"重写为**五个能独立失败的 job**
   （lint / type / test / smoke / security）+ 一个 `build`（`needs` 全部五个、只在
   main/master push 时跑）。合并成单 job 时 PR 页面只见"CI 红了"不见哪一面红，且前面步骤超时会让

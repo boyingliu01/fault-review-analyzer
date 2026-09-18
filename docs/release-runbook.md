@@ -57,14 +57,15 @@ git -c core.quotepath=false grep -cP "(?<!\d)11[0-9]{6}(?!\d)" -- .  # 真实单
 >   末端做敏感词残扫与未知单号扫描，命中即 fail-closed 退出非零。主线树**不再**直接当交付树，
 >   因此"把 `swagger.json`、`生产环境api.txt`、`task_117*.json` 等真实数据带回交付包"这条路
 >   已被脚本封死。
-> - **当前的阻断项是验收清单未重基线**：`python scripts/verify_delivery.py` 对 HEAD 实测
->   A1 清单外 blob 不等 **53** 条、A2 意外缺失 **4** 条（`src/analyzer/orchestrator.py`、
+> - **当前的阻断项是验收清单未重基线**：`python scripts/verify_delivery.py` 对 HEAD 判红
+>   A1（清单外 blob 不等）与 A2（意外缺失 **4** 条：`src/analyzer/orchestrator.py`、
 >   `src/rules/pdf_parser.py`、`tests/test_logger_enhanced.py`、`tests/test_pdf_parser.py`
 >   为主线主动删除的死代码）。这些都是工程债清理批次主线演进的正当结果，但**尚未逐条登记进
 >   `delivery_policy.INTENTIONAL_DIFF` / `ORACLE_ONLY_ALLOWED`**。登记完成前，"验收通过"
 >   这个结论拿不到——细节告警写在 `delivery_policy.INTENTIONAL_DIFF` 头部，作业项见 **issue #41**。
->   ⚠️ 计数会随提交漂移：`verify_delivery.py` 的构建源是 **HEAD（已提交树）**，工作区未提交的
->   改动对它不可见，因此每次交付相关提交后都要重跑，不能引用上一次粘贴的数字。
+>   ⚠️ **本文件故意不给 A1 条数**：`verify_delivery.py` 的构建源是 **HEAD（已提交树）**，
+>   每个改到未登记文件的提交都会推高它，粘贴一次数字就等于埋一条会腐烂的事实源。
+>   要数字就当场跑第 1 步（只读，随时可跑）。A2 的 4 条只在主线删文件时才变，故可写死。
 >
 > ⚠️ 核对脱敏结果**必须按 blob 逐项核对，按路径核对会漏判**：`docs/研发云API/*` 看似被排除，
 > 实际以改名后的 `docs/task-api-specs/*` 留存（仅置空 `host`/`schemes`、替换文档域名，

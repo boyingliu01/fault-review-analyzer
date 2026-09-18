@@ -348,10 +348,30 @@ pytest tests/ -v --cov=src # Tests (gate reads fail_under from pyproject.toml, c
 
 ## Known Issues
 
-1. **Duplicate ClusteringResult** — `src/core/models.py` and `src/analysis/clustering.py` both define this type; they are not interchangeable.
-2. **E2E Test Dependencies** — UI E2E tests require `pip install -e ".[e2e]"` and `playwright install chromium`.
-3. **Pre-commit** — Requires API keys in environment variables for full validation.
-4. **test_excel.py** — Requires `SQL缺陷分析结果.xlsx` in working directory; excluded from default test runs.
+以下四条原文于 2026-09-18 逐条复核（**四条里三条是假的**，保留此句是为了提醒后来人：本节此前
+承载的是"记忆"而不是"事实"）。当前状态：
+
+1. ~~**Duplicate ClusteringResult** — `src/core/models.py` 与 `src/analysis/clustering.py` 各定义一份且互不相容~~
+   **已不成立**：全仓 `git grep "class ClusteringResult" -- src` **0 命中**（连名字都不存在）；
+   实际只有 `src/core/models.py:213 class ClusterResult` 一处定义，`src/analysis/clustering.py:24`
+   定义的是 `ClusteringAnalyzer`（分析器，不是结果模型），`src/clustering/models.py:16` 是
+   `DimensionReductionResult`。无重复类型。
+2. **E2E Test Dependencies**（真实）— UI E2E 需要 `pip install -e ".[e2e]"`（`pyproject.toml:69` 的
+   `e2e` extra 含 `pytest-playwright` / `playwright`）并 `playwright install chromium`。
+   另注：`pyproject.toml:89` 的 `addopts` 已带 `--ignore=tests/e2e/ui`，UI E2E **默认不跑**。
+3. ~~**Pre-commit** — 需要环境变量里的 API key 才能完整校验~~ **不成立**：`githooks/` 全目录
+   `git grep "api_key\|API_KEY"` **0 命中**，xp-gate 九道门没有一项读 LLM/平台密钥（Gate 8 是
+   **扫描**密钥，方向相反）。真实依赖是解释器与工具链：本机未激活 venv 时可能报
+   `Gate MS: working python/python3 not found in PATH`（见 Setup & Environment 的 Windows 注意）。
+4. ~~**test_excel.py** — 需要工作目录里的 `SQL缺陷分析结果.xlsx`，已从默认测试中排除~~ **不成立**：
+   `tests/test_excel.py:14` 用 `tempfile.NamedTemporaryFile(suffix=".xlsx")` **自建**临时工作簿，
+   不依赖任何仓库外文件；全仓 `git grep "SQL缺陷分析结果" -- tests` 0 命中；`addopts` 的 `--ignore`
+   只排除 `tests/e2e/ui`，该文件在默认跑内（属本批 2180 passed 的一部分）。
+
+## Issue 面板与功能路标
+
+见 `AGENTS.md`「Issue 面板与功能路标」与 `docs/ROADMAP.md` §0：**面板只放可判假的债与缺陷，
+未开工特性一律进 `docs/ROADMAP.md`**（每条须写"当前代码已具备什么 + 重启条件"）。
 
 ## Important Notes
 
