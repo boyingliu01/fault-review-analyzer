@@ -58,10 +58,16 @@ dev = [
     "ruff>=0.1.0",
     "mypy>=1.0.0",
     "pre-commit>=3.0.0",
-    # 与 .secrets.baseline 的 version 字段锁死（当前 1.5.47）：detect-secrets 的
-    # 插件集与哈希规则随版本变化，CI security job 用 `gen_secrets_baseline.py --check`
-    # 比对基线，版本漂移会把已收进基线的项报成"新密钥"。升级 = 换版本 + 重生成基线。
-    "detect-secrets==1.5.47",
+    # 两条硬约束，缺一不可：① 必须是**公共 PyPI 上真实存在**的版本——CI runner 只有公共索引，
+    #    曾锁 1.5.47（本机一份无 dist-info 的手工拷贝，pip 在任何环境都装不到），结果
+    #    五个门禁 job 全部死在 setup-env，连 lint 都跑不到；② 必须与 .secrets.baseline 的
+    #    `version` 字段一致——插件集/哈希随版本变化，`gen_secrets_baseline.py --check` 对
+    #    版本不一致直接 exit 2。升级 = 换版本 + 重跑 scripts/gen_secrets_baseline.py + git add。
+    #    注意本机 PATH 上那份 1.5.47 与公共 1.5.0 不是新旧关系而是不同构建：插件集
+    #    27 vs 22（1.5.0 多 OpenAI/PyPI/GitLab/Telegram/IPPublic 五个 detector），
+    #    同树实测 finding 数却 69 vs 97（那份拷贝的关键字规则更宽），二者互不兼容，
+    #    谁生成基线就得谁校验——本机那份已记为待清（见 issue #46）。
+    "detect-secrets==1.5.0",
     "types-PyYAML>=6.0.0",
     "streamlit>=1.30.0",
     "plotly>=5.0.0",

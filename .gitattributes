@@ -12,6 +12,11 @@
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
 
+# 密钥基线强制 LF：scripts/gen_secrets_baseline.py 以 newline="\n" 写出并自检
+# has_crlf=False；本仓 core.autocrlf=true，若不显式钉 eol=lf，Windows 检出会被
+# 换成 CRLF（git 已报 "LF will be replaced by CRLF"），使基线的字节形态随平台漂移。
+/.secrets.baseline text eol=lf
+
 # 二进制文件禁止任何换行符转换（避免 diff/合并损坏）
 *.db binary
 *.sqlite binary
