@@ -8,6 +8,13 @@
 
 ### Added
 
+- **test(deps)**: `tests/test_dependency_hygiene.py` +1 用例（全量 2181 → 2182）：
+  `TestSecretsPinMatchesBaseline::test_detect_secrets_pin_equals_baseline_version`——
+  pyproject 里的 `detect-secrets==X` 必须等于 `.secrets.baseline` 的 `version` 字段，
+  守"升级只改一边"这半边漂移（不一致时 CI 的 `--check` 直接 exit 2）。反证已做：把锁改成
+  `9.9.9` 即红并打印两侧版本对照。该用例的 docstring 明写自己**抓不到**本次真正的形态
+  （"锁了公共索引上不存在的版本"只有 CI 的 `pip install` 能发现），免得后来人把它当全宇宙门禁。
+
 - **test(scripts)**: `tests/test_scripts_type_scope.py` +1 用例（该文件 6 → 7，全量 2180 → 2181）：
   `TestScriptsDeclaredDependencies::test_no_undeclared_third_party_import`——tracked `scripts/*.py`
   的第三方 import 必须落在 pyproject 声明面内。判据用 `importlib.metadata.packages_distributions()`
@@ -577,6 +584,22 @@
   全量 1897 passed（原 1892 + 5）。
 
 ### Fixed
+
+- **fix(ci,deps)**: 批次 11 钉的 `detect-secrets==1.5.47` 让 **CI 五个门禁 job 全部死在 `setup-env`**
+  （2026-09-18 推送后首跑实测：`ERROR: No matching distribution found for detect-secrets==1.5.47; extra == "dev"`，
+  而公共 1.5.x 最高只到 `1.5.0`）。红的位置尤其误导——lint/type/test 的内容一步都没跑到，
+  五个 job 共用那个 composite action，装不上就整条链路哑火。根因是**把个人机器状态写进了依赖声明**：
+  1.5.47 来自 `AppData\Roaming\Python\Python312\site-packages` 一份**无 dist-info 的手工拷贝**
+  （`importlib.metadata.version("detect-secrets")` 抛 `PackageNotFoundError`），任何纯净环境都装不出来。
+  修法以"CI 装得到的版本为唯一基准"：锁改 `==1.5.0`，`.secrets.baseline` 用真实 1.5.0（临时 venv，用完即删）
+  重生成，`--check` 现场复跑退出 0。换版本的代价已逐条查证：本机那份多报 31 条，全部是合成值
+  （`X-API-Token: "test-token-123"`、`API_TOKEN = "your-token"`、GitHub 文档里那个众所周知的假
+  `ghp_16C7e42F…`），而 1.5.0 多 5 个真凭据 detector（OpenAI/PyPI/GitLab/Telegram/公网 IP）——
+  检测面净增不减。**曾考虑把两版工具的 finding 取并集塞进基线，已拒绝**：基线必须可被锁定的工具重生成，
+  否则下次重跑就静默退回子集。本机那份拷贝仍在（本地 `--check` 恒 exit 2、Gate 8 的 hook 用的也不是
+  锁定工具）→ **issue #46**。顺带纠一条假话：`gen_secrets_baseline.py:167` 注释称"与
+  `.gitattributes(.secrets.baseline eol=lf)` 一致"，实测 `.gitattributes` 无此规则（git 当时正报
+  `LF will be replaced by CRLF`）→ 补规则而不是删注释。
 
 - **fix(scripts,deps)**: e13 全量回归抓到的一条**幽灵依赖**，并据此纠偏批次 11 的一条记录。
   `mypy scripts/` 对 HEAD 实跑判红 1 条

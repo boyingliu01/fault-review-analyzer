@@ -44,7 +44,7 @@ def _baseline(*findings: dict[str, Any]) -> dict[str, Any]:
     grouped: dict[str, list[dict[str, Any]]] = {}
     for finding in findings:
         grouped.setdefault(str(finding["filename"]), []).append(finding)
-    return {"version": "1.5.47", "results": grouped, "generated_at": "2026-09-17T00:00:00Z"}
+    return {"version": "1.5.0", "results": grouped, "generated_at": "2026-09-17T00:00:00Z"}
 
 
 @pytest.fixture

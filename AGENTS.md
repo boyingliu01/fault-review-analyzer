@@ -306,6 +306,12 @@ docs(readme): update installation instructions
     **新开终端**即可直接解析，无需会话级 export。
   - detect-secrets — 已并入 Gate 8 作**次要防线**（基线比对，仅拦 `.secrets.baseline` 之外的新增密钥）；
     基线由 `python scripts/gen_secrets_baseline.py` 跨平台重生成，重跑后须 `git add`。
+    版本锁在 pyproject dev extra，**必须同时满足两条**：与 `.secrets.baseline` 的 `version` 一致
+    （`--check` 不一致即 exit 2，已由 `tests/test_dependency_hygiene.py::TestSecretsPinMatchesBaseline` 锁住），
+    且**必须是公共 PyPI 上真实存在的版本**——曾锁 `==1.5.47`（本机一份无 dist-info 的手工拷贝，
+    公共索引只到 1.5.0），CI 五个 job 全部死在 `pip install -e ".[dev]"`，本地完全看不出来（2026-09-18 实测）。
+    ⚠️ 本机 PATH 上仍是那份 1.5.47（插件集与关键字规则都不同于 1.5.0），本地 `--check` 会 exit 2、
+    本地 Gate 8 的 `detect-secrets-hook` 用的也不是锁定的工具 → issue #46。
   - `.gitleaks.toml` allowlist 已收紧：`docs/.*` 与 `output/.*`、`__pycache__/.*` 等全域豁免**已删除**，
     现仅保留 3 组语义明确的豁免（入库的占位符/样例文件、`.qoder/` 工具缓存、扫描基础设施自引用）；
     bare 32-hex 规则改为要求 `api_token`/`access_token`/`auth_token` 关键字上下文，以免把 commit SHA 误报为令牌。

@@ -11,6 +11,8 @@ sys.modules，在当前进程断言恒为假阴性。
 
 from __future__ import annotations
 
+import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -115,4 +117,31 @@ class TestNoDeadDeclaredDependencies:
         declared = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
         assert "scikit-learn" in declared, (
             f"{direct_imports} 直接 import sklearn，但 pyproject 未声明 scikit-learn"
+        )
+
+
+class TestSecretsPinMatchesBaseline:
+    """detect-secrets 的版本锁必须与 `.secrets.baseline` 的 `version` 同源。
+
+    守的是"升级只改一边"这半边漂移：`gen_secrets_baseline.py --check` 在工具版本 ≠
+    基线版本时 exit 2，CI 的 security job 会直接红。
+
+    ⚠️ 本测试**抓不到** 2026-09-18 那次五 job 全红的形态——那次锁的是
+    `==1.5.47`，一个公共 PyPI 上不存在（本机一份无 dist-info 拷贝）的版本，
+    `pip install -e ".[dev]"` 在任何纯净环境都装不出来，离线检查无从发现，
+    只有 CI 的 setup-env 会红。口径见 pyproject 里那条锁上方的注释。
+    """
+
+    def test_detect_secrets_pin_equals_baseline_version(self) -> None:
+        pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        pin = re.search(r'"detect-secrets==([^"]+)"', pyproject)
+        assert pin, "pyproject 未以 `detect-secrets==X` 锁版本；不锁就会与基线 version 漂移"
+
+        baseline_version = json.loads(
+            (REPO_ROOT / ".secrets.baseline").read_text(encoding="utf-8")
+        )["version"]
+        assert pin.group(1) == baseline_version, (
+            f"pyproject 锁 detect-secrets=={pin.group(1)}，但 .secrets.baseline 由 "
+            f"{baseline_version} 生成；CI 的 --check 会 exit 2。"
+            "升级 = 改锁 + 重跑 scripts/gen_secrets_baseline.py + git add"
         )
