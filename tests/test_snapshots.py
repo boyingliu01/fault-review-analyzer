@@ -134,7 +134,10 @@ def _single_report_inputs() -> dict[str, Any]:
                 "modules": ["order-service", "order-dao"],
             },
             "diff_stats": {"total_added": 128, "total_removed": 17},
-            "detected_patterns": [{"type": "null_check_removed"}, {"type": "method_signature_change"}],
+            "detected_patterns": [
+                {"type": "null_check_removed"},
+                {"type": "method_signature_change"},
+            ],
             "analysis_text": "本次变更移除了入参判空分支。",
         },
         "standard_matches": [
@@ -151,7 +154,11 @@ def _single_report_inputs() -> dict[str, Any]:
         "conclusion_review": {
             "conclusion_status": "reviewed",
             "revoked": [
-                {"cause_type": "配置缺陷", "description": "配置项缺失导致空指针", "conclusion_reason": "diff 中无相关配置改动"},
+                {
+                    "cause_type": "配置缺陷",
+                    "description": "配置项缺失导致空指针",
+                    "conclusion_reason": "diff 中无相关配置改动",
+                },
             ],
         },
         "delphi_review": {
@@ -181,9 +188,7 @@ class TestSingleReportSnapshot:
     def test_html_snapshot(self, frozen_generator: ReportGenerator, snapshot: Any) -> None:
         from src.report.generator import ReportFormat
 
-        html = frozen_generator.generate_single(
-            **_single_report_inputs(), format=ReportFormat.HTML
-        )
+        html = frozen_generator.generate_single(**_single_report_inputs(), format=ReportFormat.HTML)
         assert html == snapshot
 
     def test_json_snapshot(self, frozen_generator: ReportGenerator, snapshot: Any) -> None:
@@ -194,14 +199,10 @@ class TestSingleReportSnapshot:
         """
         from src.report.generator import ReportFormat
 
-        raw = frozen_generator.generate_single(
-            **_single_report_inputs(), format=ReportFormat.JSON
-        )
+        raw = frozen_generator.generate_single(**_single_report_inputs(), format=ReportFormat.JSON)
         assert json.loads(raw) == snapshot
 
-    def test_string_evidence_renders_as_one_bullet(
-        self, frozen_generator: ReportGenerator
-    ) -> None:
+    def test_string_evidence_renders_as_one_bullet(self, frozen_generator: ReportGenerator) -> None:
         """#14 重建基线时发现的渲染缺陷：整段字符串证据曾被逐字符成条。
 
         不用快照而用断言，是因为要防的正是快照本身：旧基线把逐字符渲染当成了"正确输出"。

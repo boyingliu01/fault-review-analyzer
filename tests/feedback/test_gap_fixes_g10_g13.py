@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from loguru import logger
 
 from src.api.client import APIClient
 from src.feedback.models import RecurrencePattern
@@ -83,6 +84,36 @@ class TestRecurrenceDetector:
         # 直接测试 _compute_similarity：正交向量相似度为 0
         sim = detector._compute_similarity("任务A", "任务B")
         assert sim == 0.0
+
+    @pytest.mark.asyncio
+    async def test_embedding_unusable_inside_event_loop_warns_once(self):
+        """事件循环内只能退化，但**退化必须留痕**（#17 取证：此前一声不响）。
+
+        `GET /feedback/recurrences` 是 `async def`，这条分支就是 API 侧的真实路径：假
+        embedding 一次都不会被调用，拿到的其实是关键词 Jaccard 分数——与"我接了向量相似度"
+        的期望完全不同，不告警等于骗人。同时锁"只告一次"：两两比较是 O(n²)，逐对刷会把日志淹掉。
+        """
+        messages: list[tuple[str, str]] = []
+        sink_id = logger.add(
+            lambda msg: messages.append((msg.record["level"].name, msg.record["message"]))
+        )
+        try:
+            embedding = MagicMock()
+            embedding.embed_batch = AsyncMock(return_value=[[1.0, 0.0], [1.0, 0.0]])
+            detector = RecurrenceDetector(similarity_threshold=0.7, embedding_generator=embedding)
+            detector.detect(
+                [
+                    {"task_id": "1", "title": "支付超时导致下单失败", "description": ""},
+                    {"task_id": "2", "title": "支付超时导致下单失败", "description": ""},
+                ]
+            )
+        finally:
+            logger.remove(sink_id)
+
+        assert embedding.embed_batch.await_count == 0, "循环内不该尝试同步 asyncio.run embedding"
+        # 必须是 WARNING：降级到 DEBUG/INFO 就等于没人看得见，仍然是静默退化
+        warned = [m for level, m in messages if level == "WARNING" and "退化为关键词" in m]
+        assert len(warned) == 1, f"告警应恰好一条 WARNING，实际 {len(warned)} 条：{messages}"
 
 
 # --- G11: Excel export ---

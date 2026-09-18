@@ -1,5 +1,6 @@
 """反馈 API 路由"""
 
+import asyncio
 import sys
 from collections.abc import Generator
 from pathlib import Path
@@ -69,17 +70,6 @@ async def create_feedback(
     except Exception as e:
         logger.error(f"Error creating feedback: exception_type={type(e).__name__}")
         raise HTTPException(status_code=500, detail="An internal error occurred") from e
-
-
-@router.get("/{feedback_id}", response_model=FeedbackResponse)
-async def get_feedback(
-    feedback_id: str, manager: FeedbackManager = Depends(get_feedback_manager)
-) -> Any:
-    """获取反馈详情"""
-    feedback = manager.get_feedback(feedback_id)
-    if not feedback:
-        raise HTTPException(status_code=404, detail="Feedback not found")
-    return feedback
 
 
 @router.get("/task/{task_id}", response_model=list[FeedbackResponse])
@@ -194,7 +184,11 @@ async def get_recurrences(
             task_ids.append(fb.task_id)
 
         detector = RecurrenceDetector(similarity_threshold=similarity_threshold)
-        patterns = detector.detect(tasks, task_ids=task_ids)
+        # detect 是 O(n²) 的两两相似度（181 单实测 0.2s / 16290 对，约 12.5µs/对），
+        # 而本函数是 `async def`：直接同步调用会把整个 API 的事件循环卡住——
+        # 按上面的单对耗时外推，5000 条约 3.7 分钟、本 route 的上限 10000 条约 14.7 分钟。
+        # 与 `handlers/fetch.py`、`job_runner.py` 同范式，经 to_thread 调度。
+        patterns = await asyncio.to_thread(detector.detect, tasks, task_ids)
 
         return RecurrencePatternListResponse(
             total=len(patterns),
@@ -206,3 +200,18 @@ async def get_recurrences(
     except Exception as e:
         logger.error(f"Error detecting recurrences: exception_type={type(e).__name__}")
         raise HTTPException(status_code=500, detail="An internal error occurred") from e
+
+
+# 路由顺序即语义：`/{feedback_id}` 是单段通配，FastAPI 按注册顺序首个匹配即返回。
+# 它原先写在 `/recurrences` 之前，把后者整个吞掉（GET /feedback/recurrences 被当成
+# feedback_id="recurrences" 查询 → 404），而这条 route 是复发检测在产线上的唯一出口，
+# 且当时没有任何测试。锁面见 tests/api/test_route_shadowing.py。
+@router.get("/{feedback_id}", response_model=FeedbackResponse)
+async def get_feedback(
+    feedback_id: str, manager: FeedbackManager = Depends(get_feedback_manager)
+) -> Any:
+    """获取反馈详情"""
+    feedback = manager.get_feedback(feedback_id)
+    if not feedback:
+        raise HTTPException(status_code=404, detail="Feedback not found")
+    return feedback
