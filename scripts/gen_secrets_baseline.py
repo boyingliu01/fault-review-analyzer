@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""跨平台生成 / 规范化 .secrets.baseline（rank 3：密钥控制）。
+"""跨平台生成 / 规范化 / 核对 .secrets.baseline（rank 3：密钥控制）。
 
 背景（为什么不能直接 ``detect-secrets scan > .secrets.baseline``）：
     detect-secrets scan 在 Windows 上遍历文件系统时，会把反斜杠路径同时写进
@@ -14,15 +14,17 @@
 
 用法::
 
-    python scripts/gen_secrets_baseline.py
-    git add .secrets.baseline          # hook 要求基线已暂存
+    python scripts/gen_secrets_baseline.py             # 重生成基线
+    python scripts/gen_secrets_baseline.py --check     # 只核对，不写文件（CI 用）
+    git add .secrets.baseline                          # hook 要求基线已暂存
 
 排除策略：仅扫描源码 / 脚本 / 测试 / 配置 / 文档；数据转储与二进制交给 gitleaks
-全历史扫描兜底（见 .gitleaks.toml 与 CI 的 secret-scan job）。
+全历史扫描兜底（见 .gitleaks.toml 与 CI 的 security job）。
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import shutil
 import subprocess
@@ -52,7 +54,7 @@ def _find_detect_secrets() -> str:
     if not exe:
         sys.exit(
             "❌ 未找到 detect-secrets。请先安装开发依赖："
-            'pip install -e ".[dev]"（含 detect-secrets>=1.4.0）'
+            'pip install -e ".[dev]"（版本由 pyproject.toml 锁定，需与基线一致）'
         )
     return exe
 
@@ -93,8 +95,72 @@ def _normalize(baseline: dict[str, Any]) -> dict[str, Any]:
     return baseline
 
 
-def main() -> None:
+def _finding_keys(baseline: dict[str, Any]) -> set[tuple[str, str]]:
+    """把基线摊平成 `(filename, hashed_secret)` 集合。
+
+    刻意不含 `line_number`：行号会随无关改动漂移，带上它就等于"每次挪行都报新密钥"，
+    告警疲劳之后开发者只会 --no-verify 绕过（本脚本要防的正是这件事）。
+    """
+    return {
+        (str(item.get("filename")), str(item.get("hashed_secret")))
+        for findings in baseline.get("results", {}).values()
+        for item in findings
+        if isinstance(item, dict)
+    }
+
+
+def _check(exe: str) -> int:
+    """核对已提交基线是否覆盖当前扫描结果；基线外有新 finding 即非零退出（CI 门禁）。"""
+    if not BASELINE.exists():
+        print(f"❌ {BASELINE} 不存在，请先运行本脚本生成基线", file=sys.stderr)
+        return 2
+    committed = json.loads(BASELINE.read_text(encoding="utf-8"))
+    fresh = _normalize(_scan(exe))
+    committed_version = str(committed.get("version", ""))
+    fresh_version = str(fresh.get("version", ""))
+    if committed_version != fresh_version:
+        print(
+            f"❌ 版本不一致：基线由 detect-secrets {committed_version} 生成，"
+            f"当前环境是 {fresh_version}。插件集与哈希规则随版本变化，"
+            '此时比对结果不可信——请安装 pyproject 锁定的版本（pip install -e ".[dev]"）后重试。',
+            file=sys.stderr,
+        )
+        return 2
+    known = _finding_keys(committed)
+    now = _finding_keys(fresh)
+    new = sorted(now - known)
+    if new:
+        print(f"❌ 基线外新发现 {len(new)} 处疑似密钥：", file=sys.stderr)
+        for filename, hashed in new[:20]:
+            print(f"   {filename}  {hashed[:12]}", file=sys.stderr)
+        print(
+            "   处置二选一：真凭据 → 立即轮换并从库里清除（改历史）；\n"
+            "   误报 → 就地加 `# pragma: allowlist secret`，或确认无误后重跑\n"
+            "   `python scripts/gen_secrets_baseline.py && git add .secrets.baseline` 收进基线。",
+            file=sys.stderr,
+        )
+        return 1
+    gone = sorted(known - now)
+    print(
+        f"✅ 基线核对通过：当前扫描 {len(now)} 处 finding 全部在 .secrets.baseline 内"
+        + (f"（另有 {len(gone)} 条已随代码消失，可择机重生成收敛，非失败）" if gone else "")
+    )
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="生成 / 核对 .secrets.baseline")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="只与已提交基线比对（出现基线外新密钥则退出码 1），不写文件",
+    )
+    args = parser.parse_args(argv)
+
     exe = _find_detect_secrets()
+    if args.check:
+        return _check(exe)
+
     baseline = _normalize(_scan(exe))
 
     out = json.dumps(baseline, indent=2, ensure_ascii=False) + "\n"
@@ -122,7 +188,8 @@ def main() -> None:
     if has_crlf or key_backslash or nested_backslash:
         sys.exit("❌ 规范化未通过，请勿提交该基线。")
     print("   下一步：git add .secrets.baseline（detect-secrets-hook 要求基线已暂存）")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -1,4 +1,13 @@
-name: CI/CD
+name: CI
+
+# 五个门禁 job 按「能独立失败」拆分（方案 §3-M2）：lint / type / test / smoke / security。
+# 合并成单 job 时，PR 页面只能看到「CI 红了」，看不到是哪一面红的；且前面步骤超时
+# 会让后面的密钥扫描压根不跑（security 被 test 挡住 = 密钥门禁形同虚设）。
+#
+# 两条贯穿全文件的约定：
+#   1. 覆盖率阈值**不在这里写**。唯一事实源是 pyproject `[tool.coverage.report] fail_under`
+#      （pytest-cov 自动读取），这里再抄一个数字就会重演「CI=80 / pyproject=82」的打架。
+#   2. 工具版本一律由 pyproject 决定（见 .github/actions/setup-env），CI 不重抄版本号。
 
 on:
   push:
@@ -7,68 +16,122 @@ on:
     branches: [ main, master ]
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: ./.github/actions/setup-env
+
+    - name: Run linting
+      # 范围含 scripts/：此前只覆盖 src/ tests/，运维脚本（含原子写契约那批）
+      # 一直在门禁外。豁免面见 pyproject [tool.ruff] exclude 的逐文件注记。
+      run: |
+        ruff check src/ tests/ scripts/
+        ruff format --check src/ tests/ scripts/
+
+  type:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: ./.github/actions/setup-env
+
+    - name: Run type checking
+      # scripts/ 是硬门禁，不做「先告警后转硬」——warn-only 门禁与本仓正在清理的
+      # 「摆设检查」是同一类东西（今天 detect-secrets 那步就是这么静默失效的）。
+      # 一次性调研脚本的豁免面锁在 pyproject [[tool.mypy.overrides]]，
+      # 边界由 tests/test_scripts_type_scope.py 守住（只减不增）。
+      run: |
+        mypy src/
+        mypy scripts/
+
   test:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         python-version: ['3.10', '3.11', '3.12']
 
     steps:
     - uses: actions/checkout@v4
-
-    - name: Set up Python
-      uses: actions/setup-python@v5
+    - uses: ./.github/actions/setup-env
       with:
         python-version: ${{ matrix.python-version }}
 
-    - name: Cache dependencies
-      uses: actions/cache@v4
-      with:
-        path: ~/.cache/pip
-        key: ${{ runner.os }}-pip-${{ hashFiles('**/pyproject.toml') }}
-
-    - name: Free disk space
-      # 依赖含 torch/cuda 全家桶（约 10GB+），runner 预装组件不清理会
-      # 在 Install dependencies 阶段 OOM（[Errno 28] No space left on device）
-      run: |
-        sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/powershell /usr/share/swift
-        sudo apt-get clean
-        df -h /
-
-    - name: Install dependencies
-      run: |
-        pip install -e ".[dev]"
-
-    - name: Run linting
-      run: |
-        ruff check src/ tests/
-        ruff format --check src/ tests/
-
-    - name: Run type checking
-      run: mypy src/
-
     - name: Run tests
-      run: pytest tests/ -v --cov=src --cov-report=xml --cov-report=term
+      # -m "not e2e"：e2e 需要真实 DEVCLOUD_TOKEN（tests/e2e 全域 92 条，实测
+      # 全部带 e2e 标记）。不排除时它们在 CI 上只是 skip，但会参与收集与网络预检，
+      # 显式排除让「CI 跑的是哪一批」写在命令里而不是写在 skip 里。
+      run: pytest tests/ -m "not e2e" --cov=src --cov-report=xml --cov-report=term
 
-    - name: Offline smoke test (fresh-clone sample_data 链路)
-      # 无需 API key，验证 fresh clone 后合成脱敏样本链路可跑通（rank4）
+    - name: Upload coverage
+      # 只在矩阵的一个版本上传：三份同名报告只会让 codecov 比较结果互相覆盖
+      if: matrix.python-version == '3.12'
+      uses: codecov/codecov-action@v4
+      with:
+        files: ./coverage.xml
+        fail_ci_if_error: false
+
+  smoke:
+    # 离线冒烟：不联网、不需要任何 API key。`actions/checkout` 本身就是 fresh clone，
+    # sample_data/ 随仓库分发（合成 fixture，假 urId 900001+），无需另拷数据。
+    # 断言的是**内容**而不只是退出码——`--dry-run` 返回 0 但识别出 0 对重复单，
+    # 同样是一条链路都没跑通，只查退出码的门禁会在这种情况下全绿。
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: ./.github/actions/setup-env
+
+    - name: Offline smoke test (fixture 生成 → 消费闭环)
       run: |
-        # 1) 生成器可运行（写临时目录，不污染已跟踪的 sample_data/）
+        set -euo pipefail
         python scripts/gen_sample_fixtures.py --out /tmp/smoke_sample
-        # 2) 用已提交合成样本跑重复单结论校正（dry-run 只统计不写回，含重复对 900001/900002）
+        python scripts/align_duplicate_conclusions.py \
+          --out-dir /tmp/smoke_sample/output \
+          --cache-db /tmp/smoke_sample/cache.db \
+          --dry-run | tee /tmp/smoke_generated.log
+        grep -F "复用 1 对（dry-run）: [(900001, 900002)]" /tmp/smoke_generated.log
+
+    - name: Offline smoke test (入库样本 sample_data/ 被真正消费)
+      run: |
+        set -euo pipefail
         python scripts/align_duplicate_conclusions.py \
           --out-dir sample_data/output \
           --cache-db sample_data/cache.db \
-          --dry-run
+          --dry-run | tee /tmp/smoke_committed.log
+        grep -F "复用 1 对（dry-run）: [(900001, 900002)]" /tmp/smoke_committed.log
 
-    - name: Upload coverage
-      uses: codecov/codecov-action@v4
+  security:
+    name: Secret Scanning
+    runs-on: ubuntu-latest
+    # 密钥泄漏防线：与本地 xp-gate Gate 8 同源的两个扫描器，工作树 + 全历史双扫。
+    # 验收标准（方案 §3-M2）：往仓库里塞一个假 `LLM_API_KEY=` 形态串，本 job 必须变红。
+    steps:
+    - uses: actions/checkout@v4
       with:
-        file: ./coverage.xml
-        fail_ci_if_error: false
+        fetch-depth: 0   # gitleaks 全历史扫描需要完整提交树
+
+    - uses: ./.github/actions/setup-env   # detect-secrets 版本由 pyproject 锁定
+
+    - name: detect-secrets (基线外新密钥即失败)
+      # 此前这里跑 `detect-secrets scan --baseline .secrets.baseline`——该命令只是把
+      # 更新后的基线打到 stdout，**永远退出 0**，所以基线落后 4 处（文档日志样例 +
+      # CLI 里的环境变量名字面量）而 CI 一直全绿。改为 --check：出现基线外 finding
+      # 退出 1，工具版本与基线不一致退出 2（详见 scripts/gen_secrets_baseline.py）。
+      run: python scripts/gen_secrets_baseline.py --check
+
+    - name: Gitleaks (full-history secret scan)
+      # 固定版本二进制（避免供应链漂移）+ 仓库自带 .gitleaks.toml 规则；无需 action license。
+      # 版本与本机 xp-gate Gate 8 用的 gitleaks 对齐（8.30.1），否则本地绿 / CI 红的
+      # 规则差异无从解释。
+      run: |
+        VERSION=8.30.1
+        curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz" -o gitleaks.tar.gz
+        tar -xzf gitleaks.tar.gz gitleaks
+        ./gitleaks detect --config .gitleaks.toml --redact --exit-code 1
 
   build:
-    needs: test
+    # 交付面：五个门禁全绿才打包，避免把红了门禁的树推成 release 产物
+    needs: [lint, type, test, smoke, security]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
 
@@ -94,32 +157,3 @@ jobs:
       with:
         name: dist
         path: dist/
-
-  security:
-    name: Secret Scanning
-    runs-on: ubuntu-latest
-    # 密钥泄漏防线（rank3）：与本地 xp-gate Gate 8 对齐，全历史 + baseline 双扫描
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        fetch-depth: 0   # gitleaks 全历史扫描需要完整提交树
-
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-
-    - name: detect-secrets (baseline audit)
-      # 与已提交 .secrets.baseline 比对；工作树出现新增疑似密钥则报告
-      run: |
-        pip install detect-secrets==1.4.0
-        detect-secrets scan --baseline .secrets.baseline
-
-    - name: Gitleaks (full-history secret scan)
-      # 固定版本二进制（避免供应链漂移）+ 仓库自带 .gitleaks.toml 规则；无需 action license
-      run: |
-        VERSION=8.18.4
-        curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz" -o gitleaks.tar.gz
-        tar -xzf gitleaks.tar.gz gitleaks
-        ./gitleaks detect --config .gitleaks.toml --redact --exit-code 1 --verbose
-

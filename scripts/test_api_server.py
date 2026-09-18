@@ -9,34 +9,21 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from src.api.server import create_app
 
 
-def test_server_init():
-    """测试服务器初始化"""
+def test_server_init() -> None:
+    """冒烟：API 应用能装配。
+
+    原先此处枚举 `app.routes` 与硬编码的 `expected_routes` 比对，两个问题：
+    ① 没有任何断言（路由缺失也照样打印 "test passed"），是假检查；
+    ② 新版 FastAPI 的 `include_router` 是惰性的，顶层 `app.routes` 只有占位
+       `_IncludedRouter`，比对面根本覆盖不到业务路由。
+    路由级的真实校验已归 tests/api/test_route_shadowing.py（含惰性 include 展开），
+    此处不再保留第二份事实源。
+    """
     print("Testing API server initialization...")
     app = create_app(valid_tokens=None)
     print("✓ Server initialized successfully")
     print(f"✓ App title: {app.title}")
     print(f"✓ App version: {app.version}")
-
-    # 检查路由
-    routes = [route.path for route in app.routes]
-    expected_routes = [
-        "/health",
-        "/analyze",
-        "/analyze/batch",
-        "/clusters",
-        "/docs",
-        "/openapi.json",
-    ]
-
-    print("\nRoutes:")
-    for route in routes:
-        if not route.startswith("/{"):  # 过滤掉路径参数路由
-            print(f"  - {route}")
-
-    # 验证关键路由存在
-    for expected in expected_routes:
-        if expected in routes:
-            print(f"\n✓ Found route: {expected}")
 
     print("\n✅ API server initialization test passed!")
     print("\nTo start the server, run:")

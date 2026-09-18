@@ -40,8 +40,16 @@ ROOT = Path(__file__).parent.parent
 
 # 视为文本产物的扩展名；其余(图片/xlsx/pdf 等)跳过。
 TEXT_EXTS = {
-    ".md", ".txt", ".json", ".csv", ".html", ".htm",
-    ".xml", ".yaml", ".yml", ".log",
+    ".md",
+    ".txt",
+    ".json",
+    ".csv",
+    ".html",
+    ".htm",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".log",
 }
 
 # 内网域名占位(与 .env.example 一致); 真实域名列表经参数/环境注入, 不内置
@@ -156,9 +164,7 @@ class Sanitizer:
         return text, report
 
 
-def sanitize_tree(
-    src: Path, out_dir: Path, sanitizer: Sanitizer
-) -> tuple[int, int, Counter[str]]:
+def sanitize_tree(src: Path, out_dir: Path, sanitizer: Sanitizer) -> tuple[int, int, Counter[str]]:
     """遍历 src，文本文件脱敏后按相对结构复制到 out_dir。
 
     返回 (已处理文件数, 跳过文件数, 全局替换计数)。
@@ -195,13 +201,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="output/ 产物脱敏导出(分享前脱敏)")
     parser.add_argument("--src", type=Path, default=ROOT / "output", help="源目录(默认 output/)")
     parser.add_argument(
-        "--out-dir", type=Path, default=ROOT / "output-sanitized", help="导出目录(默认 output-sanitized/)"
+        "--out-dir",
+        type=Path,
+        default=ROOT / "output-sanitized",
+        help="导出目录(默认 output-sanitized/)",
     )
     parser.add_argument(
-        "--customer-names", default="", help="逗号分隔客户名 -> Customer(也可用 SANITIZE_CUSTOMER_NAMES)"
+        "--customer-names",
+        default="",
+        help="逗号分隔客户名 -> Customer(也可用 SANITIZE_CUSTOMER_NAMES)",
     )
     parser.add_argument(
-        "--inner-domains", default="",
+        "--inner-domains",
+        default="",
         help="逗号分隔内网域名 -> 占位域(也可用 SANITIZE_INNER_DOMAINS); 脚本不内置真实域名",
     )
     parser.add_argument("--keywords", default="", help="逗号分隔关键词 -> ***")

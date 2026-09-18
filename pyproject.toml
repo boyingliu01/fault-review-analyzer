@@ -58,7 +58,10 @@ dev = [
     "ruff>=0.1.0",
     "mypy>=1.0.0",
     "pre-commit>=3.0.0",
-    "detect-secrets>=1.4.0",
+    # 与 .secrets.baseline 的 version 字段锁死（当前 1.5.47）：detect-secrets 的
+    # 插件集与哈希规则随版本变化，CI security job 用 `gen_secrets_baseline.py --check`
+    # 比对基线，版本漂移会把已收进基线的项报成"新密钥"。升级 = 换版本 + 重生成基线。
+    "detect-secrets==1.5.47",
     "types-PyYAML>=6.0.0",
     "streamlit>=1.30.0",
     "plotly>=5.0.0",
@@ -157,6 +160,11 @@ exclude = [
     "tests/__snapshots__",
     ".qoder",
     ".sprint-state",
+    # scripts/temp/ 是 gitignored 草稿区（.gitignore:58，本机 34 个未跟踪 py 文件）。
+    # 本应靠 ruff 的 respect-gitignore 就够，但实测在 `ruff format --check src/ tests/
+    # scripts/` 多根参数下时有时无（一次报 31 个草稿待重排，一次全绿），本地与 CI
+    # 门禁口径必须可复现，故显式排除。与 [tool.mypy] exclude 同源。
+    "scripts/temp",
     # 根目录一次性调研/演示脚本与 playwright 配置：历史产物，从未被
     # `ruff check src/ tests/` 覆盖。显式逐文件排除（ruff 的 exclude glob
     # 无根目录锚定语义，"/*.py" 会误伤 src/tests，禁止使用）。
@@ -223,6 +231,10 @@ python_version = "3.12"
 # 指向同一文件导致 "Source file found twice" 崩溃。显式包基让 mypy 统一按
 # 文件系统路径从 rootdir 推断全限定名（scripts.* 为 namespace 包），消除撞名
 explicit_package_bases = true
+# scripts/temp/ 是 gitignored 草稿区（.gitignore:58，0 个 tracked 文件），只在本机存在。
+# 不排除会让 `mypy scripts/` 本地报 72 条草稿错误而 CI 全绿 —— 本地与 CI 口径必须一致，
+# 否则门禁在开发者机器上等于噪音。
+exclude = "(^|/)scripts/temp/"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
@@ -257,3 +269,11 @@ disallow_incomplete_defs = false
 # 测试用 AsyncMock/MagicMock 替换 pipeline 私有方法（mock 注入惯用法），
 # mypy 的 method-assign 对此误报，测试域内豁免
 disable_error_code = ["method-assign"]
+
+[[tool.mypy.overrides]]
+# scripts/ 下早期一次性分析脚本：与 [tool.ruff] exclude 的同一批文件（见该处注记），
+# 从未被任何调用方或测试引用，产出物是当次调研的 stdout。
+# ⚠️ 只减不增 —— CI type job 以 `mypy scripts/` 为硬门禁，新增条目等于把脚本推出门禁；
+#    由 tests/test_scripts_type_scope.py 锁死（条目必须同时被 ruff exclude、禁止嵌套与通配条目）。
+module = ["scripts.analyze_faults", "scripts.analyze_faults_v2"]
+ignore_errors = true

@@ -69,6 +69,31 @@ def blob(ref: str, sha: str) -> bytes:
     ).stdout  # sha 已由 ls-tree 给出，非用户输入
 
 
+def is_excluded(path: str) -> bool:
+    """路径是否落在交付排除面。
+
+    语义（目录前缀 / 通配 / 例外放行）以本函数为唯一事实源：构建主循环与
+    tests/scripts/test_delivery_policy_consistency.py 都调它，测试不得另写一份
+    ——排除语义一旦有两份，清单自一致性检查就会验证一个构建根本不用的规则。
+    """
+    if path in P.EXCLUDE_FILE_EXCEPTIONS:
+        return False
+    if path in P.EXCLUDE_FILES:
+        return True
+    for pat in P.EXCLUDE_PATTERNS:
+        if pat.startswith("*"):
+            if path.endswith(pat[1:]):
+                return True
+        elif pat.endswith("*") and "*" not in pat[:-1]:
+            if path.startswith(pat[:-1]):
+                return True
+        elif "*" in pat:
+            prefix, _, suffix = pat.partition("*")
+            if path.startswith(prefix) and path.endswith(suffix):
+                return True
+    return any(path == d or path.startswith(d + "/") for d in P.EXCLUDE_DIRS)
+
+
 class DeliveryBuilder:
     def __init__(self, source_ref: str) -> None:
         self.source_ref = source_ref
@@ -84,24 +109,6 @@ class DeliveryBuilder:
         self._residual_rx = [(name, re.compile(rx)) for name, rx in P.RESIDUAL_PATTERNS]
 
     # -- 分类 ---------------------------------------------------------------
-    def _excluded(self, path: str) -> bool:
-        if path in P.EXCLUDE_FILE_EXCEPTIONS:
-            return False
-        if path in P.EXCLUDE_FILES:
-            return True
-        for pat in P.EXCLUDE_PATTERNS:
-            if pat.startswith("*"):
-                if path.endswith(pat[1:]):
-                    return True
-            elif pat.endswith("*") and "*" not in pat[:-1]:
-                if path.startswith(pat[:-1]):
-                    return True
-            elif "*" in pat:
-                prefix, _, suffix = pat.partition("*")
-                if path.startswith(prefix) and path.endswith(suffix):
-                    return True
-        return any(path == d or path.startswith(d + "/") for d in P.EXCLUDE_DIRS)
-
     def _renamed(self, path: str) -> str | None:
         for src, dst in P.RENAME_DIRS:
             if path.startswith(src):
@@ -163,7 +170,7 @@ class DeliveryBuilder:
         result: dict[str, BuildEntry] = {}
         trim = P.SPEC_LIBRARY_TRIM
         for path, (mode, sha) in sorted(self.src.items()):
-            if self._excluded(path):
+            if is_excluded(path):
                 self.report["actions"][path] = "exclude"
                 continue
             out_path = self._renamed(path) or path
@@ -172,6 +179,15 @@ class DeliveryBuilder:
             if path in P.OVERRIDE_FILES:
                 if path not in self.override_src:
                     self._fail(f"override 源缺失：{path} 在 {P.OVERRIDE_REF} 中不存在")
+                    continue
+                if self.override_src[path][1] == sha:
+                    # no-op 覆盖今天不改变任何字节，因此不会报错；但它会在源树此后演进时
+                    # 把交付物静默冻结在 pre-share 旧版（那条分支不会跟着主线走）。
+                    # 已实测三个此类条目（ci.yml / .gitleaks.toml / gate-8.sh），故 fail-closed。
+                    self._fail(
+                        f"override 无操作：{path} 在 {P.OVERRIDE_REF} 与源树内容相同——"
+                        "保留它会在源树演进后静默把交付物冻结在旧版，请从 OVERRIDE_FILES 删除"
+                    )
                     continue
                 result[out_path] = (mode, self.override_src[path][1], "override", None)
                 continue

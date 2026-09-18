@@ -289,24 +289,39 @@ docs(readme): update installation instructions
   - `.gitleaks.toml` allowlist 已收紧：`docs/.*` 与 `output/.*`、`__pycache__/.*` 等全域豁免**已删除**，
     现仅保留 3 组语义明确的豁免（入库的占位符/样例文件、`.qoder/` 工具缓存、扫描基础设施自引用）；
     bare 32-hex 规则改为要求 `api_token`/`access_token`/`auth_token` 关键字上下文，以免把 commit SHA 误报为令牌。
-  - CI `security` job（`.github/workflows/ci.yml`）：detect-secrets 基线审计 + gitleaks **8.18.4 固定版本**全历史
-    `detect --redact --exit-code 1`。本机全历史实测 205 commits / no leaks found / exit 0。
+  - CI `security` job（`.github/workflows/ci.yml`）：`python scripts/gen_secrets_baseline.py --check`
+    基线核对（检出基线外新密钥即 `exit 1`；**不要退回 `detect-secrets scan --baseline` 那种写法——
+    它只把更新后的基线打到 stdout，恒退出 0，当门禁是摆设**）+ gitleaks **8.30.1 固定版本**（与本机对齐）
+    全历史 `detect --redact --exit-code 1`。本机全历史实测 no leaks found / exit 0。
+  - ⚠️ gitleaks 缺口精确定位（8.30.1 实测，逐形态见 issue #40）：带 `*_API_KEY=` 上下文 + **高熵随机值**
+    会被 `generic-api-key` 抓到（这就是 M2 验收"放个假 key 必须变红"已达成）；漏的是两类——
+    ①**无关键字上下文的裸 key**（默认 `openai-api-key` 规则把 `T3BlbkFJ` 同时写进 keywords 预筛和正则，
+    现发行的 `sk-proj-<40位随机>` 不含该标记，故裸写永不命中）；②**低熵值**（字典词/顺序字符，
+    过不了 `generic-api-key` 的 entropy 3.5）。**写验证样本时务必用真·随机高熵值**：用
+    `sk-proj-TESTONLYaBcDeFg…` 这类占位串去测会得到"规则抓不到该形态"的假结论（本仓踩过）。
+    补前缀规则 + fixture 锁面属 M4 范围。
   - 结论：**本地暂存面 + CI 全历史面双向已闭环**，因此向本仓库提交任何内容前，Gate 8 会真实拦截密钥形态字符串。
 - **LLM 出站 fail-closed**（`src/analyzer/llm_provider.py:19-23`）：`api_key` 非空而 `base_url` 为空时抛
   `ValueError` 拒绝启动，不再静默回落公网 `https://api.openai.com/v1`——内部生产故障载荷（真实客户名 /
   内部用户 ID / 源码 diff / 截图 OCR）绝不可无声外送。清空 `LLM_API_KEY` 即为显式禁用 LLM。
   复盘分析类调用的 `LLM_TEMPERATURE` 必须 **< 0.2**（默认 0.1）。
-- ⛔ **禁止按 `docs/release-runbook.md`「构建」小节重建交付分支 `internal-open-source`。** 该小节第 1 步
-  `TREE=$(git rev-parse HEAD^{tree})` 直接取主线树，而实测两树**双向分叉**（M1.0 前口径：主线有交付无
-  127 条路径、交付有主线无 10 条、406 个同名文件里 122 个内容被改写、另 18 个只差可执行位；
-  **2026-09-09 M1.0 已把 githooks 可执行位与 rank-2/4/5 修复回并主线，现算 A 5 / D 126 / M 109**），
-  照它执行会把 `swagger.json`、
-  `生产环境api.txt`、`task_117*.json` 等**真实客户故障数据整体带回交付包**。核对交付面时**必须按 blob
-  逐项比对，按路径核对会漏判**（例：`docs/研发云API/*` 记为"排除"，实际以改名的
-  `docs/task-api-specs/*` 留存于交付树）。解锁条件与详情见 `docs/研发云集成改造方案.md` §1.1 与 M1。
+- ⛔ **禁止执行 `docs/release-runbook.md`「构建」小节的第 2 步（移动交付分支指针）。** 该小节已于 M1.3
+  脚本化：交付树由 `python scripts/build_delivery_tree.py`（策略清单 `scripts/delivery_policy.py`）构建，
+  不再取 `HEAD^{tree}`，所以"把 `swagger.json`、`生产环境api.txt`、`task_117*.json` 等真实客户故障数据
+  整体带回交付包"这条路已被脚本封死。**当前的阻断项换成了验收清单未重基线**：`python scripts/verify_delivery.py`
+  对 HEAD 实测 A1 清单外 blob 不等 53 条、A2 意外缺失 4 条（均为工程债清理批次主线演进/主动删死代码的正当结果，
+  但尚未逐条登记进 `INTENTIONAL_DIFF` / `ORACLE_ONLY_ALLOWED`）。登记完成前拿不到"验收通过"的结论。
+  第 1 步（构建 + 验收）只读、随时可跑。核对交付面时**必须按 blob 逐项比对，按路径核对会漏判**
+  （例：`docs/研发云API/*` 记为"排除"，实际以改名的 `docs/task-api-specs/*` 留存于交付树）。
+  口径由来见 `docs/研发云集成改造方案.md` §1.1 与 M1。
   ⚠️ 反向同样成立：`a0aedc7` **只能当止漏回退点与脱敏映射 oracle，不是交付目标**——它比主线少 20 个
   功能文件、**没有异步作业子系统**（`src/api/job_*`、`worker_lease`、`file_parsers`、`routes/reviews`），
   直接沿用会交付一个不提供 `POST /reviews/jobs` 的包。
+- ⚠️ **交付政策清单（`scripts/delivery_policy.py`）的 `OVERRIDE_FILES` 不要留 no-op 条目**：
+  取 pre-share 版而该文件主线已同步回同一内容时，覆盖当下无效果，却会在主线此后演进时
+  **静默把交付物冻结在旧版**（pre-share 分支不跟主线走）。`build_delivery_tree.py` 已对 no-op 覆盖
+  fail-closed；此类条目一律直接删，删完若该路径变成 T'↔oracle 的真实差异，须同步登记进 `INTENTIONAL_DIFF`
+  （`tests/scripts/test_delivery_policy_consistency.py` 锁住这两个动作的耦合）。
 - ⚠️ 勿运行 `pre-commit install`：会覆盖 xp-gate hook，使上述门禁全部失效。
 
 ## Ruff Lint Rules
