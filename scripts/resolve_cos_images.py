@@ -26,7 +26,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-import requests
+import httpx
 
 COS_ENDPOINT = "https://dev.iwhalecloud.com"
 _PLACEHOLDER_RE = re.compile(
@@ -103,7 +103,9 @@ def download_images(
         urid, url, name, dest = task
         entry: dict[str, Any] = {"url": url, "path": str(dest)}
         try:
-            r = requests.get(url, timeout=timeout)
+            # follow_redirects 显式写出：requests 默认跟随跳转，httpx 各版本默认值
+            # 曾变过（0.28 起为 True），此处依赖的是"跟随后拿最终 200"的语义
+            r = httpx.get(url, timeout=timeout, follow_redirects=True)
             entry["status"] = r.status_code
             entry["content_type"] = r.headers.get("Content-Type", "")
             if r.status_code == 200:

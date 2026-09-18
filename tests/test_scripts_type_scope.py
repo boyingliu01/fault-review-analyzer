@@ -16,6 +16,9 @@ CI 的 type job 把 `scripts/` 纳入硬门禁（不是告警——告警门禁�
 3. 每个豁免模块对应的文件必须仍然存在（删除脚本时必须同步删条目）；
 4. 每个豁免文件必须同时被 `[tool.ruff] exclude` 豁免——pyproject 里那条"与 ruff
    同一批文件"的注释必须是真话，否则两处口径会各自漂移。
+5. `scripts/` 的第三方 import 必须都在 pyproject 声明面内（见
+   `TestScriptsDeclaredDependencies`）——"纳入 type job"只保证类型可检查，不保证
+   依赖存在。
 
 `tomllib` 是 3.11+ 标准库；本仓库最低支持 3.10，故在 3.10 上 skip。CI 矩阵含
 3.11/3.12，任一版本变红即拦住。
@@ -23,7 +26,11 @@ CI 的 type job 把 `scripts/` 纳入硬门禁（不是告警——告警门禁�
 
 from __future__ import annotations
 
+import ast
+import importlib.metadata
+import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -136,6 +143,79 @@ class TestScriptsTypeScopeIsReal:
             f"scripts/ 下 tracked 文件仅 {len(listed)} 个，豁免 {len(modules)} 个，"
             "扫描面已接近被豁免掏空"
         )
+
+
+class TestScriptsDeclaredDependencies:
+    """scripts/ 的第三方 import 必须落在 pyproject 声明面内（幽灵依赖门禁）。
+
+    触发原因（实测）：`scripts/resolve_cos_images.py` 长期 `import requests`，而
+    requests 既不在 `dependencies` 也不在任何 extras。本机因为别的包把它传递装上了
+    所以跑得起来，CI 的 `.[dev]` 环境里它可能根本不存在，且 `mypy scripts/` 因缺
+    stubs 直接判红——即"本地绿 / CI 红"与"脚本在新克隆里 ImportError"两个问题
+    同源。已改用声明过的 httpx，本门禁防其复发。
+
+    判据用 `importlib.metadata.packages_distributions()` 而不是手写 module→包名
+    映射表：映射表要自己维护 `dotenv`→python-dotenv、`sklearn`→scikit-learn 这类
+    别名，写一次就开始腐烂；当前解释器环境的元数据本身就是"这个模块是谁提供的"的
+    唯一事实源。未安装的模块在映射里为空 → 同样判为未声明（它必然会在某台机器上
+    ImportError），方向正确。
+
+    扫描面只取 tracked 的 `scripts/*.py`：根目录散落的一次性脚本早已被
+    `[tool.ruff]`/`[tool.mypy]` exclude 推出门禁面，纳入本测试只会得到无法处置的红。
+    """
+
+    def test_no_undeclared_third_party_import(self) -> None:
+        declared = _declared_distribution_names()
+        installed = importlib.metadata.packages_distributions()
+        orphans = sorted(
+            module
+            for module in _third_party_imports(_tracked_scripts())
+            if not (declared & {_normalize(name) for name in installed.get(module, [])})
+        )
+        assert not orphans, (
+            f"scripts/ 导入了未在 pyproject 声明的依赖 {orphans}：本机可能因传递依赖"
+            "跑得起来，但 CI/新克隆环境不保证；要么把包补进 dependencies，要么换用"
+            "已声明的库（HTTP 客户端是 httpx）"
+        )
+
+
+def _normalize(name: str) -> str:
+    """PEP 503 名字归一：大小写与 -/_ 等价（python-dotenv vs Python_dotenv）。"""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _declared_distribution_names() -> set[str]:
+    """dependencies + 所有 optional-dependencies 组的包名集合（已剥版本说明符）。"""
+    pyproject = _load_pyproject()
+    project = pyproject["project"]
+    specs: list[str] = list(project.get("dependencies", []))
+    for group in project.get("optional-dependencies", {}).values():
+        specs.extend(group)
+    names: set[str] = set()
+    for spec in specs:
+        bare = re.split(r"[<>=!~;\[ ]", spec, maxsplit=1)[0]
+        names.add(_normalize(bare))
+    return names
+
+
+def _third_party_imports(paths: list[str]) -> set[str]:
+    """解析 tracked 脚本的顶层 import 名，剔除标准库与一等包。"""
+    modules: set[str] = set()
+    for rel in paths:
+        tree = ast.parse((REPO_ROOT / rel).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            names: list[str] = []
+            if isinstance(node, ast.Import):
+                names = [str(alias.name) for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                names = [str(node.module or "")]
+            modules.update(name.split(".")[0] for name in names if name)
+    return {
+        m for m in modules if m not in sys.stdlib_module_names and m not in _FIRST_PARTY_MODULES
+    }
+
+
+_FIRST_PARTY_MODULES: Final = frozenset({"src", "scripts", "__future__"})
 
 
 def _tracked_scripts() -> list[str]:
