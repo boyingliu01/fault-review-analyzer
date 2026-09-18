@@ -585,6 +585,26 @@
 
 ### Fixed
 
+- **fix(tests,policy)**: 上一条把 CI 五 job 解锁之后，CI 第一次跑到内容层，抓到 **3 条"本机恒绿 / Linux 恒红"**
+  （`test (3.10)`、`test (3.12)` 各 3 failed，同一组）。三条都不是新代码写错，是**判据的域选错了**：
+  1. `tests/utils/test_logger.py::TestSingleAssemblyPoint` 两条——防复发锁的常量侧写死了
+     `"src\\api\\server.py"`，实际侧用 `str(path.relative_to(...))`（平台形态）。Windows 两侧同为反斜杠恒绿，
+     Linux 实际侧变成 `src/api/server.py` 就红。改：两侧统一 `as_posix()`。
+     反证不是"在 Windows 上再跑一遍"，而是直接断言实际侧产出的形态
+     （`_files_calling({'setup_logging'}) == ['src/api/server.py', 'src/cli/config_entry.py']`，
+     与平台无关，Linux 上同值）。
+  2. `tests/scripts/test_delivery_policy_consistency.py::test_ledger_entries_point_at_existing_paths[EXCLUDE_FILES]`
+     ——账本一致性锁按 `Path.exists()`（**工作树**）判，而构建器只按 git 树遍历、从不看工作树。
+     本机有两个 `.gitignore` 排除的残留（`replacements.txt`、`故障单列表.xlsx`）把它喂绿了；
+     fresh checkout 里它们不存在 → 红。改判据为 **git 索引**（`git ls-files -z`，必须 `-z`：
+     默认 `core.quotePath` 会把中文路径转义成八进制，会把 `生产环境api.txt` 这类**已跟踪**路径误判成死账——
+     本批第一次探路就踩了这个假阳性）。随后按新判据清出账本里真正的死账 2 条（HEAD/a0aedc7/
+     internal-open-source 三棵树的 `ls-tree` 都没有这两个路径，它们在任何构建源里排除不了任何东西）。
+     反证：把两条死账塞回 `EXCLUDE_FILES`，新判据在 Windows 本机即红并点名它们——**判据换域之后，
+     这类缺陷本机就能复现，不必等 CI**。
+  同一次 CI 的正面数据：`lint` / `type` / `smoke` / `Secret Scanning` 全绿，`test (3.12)` 覆盖率
+  **88.96% ≥ 82.0%**（阈值这次由 CI 自己读到，与 #45 里本机那个不可追溯的 79.9% 无关）。
+
 - **fix(ci,deps)**: 批次 11 钉的 `detect-secrets==1.5.47` 让 **CI 五个门禁 job 全部死在 `setup-env`**
   （2026-09-18 推送后首跑实测：`ERROR: No matching distribution found for detect-secrets==1.5.47; extra == "dev"`，
   而公共 1.5.x 最高只到 `1.5.0`）。红的位置尤其误导——lint/type/test 的内容一步都没跑到，
