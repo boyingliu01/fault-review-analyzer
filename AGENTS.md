@@ -273,6 +273,19 @@ docs(readme): update installation instructions
 - 附测试证据 (`pytest`输出或覆盖率变化)
 - UI/报告变更需附截图或示例
 
+### Issue 面板与功能路标
+
+**面板只放"可判假的债与缺陷"，特性意图放 `docs/ROADMAP.md`。** 分类判据表在
+`docs/ROADMAP.md` §0，处置一条 issue 前按它走，要点：
+
+- 关单必须留**逐条 AC 的判据注释**（附 commit 号与锁面测试名），不许只写"已完成"。
+- AC 部分达成且缺口未另立 → **不关单**，把标题与正文收窄成剩余缺口（#18 即此例）。
+- 纯特性、从未开工 → 关单并在 `docs/ROADMAP.md` 立条目，条目必须写"当前代码已具备什么"
+  （`file:line` 实测）与"重启条件"，避免下次重造或误判成零起点。
+- 人工验收类（#3 ~ #6）**永不因"看起来测过了"而关**：关单等于谎称已验收。
+- **不要在文档里钉住会随提交漂移的计数**（如 `verify_delivery.py` 的 A1 条数、diff/equal 计数）：
+  写一次就埋一条会腐烂的事实源，一律指向脚本当场输出。
+
 ## Security & Data Handling
 - **禁止提交真实API密钥** - 使用 `.env` 文件管理（`.env` 已被忽略且未跟踪；⚠️ `config/config.yaml`
   虽被 `.gitignore:45` 的模式覆盖，却**仍在版本库内**——它在规则生效前就已提交，而 `.gitignore` 从不
@@ -309,8 +322,10 @@ docs(readme): update installation instructions
   脚本化：交付树由 `python scripts/build_delivery_tree.py`（策略清单 `scripts/delivery_policy.py`）构建，
   不再取 `HEAD^{tree}`，所以"把 `swagger.json`、`生产环境api.txt`、`task_117*.json` 等真实客户故障数据
   整体带回交付包"这条路已被脚本封死。**当前的阻断项换成了验收清单未重基线**：`python scripts/verify_delivery.py`
-  对 HEAD 实测 A1 清单外 blob 不等 53 条、A2 意外缺失 4 条（均为工程债清理批次主线演进/主动删死代码的正当结果，
-  但尚未逐条登记进 `INTENTIONAL_DIFF` / `ORACLE_ONLY_ALLOWED`）。登记完成前拿不到"验收通过"的结论。
+  当前对 HEAD 判红 A1（清单外 blob 不等）与 A2（意外缺失 4 条），均为工程债清理批次主线演进/
+  主动删死代码的正当结果，但尚未逐条登记进 `INTENTIONAL_DIFF` / `ORACLE_ONLY_ALLOWED`。**此处故意不钉死数字**：
+  构建源是 HEAD，每个改到未登记文件的提交都会推高它——一律以脚本当场输出为准（issue #41）。
+  登记完成前拿不到"验收通过"的结论。
   第 1 步（构建 + 验收）只读、随时可跑。核对交付面时**必须按 blob 逐项比对，按路径核对会漏判**
   （例：`docs/研发云API/*` 记为"排除"，实际以改名的 `docs/task-api-specs/*` 留存于交付树）。
   口径由来见 `docs/研发云集成改造方案.md` §1.1 与 M1。

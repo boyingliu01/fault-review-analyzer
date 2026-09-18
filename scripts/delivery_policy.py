@@ -403,18 +403,20 @@ MUST_INCLUDE: frozenset[str] = frozenset(
 # A2 o_only ⊆ ORACLE_ONLY_ALLOWED；A3 MUST_INCLUDE ∪ REINSTATE_FILES ⊆ T'；
 # A4 残扫 = 构建器 fail-closed exit 0；A5 幂等同 tree hash。
 # 改写集 109 的构成由 A1+A2 联合锁死（M1.2 当时口径）：109 = 60 硬相等 + 48 本清单
-# + 1 AGENTS.md（o_only）。2026-09-17 实测已随主线演进变为 diff 100 / equal 308 /
-# T'-only 39 / oracle-only 8，本清单未跟上——见 INTENTIONAL_DIFF 头部的重基线告警。
+# + 1 AGENTS.md（o_only）。**该口径今天已不成立**（本清单从 48 涨到 51，主线 diff/equal/T'-only
+# 计数也随批次 1–11 大幅漂移），一律以 `verify_delivery.py` 当场输出为准，本文件不复述计数——
+# 构建源是 HEAD，每次交付相关提交都会改动若干未登记路径，写死一个数字就是埋一条会腐烂的事实源。
 # 清单之外任何 blob 不等/缺失即缺陷；master 演进产生新差异时，先把该路径**连同理由**
 # 加进本清单并回写方案文档，再算验收通过。
 # ---------------------------------------------------------------------------
 
 # T' 与 oracle 两侧都在、blob 不等的允许面（M1.1 实测 48；2026-09-17 M2 后清单 51）。
 # ⚠️ **本清单已陈旧，下次交付构建前必须重基线**（见 issue #41）：
-#    `python scripts/verify_delivery.py` 对 HEAD 实测 A1 清单外不等 **53** 条、A2 意外缺失
-#    **4** 条（`src/analyzer/orchestrator.py`、`src/rules/pdf_parser.py`、
-#    `tests/test_logger_enhanced.py`、`tests/test_pdf_parser.py` —— 均为批次 5/9 主动删除的
-#    死代码，属正当删除，但需登记进允许面）。逐条登记前，任何交付验收结果都不可信。
+#    `python scripts/verify_delivery.py` 当前对 HEAD 判红 A1（清单外不等，条数随提交增长，
+#    故不在此写死）与 A2 意外缺失 **4** 条（`src/analyzer/orchestrator.py`、
+#    `src/rules/pdf_parser.py`、`tests/test_logger_enhanced.py`、`tests/test_pdf_parser.py`
+#    —— 均为批次 5/9 主动删除的死代码，属正当删除，但需登记进允许面）。
+#    逐条登记前，任何交付验收结果都不可信。
 INTENTIONAL_DIFF: frozenset[str] = frozenset(
     {
         # ---- 2026-09-17 M2/lint 新增（3）：这些路径原先被 OVERRIDE 或"与 oracle 恰好等值"
