@@ -1,5 +1,7 @@
 """Unit tests for /feedback routes."""
 
+import asyncio
+import time
 import uuid
 from datetime import datetime
 from unittest.mock import MagicMock
@@ -310,3 +312,94 @@ class TestGetFeedbackStatistics:
         assert data["total_feedback"] == 10
         assert data["by_type"] == {"general": 7, "label_correction": 3}
         assert data["positive_ratio"] == 1.0
+
+
+# ---------------------------------------------------------------------------
+# GET /feedback/recurrences
+# ---------------------------------------------------------------------------
+
+
+class TestGetRecurrences:
+    """Tests for GET /feedback/recurrences.
+
+    #17 取证时这条 route 零测试，而它同时是：复发检测在产线上的**唯一**消费点，
+    以及"`async def` 里同步调用 O(n²) 算法"的案发现场。
+    """
+
+    def test_groups_similar_feedback_into_pattern(self, client, mock_feedback_manager):
+        mock_feedback_manager.list_feedback.return_value = [
+            _make_response(
+                task_id="1001",
+                original_result={"title": "支付网关超时导致下单失败", "description": ""},
+            ),
+            _make_response(
+                task_id="1002",
+                original_result={"title": "支付网关超时导致下单失败", "description": ""},
+            ),
+        ]
+
+        response = client.get("/feedback/recurrences", headers=_headers())
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total"] == 1
+        assert sorted(data["items"][0]["task_ids"]) == ["1001", "1002"]
+        assert data["items"][0]["occurrence_count"] == 2
+
+    def test_dissimilar_feedback_yields_no_pattern(self, client, mock_feedback_manager):
+        mock_feedback_manager.list_feedback.return_value = [
+            _make_response(
+                task_id="2001",
+                original_result={"title": "支付网关超时导致下单失败", "description": ""},
+            ),
+            _make_response(
+                task_id="2002",
+                original_result={"title": "导出Excel表头换行异常", "description": ""},
+            ),
+        ]
+
+        response = client.get("/feedback/recurrences?similarity_threshold=0.9", headers=_headers())
+
+        assert response.status_code == 200
+        assert response.json()["total"] == 0
+
+    async def test_detection_does_not_block_the_event_loop(
+        self, mock_feedback_manager, monkeypatch
+    ):
+        """`detect` 必须离开事件循环线程执行，否则单个请求卡死整个 API。
+
+        检测是同步 O(n²)（实测 181 单 0.2s / 16290 对 ≈ 12.5µs/对，外推到本 route
+        的上限 10000 条约 14.7 分钟）。这里把 detect 换成 0.4s 的 `time.sleep` 并同时数
+        心跳：经 `asyncio.to_thread` 调度时 ticker 照常跳；退回同步调用时 ticker 停在 0。
+        """
+        from src.api.routes.feedback import get_recurrences
+        from src.feedback.recurrence_detector import RecurrenceDetector
+
+        mock_feedback_manager.list_feedback.return_value = []
+
+        def _slow_detect(self, tasks, task_ids=None):  # noqa: ARG001 - 替身保持签名
+            time.sleep(0.4)
+            return []
+
+        monkeypatch.setattr(RecurrenceDetector, "detect", _slow_detect)
+
+        ticks = 0
+
+        async def _ticker() -> None:
+            nonlocal ticks
+            while True:
+                await asyncio.sleep(0.05)
+                ticks += 1
+
+        ticker = asyncio.create_task(_ticker())
+        try:
+            result = await get_recurrences(
+                similarity_threshold=0.7, limit=50, manager=mock_feedback_manager
+            )
+        finally:
+            ticker.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await ticker
+
+        assert result.total == 0
+        assert ticks >= 5, f"事件循环被 detect 阻塞：0.4s 内只跳了 {ticks} 次"

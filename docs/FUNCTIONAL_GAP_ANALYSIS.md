@@ -124,7 +124,7 @@
 | G7 | 深度根因"5层追问"实为 3 问 | ✅ `prompts.py` 扩展为 5 层追问 |
 | G8 | 复盘结论不在标准 fetch 流程获取 | ✅ `get_full_task()` 纳入 `get_fault_analysis()` |
 | G9 | REST API 路径与规范不一致（无 `/api/v1`、无 `/tasks/{id}/result`、无 `/ready`、clusters 缓存未填充） | ✅ 加 `/api/v1` 前缀、新增端点、接线 `update_cluster_cache()` |
-| G10 | 反馈循环缺 `RecurrencePattern` / `recurrence_detector.py` | ✅ 实现模型 + 检测器 + `/feedback/recurrences` 端点 |
+| G10 | 反馈循环缺 `RecurrencePattern` / `recurrence_detector.py` | ✅ 实现模型 + 检测器 + `/feedback/recurrences` 端点（该端点此前被路由遮蔽实际不可达；算法级缺陷见 §六 与 issue #38） |
 | G11 | Excel 导出缺失 | ✅ `ReportFormat.EXCEL` + openpyxl writer |
 | G12 | 根因分析"优先使用现有结论"语义相反 | ✅ prompt 措辞对齐规范 |
 | G13 | `get_code_diffs()` 未实现 + 抓取无优雅降级 | ✅ 新增别名 + 优雅降级 |
@@ -145,7 +145,15 @@
 
 **代码变更分析链路（specification.yaml）**：功能完整，G13 缺口已修复（新增 `get_code_diffs()` 别名 + 优雅降级）。
 
-**核心流水线（specify.md）**：骨架完整，全部 18 项缺口（G1-G18）已关闭。规范要求的 ChromaDB 存储、簇语义标签、深度根因分析、改进建议/行动项、REST `/api/v1` 路径、Excel 导出、反馈复发检测等输出产物现均可通过流水线/API/CLI 产生。
+**核心流水线（specify.md）**：骨架完整，全部 18 项缺口（G1-G18）已关闭。规范要求的 ChromaDB 存储、簇语义标签、深度根因分析、改进建议/行动项、REST `/api/v1` 路径、Excel 导出等输出产物均可通过流水线/API/CLI 产生。
+
+> ⚠️ **口径更正（批次10 取证）**：上句中的"反馈复发检测"**不成立**。复发检测的唯一产线出口是
+> `GET /feedback/recurrences`（`src/api/routes/feedback.py:186` 是 `RecurrenceDetector` 在全仓
+> 生产代码里的唯一构造点），流水线与 CLI 都不产生该产物；而且在该 route 被
+> `GET /feedback/{feedback_id}` 按声明顺序吞掉期间它实际不可达（已修复并加锁面
+> `tests/api/test_route_shadowing.py`）。"标记为复发"也未落地：结果只作为 HTTP 响应返回，
+> 不落库、不打标签，UI/报告侧零消费。算法级缺陷见 issue #38，下游
+> `RetrainingTrigger`（"复发 → 再训练"）是生产零构造的死代码，见 issue #39。
 
 **验证**：全量测试 **1370 passed**，ruff lint/format 通过，mypy 通过。
 

@@ -8,6 +8,7 @@ GAP G10: 实现规范要求的 recurrence_detector.py 组件。
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from typing import Any
 
@@ -16,6 +17,15 @@ from loguru import logger
 from src.feedback.models import RecurrencePattern
 
 _DEFAULT_SIMILARITY_THRESHOLD = 0.7
+
+
+def _in_running_loop() -> bool:
+    """当前线程是否已在事件循环内（决定能否同步 `asyncio.run`）。"""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
 
 
 class RecurrenceDetector:
@@ -49,6 +59,15 @@ class RecurrenceDetector:
         """
         if not tasks:
             return []
+
+        if self._embedding_generator is not None and _in_running_loop():
+            # 静默退化是这里最贵的一种失败：调用方以为接上的是向量相似度，
+            # 实际整批走的关键词 Jaccard（两种阈值语义根本不可比）。至少留一条 WARNING。
+            logger.warning(
+                "复发检测在事件循环内被调用，embedding 相似度不可用：本次检测整批退化为关键词"
+                " Jaccard 相似度。需要向量相似度请经 asyncio.to_thread 调用 detect，"
+                "且先修掉“每对样本单独 asyncio.run 一次 embedding”的实现（issue #38）"
+            )
 
         # task_ids 与 tasks 必须一一对应，否则退化为从任务字段读取，避免索引越界
         if task_ids and len(task_ids) == len(tasks):
@@ -139,19 +158,17 @@ class RecurrenceDetector:
         return self._keyword_similarity(text_a, text_b)
 
     def _embedding_similarity(self, text_a: str, text_b: str) -> float:
-        """基于 embedding 的余弦相似度（同步包装）。"""
-        import asyncio
+        """基于 embedding 的余弦相似度（同步包装）。
 
+        已在事件循环内时无法同步 `asyncio.run`，只能退回关键词相似度；那件事在
+        `detect()` 入口一次性告警，不在这里逐对刷日志（逐对 degeneration 是 O(n²) 条日志）。
+        """
         generator = self._embedding_generator
         if generator is None:
             return self._keyword_similarity(text_a, text_b)
 
-        try:
-            asyncio.get_running_loop()
-            # 已在事件循环中，无法同步运行异步 embedding
+        if _in_running_loop():
             return self._keyword_similarity(text_a, text_b)
-        except RuntimeError:
-            pass
 
         async def _compute() -> float:
             vectors = await generator.embed_batch([text_a, text_b])

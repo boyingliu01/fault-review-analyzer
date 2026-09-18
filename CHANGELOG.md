@@ -8,6 +8,17 @@
 
 ### Added
 
+- **test(api,feedback)**: #17 批次 **+1 文件 / +7 用例**（含参数化展开；全量 2249 passed、
+  覆盖率 89.09%、7 条基线不变）。① 新 `tests/api/test_route_shadowing.py`：
+  遍历 app 全部路由，任何**后续**的纯静态路径都不得被**前面**的参数化路径匹配到——这类缺陷不锁住
+  就会在每次加路由时重演。展开路由必须兼容新版 FastAPI 的惰性 `include_router`（实测
+  `len(app.routes) == 13`，其中 12 个是 `_IncludedRouter` 占位，直接遍历一条业务路由都看不到，
+  守护测试会**静默空转**），因此按能力而非类型筛选，并加 `_MIN_ROUTES` 兜底断言。
+  ② `TestGetRecurrences` **+3**：`/recurrences` 此前**零测试**；happy path（两条同标题 → 1 个模式、
+  `occurrence_count == 2`）、不相似 → 0 模式、`test_detection_does_not_block_the_event_loop`
+  （把 `detect` 换成 0.4s `time.sleep` 并数心跳；反证：退回同步调用时 `ticks == 0`）。
+  ③ `test_embedding_unusable_inside_event_loop_warns_once`：断言**级别必须是 WARNING** 且恰好一条
+  （降级成 DEBUG 仍等于静默；两两比较是 O(n²)，逐对刷会淹掉日志），反证为把 warning 改 debug 立即红。
 - **test(report,analyzer)**: #14 快照批次 **+11**（全量 2250 passed、覆盖率 88.78%、7 条基线
   入库）。① `tests/test_snapshots.py` **整体重写**（8 用例 / 7 条基线，替掉原 3 用例）：单故障
   报告的 markdown / HTML / JSON 三形态 + 空产物 + 批量报告，输入是**生产真实形状**（segments /
@@ -178,6 +189,14 @@
 
 ### Changed
 
+- **docs(gap-analysis,feedback)**: `docs/FUNCTIONAL_GAP_ANALYSIS.md:148` 原称"…Excel 导出、
+  反馈复发检测等输出产物**现均可通过流水线/API/CLI 产生**"——复发检测部分与事实相反：全仓生产代码里
+  `RecurrenceDetector` 只有一个构造点（`src/api/routes/feedback.py:186`），流水线与 CLI 都不产生该
+  产物，且修复前那个唯一出口不可达。改为如实口径并保留 §六 更正块（"标记为复发"也未落地：结果只作为
+  HTTP 响应返回，不落库、不打标签，`src/ui`/`src/report`/`src/cli` 对"复发"零引用），G10 行同步加注。
+  算法级缺陷（结果不可复现、模式名不能当主键、字符级 Jaccard 基线偏高、embedding 接线前必须先批量化）
+  另立 **#38**；`src/feedback/trigger.py` 的 `RetrainingTrigger` 生产零构造、"触发"只返回文案另立
+  **#39**。#17 逐条 AC 核对后**保持 OPEN**。
 - **docs(rules,config)**: #7 核对装载链路时铲掉三处与事实相反的说法（**本批只改口径，接线另案
   #36**）：① `docs/ARCHITECTURE.md` §5 规范检查整段重写，画出真实链路（客户 PDF 被 `.gitignore`
   排除 → 已入库的 `docs/规范库内容.txt` → `parse_standards.py` → 已入库的 production standards
@@ -461,6 +480,16 @@
 
 ### Fixed
 
+- **fix(api,feedback)**: #17 取证把复发检测的唯一产线出口从"看起来存在"修成真的可用，三处缺陷
+  各配能当场失败的锁面：① **路由遮蔽**——`src/api/routes/feedback.py` 里
+  `GET /{feedback_id}` 写在 `GET /recurrences` **之前**，匹配按声明顺序首个命中即返回，于是
+  `GET /feedback/recurrences` 被当成 `feedback_id="recurrences"` 去查库，产线上是个干净的 404；
+  通配路由移到文件末尾并写明"顺序即语义"。② **事件循环阻塞**——该 route 是 `async def` 却在循环里
+  同步调 O(n²) 的 `detect`（实测 181 单 0.2s / 16290 对 ≈ 12.5µs/对，外推到本 route 的输入上限
+  10000 条约 **14.7 分钟**，期间整个 API 停摆），改为 `await asyncio.to_thread(...)`，与
+  `handlers/fetch.py`、`job_runner.py` 同范式。③ **静默退化**——`RecurrenceDetector` 在事件循环内
+  用不了 embedding 时一声不响地改用关键词 Jaccard（与"我接了向量相似度"的期望阈值语义根本不可比），
+  改为 `detect()` 入口一次性 WARNING。
 - **test(report)**: 批次4 自己埋的**时间 flake**，由提交门禁抓出（本地全量那轮恰好没撞上）。
   `tests/report/test_output_surface.py::TestTemplateSourceContract::test_default_template_is_only_fallback`
   断言"包内 `.j2`"与"内联兜底常量"渲染结果**全等**，而报告正文带着
