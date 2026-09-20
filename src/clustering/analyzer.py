@@ -3,6 +3,7 @@ from typing import Any
 import numpy as np
 
 from src.core.models import ClusterInfo, ClusterResult
+from src.utils.optional_deps import import_optional
 
 
 class ClusterAnalyzer:
@@ -46,7 +47,7 @@ class ClusterAnalyzer:
         )
 
     def _fit_hdbscan(self, embeddings: np.ndarray) -> np.ndarray:
-        import hdbscan
+        hdbscan = import_optional("hdbscan", feature="HDBSCAN 聚类")
 
         if len(embeddings) < self.min_cluster_size:
             return np.array([-1] * len(embeddings))
@@ -72,7 +73,9 @@ class ClusterAnalyzer:
         return np.asarray(result)
 
     def _fit_sklearn(self, embeddings: np.ndarray) -> np.ndarray:
-        from sklearn.cluster import AgglomerativeClustering
+        AgglomerativeClustering = import_optional(
+            "sklearn.cluster", feature="层次聚类"
+        ).AgglomerativeClustering
 
         if len(embeddings) < self.min_cluster_size:
             return np.array([-1] * len(embeddings))

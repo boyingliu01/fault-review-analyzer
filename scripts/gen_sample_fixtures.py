@@ -74,13 +74,31 @@ _SAMPLE_TTL_SEC = 10 * 365 * 86400
 
 
 def _build_task(spec: dict[str, Any]) -> dict[str, Any]:
-    """合成 cache 任务数据（字段对齐 candidate_from_task 的消费口径）。"""
+    """合成 cache 任务数据（字段对齐 candidate_from_task 的消费口径）。
+
+    ⚠️ commits 必须同时满足 `CommitInfo` 的必填三件（commit_id / message / time）：
+    本库过去只写 `diff`，align 脚本裸 SELECT 能用，但任何经 `TaskInfo(**cached)`
+    的读取（分析链路、`fault-review-single` 的离线冒烟）都会在 pydantic 校验上炸，
+    于是"无凭据也能验证安装"这条路径一直是断的。由
+    tests/test_review_entry.py::TestOfflineSmokeFixture 锁住。
+    """
     return {
         "task_id": spec["urId"],
         "title": spec["title"],
         "description": spec["description"],
         "create_time": "2026-01-01 10:00:00",
-        "development": {"commits": [{"diff": spec["diff"]}]},
+        "development": {
+            "commits": [
+                {
+                    "commit_id": f"sample{spec['urId']}0001",
+                    "message": f"示例提交：{spec['title']}",
+                    "author": "sample-fixture",
+                    "time": "2026-01-01T09:00:00",
+                    "changes": ["src/example/OrderExportService.java"],
+                    "diff": spec["diff"],
+                }
+            ]
+        },
         "related_task_nos": [],
     }
 

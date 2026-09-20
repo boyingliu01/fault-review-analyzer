@@ -1,0 +1,62 @@
+---
+name: fault-review-single
+description: 单个故障复盘分析。输入一个研发云故障单号，产出一份给 LLM 读的 JSON 和一份给人读的 HTML，内容含智能标签、根因结论、规范匹配、违规初筛与 Delphi 复审、代码变更分析与改进建议。Use when 用户要求"复盘某一个故障单/分析单个缺陷/给这份故障做根因分析"，或提供一个 urId 单号要你出复盘材料。NOT for: 批量故障聚类与模式发现（那需要聚类链路，走 fault-analyzer analyze batch）、以及替人工做出复盘结论。
+---
+
+# 单个故障复盘（fault-review-single）
+
+一条命令把**一个**故障单跑完整复盘链路，产出两份文件：JSON 给 LLM 读，HTML 给人读。
+
+分析链路是完整的：LLM 标签 → 根因结论 → 结论域 Delphi 复审 → 规范匹配 → 违规初筛 →
+违规域 Delphi 复审 → 代码变更分析 → 改进建议 → 规则引擎检查。默认值就是"全开"，
+不需要调用方去拼开关（拼错就会拿到一份少了复审的产物还以为拿到了完整结论）。
+
+## 前置条件
+
+| 项 | 要求 |
+| --- | --- |
+| 安装 | `pip install fault-review-analyzer`（核心依赖集，**不含** torch/聚类族） |
+| 凭据 | 当前工作目录的 `.env`：`API_BASE_URL`、`DEVCLOUD_TOKEN`；走 LLM 再加 `LLM_API_KEY` + `LLM_BASE_URL` |
+| 规范库 | 源码检出无需设置；pip 安装时 wheel 不含 `data/`，需 `STANDARDS_DATA_DIR` 指向规范库目录 |
+| Python | >= 3.10 |
+
+凭据缺哪一项，命令会在启动时逐项报出来（fail-closed，避免内部故障数据被静默送往公网）。
+
+## 用法
+
+```bash
+fault-review-single <urId>                      # 默认：产出 JSON + HTML 到 ./output/review
+fault-review-single <urId> -o ./out -f markdown # 换目录、加一种格式
+fault-review-single <urId> --no-llm             # 只要规则初筛（不调 LLM）
+fault-review-single <urId> --fresh              # 忽略本地缓存，强制重拉重跑
+```
+
+完整参数以 `fault-review-single --help` 为准。给人看的详细说明（含产物解读与排障）：
+`skills/fault-review-single/使用说明.md`。
+
+## 产物
+
+- `review_<urId>.json` — 单一渲染载荷，四种格式同源；顶层键
+  `task_data / labels / root_causes / violations / standard_matches / code_change_analysis
+  / conclusion_review / delphi_review / improvements / metadata`
+- `review_<urId>.html` — 同一份内容的人读版本，页脚带边界声明
+- 退出码：`0` 成功 / `1` 配置校验未通过或分析失败 / `2` 参数用法错误或缺 LLM 凭据 /
+  `3` 内部渲染缺失
+
+## 读产物时的三条口径
+
+1. **这是参考输入，不是复盘结论。** 每条判定都附证据，是否采纳由人工复盘会议决定；
+   这句声明也写在产物里（`metadata.disclaimer`、HTML 页脚），因为实际用法是把文件
+   转发出去，手册不会跟着走。
+2. **根因结论不带模型自评置信度。** LLM 自报的置信度未校准、曾以高分误导复盘结论，
+   所以 `root_causes[*]` 里没有 `confidence`；标签与规范匹配的 `confidence`/`similarity`
+   是检索分数，含义不同，仍保留。
+3. **`conclusion_review` / `delphi_review` 为 `null` 不代表"复核通过"，而是"一次都没复核"**
+   （无 LLM 凭据时复审器整步跳过）。要让它们非空：配好 `LLM_API_KEY` + `LLM_BASE_URL`
+   后重跑即可——缓存里只存故障单原始数据，分析每次都重算（`--fresh` 只管"重拉单"）。
+
+## 边界
+
+- 只做单号进、单号出。**不做**批量复盘、HDBSCAN 聚类、跨单模式发现。
+- `-f pdf` 会被直接拒绝（PDF 转换从未接入），不要让调用方跑到一半才发现。
+- 产物含真实故障内容：分享前按团队的数据出口规范处理，不要提交进任何仓库。

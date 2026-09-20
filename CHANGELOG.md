@@ -8,6 +8,46 @@
 
 ### Added
 
+- **feat(cli,report,deps,#26)**: 单故障复盘能力封装为可分发 skill（issue #26）——新独立入口
+  `fault-review-single <urId>`（`src/cli/review_entry.py`，与 `python -m src.cli.review_entry`
+  等价），一条命令产出 `review_<单号>.json`（给 LLM 读）+ `.html`（给人读）。本批四件事：
+  ① **依赖面瘦身**：聚类族（`sentence-transformers`/`hdbscan`/`scikit-learn`/`umap-learn` +
+  传递来的 torch）从核心集下沉进 `[clustering]` extra，`dev` 用 PEP 685 自查引用
+  `fault-review-analyzer[clustering]` 保证版本区间只有一份事实源；缺件时报错走
+  `src/utils/optional_deps.py::import_optional`（说清缺哪个包、装哪个 extra）。
+  干净 venv 装 wheel 实测：`pip list` 48 包、零 torch。
+  ② **渲染映射只留一份**：`PipelineConfig.extra_report_formats` + `PipelineResult.reports`，
+  全部出自 `AnalysisPipeline._generate_result_report` 的一次 `render(fmt)`；产物后缀由
+  `src/report/generator.py::REPORT_FILE_EXTENSIONS` 单表推导（此前 `--format html` 会产出
+  装着 HTML 的 `.md`）。边界声明 `REVIEW_DISCLAIMER` 写进 `metadata.disclaimer` 与 HTML 页脚
+  ——产物会被单独转发，手册不跟着走。
+  ③ **默认值即复盘全链路**：随包 `src/cli/skill_profile.yaml` 打开两处 Delphi 复审，reviewer
+  的 `model` 故意留空（写死公司网关模型名等于给别的团队埋一条"复审全 diverged 其实一次没跑"
+  的静默失败）。凭据缺配在启动就拦：`_preflight_or_exit` 对"要 LLM 没 key""`--no-llm` 却
+  显式点 `--delphi-review`"给退出码 2，不给"跑完十几分钟拿一份哑产物"的余地。
+  ④ **交付文档 + 同源锁**：`skills/fault-review-single/{SKILL.md,使用说明.md}`（含无令牌时的
+  离线自检路径 §4、产物 15 键解读 §5.1、排障对照表 §9、T1~T11 手工清单 §11）；
+  新 `tests/test_skill_docs_sync.py`（27 条）把手册里的 flag/环境变量名/退出码/格式词表/
+  产物顶层键/依赖面声明/抄录的配置档逐一对到代码上，新 `tests/test_review_entry.py`（19 条）
+  锁入口契约。新锁全部做过反证（定向破坏 → 逐条 RED → 文档 SHA256 还原 True）；其中
+  "变量改名成 `STANDARDS_DATA_DIRX`" 第一次破坏只被 env 锁抓到，据此把 §2 的承诺断言从
+  子串改成词边界。非 e2e 口径 2234 passed / 93 deselected。
+- **feat(knowledge,cli,#26)**: 补上干净 venv 实测抓到的交付缺陷——`packages = ["src"]` 使
+  wheel 不含 `data/`，pip 装完规范库目录必然不存在，而修前只有一行 WARNING 便照常产出
+  `standard_matches` 空白的产物（"没有规范可比"被伪装成"这单没违规"）。现由
+  `StandardsManager._get_default_data_dir` 优先读 `STANDARDS_DATA_DIR`（新增 `data_dir`/
+  `rule_count` 两个只读属性），入口 `_preflight_standards_or_exit()` 在规则数为 0 时退出码 2
+  并留可执行指引（实测安装态 exit 2 且不落任何文件；指向规范目录后 exit 0）。**有意不加绕过
+  开关**：少了章节的产物不会因为命令行多一个 flag 就变诚实。规范库本身怎么对外分发属数据
+  治理决策，已另立 **#48**（方案 A/B/C 与各自代价见该单）；"降级状态写进产物本体"另立
+  **#49**（本批只在回显与退出码上降级，产物本身不带降级标记——手册 §12 已把这两条列为
+  已知限制，别当 bug 报）。
+- **test(scripts,#26)**: `sample_data/cache.db` 的 commits 此前只有 `diff` 字段，任何经
+  `TaskInfo(**cached)` 的读取都死在 pydantic 必填校验上——于是"新团队没拿到 token 时先自检"
+  这条路一直是断的，且报错长得像代码坏了。补齐形状并由
+  `tests/test_review_entry.py::TestOfflineSmokeFixture` 锁住（只读 URI 打开，跑完样本库
+  SHA256 不变）。
+
 - **test(deps)**: `tests/test_dependency_hygiene.py` +1 用例（全量 2181 → 2182）：
   `TestSecretsPinMatchesBaseline::test_detect_secrets_pin_equals_baseline_version`——
   pyproject 里的 `detect-secrets==X` 必须等于 `.secrets.baseline` 的 `version` 字段，
@@ -244,6 +284,13 @@
 - **ci(security)**: CI 新增 `security` 密钥扫描 job + offline 冒烟步骤（回并 `fix/pre-share-blockers` 的 rank-3/4 流水线防线）——`security` job 以 `fetch-depth: 0` 全量检出后跑双扫描：detect-secrets `--baseline .secrets.baseline` 审计 + gitleaks 8.18.4 固定版本二进制全历史 `detect`（`--redact --exit-code 1`，用仓库 `.gitleaks.toml` 规则；固定版本避免供应链漂移，无需 action license），补齐此前"本地 Gate 8 之外 CI 侧无 secret-scan job"的缺口；本机全历史实测 205 commits / no leaks found，硬门禁不引入历史误报。test job 末尾新增 offline smoke 步骤（rank-4）：`gen_sample_fixtures.py --out /tmp/...` 验证生成器可运行 + `align_duplicate_conclusions.py --dry-run` 用已提交合成样本跑通重复单校正链路，全程无需 API key。两脚本参数链路已本地实测。
 
 ### Changed
+
+- **test(snapshots,#26)**: `tests/__snapshots__/test_snapshots.ambr` 基线 +9 行——**全部**是
+  边界声明入产物造成的必然漂移（markdown 尾注 2 处、HTML 的 `.disclaimer` 样式 3 行与页脚 1 行、
+  JSON 的 `metadata.disclaimer` 1 键）。逐行核对过 diff 只含这一项，没有夹带别的内容变化。
+- **docs(#26)**: `.env.example` 补两行缺口——`CACHE_DB_PATH`（此前根本不在样例里，而缓存库位置
+  正是离线自检要改的键）与注释掉的 `STANDARDS_DATA_DIR`（并写明它**不走** config 的 env 映射表、
+  由 `src/knowledge/manager.py` 直读进程环境）。
 
 - **docs(agents,claude,runbook,plan,scripts)**: 从 AGENTS.md、`docs/release-runbook.md`、
   `docs/研发云集成改造方案.md`（两处）、`scripts/delivery_policy.py`（仅注释）系统性**移除钉死的
@@ -584,6 +631,18 @@
   全量 1897 passed（原 1892 + 5）。
 
 ### Fixed
+
+- **docs(skill,#26)**: 自查掉的两个**假事实**（写文档时顺手造的口径，实测后纠正）——
+  ① `SKILL.md` 原写"必要时加 `--fresh`，否则命中的是旧缓存里的分析结果"：实测 `CacheManager`
+  只有 `cache` 一张表、只存故障单**原始数据**，分析从不落缓存，每次运行都重算；`--fresh`
+  只解决"单子在研发云上被改过、本地快照还旧"。② 退出码表把 `1`/`2` 写窄了：`1` 还含配置校验
+  未通过（`load_config_or_exit` 的 `✗` 清单），`2` 还含 click 的参数用法错误（实测 `-f pdf`
+  同样是 2，不是"凭据问题"）与规范库为空的启动预检。两处都进了
+  `tests/test_skill_docs_sync.py` 的退出码锁（三条来路必须逐项点名，且指回章节）。
+- **fix(tests,skill,#26)**: 文档同源锁首跑 4 红全部定性后落地，两条是**锁自己太钝**：整篇扫
+  flag 会把 `gen_sample_fixtures.py --out`、`git status --short` 当成入口参数（改为只认"含命令名
+  的行 + §3.1 参数表行"）；`REPORT_FILE_EXTENSIONS` 与环境变量同形被 env 锁误抓（改为减去
+  `src/` 里的模块级大写常量，而不是加硬编码白名单）。另两条是真文档缺陷，按上文修。
 
 - **fix(tests,policy)**: 上一条把 CI 五 job 解锁之后，CI 第一次跑到内容层，抓到 **3 条"本机恒绿 / Linux 恒红"**
   （`test (3.10)`、`test (3.12)` 各 3 failed，同一组）。三条都不是新代码写错，是**判据的域选错了**：

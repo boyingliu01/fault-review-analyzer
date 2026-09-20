@@ -8,10 +8,12 @@ import numpy as np
 from loguru import logger
 
 from src.clustering.models import ClusterInfo, ClusterResult
+from src.utils.optional_deps import import_optional
 
-# hdbscan / sklearn 一律在方法内延迟导入（与 src/clustering/analyzer.py 同范式）：
-# 本模块被 src/analysis/__init__.py 直接 re-export，任何顶层导入都会在
-# `import src.analysis` 时无条件求值，会把单任务复盘链路也拖进聚类依赖栈。
+# hdbscan / sklearn 一律在方法内经 `import_optional` 延迟加载（与 src/clustering/analyzer.py
+# 同范式）：本模块被 src/analysis/__init__.py 直接 re-export，任何顶层导入都会在
+# `import src.analysis` 时无条件求值，会把单任务复盘链路也拖进聚类依赖栈。这两个包
+# 属于可选组 `[clustering]`，缺件时 import_optional 给出可执行的安装指令。
 
 
 def _prepare_embeddings(embeddings: list[list[float]]) -> np.ndarray:
@@ -42,7 +44,7 @@ class ClusteringAnalyzer:
         Returns:
             聚类结果
         """
-        import hdbscan
+        hdbscan = import_optional("hdbscan", feature="HDBSCAN 聚类")
 
         try:
             X = _prepare_embeddings(embeddings)
@@ -112,7 +114,7 @@ class ClusteringAnalyzer:
         Returns:
             聚类结果
         """
-        from sklearn.cluster import KMeans
+        KMeans = import_optional("sklearn.cluster", feature="KMeans 聚类").KMeans
 
         try:
             X = _prepare_embeddings(embeddings)
@@ -179,7 +181,9 @@ class ClusteringAnalyzer:
         Returns:
             聚类结果
         """
-        from sklearn.cluster import AgglomerativeClustering
+        AgglomerativeClustering = import_optional(
+            "sklearn.cluster", feature="层次聚类"
+        ).AgglomerativeClustering
 
         try:
             X = _prepare_embeddings(embeddings)

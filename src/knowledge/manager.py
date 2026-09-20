@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from loguru import logger
@@ -19,7 +20,27 @@ class StandardsManager:
         self._rules_index: dict[str, StandardRule] = {}
         self._load_all()
 
+    @property
+    def data_dir(self) -> Path:
+        """实际使用的规范库目录（报错文案要说得出路径）。"""
+        return self._data_dir
+
+    @property
+    def rule_count(self) -> int:
+        """已装载的规则条数；0 表示"没有规范可比"，与"没有违规"是两回事。"""
+        return len(self._rules_index)
+
     def _get_default_data_dir(self) -> Path:
+        """规范库目录。
+
+        `STANDARDS_DATA_DIR` 优先——它是**安装态唯一的出口**：`packages = ["src"]`
+        意味着 wheel 里没有 `data/`，pip 装完按包位置推出的
+        `<site-packages>/data/standards` 必然不存在，于是规范匹配整块静默为空（只有
+        一行 WARNING）。分发出去的入口不能给团队这种产物。
+        """
+        override = os.environ.get("STANDARDS_DATA_DIR", "").strip()
+        if override:
+            return Path(override)
         # 优先加载 production 目录（真实规范库），若不存在则回退到 mock 目录
         base = Path(__file__).parent.parent.parent / "data" / "standards"
         production_dir = base / "production"
@@ -29,7 +50,10 @@ class StandardsManager:
 
     def _load_all(self) -> None:
         if not self._data_dir.exists():
-            logger.warning(f"规范数据目录不存在: {self._data_dir}")
+            logger.warning(
+                f"规范数据目录不存在: {self._data_dir}"
+                "（安装态请用 STANDARDS_DATA_DIR 指向规范库目录，否则规范匹配为空）"
+            )
             return
 
         for json_file in self._data_dir.glob("*_standards.json"):

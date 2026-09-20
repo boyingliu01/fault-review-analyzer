@@ -321,7 +321,11 @@ class EmbeddingGenerator:
     def _init_local_model(self) -> SentenceTransformer:
         """Lazy-load the sentence-transformers model (first call only)."""
         if self._local_model is None:
-            from sentence_transformers import SentenceTransformer as ST
+            from src.utils.optional_deps import import_optional
+
+            ST = import_optional(
+                "sentence_transformers", feature="本地向量通道"
+            ).SentenceTransformer
 
             self._local_model = ST(self.model)
         return self._local_model

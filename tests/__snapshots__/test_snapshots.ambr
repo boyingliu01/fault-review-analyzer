@@ -86,6 +86,8 @@
   
   
   ---
+  *本文件由故障复盘分析程序自动生成，是复盘会前的参考输入而非复盘结论；每条判定都附证据，是否采纳由人工复盘会议决定。根因结论不给出模型自评置信度。*
+  
   *报告生成时间: FROZEN-GENERATED-AT*
   
   '''
@@ -155,6 +157,9 @@
   .review { background: #edf2f7; padding: 12px 15px; border-left: 4px solid #4a5568; margin: 8px 0; }
   .improvement { background: #e8f5e9; padding: 10px 15px; margin: 5px 0; border-radius: 4px; }
   .meta { color: #666; font-size: 0.9em; }
+  /* 边界声明要盖过 .meta 的浅灰小字：它是这份文件对读者唯一 self-describing 的
+     "我只是参考输入"提示，被转发的 HTML 里没人会去翻手册。 */
+  .disclaimer { color: #b31d1d; font-size: 0.95em; font-weight: 600; }
   </style>
   </head>
   <body>
@@ -358,6 +363,7 @@
   
   
   <div class="meta">
+  <p class="disclaimer">本文件由故障复盘分析程序自动生成，是复盘会前的参考输入而非复盘结论；每条判定都附证据，是否采纳由人工复盘会议决定。根因结论不给出模型自评置信度。</p>
   <p>报告生成时间: FROZEN-GENERATED-AT</p>
   </div>
   </body>
@@ -452,6 +458,7 @@
       }),
     ]),
     'metadata': dict({
+      'disclaimer': '本文件由故障复盘分析程序自动生成，是复盘会前的参考输入而非复盘结论；每条判定都附证据，是否采纳由人工复盘会议决定。根因结论不给出模型自评置信度。',
       'generated_at': 'FROZEN-GENERATED-AT',
     }),
     'root_causes': list([
@@ -731,6 +738,8 @@
   
   
   ---
+  *本文件由故障复盘分析程序自动生成，是复盘会前的参考输入而非复盘结论；每条判定都附证据，是否采纳由人工复盘会议决定。根因结论不给出模型自评置信度。*
+  
   *报告生成时间: FROZEN-GENERATED-AT*
   
   '''

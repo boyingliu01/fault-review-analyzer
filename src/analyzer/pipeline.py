@@ -58,6 +58,9 @@ class PipelineConfig:
     match_standards: bool = True  # 故障结论与研发规范语义匹配
     generate_report: bool = True
     report_format: ReportFormat = ReportFormat.MARKDOWN
+    #: 除主格式外还要渲染哪些格式（渲染发生在报告阶段、映射只有一份，见
+    #: `_generate_result_report`）。单故障复盘 skill 用它一次拿到 JSON + HTML。
+    extra_report_formats: tuple[ReportFormat, ...] = ()
     output_path: Path = field(default_factory=lambda: Path("./output"))
     max_concurrency: int = 10
     # 重复单结论复用（编程传参灰度，默认关闭，与结论域复审 INV-4 同策略）：
@@ -94,6 +97,10 @@ class PipelineResult:
     conclusion_review: dict[str, Any] | None = None  # 结论域 Delphi 复审记录（复盘结论裁决审计）
     cluster_id: int | None = None
     report: str = ""
+    #: 按 `PipelineConfig.extra_report_formats` 额外渲染的报告，键是 `ReportFormat.value`。
+    #: 与 `report` 同源同一次渲染，差别只在格式——这样"多要一种格式"不必有人
+    #: 再把 result→入参 的映射抄一遍（抄一份就会漏字段，见 #26 预研事实 4）。
+    reports: dict[str, str] = field(default_factory=dict)
     error: str = ""
     image_evidence: str = ""  # 图片证据文本（无则空串，供报告/UI展示）
     processing_time: float = 0.0  # 处理耗时（秒，不含 LLM 调用延迟）
@@ -548,10 +555,22 @@ class AnalysisPipeline:
     def _generate_result_report(
         self, task_data: TaskInfo, _preprocessed: Any, result: PipelineResult
     ) -> None:
-        """按配置生成报告。"""
-        if self._pipeline_config.generate_report:
-            result.report = self._generate_report(
-                task_data.model_dump(mode="json"),
+        """按配置生成报告。
+
+        `result → 渲染入参` 的映射只在这里有一份：主格式写进 `result.report`，
+        `extra_report_formats` 里点要的格式写进 `result.reports`。调用方（CLI /
+        skill 入口 / API）要第二种格式时**只能走这条口**，不能再自己拼一遍入参——
+        那份映射重复过一次的实际后果就是 #26 预研记下的"JSON 分支只 dump 5 个键"：
+        报告静默少几个章节，没人发现。
+        """
+        if not self._pipeline_config.generate_report:
+            return
+
+        task_dict = task_data.model_dump(mode="json")
+
+        def render(fmt: ReportFormat) -> str:
+            return self._generate_report(
+                task_dict,
                 result.preprocessed or {},
                 result.labels,
                 result.root_causes,
@@ -561,7 +580,12 @@ class AnalysisPipeline:
                 conclusion_review=result.conclusion_review,
                 delphi_review=result.delphi_review,
                 improvements=result.improvements,
+                format=fmt,
             )
+
+        result.report = render(self._pipeline_config.report_format)
+        for fmt in self._pipeline_config.extra_report_formats:
+            result.reports[fmt.value] = render(fmt)
 
     async def _review_violations_with_delphi(
         self, task_data: TaskInfo, result: PipelineResult
@@ -970,11 +994,15 @@ class AnalysisPipeline:
         conclusion_review: dict[str, Any] | None = None,
         delphi_review: dict[str, Any] | None = None,
         improvements: list[dict[str, Any]] | None = None,
+        format: ReportFormat | None = None,
     ) -> str:
         """Generate report for task.
 
         实现住在 ReportHandler.generate_report（唯一一份）：兜底填充句只在那一处
         生成，且仅当没有结构化 improvements 时才使用。
+
+        `format` 缺省时取 `PipelineConfig.report_format`——调用方不该再各读一次配置，
+        但同一份映射需要按别的格式渲染时（skill 要 JSON+HTML 两份）必须能指定。
         """
         return self._get_report_handler().generate_report(
             task_data,
@@ -987,5 +1015,5 @@ class AnalysisPipeline:
             conclusion_review=conclusion_review,
             delphi_review=delphi_review,
             improvements=improvements,
-            format=self._pipeline_config.report_format,
+            format=format or self._pipeline_config.report_format,
         )

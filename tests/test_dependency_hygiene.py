@@ -11,11 +11,18 @@ sys.modules，在当前进程断言恒为假阴性。
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+if TYPE_CHECKING:
+    from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -27,6 +34,14 @@ FORBIDDEN_ON_SINGLE_TASK_PATH = (
     "sentence_transformers",
     "torch",
 )
+
+# 上面那些 import 名对应的 pyproject 包名（声明层用这套名字比对）
+HEAVY_DISTRIBUTION_NAMES = {
+    "sentence-transformers",
+    "hdbscan",
+    "scikit-learn",
+    "umap-learn",
+}
 
 _PROBE = """
 import sys
@@ -49,6 +64,59 @@ def _top_level_modules_after_import(entry: str) -> set[str]:
     return {line.strip() for line in proc.stdout.splitlines() if line.strip()}
 
 
+def _load_pyproject() -> dict[str, Any]:
+    """读 pyproject.toml。
+
+    `tomllib` 是 3.11+ 标准库而仓库最低支持 3.10，所以 skip 放在函数里而不是模块头：
+    放模块头会把本文件的运行期边界测试一起 skip 掉，那些在 3.10 上照样能跑。
+    """
+    tomllib = pytest.importorskip("tomllib", reason="tomllib 为 3.11+ 标准库")
+    with (REPO_ROOT / "pyproject.toml").open("rb") as fh:
+        data: dict[str, Any] = tomllib.load(fh)
+    return data
+
+
+def _distribution_names(specs: list[str]) -> set[str]:
+    """PEP 508 声明串 -> 归一化包名集合（丢掉版本区间与 marker，只留名字）。"""
+    names: set[str] = set()
+    for spec in specs:
+        match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", spec)
+        if match:
+            names.add(match.group(1).lower().replace("_", "-"))
+    return names
+
+
+def _eagerly_imported_modules(path: Path) -> set[str]:
+    """模块**顶层**（import 时就会执行）的第三方包根名。
+
+    递归但不进函数/类体：函数体内的 import 属懒加载，正是 skill 不装聚类族还能跑
+    的机制。`if TYPE_CHECKING:` 分支也不算——它只在类型检查器眼里存在。
+    反过来，`try: import x / except ImportError` 在顶层是真运行期依赖，所以只跳过
+    TYPE_CHECKING 这一种 if，不按"是否在 if 里"一刀切。
+    """
+    out: set[str] = set()
+
+    def collect(node: ast.AST) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                continue
+            if isinstance(child, ast.If):
+                test = child.test
+                if (
+                    getattr(test, "id", None) == "TYPE_CHECKING"
+                    or getattr(test, "attr", None) == "TYPE_CHECKING"
+                ):
+                    continue
+            if isinstance(child, ast.Import):
+                out.update(alias.name.split(".")[0] for alias in child.names)
+            elif isinstance(child, ast.ImportFrom) and child.module and not child.level:
+                out.add(child.module.split(".")[0])
+            collect(child)
+
+    collect(ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))
+    return out
+
+
 class TestSingleTaskDependencyBoundary:
     """单任务分析入口不得引入聚类/embedding 重型依赖。"""
 
@@ -69,6 +137,20 @@ class TestSingleTaskDependencyBoundary:
         assert not offenders, (
             f"import src.analysis 拉起了 {offenders}："
             "包 __init__ 的 eager re-export 会使子模块的延迟导入失效"
+        )
+
+    def test_import_review_entry_stays_light(self) -> None:
+        """skill 分发入口（issue #26）单独锁一次：它才是最容易被装到团队机器上那份。
+
+        断言对象是 `src.cli.review_entry` 而不是 `src.cli.commands.analyze`——
+        团队用的命令只经过前者，入口自己引到什么才算它的真实依赖面。
+        """
+        loaded = _top_level_modules_after_import("import src.cli.review_entry")
+
+        offenders = sorted(mod for mod in FORBIDDEN_ON_SINGLE_TASK_PATH if mod in loaded)
+        assert not offenders, (
+            f"fault-review-single 的入口拉起了 {offenders}；"
+            "skill 只装核心依赖集，链路上任何一步都不该 require 聚类族"
         )
 
     def test_clustering_still_importable_on_demand(self) -> None:
@@ -104,19 +186,35 @@ class TestNoDeadDeclaredDependencies:
         ]
         assert not hits, f"src/ 中不应再出现 langchain 引用: {hits}"
 
-    def test_scikit_learn_declared_for_direct_import(self) -> None:
-        """sklearn 被直接 import，必须在 pyproject 中显式声明而非依赖传递。"""
-        direct_imports = [
+    #: sklearn 的引用在懒加载改造后有两种写法，都得认：普通 `from sklearn... import`
+    #: 与 `import_optional("sklearn...")`。只认前一种会让本测试在 #26 的 extra 拆分
+    #: 之后假性失败（包其实还在用，只是换了调用形式）。
+    _SKLEARN_REF = re.compile(
+        r"^\s*(?:from\s+sklearn[\w.]*\s+import|import\s+sklearn\b)"
+        r"""|import_optional\(\s*['"]sklearn""",
+        re.MULTILINE,
+    )
+
+    def test_sklearn_still_referenced_and_declared(self) -> None:
+        """sklearn 被直接引用，就必须在 pyproject 中显式声明而非依赖传递。
+
+        ⚠️ 它的正确归属是 `[clustering]` extra，不是核心 `dependencies`
+        （单故障复盘运行期不 import sklearn，判据见下面
+        `TestDeclarationLayerMatchesRuntimeBoundary`）。修这条失败时**不要**把它
+        加回核心集——那等于让每次 `pip install` 重新背上 torch。
+        """
+        hits = [
             path.relative_to(REPO_ROOT).as_posix()
             for path in REPO_ROOT.glob("src/**/*.py")
-            if "from sklearn" in path.read_text(encoding="utf-8")
-            or "import sklearn" in path.read_text(encoding="utf-8")
+            if self._SKLEARN_REF.search(path.read_text(encoding="utf-8"))
         ]
-        assert direct_imports, "前提失效：sklearn 引用已被移除，本测试可删除"
+        assert hits, (
+            "前提失效：src/ 已不引用 sklearn，本测试与 [clustering] 里的 scikit-learn 可一并删除"
+        )
 
-        declared = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        assert "scikit-learn" in declared, (
-            f"{direct_imports} 直接 import sklearn，但 pyproject 未声明 scikit-learn"
+        clustering = _load_pyproject()["project"]["optional-dependencies"]["clustering"]
+        assert "scikit-learn" in _distribution_names(clustering), (
+            f"{hits} 引用 sklearn，但 [clustering] 未声明 scikit-learn"
         )
 
 
@@ -144,4 +242,82 @@ class TestSecretsPinMatchesBaseline:
             f"pyproject 锁 detect-secrets=={pin.group(1)}，但 .secrets.baseline 由 "
             f"{baseline_version} 生成；CI 的 --check 会 exit 2。"
             "升级 = 改锁 + 重跑 scripts/gen_secrets_baseline.py + git add"
+        )
+
+
+class TestDeclarationLayerMatchesRuntimeBoundary:
+    """声明层必须与运行期边界一致——只改 import 不改 pyproject 等于没瘦身。
+
+    批次 2 把聚类族改成函数内懒加载后，`import src.cli.review_entry` 的运行期依赖
+    实测只剩 pandas；但 `dependencies` 里那四行声明还在，`pip install` 照旧经
+    sentence-transformers 拖进 torch。对外分发的包里，用户感知到的"依赖"是 pip
+    装了什么，不是 src/ 里写了什么，所以这半边得单独锁。
+    """
+
+    #: 归一化后的重依赖包名（`scikit-learn` 归一后就是它自己，无需特殊处理）
+    _HEAVY = {n.lower().replace("_", "-") for n in HEAVY_DISTRIBUTION_NAMES}
+
+    def test_core_dependencies_do_not_carry_clustering_stack(self) -> None:
+        core = _distribution_names(_load_pyproject()["project"]["dependencies"])
+        offenders = sorted(self._HEAVY & core)
+        assert not offenders, (
+            f"核心 dependencies 又出现了 {offenders}。单个故障复盘运行期不 import 它们，"
+            "留在核心集等于让每个安装方白装 torch（实测 ~2GB）。"
+            "需要聚类/本地向量通道请装 [clustering]，不要加回这里。"
+        )
+
+    def test_clustering_extra_is_exactly_the_heavy_four(self) -> None:
+        extras = _load_pyproject()["project"]["optional-dependencies"]
+        declared = _distribution_names(extras["clustering"])
+        assert declared == self._HEAVY, (
+            f"[clustering] 现为 {sorted(declared)}，期望 {sorted(self._HEAVY)}。"
+            "多了会把无关包绑在聚类组上，少了会在某个懒加载点缺件"
+            "（缺件时报错文案里的 extra 名也会失真）。"
+        )
+
+    def test_dev_extras_inherit_versions_from_clustering_extra(self) -> None:
+        """dev 要能跑聚类测试，但版本区间只能有一份事实源。
+
+        CI 用 `pip install -e ".[dev]"`，所以 dev 必须拿到这四件；同时 dev 里不许
+        再逐条写一遍——两处各锁一个区间，就是下次升级只改一边的那条漂移。
+        """
+        extras = _load_pyproject()["project"]["optional-dependencies"]
+        dev: list[str] = extras["dev"]
+        self_referencing = [
+            spec
+            for spec in dev
+            if spec.lower().replace("_", "-").startswith("fault-review-analyzer[clustering]")
+        ]
+        assert self_referencing, (
+            "dev 未通过 `fault-review-analyzer[clustering]` 自查引用聚类组；"
+            "改用手抄四行会让版本区间出现第二份事实源"
+        )
+        dup = sorted(self._HEAVY & _distribution_names(dev))
+        assert not dup, f"dev 里又逐条声明了 {dup}，请删掉并依赖上面的自查引用"
+
+    def test_optional_stack_is_never_imported_at_module_top_level(self) -> None:
+        """懒加载范式本身也要锁：任何一处退回顶层，skill 的入口就当场 ImportError。
+
+        反证过：把 `from umap import UMAP` 挪回 `src/visualization/cluster_scatter.py`
+        顶层，本测试立即变红。
+        """
+        offenders: list[str] = []
+        for path in sorted((REPO_ROOT / "src").rglob("*.py")):
+            eager = _eagerly_imported_modules(path) & set(FORBIDDEN_ON_SINGLE_TASK_PATH)
+            if eager:
+                offenders.append(f"{path.relative_to(REPO_ROOT).as_posix()} -> {sorted(eager)}")
+        assert not offenders, (
+            "以下文件在模块顶层 require 了可选组：\n  "
+            + "\n  ".join(offenders)
+            + "\n顶层 import 会让未装 [clustering] 的安装直接崩在 import 上；"
+            "请改用 `src.utils.optional_deps.import_optional(...)`，"
+            "它会在缺件时给出该跑哪条 pip 命令。"
+        )
+
+    def test_review_single_entry_point_is_registered(self) -> None:
+        """#26 的交付形态是"pip 包 + 一个命令"，入口没注册就等于没分发面。"""
+        scripts = _load_pyproject()["project"]["scripts"]
+        assert scripts.get("fault-review-single") == "src.cli.review_entry:app", (
+            f"fault-review-single 当前指向 {scripts.get('fault-review-single')!r}；"
+            "skill 的使用说明与 SKILL.md 都按这个命令名写，改指向得同步文档"
         )
