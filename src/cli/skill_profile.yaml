@@ -1,0 +1,33 @@
+# 单故障复盘 skill 的配置档（issue #26），随包分发，`fault-review-single` 默认加载。
+#
+# 这里只回答一件事：**复盘链路该开哪些能力**。
+# 凭据一律不写在本文件里——api/llm/embedding 的 base_url 与 key 全部来自环境变量
+# （当前目录 `.env`）。写进这里的后果是被提交、被打进 wheel 分发给别人。
+#
+# 生效范围：显式传 `-c` 时，仓库根的 `config/config.yaml` **不再参与**（ConfigManager
+# 只读一个 yaml，再用 env 覆盖），所以本文件没写的段落取 pydantic 默认值 + env。
+
+review:
+  # 违规域 Delphi 复审：规则引擎 + 违规检测器的初筛召回高、精确率有限，
+  # 语义级判定交给多专家匿名多轮共识（共识误报撤销、分歧保留并标记待人工）。
+  enabled: true
+
+  # 结论域 Delphi 复审：对复盘根因结论做 confirmed / refuted 复核。
+  #
+  # #26 决策表要求"分析链路全保留"，所以 skill 默认两处都开；主程序侧仍按灰度关闭
+  # （models.py 的 default=False 不动）——差别只在这份分发用的配置档。
+  conclusion_review:
+    enabled: true
+    # `model: ""` = 继承 llm.model，这是 ReviewerConfig 的既定语义（见其字段说明）。
+    #
+    # 为什么必须显式覆盖掉默认值：默认工厂里写的是公司网关的两个具体模型名
+    # （g-deepseek-v4-flash / g-qwen3.8-flash）。别的团队用自己的网关时这两个名字
+    # 不存在，专家调用全失败 → 复审整体兜底成 diverged，产物看上去"复核过、结论是
+    # 分歧待人工"，实际一次复核都没发生。留空就退回主模型，换网关也不用改这里。
+    #
+    # 想恢复多模型交叉评审（更强的独立性），在你自己的 -c 档里显式填可访问的模型名。
+    reviewers:
+      - persona: fact_evidence_auditor
+        model: ""
+      - persona: fix_vs_intro_discriminator
+        model: ""

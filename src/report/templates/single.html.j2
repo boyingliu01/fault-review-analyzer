@@ -16,6 +16,9 @@ h3 { color: #4a5568; }
 .review { background: #edf2f7; padding: 12px 15px; border-left: 4px solid #4a5568; margin: 8px 0; }
 .improvement { background: #e8f5e9; padding: 10px 15px; margin: 5px 0; border-radius: 4px; }
 .meta { color: #666; font-size: 0.9em; }
+/* 边界声明要盖过 .meta 的浅灰小字：它是这份文件对读者唯一 self-describing 的
+   "我只是参考输入"提示，被转发的 HTML 里没人会去翻手册。 */
+.disclaimer { color: #b31d1d; font-size: 0.95em; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -204,6 +207,7 @@ h3 { color: #4a5568; }
 {% endif %}
 
 <div class="meta">
+<p class="disclaimer">{{ metadata.disclaimer }}</p>
 <p>报告生成时间: {{ metadata.generated_at }}</p>
 </div>
 </body>

@@ -33,6 +33,22 @@ class ReportFormat(Enum):
     EXCEL = "excel"
 
 
+#: 单故障复盘产物的边界声明，随文件一起走（issue #26 验收项）。
+#:
+#: 为什么必须进产物而不是只写在使用手册里：本项目的实际用法是把 HTML/JSON 转给
+#: 各研发团队作为**他们动手复盘之前**的参考输入。手册会丢、转发时没人附上，而
+#: 收到文件的人第一眼看到"根因：XXX"很容易当成结论直接用。声明印在文件里，
+#: 转发多少次都还在。
+#:
+#: 措辞与既有裁定对齐：根因结论**不携带** LLM 自评置信度（未校准的高分会反向误导，
+#: 见 src/analyzer/reasoning/models.py），所以这里也不出现任何分数。
+#: 四种格式共用 `build_single_report_payload`，改这一处即四处同步。
+REVIEW_DISCLAIMER = (
+    "本文件由故障复盘分析程序自动生成，是复盘会前的参考输入而非复盘结论；"
+    "每条判定都附证据，是否采纳由人工复盘会议决定。根因结论不给出模型自评置信度。"
+)
+
+
 # 格式 → 落盘后缀的唯一对照表。此前 CLI 收下 --format 却按 .md 硬编码写文件，
 # 让 --format html 产出一个装着 HTML 的 .md；后缀必须由格式推导，不能再各写一份。
 REPORT_FILE_EXTENSIONS: dict[ReportFormat, str] = {
@@ -283,6 +299,8 @@ DEFAULT_TEMPLATE = """# 故障复盘分析报告
 {% endif %}
 
 ---
+*{{ metadata.disclaimer }}*
+
 *报告生成时间: {{ metadata.generated_at }}*
 """
 
@@ -403,6 +421,9 @@ h3 { color: #4a5568; }
 .review { background: #edf2f7; padding: 12px 15px; border-left: 4px solid #4a5568; margin: 8px 0; }
 .improvement { background: #e8f5e9; padding: 10px 15px; margin: 5px 0; border-radius: 4px; }
 .meta { color: #666; font-size: 0.9em; }
+/* 边界声明要盖过 .meta 的浅灰小字：它是这份文件对读者唯一 self-describing 的
+   "我只是参考输入"提示，被转发的 HTML 里没人会去翻手册。 */
+.disclaimer { color: #b31d1d; font-size: 0.95em; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -591,6 +612,7 @@ h3 { color: #4a5568; }
 {% endif %}
 
 <div class="meta">
+<p class="disclaimer">{{ metadata.disclaimer }}</p>
 <p>报告生成时间: {{ metadata.generated_at }}</p>
 </div>
 </body>
@@ -642,7 +664,7 @@ def build_single_report_payload(
         "standard_matches": standard_matches or [],
         "conclusion_review": conclusion_review,
         "delphi_review": delphi_review,
-        "metadata": {"generated_at": generated_at},
+        "metadata": {"generated_at": generated_at, "disclaimer": REVIEW_DISCLAIMER},
     }
 
 

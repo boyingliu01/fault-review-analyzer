@@ -8,7 +8,12 @@ from typing import Any
 import numpy as np
 import plotly.graph_objects as go
 from loguru import logger
-from umap import UMAP
+
+from src.utils.optional_deps import import_optional
+
+# `umap` 属可选组 `[clustering]`，不能在顶层 import：顶层导入会让"只装核心集跑单故障
+# 复盘"的人一 import 本模块就崩，而缺件时报的是裸 ModuleNotFoundError，看不出该装什么。
+# 改由 __init__ 内经 import_optional 懒加载。
 
 
 class ClusterScatterVisualizer:
@@ -23,6 +28,7 @@ class ClusterScatterVisualizer:
         self.n_neighbors = n_neighbors
         self.min_dist = min_dist
         self.random_state = random_state
+        UMAP = import_optional("umap", feature="聚类散点图降维").UMAP
         self._umap = UMAP(
             n_neighbors=n_neighbors,
             min_dist=min_dist,
