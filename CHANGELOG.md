@@ -6,6 +6,15 @@
 
 ## [Unreleased]
 
+- **chore(secrets)**: `.secrets.baseline` 收编 v0.4.0 批次新增的 2 处测试夹具假 token
+  （`tests/test_review_entry.py` 的 `test-token`/`placeholder-offline-smoke`，CI 检出
+  hash 经 sha1 反推逐一对应，均为合成值）——CI Secret Scanning job 在发版 push 上变红，
+  build job 被 needs 挡住。重生成时踩到引擎漂移坑：`gen_secrets_baseline.py` 用
+  `shutil.which` 探测可执行文件，本机未激活 venv 时命中全局 1.5.47，产出的基线多收
+  32 条跨版本发现并触发 pin-vs-baseline 锁冲突；第一版已丢弃，改用 `.venv\Scripts`
+  置前（与 CI 同为 pin 的 1.5.0）重生成——diff 精确为 +2/-0，`--check` exit 0，
+  `test_dependency_hygiene`/入口/文档同源 58 passed。
+
 ## [0.4.0] - 2026-09-20
 
 ### Added
