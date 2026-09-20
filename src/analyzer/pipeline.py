@@ -396,7 +396,8 @@ class AnalysisPipeline:
                     exception_type=type(error).__name__,
                 ).error("Analysis pipeline failed")
                 # 安全掩蔽：意外异常消息可能含敏感内容（URL/密钥/SQL），
-                # 不写入对外结果；排查通过日志中的 correlation_id + exception_type + task_id 关联。
+                # 不写入对外结果；排查通过日志中的 correlation_id + exception_type + task_id
+                # 关联（后两个绑在 extra 上，默认 console 格式不渲染，需 LOG_FORMAT=json）。
                 # 注：这条不变式由测试同时锁在 result 与 log 两侧
                 # （tests/analyzer/test_pipeline_refactored.py::test_run_single_redacts_unexpected_exception），
                 # 因此这里也不打 traceback/消息本体——代价与替代方案记在 #9 的遗留项里（#31）。

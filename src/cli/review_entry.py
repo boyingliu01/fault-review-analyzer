@@ -247,10 +247,15 @@ def review(
         # 掩蔽是有代价的：真异常的类型只活在日志的 extra 字段里，而 console 格式不渲染
         # extra（#31 已把这笔债记账）。分发工具不能把每个团队都变成日志考古专家，
         # 所以这里把本次执行的关联 id 递到手边——`run_single` 继承外层已绑定的 id
-        # （`use_correlation_id` 的既定语义），这一个 id 就能定位到那一行 exception_type。
+        # （`use_correlation_id` 的既定语义），这一个 id 就能定位到那一行。
+        # 措辞得写准"默认看不到 exception_type"：实测 console 形态只有
+        # `Analysis pipeline failed` 一行，加了 LOG_FORMAT=json 才带出 extra 里的
+        # exception_type 与 task_id。只说"日志里含 exception_type"会把团队引到一条
+        # 走不通的路上（他们照着 grep 会发现根本没有这个字段）。
         typer.echo(
-            f"  日志关联 id：{correlation_id}。用它在 stderr/日志里定位本次失败行"
-            "（含 exception_type 与 task_id）；要看更细的现场设 LOG_LEVEL=DEBUG 重跑。",
+            f"  日志关联 id：{correlation_id}。设 LOG_FORMAT=json 重跑，同一 id 的那行日志"
+            "会带出 exception_type 与 task_id（默认 console 格式不打印这两个字段）；"
+            "要看更细的现场再设 LOG_LEVEL=DEBUG。",
             err=True,
         )
         raise typer.Exit(1)

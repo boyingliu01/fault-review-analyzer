@@ -26,7 +26,7 @@
   的静默失败）。凭据缺配在启动就拦：`_preflight_or_exit` 对"要 LLM 没 key""`--no-llm` 却
   显式点 `--delphi-review`"给退出码 2，不给"跑完十几分钟拿一份哑产物"的余地。
   ④ **交付文档 + 同源锁**：`skills/fault-review-single/{SKILL.md,使用说明.md}`（含无令牌时的
-  离线自检路径 §4、产物 15 键解读 §5.1、排障对照表 §9、T1~T11 手工清单 §11）；
+  离线自检路径 §4、产物 15 键解读 §5.1、排障对照表 §9、T1~T12 手工清单 §11）；
   新 `tests/test_skill_docs_sync.py`（27 条）把手册里的 flag/环境变量名/退出码/格式词表/
   产物顶层键/依赖面声明/抄录的配置档逐一对到代码上，新 `tests/test_review_entry.py`（19 条）
   锁入口契约。新锁全部做过反证（定向破坏 → 逐条 RED → 文档 SHA256 还原 True）；其中
@@ -632,6 +632,15 @@
 
 ### Fixed
 
+- **fix(cli,docs,#26)**: 分发工具自己的失败提示写错了方向——`review_entry` 的掩蔽回显说
+  "日志关联 id…（含 `exception_type` 与 `task_id`）"，实测默认 console 格式**不渲染** loguru
+  的 extra，照这句话去 grep 日志文件的人什么也找不到（`pipeline.py` 掩蔽处的注释同样只说了
+  一半）。现改为"设 `LOG_FORMAT=json` 重跑，同一 id 的那行才会带出这两个字段"，手册 §2.4
+  `LOG_FORMAT` 行、§9 排障行与新增的 T12 同步按实测口径写。
+  同批修掉的还有 §9 的一条不可达指引（"`Task not found`＝单号不存在"：真实取数失败根本走不到
+  那句，服务器已返回的 `msg='单号[1]不存在，请检查输入'` 被 `_parse_task` 的 `None.get()`
+  炸成掩蔽内部错误，取证与修法另立 **issue #50**）。另补 §1.1 一条真实安装陷阱：改了
+  `[project.scripts]` 后，已有 venv 必须重跑一次安装才拿得到 `fault-review-single` 命令。
 - **docs(skill,#26)**: 自查掉的两个**假事实**（写文档时顺手造的口径，实测后纠正）——
   ① `SKILL.md` 原写"必要时加 `--fresh`，否则命中的是旧缓存里的分析结果"：实测 `CacheManager`
   只有 `cache` 一张表、只存故障单**原始数据**，分析从不落缓存，每次运行都重算；`--fresh`
