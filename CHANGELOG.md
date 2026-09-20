@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-09-20
+
 ### Added
 
 - **feat(cli,report,deps,#26)**: 单故障复盘能力封装为可分发 skill（issue #26）——新独立入口
