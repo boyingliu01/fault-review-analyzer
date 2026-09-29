@@ -59,6 +59,14 @@ output/               # 生成报告 (可安全清理)
     （`79.9%`）在本机任何可见配置里都不存在（`pyproject.toml` 是 82），且报告记
     `"coverage": "N/A"` 仍判绿 → issue #45。**推论：判"某门禁是否生效"时，先看执行的是哪份
     适配器，再读它的内容；改 `githooks/` 不等于改了本机实际跑的代码。**
+  - ⛔ **本机当前一条钩子都不执行**（2026-09-29 实测，issue #53）：`.git/config` 的**本地**
+    `core.hooksPath = E:/Study/LLM/Bug聚类分析/.git/hooks` 是 E→D 迁移留下的死路径
+    （E 盘已并入 D），git 在目录不存在时不报错、只是**静默找不到钩子**：
+    `git rev-parse --git-path hooks` 仍输出该 E: 路径，`git hook run pre-commit` 报
+    `error: cannot find a hook named pre-commit`。⇒ **本仓库的"门禁通过"在任何时候都必须手工补跑**
+    （ruff / mypy / pytest --cov / gitleaks 全历史 / `gen_secrets_baseline --check`），
+    或以 `git hook run pre-commit` 自检钩子是否可达。修复需改 git config（禁止在会话里代改）：
+    `git config --unset core.hooksPath` 回落到全局 xp-gate；换机/迁移后同类故障一律先跑这条自检。
   - ⚠️ **不要运行 `pre-commit install`** —— 它会覆盖 xp-gate 的 `.git/hooks/pre-commit`，导致全部质量/安全门禁（含 Gate 8 密钥扫描）失效。`.pre-commit-config.yaml` 当前为 INACTIVE 备用参考。
 
 ## Build, Test, and Development Commands
@@ -319,6 +327,19 @@ docs(readme): update installation instructions
     基线核对（检出基线外新密钥即 `exit 1`；**不要退回 `detect-secrets scan --baseline` 那种写法——
     它只把更新后的基线打到 stdout，恒退出 0，当门禁是摆设**）+ gitleaks **8.30.1 固定版本**（与本机对齐）
     全历史 `detect --redact --exit-code 1`。本机全历史实测 no leaks found / exit 0。
+  - ⚠️ **detect-secrets 的枚举面在非 git 目录里是空的**：`scan` 默认只走 `git ls-files`，非 git 目录
+    下它仅往 stderr 警告一句，然后产出**空 results 并 exit 0**（2026-09-29 #41 实测）。交付构建器要在
+    临时目录里重生成 `.secrets.baseline`、A6 要在临时 staging 上跑 `--check`，若沿用默认枚举就会得到
+    "空基线 + 永远绿的比对"——两个门禁同时变摆设。现由 `gen_secrets_baseline.scan_tree` 的
+    `_git_lists_tracked_files` 判据自动补 `--all-files`（仓库根不变，仍走 git 跟踪面；顺带修掉
+    "库内未跟踪目录只扫到与跟踪文件同名的那些"的漏扫），A6 另加"基线非空却报 0 处扫描即判红"的
+    非空性守卫。**验收任何密钥类门禁时，两个方向都要验：该绿要绿，且扫描条数非零。**
+  - ⚠️ **同名病灶第二处：`core.quotepath` 让中文名文件整体不进扫描面**（2026-09-29 #41 同批实测）。
+    git 默认把非 ASCII 路径转义成 `"docs/\347\240\224..."`，detect-secrets 拿它与遍历时的真实路径对不上，
+    于是 **4 个中文名文件（含 `docs/研发云集成改造方案.md` 的 `api_key` 合成占位、竞赛材料、skill 手册）
+    整库扫描静默漏检**，单文件扫描却能抓到；旧基线 39 个键零非 ASCII 就是旁证。现由
+    `gen_secrets_baseline._scan_env()` 注入 `GIT_CONFIG_COUNT/KEY_0/VALUE_0`（git ≥ 2.31）关闭该转义。
+    **推论：对"某文件明明有问题却没被扫出来"类现象，先怀疑枚举面，再怀疑规则面。**
   - ⚠️ gitleaks 缺口精确定位（8.30.1 实测，逐形态见 issue #40）：带 `*_API_KEY=` 上下文 + **高熵随机值**
     会被 `generic-api-key` 抓到（这就是 M2 验收"放个假 key 必须变红"已达成）；漏的是两类——
     ①**无关键字上下文的裸 key**（默认 `openai-api-key` 规则把 `T3BlbkFJ` 同时写进 keywords 预筛和正则，
@@ -331,16 +352,19 @@ docs(readme): update installation instructions
   `ValueError` 拒绝启动，不再静默回落公网 `https://api.openai.com/v1`——内部生产故障载荷（真实客户名 /
   内部用户 ID / 源码 diff / 截图 OCR）绝不可无声外送。清空 `LLM_API_KEY` 即为显式禁用 LLM。
   复盘分析类调用的 `LLM_TEMPERATURE` 必须 **< 0.2**（默认 0.1）。
-- ⛔ **禁止执行 `docs/release-runbook.md`「构建」小节的第 2 步（移动交付分支指针）。** 该小节已于 M1.3
-  脚本化：交付树由 `python scripts/build_delivery_tree.py`（策略清单 `scripts/delivery_policy.py`）构建，
+- 🚦 **`docs/release-runbook.md`「构建」小节的第 2 步（移动交付分支指针）是发布动作：未经用户明确
+  指示不得执行。** 第 1 步（构建 + 验收）只读、随时可跑。交付树由
+  `python scripts/build_delivery_tree.py`（策略清单 `scripts/delivery_policy.py`）构建，
   不再取 `HEAD^{tree}`，所以"把 `swagger.json`、`生产环境api.txt`、`task_117*.json` 等真实客户故障数据
-  整体带回交付包"这条路已被脚本封死。**当前的阻断项换成了验收清单未重基线**：`python scripts/verify_delivery.py`
-  当前对 HEAD 判红 A1（清单外 blob 不等）与 A2（意外缺失 4 条），均为工程债清理批次主线演进/
-  主动删死代码的正当结果，但尚未逐条登记进 `INTENTIONAL_DIFF` / `ORACLE_ONLY_ALLOWED`。**此处故意不钉死数字**：
-  构建源是 HEAD，每个改到未登记文件的提交都会推高它——一律以脚本当场输出为准（issue #41）。
-  登记完成前拿不到"验收通过"的结论。
-  第 1 步（构建 + 验收）只读、随时可跑。核对交付面时**必须按 blob 逐项比对，按路径核对会漏判**
+  整体带回交付包"这条路已被脚本封死。验收 A1–A6 已双向化（2026-09-29 #41 重基线）：
+  **清单外 blob 不等**与**清单条目回等/消失（陈旧记账）**都会判红。**此处故意不钉死数字**：
+  构建源是 HEAD，每个改到未登记文件的提交都会推高它——一律以 `python scripts/verify_delivery.py`
+  当场输出为准；新差异要**连同理由**登记进 `INTENTIONAL_DIFF`，主线主动删除的路径登记
+  `MAINLINE_DELETED`（不要写进 `EXCLUDE_FILES`——那面的条目被锁"必须在 git 索引里"），
+  并回写方案文档 M1 小节。核对交付面时**必须按 blob 逐项比对，按路径核对会漏判**
   （例：`docs/研发云API/*` 记为"排除"，实际以改名的 `docs/task-api-specs/*` 留存于交付树）。
+  `.secrets.baseline` 由构建器在 T' 内容上**重生成**（现成副本会因 token 改写改变 finding 哈希，
+  让交付仓 security job 开盒即红——2026-09-29 实测 4 处；verify 的 A6 常驻兜底）。
   口径由来见 `docs/研发云集成改造方案.md` §1.1 与 M1。
   ⚠️ 反向同样成立：`a0aedc7` **只能当止漏回退点与脱敏映射 oracle，不是交付目标**——它比主线少 20 个
   功能文件、**没有异步作业子系统**（`src/api/job_*`、`worker_lease`、`file_parsers`、`routes/reviews`），

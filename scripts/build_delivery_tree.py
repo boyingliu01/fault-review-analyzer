@@ -4,7 +4,12 @@
 - 清单驱动而非两树 diff：排除/改名/改写/覆盖全部来自 scripts/delivery_policy.py；
 - fail-closed：交付内容中出现未知真实单号、或残扫命中白名单外的敏感形态，构建立即失败；
 - 幂等：同源树重跑两次产出同一 tree hash（经临时 index 的 git write-tree，无时间戳）；
-- oracle（a0aedc7）只作验证参照，不是构建输入（OVERRIDE_FILES 例外，见策略文件说明）。
+- oracle（a0aedc7）只作验证参照，不是构建输入（OVERRIDE_FILES 例外，见策略文件说明）；
+- `.secrets.baseline` 由本构建器在 T' 内容上**重生成**（不是任何现成副本）——交付侧 token
+  改写会改变 finding 哈希，沿用主线/pre-share 副本会让交付仓 CI 的 security job 开盒即红；
+  依赖 detect-secrets（pyproject 锁定版本，缺失或版本不符即 fail-closed）；扫描经
+  `gen_secrets_baseline.scan_tree` 而非裸 `scan`（扫描面是临时目录、非 git 仓库，必须由它
+  自动补 `--all-files`，否则 detect-secrets 静默扫 0 个文件 → 产出空基线）。
 
 用法：
     python scripts/build_delivery_tree.py                  # 构建 + 自检 + 报告
@@ -27,6 +32,7 @@ from typing import Any, Literal, overload
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from scripts import delivery_policy as P  # noqa: E402
+from scripts import gen_secrets_baseline as GS  # noqa: E402
 
 ORACLE_REF = "internal-open-source"
 
@@ -295,6 +301,9 @@ class DeliveryBuilder:
         return mode
 
     def emit_dir(self, built: dict[str, BuildEntry], out: Path) -> None:
+        self._write_files(built, out)
+
+    def _write_files(self, built: dict[str, BuildEntry], out: Path) -> None:
         for path, entry in built.items():
             fp = out / path
             fp.parent.mkdir(parents=True, exist_ok=True)
@@ -307,6 +316,59 @@ class DeliveryBuilder:
             )
             if self._fix_mode(path, entry[0]) == "100755":
                 fp.chmod(0o755)
+
+    # -- 交付树自洽：密钥基线重生成 ---------------------------------------------
+    def regen_secrets_baseline(self, built: dict[str, BuildEntry]) -> None:
+        """用 T' 自身内容重生成 `.secrets.baseline`（2026-09-29 #41 实测后落地）。
+
+        为什么必须重生成：交付侧 token 改写会改变 finding 的哈希——同一条误报、不同占位
+        文本（实测 4 处：`src/rules/engine.py`、`tests/rules/test_security001_regression.py`
+        的配置键常量）。任何"现成副本"（主线版 / pre-share 版）都与改写后的文本对不上，
+        交付仓 CI 的 `--check` 会开盒即红。基线属于"生成物"：唯一正确的来源就是 T' 内容。
+
+        三个 fail-closed：缺文件（CI --check 会以 exit 2 判红）、列入 OVERRIDE_FILES
+        （取副本与本机制互相矛盾）、本机工具版本 ≠ 仓库锁定版本（生成的基线会被 CI
+        以 exit 2 判为版本不一致；根因是 PATH/venv 里装的不是 pyproject 锁的那只）。
+        """
+        rel = ".secrets.baseline"
+        if rel not in built:
+            self._fail(
+                f"T' 缺 {rel}：交付仓 security job 的 `--check` 会以 exit 2 判红。"
+                "它必须由本构建器在 T' 内容上重生成，不得排除。"
+            )
+            return
+        if rel in P.OVERRIDE_FILES:
+            self._fail(
+                f"{rel} 不得列入 OVERRIDE_FILES：取现成副本与本重生成机制互相矛盾，"
+                "且交付侧改写会使副本哈希失效"
+            )
+            return
+        pinned_version = str(json.loads(built[rel][1]).get("version", ""))
+        try:
+            exe = GS._find_detect_secrets()
+            with tempfile.TemporaryDirectory(prefix="tprime-secrets-scan-") as td:
+                self._write_files(built, Path(td))
+                fresh = GS.scan_tree(Path(td), exe)
+        except SystemExit as e:  # scan_tree / _find_detect_secrets 的 fail-closed 出口
+            self._fail(f"{rel} 重生成失败：{e}")
+            return
+        fresh_version = str(fresh.get("version", ""))
+        if fresh_version != pinned_version:
+            self._fail(
+                f"detect-secrets 版本不一致：本机 {fresh_version} ≠ 仓库锁定 {pinned_version}。"
+                '请用项目 venv 重建（pip install -e ".[dev]"），否则交付基线会被 CI 判 exit 2'
+            )
+            return
+        findings = sum(len(v) for v in fresh["results"].values())
+        built[rel] = (
+            built[rel][0],
+            json.dumps(fresh, indent=2, ensure_ascii=False) + "\n",
+            "secrets-baseline-regen",
+            None,
+        )
+        self.report["actions"][rel] = (
+            f"secrets-baseline-regen（{findings} findings / {len(fresh['results'])} files）"
+        )
 
     # -- 验证（M1.2 前置）-------------------------------------------------------
     def verify(self, built: dict[str, BuildEntry]) -> dict[str, list[str]]:
@@ -338,6 +400,7 @@ def main() -> int:
     b = DeliveryBuilder(args.source)
     built = b.build()
     b.scan_unknown_tickets(built)
+    b.regen_secrets_baseline(built)
 
     missing = sorted(P.MUST_INCLUDE - set(built))
     if missing:

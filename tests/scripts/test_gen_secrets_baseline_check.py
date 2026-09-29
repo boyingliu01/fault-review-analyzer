@@ -18,6 +18,8 @@ CI 的 security job 用 `--check` 判定"仓库里出现了基线外的疑似密
 from __future__ import annotations
 
 import json
+import os
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -154,3 +156,112 @@ class TestCheckIsWiredIntoCli:
 
         assert gen.main([]) == 0
         assert committed_baseline.exists(), "不带 --check 时仍是生成器"
+
+
+class _FakeProc:
+    def __init__(self, returncode: int, stdout: str = "", stderr: str = "") -> None:
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+def _spy_scan(monkeypatch: pytest.MonkeyPatch, *, tracked: bool) -> dict[str, Any]:
+    """接管 gen 模块的 subprocess：git 枚举面可控，scan 返回空基线。
+
+    返回记录字典：`cmds` 是全部调用序列，`scan_kwargs` 是 scan 子进程收到的
+    kwargs（含 `env`）——后者是 quotepath 回归锁唯一能观察到的事实来源。
+    """
+    record: dict[str, Any] = {"cmds": [], "scan_kwargs": {}}
+
+    def _run(cmd: list[str], **kw: Any) -> _FakeProc:
+        record["cmds"].append(list(cmd))
+        if "ls-files" in cmd:
+            return _FakeProc(0, "src/a.py\n" if tracked else "")
+        record["scan_kwargs"] = kw
+        return _FakeProc(0, json.dumps(_baseline()))
+
+    monkeypatch.setattr(gen, "subprocess", SimpleNamespace(run=_run))
+    return record
+
+
+class TestScanTreeEnumerationMode:
+    """`scan_tree` 的枚举面与子进程环境：两处都可能让扫描"少扫但看起来正常"。
+
+    ① `--all-files` 判据：枚举面为空时必须显式补上，否则扫描静默为空 = 假门禁。
+    实测事实（2026-09-29 #41）：detect-secrets 1.5.0 在非 git 目录里 `scan` 只往 stderr
+    警告一句 "Did not detect git repository"，然后产出**空 results 并 exit 0**。构建器的
+    交付基线重生成与 A6 都在临时目录里跑——按默认枚举会把交付基线变成空基线、把 `--check`
+    变成"永远绿的空比对"。同批还修掉一类漏扫：目录在库内但整树未跟踪时（如
+    `output/_tprime_staging`），默认枚举只比对"相对路径名是否撞上跟踪文件"，撞不上的
+    文件根本不扫。
+
+    ② `core.quotepath`：git 默认转义非 ASCII 路径，中文名文件进不了扫描面。
+    """
+
+    def test_repo_root_uses_git_enumeration(self) -> None:
+        assert gen._git_lists_tracked_files(gen.REPO_ROOT) is True
+
+    def test_non_repo_dir_has_no_enumeration(self, tmp_path: Path) -> None:
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+
+        assert gen._git_lists_tracked_files(tmp_path) is False
+
+    def test_all_files_added_when_git_enumerates_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        record = _spy_scan(monkeypatch, tracked=False)
+
+        gen.scan_tree(tmp_path, "detect-secrets")
+
+        assert "--all-files" in record["cmds"][-1], (
+            "非 git 目录不补 --all-files 就等于扫了 0 个文件"
+        )
+
+    def test_default_enumeration_kept_for_tracked_repo(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        record = _spy_scan(monkeypatch, tracked=True)
+
+        gen.scan_tree(tmp_path, "detect-secrets")
+
+        assert "--all-files" not in record["cmds"][-1], (
+            "仓库根必须沿用 git 跟踪面，否则已入库基线的口径会被改掉"
+        )
+
+    def test_scan_subprocess_disables_quotepath(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """扫描子进程必须带 `core.quotepath=false`，否则中文名文件静默漏检。
+
+        实测（2026-09-29 #41）：git 默认把非 ASCII 路径转义成 `"docs/\\347\\240..."`，
+        detect-secrets 拿它与遍历时的真实路径对不上，4 个中文名文件（含
+        `docs/研发云集成改造方案.md` 的 `api_key` 合成占位）整库扫描查不到、
+        单文件扫描却能抓到；基线 39 个键零非 ASCII 是旁证。
+        """
+        record = _spy_scan(monkeypatch, tracked=True)
+
+        gen.scan_tree(tmp_path, "detect-secrets")
+
+        env = record["scan_kwargs"]["env"]
+        assert env["GIT_CONFIG_COUNT"] == "1"
+        assert env["GIT_CONFIG_KEY_0"] == "core.quotepath"
+        assert env["GIT_CONFIG_VALUE_0"] == "false"
+        assert env["PATH"] == os.environ["PATH"], "注入不得顺手清掉继承环境"
+
+    def test_windows_backslash_paths_are_normalized(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """--all-files 路径下 detect-secrets 回的是反斜杠键，规范化必须照旧吃下。"""
+        raw = _baseline(_finding("src\\rules\\engine.py", "f" * 40, 10))
+        monkeypatch.setattr(gen, "_git_lists_tracked_files", lambda _root: False)
+
+        def _run(_cmd: list[str], **_kw: Any) -> _FakeProc:
+            return _FakeProc(0, json.dumps(raw))
+
+        monkeypatch.setattr(gen, "subprocess", SimpleNamespace(run=_run))
+
+        result: Any = gen.scan_tree(tmp_path, "detect-secrets")
+
+        assert list(result["results"]) == ["src/rules/engine.py"]
+        assert result["results"]["src/rules/engine.py"][0]["filename"] == "src/rules/engine.py"

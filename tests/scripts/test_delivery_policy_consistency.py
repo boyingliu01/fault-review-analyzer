@@ -79,6 +79,46 @@ def test_the_two_oracle_comparison_faces_are_disjoint() -> None:
     assert not both, f"路径同时登记为「T' 无」与「T' 有」：{sorted(both)}"
 
 
+def test_mainline_deleted_is_disjoint_from_other_faces() -> None:
+    """MAINLINE_DELETED 是"oracle 有、主线已删"——与另三面的语义互斥。
+
+    它与 ORACLE_ONLY_ALLOWED 都描述"T' 无"，区别只在原因（主动排除 vs 主线删除）；
+    同一路径两边都登记，A2 允许面就成了两套说辞。与 INTENTIONAL_DIFF（两侧都有）
+    或 EXCLUDE_FILES（存在但不放行）并列则更直接是自相矛盾。
+    """
+    for face_name in ("ORACLE_ONLY_ALLOWED", "INTENTIONAL_DIFF", "EXCLUDE_FILES"):
+        both = P.MAINLINE_DELETED & _paths_of(face_name)
+        assert not both, f"路径同时登记为「主线已删除」与 {face_name}：{sorted(both)}"
+
+
+def test_mainline_deleted_paths_are_truly_absent_from_index() -> None:
+    """MAINLINE_DELETED 的语义是"oracle 有、主线已无"——条目必须真的不在 git 索引里。
+
+    这条是 #41 AC「"已删除"与"排除"机器可辨」的另一半：
+    EXCLUDE_FILES 的条目被 test_ledger_entries_point_at_existing_paths 锁"必须在索引里"，
+    而这里锁"必须不在"——一个路径不可能同时满足两者，两个面由此不会互相冒充。
+    若某条目其实还在索引里（删除被回滚、改名后旧路径复活），属误录，
+    应改登 INTENTIONAL_DIFF 或 EXCLUDE_FILES。
+    """
+    tracked = _tracked_paths()
+    still_tracked = sorted(path for path in P.MAINLINE_DELETED if path in tracked)
+    assert not still_tracked, (
+        f"MAINLINE_DELETED 指向 git 索引里仍存在的路径（并未删除？应改登正确面）：{still_tracked}"
+    )
+
+
+def test_secrets_baseline_is_not_overridden_or_excluded() -> None:
+    """`.secrets.baseline` 必须留给构建器在 T' 内容上重生成（2026-09-29 #41 实测）。
+
+    取任何现成副本都是错的：pre-share 副本对分叉后内容缺项；主线副本的 finding 哈希
+    与交付侧 token 改写后的文本对不上（实测 4 处），交付仓 CI 的 `--check` 开盒即红。
+    排除它同理——CI 会以 exit 2 判红。build_delivery_tree 已对这两种情形 fail-closed，
+    这里在策略层再拦一道（改清单的人不该等到构建跑完才发现）。
+    """
+    assert ".secrets.baseline" not in P.OVERRIDE_FILES
+    assert not is_excluded(".secrets.baseline")
+
+
 def test_exceptions_still_correspond_to_a_real_exclusion() -> None:
     """EXCLUDE_FILE_EXCEPTIONS 只在路径确实被 EXCLUDE_DIRS 命中时才有意义。
 
@@ -125,9 +165,11 @@ def test_ledger_entries_point_at_existing_paths(face_name: str) -> None:
     失效表现：verify_delivery 不再报该路径（它已两侧都不在），于是清单"变干净了"，
     而实际是账本指着一个不存在的文件。构建不会报错，因为它按源树遍历、清单只是查表。
 
-    两个面不在此列：OVERRIDE_FILES 允许主线上没有该文件（`githooks/pre-commit`
+    三个面不在此列：OVERRIDE_FILES 允许主线上没有该文件（`githooks/pre-commit`
     正是交付专属，构建有专门的补漏循环取 pre-share 版），ORACLE_ONLY_ALLOWED 记的
-    本就是"oracle 有而主线可能根本没有"的路径。
+    本就是"oracle 有而主线可能根本没有"的路径，MAINLINE_DELETED 更彻底——它记的
+    就是主线已删除的路径，由 test_mainline_deleted_paths_are_truly_absent_from_index
+    反向锁住"必须不在索引里"。
     """
     tracked = _tracked_paths()
     missing = sorted(path for path in _paths_of(face_name) if path not in tracked)

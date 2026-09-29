@@ -402,25 +402,25 @@ MUST_INCLUDE: frozenset[str] = frozenset(
 )
 
 # ---------------------------------------------------------------------------
-# M1.2 正式验收清单（口径二次改判 2026-09-11，见方案文档 §3-M1.2）。
-# 断言由 scripts/verify_delivery.py 执行：A1 diff ⊆ INTENTIONAL_DIFF；
-# A2 o_only ⊆ ORACLE_ONLY_ALLOWED；A3 MUST_INCLUDE ∪ REINSTATE_FILES ⊆ T'；
-# A4 残扫 = 构建器 fail-closed exit 0；A5 幂等同 tree hash。
-# 改写集 109 的构成由 A1+A2 联合锁死（M1.2 当时口径）：109 = 60 硬相等 + 48 本清单
-# + 1 AGENTS.md（o_only）。**该口径今天已不成立**（本清单从 48 涨到 51，主线 diff/equal/T'-only
-# 计数也随批次 1–11 大幅漂移），一律以 `verify_delivery.py` 当场输出为准，本文件不复述计数——
-# 构建源是 HEAD，每次交付相关提交都会改动若干未登记路径，写死一个数字就是埋一条会腐烂的事实源。
-# 清单之外任何 blob 不等/缺失即缺陷；master 演进产生新差异时，先把该路径**连同理由**
-# 加进本清单并回写方案文档，再算验收通过。
+# M1.2 正式验收清单（口径二次改判 2026-09-11；2026-09-29 #41 重基线后升级为双向）。
+# 断言由 scripts/verify_delivery.py 执行：A1 diff == INTENTIONAL_DIFF（双向，陈旧即 FAIL）；
+# A2 o_only == ORACLE_ONLY_ALLOWED ∪ MAINLINE_DELETED（双向，同上）；
+# A3 MUST_INCLUDE ∪ REINSTATE_FILES ⊆ T'；A4 残扫 = 构建器 fail-closed exit 0；
+# A5 幂等同 tree hash；A6 交付树密钥基线自洽（staging 上跑 gen_secrets_baseline --check）。
+# **计数一律现算、不写死**：构建源是 HEAD，每次交付相关提交都会改动若干未登记路径，
+# 写死一个数字就是埋一条会腐烂的事实源（issue #41 的由来即本清单从 48 静默漂到 51+）。
+# master 演进产生新差异时，先把该路径**连同理由**加进本清单并回写方案文档，再算验收通过；
+# 反之清单条目回等/消失而未清理，A1/A2 会直接判红（2026-09-29 起，见 verify_delivery.py）。
 # ---------------------------------------------------------------------------
 
-# T' 与 oracle 两侧都在、blob 不等的允许面（M1.1 实测 48；2026-09-17 M2 后清单 51）。
-# ⚠️ **本清单已陈旧，下次交付构建前必须重基线**（见 issue #41）：
-#    `python scripts/verify_delivery.py` 当前对 HEAD 判红 A1（清单外不等，条数随提交增长，
-#    故不在此写死）与 A2 意外缺失 **4** 条（`src/analyzer/orchestrator.py`、
-#    `src/rules/pdf_parser.py`、`tests/test_logger_enhanced.py`、`tests/test_pdf_parser.py`
-#    —— 均为批次 5/9 主动删除的死代码，属正当删除，但需登记进允许面）。
-#    逐条登记前，任何交付验收结果都不可信。
+# T' 与 oracle 两侧都在、blob 不等的允许面。
+# 构成（2026-09-11 M1.2 首版 48）＝「交付侧结构性重构未回并主线」21 +「master 分叉后演进」27；
+# 2026-09-17 M2 后 +3（51）；2026-09-29 #41 重基线：删陈旧 2 + 新增 61，清单结构如下——
+#   · 61 条新增全部是「主线前进、交付清单没跟上」的正当演进（分叉点 145fbf0 之后批次提交），
+#     裁定一律「T' 随包取主线新版」；理由实测自 `git log 145fbf0..HEAD -- <路径>`，
+#     敏感面由构建器残扫兜底（重基线时残扫 0 命中）；
+#   · 取 oracle 旧版反而是缺陷的典型：`scripts/gen_secrets_baseline.py`（旧版无 --check 门禁）、
+#     `githooks/adapters/python.sh`（旧版硬编码假阈值 --cov-fail-under=79.9）。
 INTENTIONAL_DIFF: frozenset[str] = frozenset(
     {
         # ---- 2026-09-17 M2/lint 新增（3）：这些路径原先被 OVERRIDE 或"与 oracle 恰好等值"
@@ -428,12 +428,16 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         # ci.yml：五 job 拆分 + security 改用 gen_secrets_baseline --check（pre-share 版的
         #   detect-secrets 步骤恒退出 0，是摆设）。随 M2 在主线演进，故取消覆盖、取主线版本。
         ".github/workflows/ci.yml",
-        # .secrets.baseline：生成物，必须跟主线内容走。pre-share 副本对分叉后新增/改写的文件
-        #   必然缺项，pin 住它等于让交付树的密钥基线永久陈旧。
+        # .secrets.baseline：**由构建器在 T' 内容上重生成**（2026-09-29 #41 实测后落地）。
+        #   主线副本与 pre-share 副本都不对：交付侧 token 改写会改变 finding 的哈希
+        #   （同一条误报、不同占位文本，实测 4 处），任何现成副本都会让交付仓 CI 的
+        #   security job 开盒即红。清单此条仍记"T' 与 oracle 内容不同"这一事实。
         ".secrets.baseline",
         # sanitize_output.py：仅 ruff format 重排（此前该文件不在 ruff 检查面内），内容语义不变。
         "scripts/sanitize_output.py",
-        # ---- 交付侧结构性重构未回并主线（21）——master 版自洽，强行取交付版会造
+        # ---- 交付侧结构性重构未回并主线（19；2026-09-29 #41 重基线从 21 删 2 条已回等：
+        #      tests/analyzer/test_delphi_reviewer.py、test_review_base.py——主线版本已与
+        #      oracle 内容一致，条目属陈旧记账，删除）——master 版自洽，强行取交付版会造
         #      调用方/被调方错配（config 治理 rank-1/3/7、URL 模板 env 化、e2e env 化）----
         "README.md",
         "config/config.yaml.example",
@@ -443,9 +447,7 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         "src/config/models.py",
         "src/ui/review_data.py",
         "src/ui/streamlit_app.py",
-        "tests/analyzer/test_delphi_reviewer.py",
         "tests/analyzer/test_image_evidence.py",
-        "tests/analyzer/test_review_base.py",
         "tests/config/test_manager.py",
         "tests/conftest.py",
         "tests/e2e/conftest.py",
@@ -485,16 +487,98 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         "tests/scripts/test_align_duplicate_conclusions.py",
         "tests/scripts/test_rerun_conclusions.py",
         "tests/scripts/test_sanitize_output.py",
+        # ---- 2026-09-29 #41 重基线新增（61）：全部是「主线前进、交付清单没跟上」的正当演进
+        #      （分叉点 145fbf0 之后的批次提交），裁定「T' 随包取主线新版」。每条尾注 =
+        #      定性依据（批次主题；实测自 `git log 145fbf0..HEAD -- <路径>` 与逐块 diff）。
+        #      敏感面由构建器残扫兜底（本次重基线残扫 0 命中）。----
+        ".gitattributes",  # 909038e/d2e0ed9：锁 .secrets.baseline eol=lf，防平台漂移
+        "code-review-checklist.md",  # fa2656c：覆盖率阈值改单一事实源（勿再传 --cov-fail-under）
+        "docs/ARCHITECTURE.md",  # f519d73：#7 删除 PDFRuleParser，架构描述同步
+        "docs/CONTRIBUTING.md",  # fa2656c：覆盖率门禁口径（阈值归 pyproject）
+        "docs/DEPLOYMENT.md",  # f890294/23e418b：日志三项由两入口装配，文档随 #12 校正
+        "docs/DEVELOPMENT.md",  # 9a152bb：日志用法随 #12/#14 收尾校正
+        "docs/FUNCTIONAL_GAP_ANALYSIS.md",  # d1f491a：#17 收窄 G10 表述并指向 #38
+        "docs/TROUBLESHOOTING.md",  # f890294/fa2656c：日志排障与覆盖率口径按实测改准
+        "docs/observability_guide.md",  # f890294：#12 接线现状（指标面未接入产线的如实声明）
+        "githooks/adapters/python.sh",  # fa2656c：删硬编码假阈值 79.9（取 oracle 旧版=带回假配置）
+        "scripts/gen_sample_fixtures.py",  # 4c37c30：commits 补齐 CommitInfo 必填三件
+        "scripts/gen_secrets_baseline.py",  # abefebe/d2e0ed9：新增 --check 门禁（取 oracle 旧版=门禁退回摆设）
+        "scripts/rerun_improvements.py",  # d6313a3：改走 regenerate_improvements 单一口径
+        "scripts/test_api_server.py",  # abefebe：冒烟去脆（不再枚举硬编码路由表）
+        "src/analysis/clustering.py",  # 4c37c30/fa2656c：聚类族下沉 optional，缺件给指引
+        "src/analyzer/handlers/__init__.py",  # d6313a3/c8d2ed8/ab504dc：#13 收口②③④
+        "src/analyzer/handlers/analyze.py",  # 7be7e7d/bbcf2ff：#9 异常交代 + #13 收口①
+        "src/analyzer/handlers/fetch.py",  # bbcf2ff：#13 收口①（步骤实现只留一份）
+        "src/analyzer/handlers/report.py",  # bbcf2ff：#13 收口①（ReportFormat 入口判定）
+        "src/analyzer/introduce_diff.py",  # 7be7e7d：#9 blind except 逐个交代去处
+        "src/analyzer/requirement_context.py",  # 7be7e7d：#9 同上（失败如实进 data_gaps）
+        "src/analyzer/review/__init__.py",  # c8d2ed8：导出 build_violation_diff_content
+        "src/analyzer/review/base.py",  # 9a152bb：normalize_evidence 迁出（收口重复实现）
+        "src/analyzer/review/conclusion_reviewer.py",  # 9a152bb：import 跟随迁移
+        "src/analyzer/review/delphi_reviewer.py",  # 9a152bb：同上
+        "src/analyzer/review/material.py",  # c8d2ed8：violation diff 证据与违规域同源
+        "src/api/routes/feedback.py",  # d1f491a：#17 修路由遮蔽 + asyncio 化
+        "src/cli/commands/analyze.py",  # 23e418b/9a747b6：输出面补全 + 配置加载收口
+        "src/cli/commands/cache.py",  # 9a747b6：load(validate=False)（纯本地命令不该要凭据）
+        "src/cli/commands/config.py",  # 9a747b6：config set 拒绝写 *_api_key
+        "src/cli/commands/fetch.py",  # 9a747b6：load_config_or_exit 统一入口
+        "src/cli/commands/report.py",  # 23e418b/9a747b6：--format 入口判定 + 单故障三格式
+        "src/clustering/analyzer.py",  # 4c37c30：hdbscan 走 import_optional
+        "src/config/validator.py",  # 9a747b6：必填/跨字段校验接进 load（区间归 pydantic）
+        "src/core/exceptions.py",  # 7be7e7d：#9 异常体系唯一事实源（不建第二份）
+        "src/embedding/generator.py",  # 4c37c30：sentence_transformers 走 import_optional
+        "src/feedback/recurrence_detector.py",  # d1f491a：#17 事件循环阻塞修复
+        "src/knowledge/manager.py",  # 4c37c30：STANDARDS_DATA_DIR / data_dir 只读属性
+        "src/report/__init__.py",  # 23e418b：导出 REPORT_FILE_EXTENSIONS 等公开面
+        "src/report/templates/batch.md.j2",  # 23e418b：overall_summary 段
+        "src/report/templates/cluster.md.j2",  # 23e418b：成员故障单表
+        "src/report/templates/single.md.j2",  # 4c37c30/23e418b：代码变更分析等段
+        "src/rules/custom/example_custom_rules.yaml",  # f519d73：如实注明现不会被自动加载（#36）
+        "src/utils/__init__.py",  # f890294/f7faf2d：日志装配 API 改名（setup_logger→setup_logging）
+        "src/utils/helpers.py",  # 9a152bb：normalize_evidence 迁入（utils 层单一实现）
+        "src/utils/logger.py",  # f890294/9a152bb：#12 重写（contextvar + 单一装配入口）
+        "src/visualization/cluster_scatter.py",  # 4c37c30：umap 走 import_optional
+        "tests/__snapshots__/test_snapshots.ambr",  # 4c37c30/9a152bb/23e418b：快照随报告面更新
+        "tests/analyzer/test_handlers.py",  # bbcf2ff：删 PipelineOrchestrator 用例（实现已删）
+        "tests/analyzer/test_material_parity.py",  # c8d2ed8：+第 5 条同源断言
+        "tests/analyzer/test_pipeline_refactored.py",  # f890294：correlation_id 贯穿断言
+        "tests/api/routes/test_feedback.py",  # d1f491a：端点可达性回归（防再遮蔽）
+        "tests/config/test_validator.py",  # 9a747b6：区间检查委派 pydantic 的契约测试
+        "tests/e2e/cli/test_cli_workflow.py",  # 9a747b6：config set 落盘与回显用例
+        "tests/feedback/test_gap_fixes_g10_g13.py",  # d1f491a：复发检测用例
+        "tests/test_exceptions.py",  # 7be7e7d：LLMError 语义用例
+        "tests/test_report_generator.py",  # 23e418b：改走公开入口 generate_single
+        "tests/test_report_generator_enhanced.py",  # 23e418b：ReportType 导入面
+        "tests/test_snapshots.py",  # 9a152bb/d1f491a：快照测试重写
+        "tests/test_utils.py",  # f890294：删日志旧用例（迁往 tests/utils/test_logger.py）
+        "tests/utils/test_logger.py",  # f890294/9a152bb/97816a8：logger 契约测试重写
     }
 )
 
 # oracle 有而 T' 无的允许面（M1.1 实测 4）。超出即"交付丢了手工脱敏保住的文件"。
+# 与 MAINLINE_DELETED 的区别是**原因**：这里全是"T' 侧主动不放行"（排除面/主线从未有），
+# 而 MAINLINE_DELETED 是"主线已删除"。两者合集才是 A2 的完整允许面。
 ORACLE_ONLY_ALLOWED: frozenset[str] = frozenset(
     {
         "AGENTS.md",  # 按脱敏清单 §2 裁定排除（见 EXCLUDE_FILES 注）
         "review/code-walkthrough.md",  # master 无此路径（oracle 侧内部评审文档）
         "review/code_review.md",  # 同上
         "sample_data/cache.db",  # EXCLUDE_PATTERNS *.db 防御排除
+    }
+)
+
+# 主线已删除的路径（oracle 有、master@HEAD 已无 → T' 自然也不会有）。
+# ⚠️ 语义与排除面严格区分：排除面描述的是"存在但主动不放行"（EXCLUDE_FILES 的条目被
+# `test_ledger_entries_point_at_existing_paths` 锁"必须在 git 索引里"），而这些路径在索引里
+# 已不存在，写进 EXCLUDE_FILES 会直接判红。登记在这里才能让"交付丢了手工脱敏保住的文件"
+# （A2 本义）与"主线主动删死代码"机器可辨。
+# 2026-09-29 #41 重基线登记（工程债清理批次实测，逐条依据 git log 145fbf0..HEAD）。
+MAINLINE_DELETED: frozenset[str] = frozenset(
+    {
+        "src/analyzer/orchestrator.py",  # bbcf2ff：#13 收口①删除死实现（handlers 步骤化取代）
+        "src/rules/pdf_parser.py",  # f519d73：#7 删除 PDFRuleParser（无调用方）
+        "tests/test_logger_enhanced.py",  # f890294：#12 随 logger 重写删旧用例（契约迁往 tests/utils/test_logger.py）
+        "tests/test_pdf_parser.py",  # f519d73：与实现同批删除
     }
 )
 
