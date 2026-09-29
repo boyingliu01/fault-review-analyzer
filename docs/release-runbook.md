@@ -39,8 +39,13 @@ python scripts/gen_secrets_baseline.py --check
 #    git 历史口径 = CI 口径；预期 "no leaks found"
 gitleaks git --config .gitleaks.toml --redact --no-banner
 
-# 4. 敏感面残扫（预期均 0 命中；敏感词以 [x] 掩码书写，
-#    避免本文档自身成为泄漏源，grep 匹配语义不变）
+# 4. 敏感面残扫 —— 判据在**交付树 T'**，不在主线：主线本就含内部词（内部平台文档、规范库、
+#    脚本里的 allowlist 模式、由构建器自排除的全量映射表与真实数据文件），对主线跑出非零**不是**
+#    泄漏信号（2026-09-29 实测：主线 iwhalecloud 相关 47 文件、浩[鲸] 12 文件，全部落在排除/改写面内）。
+#    机器化判据已内建且 fail-closed：`python scripts/verify_delivery.py` 的 A4 —— 构建器对 T'
+#    逐文件残扫 `delivery_policy.RESIDUAL_PATTERNS`（真实单号 / iwhalecloud / 浩[鲸] / singte[l] / 研[发]云）。
+#    下面几条用于把 T' 检出到工作树后人工复核（敏感词以 [x] 掩码书写，
+#    避免本文档自身成为泄漏源，grep 匹配语义不变）：
 git -c core.quotepath=false grep -c "iw[h]alecloud\.com" -- .  # 内网域名
 git -c core.quotepath=false grep -c "研[发]云" -- .            # 内部平台旧名
 git -c core.quotepath=false grep -c "浩[鲸]" -- .              # 公司名(中文)
@@ -50,22 +55,17 @@ git -c core.quotepath=false grep -cP "(?<!\d)11[0-9]{6}(?!\d)" -- .  # 真实单
 
 ## 构建单提交交付分支
 
-> ⛔ **第 2 步（移动交付分支指针）当前禁止执行；第 1 步（构建 + 验收）是只读的，可以跑。**
-> 阻断原因已经变更，请勿被旧理由误导：
-> - ~~构建本体没有脚本、只能取主线树~~ —— M1.1 起由 `scripts/build_delivery_tree.py`
->   按 `scripts/delivery_policy.py` 的显式清单构建（排除 / 改名 / token 改写 / 版本覆盖），
->   末端做敏感词残扫与未知单号扫描，命中即 fail-closed 退出非零。主线树**不再**直接当交付树，
->   因此"把 `swagger.json`、`生产环境api.txt`、`task_117*.json` 等真实数据带回交付包"这条路
->   已被脚本封死。
-> - **当前的阻断项是验收清单未重基线**：`python scripts/verify_delivery.py` 对 HEAD 判红
->   A1（清单外 blob 不等）与 A2（意外缺失 **4** 条：`src/analyzer/orchestrator.py`、
->   `src/rules/pdf_parser.py`、`tests/test_logger_enhanced.py`、`tests/test_pdf_parser.py`
->   为主线主动删除的死代码）。这些都是工程债清理批次主线演进的正当结果，但**尚未逐条登记进
->   `delivery_policy.INTENTIONAL_DIFF` / `ORACLE_ONLY_ALLOWED`**。登记完成前，"验收通过"
->   这个结论拿不到——细节告警写在 `delivery_policy.INTENTIONAL_DIFF` 头部，作业项见 **issue #41**。
->   ⚠️ **本文件故意不给 A1 条数**：`verify_delivery.py` 的构建源是 **HEAD（已提交树）**，
->   每个改到未登记文件的提交都会推高它，粘贴一次数字就等于埋一条会腐烂的事实源。
->   要数字就当场跑第 1 步（只读，随时可跑）。A2 的 4 条只在主线删文件时才变，故可写死。
+> 🚦 **第 2 步（移动交付分支指针）是发布动作：只在第 1 步全绿、且发布时机已定之后执行；
+> 未经明确指示不要动 `internal-open-source`。** 第 1 步（构建 + 验收）只读、随时可跑。
+> 曾经的阻断项（构建无脚本、验收清单未重基线）均已消解，历史见 issue #41 与
+> `docs/研发云集成改造方案.md` D-R1。
+> - 构建本体由 `scripts/build_delivery_tree.py` 按 `scripts/delivery_policy.py` 的显式清单构建
+>   （排除 / 改名 / token 改写 / 版本覆盖），末端做敏感词残扫与未知单号扫描，命中即 fail-closed
+>   退出非零。主线树**不再**直接当交付树，因此"把 `swagger.json`、`生产环境api.txt`、
+>   `task_117*.json` 等真实数据带回交付包"这条路已被脚本封死。
+> - 验收清单已于 2026-09-29 重基线（issue #41）：A1/A2 现在是**双向相等**（清单外 blob 不等 = FAIL，
+>   清单条目回等/消失 = 陈旧记账，同样 FAIL）。**本文件故意不给 A1 条数**：构建源是 HEAD，
+>   每个改到未登记文件的提交都会推高它，一律以 `python scripts/verify_delivery.py` 当场输出为准。
 >
 > ⚠️ 核对脱敏结果**必须按 blob 逐项核对，按路径核对会漏判**：`docs/研发云API/*` 看似被排除，
 > 实际以改名后的 `docs/task-api-specs/*` 留存（仅置空 `host`/`schemes`、替换文档域名，
@@ -83,17 +83,14 @@ git -c core.quotepath=false grep -cP "(?<!\d)11[0-9]{6}(?!\d)" -- .  # 真实单
 # 1a. 重放脱敏，产出 tree 对象与构建报告（不写分支；报告在 output/ 下，不入库）
 python scripts/build_delivery_tree.py --verify --report output/delivery-build-report.json
 
-# 1b. 三段式验收 A1-A5：清单外任何 blob 不等 / 缺失即红
+# 1b. 验收 A1-A6：清单外 blob 不等 / 缺漏 / 清单陈旧（双向）均判红；A6 跑交付树密钥基线
 python scripts/verify_delivery.py
 ```
 
 两条命令都必须**退出 0**。第 1b 步报红时不得凭"看着无害"放行：把新差异**连同理由**登记进
 `delivery_policy.INTENTIONAL_DIFF`（或删除已失效的条目）并重跑，同时回写
 `docs/研发云集成改造方案.md` 的 M1 小节——清单是账本，验收是查账，跳查账等于账本作废。
-
-> ⚠️ A1 目前只查单向（`diff ⊆ 清单`），**清单里的陈旧项不会判红**，只在末尾打一条
-> "提示（非违例）：清单中已回等 [...]"。本次清单烂掉就是这么烂掉的：见 issue #41 待办 4。
-> 见到该提示就必须当次收敛，不要留着。
+双向口径下这两类动作都有牙齿：**漏登记**由"清单外"红直接拦下，**忘清理**由"陈旧"红拦下。
 
 ### 2. 匿名提交并移动交付分支（⛔ 第 1 步全绿前勿执行）
 
@@ -143,11 +140,24 @@ git cat-file commit internal-open-source \
 rm -f "$MSG"
 ```
 
-> ⚠️ 交付分支上的 CI 会跑与本仓同一份 `.github/workflows/ci.yml`。其中 security job 的
-> `gen_secrets_baseline.py --check` 拿主线生成的 `.secrets.baseline` 去核对**脱敏后**的树，
-> 而带 finding 的文件里有 20 个在 T' 侧内容与主线不同——该步在交付树上是否可行**尚未实测**。
-> 重基线时必须连带验证（做法：`build_delivery_tree.py --out <目录>` 导出后在独立仓库跑
-> `--check`），否则就是把一个开盒即红的门禁发出去。
+> ✅ **交付仓 CI 可行性已实测（2026-09-29，issue #41 收尾）**：security job 的
+> `gen_secrets_baseline.py --check` 曾在 T' 上**开盒即红**——报 4 处基线外 finding
+> （`src/rules/engine.py`、`tests/rules/test_security001_regression.py` 的配置键常量）。
+> 根因不是真密钥，而是**基线来源错了**：交付侧 token 改写改变了 finding 的哈希
+> （同一条误报、不同占位文本），主线副本与 pre-share 副本都对不上。
+> 现由 `build_delivery_tree.regen_secrets_baseline` 在 T' 内容上重生成（fail-closed：
+> 缺文件 / 被 `OVERRIDE_FILES` 占用 / detect-secrets 版本与仓库锁定不符，均拒绝构建），
+> 并由 `verify_delivery.py` 的 **A6** 在导出的 T' 上跑交付版 `--check` 常驻兜底。
+> 同批抓到第二个更隐蔽的坑：**detect-secrets 在非 git 目录里会静默扫 0 个文件并 exit 0**
+> （它默认只枚举 `git ls-files`）。重生成与 A6 都在临时目录里跑，若沿用默认枚举就会得到
+> "空基线 + 永远绿的比对"——两个门禁同时变摆设。现由 `scan_tree` 自动补 `--all-files`
+> （仓库根不变，仍走 git 跟踪面），A6 另加"基线非空却报 0 处扫描即判红"的非空性守卫。
+> 自检手法：把主线 `.secrets.baseline` 换进 T' 跑 `--check` 必须 exit 1，换回重生成版必须
+> exit 0 且回显非零 finding 数——只验"能过"不验"该红会红"，下一个空扫描还会溜过去。
+> 第三个坑：`core.quotepath` 默认转义非 ASCII 路径，**中文名文件整类不进扫描面**
+> （实测漏检 4 个，含 `docs/研发云集成改造方案.md` 的 `api_key` 合成占位）；已由
+> `gen_secrets_baseline._scan_env()` 注入 `GIT_CONFIG_*` 关闭。核对基线时若发现
+> "某文件明明有疑似项却不在基线里"，先查枚举面再查规则面。
 
 
 ## 发布约束
@@ -168,8 +178,9 @@ rm -f "$MSG"
 | 单提交 | `git rev-list --count internal-open-source` | `1` |
 | 匿名元数据 | `git log --format="%an %ae %cn %ce" internal-open-source` | 匿名身份 |
 | 提交消息脱敏 | `git cat-file commit internal-open-source` + 敏感词 grep | 0 命中 |
-| 树与主线差异受控 | `python scripts/verify_delivery.py`（A1-A5） | **预期不相等**（相等即说明未脱敏）。差异须全部归入三类并可解释：主线有交付无（A 类数据与内部过程产物）、交付有主线无（尚未回并的修复）、同名内容改写（单号/客户名/端点占位）。差分已脚本化，允许面逐条记在 `scripts/delivery_policy.py`（`INTENTIONAL_DIFF` / `ORACLE_ONLY_ALLOWED`）；口径由来见 `docs/研发云集成改造方案.md` §1.1 |
+| 树与主线差异受控 | `python scripts/verify_delivery.py`（A1-A6） | **exit 0**。交付树必然 ≠ 主线树（相等即说明未脱敏），但差异必须与账本**双向相等**：清单外 blob 不等、清单条目回等/消失、oracle-only 越界或陈旧，任一即红。允许面三份逐条记在 `scripts/delivery_policy.py`：`INTENTIONAL_DIFF`（两侧都有、内容不同）/ `ORACLE_ONLY_ALLOWED`（主动不放行）/ `MAINLINE_DELETED`（主线已删除）；口径由来见 `docs/研发云集成改造方案.md` §1.1 |
+| 交付树密钥基线自洽 | `verify_delivery.py` A6（在导出的 T' 上跑交付版 `--check`） | exit 0（= 交付仓 security job 同口径；基线由构建器重生成，见上方 ✅ 块） |
 | hook 可执行位 | `git ls-files -s githooks/` | 均为 `100755` |
 | 密钥零命中 | gitleaks git 全量 | `no leaks found` |
-| 敏感词零残留 | 前置验证第 4 步残扫 | 0 命中 |
+| 敏感词零残留 | 前置验证第 4 步残扫**在 T' 上**跑（机器化等价：`verify_delivery.py` A4） | 0 命中（主线非 0 属正常，见第 4 步说明） |
 | README 前置步骤 | 「首次运行前置步骤」节 | fresh clone 可按步骤跑通 |

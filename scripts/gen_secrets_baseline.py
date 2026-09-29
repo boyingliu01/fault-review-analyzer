@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -36,8 +37,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 BASELINE = REPO_ROOT / ".secrets.baseline"
 
 # 排除非源码噪声。[/\\] 同时兼容正/反斜杠分隔符，保证双平台一致。
+# `.git` 只在 --all-files 路径下才可能被走到（见 _git_lists_tracked_files），那里没有
+# git 的枚举面兜底，得靠这条挡住内库对象与 `.git/config`（可能写着远端凭据）。
 DIR_EXCLUDE = (
-    r"(\.venv|\.mypy_cache|\.ruff_cache|\.pytest_cache|__pycache__|\.archlint-cache"
+    r"(\.git|\.venv|\.mypy_cache|\.ruff_cache|\.pytest_cache|__pycache__|\.archlint-cache"
     r"|\.codegraph|\.sprint-state|\.sprint-state-archive|\.speckit|\.claude"
     r"|\.dev-workflow|\.omo|\.qoder|\.worktrees|data|output|htmlcov|node_modules|参考文档)[/\\]"
 )
@@ -49,7 +52,18 @@ FILE_EXCLUDE = (
 
 
 def _find_detect_secrets() -> str:
-    """定位 detect-secrets 可执行文件；缺失则给出安装指引并退出（fail-closed）。"""
+    """定位 detect-secrets 可执行文件；缺失则给出安装指引并退出（fail-closed）。
+
+    查找顺序：**当前解释器同目录**（venv 的 Scripts）优先于 PATH。pyproject 把版本锁在
+    项目 venv 里，而 PATH 上可能另有全局安装（本机实测 1.5.47 与锁定的 1.5.0 不一致，
+    插件集与关键字规则都不同），优先用"正在跑这个脚本的解释器"自带的工具，
+    比对/生成结果才与仓库锁定版本同源。
+    """
+    cand = Path(sys.executable).with_name(
+        "detect-secrets.exe" if os.name == "nt" else "detect-secrets"
+    )
+    if cand.exists():
+        return str(cand)
     exe = shutil.which("detect-secrets")
     if not exe:
         sys.exit(
@@ -59,11 +73,53 @@ def _find_detect_secrets() -> str:
     return exe
 
 
-def _scan(exe: str) -> dict[str, Any]:
-    """调用 detect-secrets scan 并返回解析后的基线字典。"""
-    cmd = [
-        exe,
-        "scan",
+def _git_lists_tracked_files(root: Path) -> bool:
+    """root 下是否存在 git 能枚举到的已跟踪文件（= detect-secrets 默认枚举面是否可用）。
+
+    detect-secrets 不带 `--all-files` 时用 `git ls-files` 枚举：在**非 git 目录**里它
+    只往 stderr 警告一句 "Did not detect git repository"，
+    然后**静默产出空 results 并 exit 0**。2026-09-29 实测（#41）：构建器重生成与 A6 都在
+    临时目录里跑，于是交付基线会退化成空基线、`--check` 退化成"永远绿的空比对"——
+    正是本套门禁要防的摆设形态。实测三场景：仓库根 566 个跟踪文件 → 走默认；
+    `output/_tprime_staging`（在库内但整树未跟踪）与系统临时目录 → 均为 0，须走
+    `--all-files`（后者还能顺带修掉"按相对路径名撞上跟踪文件才被扫到"的漏扫）。
+    """
+    proc = subprocess.run(  # noqa: S603 - 固定 argv，无 shell 注入面
+        ["git", "-C", str(root), "ls-files"],
+        capture_output=True,
+        check=False,
+    )
+    return proc.returncode == 0 and bool(proc.stdout.strip())
+
+
+def _scan_env() -> dict[str, str]:
+    """给 detect-secrets 的子进程注入 `core.quotepath=false`。
+
+    detect-secrets 经 `git ls-files` 拿文件清单，而 git 默认把非 ASCII 路径转义成
+    `"docs/\\347\\240\\224..."`（带引号 + 八进制），与遍历时的真实路径对不上 →
+    **名字含中文的文件永远进不了扫描面**。2026-09-29 实测：仓库里 4 个中文名文件
+    （`docs/研发云集成改造方案.md` 的 `api_key` 合成占位、`docs/规范库内容.txt`
+    的 Java 样例、竞赛材料与 skill 手册各一）在整库扫描中静默漏检，单文件扫描却能抓到；
+    基线 39 个键里零非 ASCII 即是旁证。用 git 的 GIT_CONFIG_* 环境注入（git ≥ 2.31）
+    修正，无需改 detect-secrets 的调用方式。
+    """
+    env = {**os.environ}
+    env["GIT_CONFIG_COUNT"] = "1"
+    env["GIT_CONFIG_KEY_0"] = "core.quotepath"
+    env["GIT_CONFIG_VALUE_0"] = "false"
+    return env
+
+
+def scan_tree(root: Path, exe: str) -> dict[str, Any]:
+    """对任意目录跑同一套扫描 + 规范化，返回基线字典。
+
+    `_scan`（主线仓库）与 build_delivery_tree 的交付基线重生成共用这里，
+    保证排除面与规范化只有一份实现。失败即 SystemExit（调用方可捕获）。
+    """
+    cmd = [exe, "scan"]
+    if not _git_lists_tracked_files(root):
+        cmd.append("--all-files")
+    cmd += [
         "--exclude-files",
         DIR_EXCLUDE,
         "--exclude-files",
@@ -71,16 +127,22 @@ def _scan(exe: str) -> dict[str, Any]:
     ]
     proc = subprocess.run(  # noqa: S603 - 固定 argv，无 shell 注入面
         cmd,
-        cwd=REPO_ROOT,
+        cwd=root,
         capture_output=True,
         text=True,
         encoding="utf-8",
         check=False,
+        env=_scan_env(),
     )
     if proc.returncode != 0:
         sys.exit(f"❌ detect-secrets scan 失败 (exit {proc.returncode}):\n{proc.stderr}")
     result: dict[str, Any] = json.loads(proc.stdout)
-    return result
+    return _normalize(result)
+
+
+def _scan(exe: str) -> dict[str, Any]:
+    """调用 detect-secrets scan 并返回解析后的基线字典。"""
+    return scan_tree(REPO_ROOT, exe)
 
 
 def _normalize(baseline: dict[str, Any]) -> dict[str, Any]:

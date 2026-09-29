@@ -6,6 +6,49 @@
 
 ## [Unreleased]
 
+- **chore(delivery,#41)**: 交付验收清单重基线（issue #41 收口）——四件事把"验收通过"从拿不到
+  变成可重复拿到。① **61 条 A1 清单外差异逐条定性**（全部是「主线前进、交付清单没跟上」，裁定
+  T' 随包取主线新版），每条带 `# 提交号：理由` 尾注，另有 2 条陈旧条目（已回等却还挂在账上）
+  删除；② 4 条主线删除项（`src/analyzer/orchestrator.py`、`src/rules/pdf_parser.py`、
+  `tests/test_logger_enhanced.py`、`tests/test_pdf_parser.py`）从 A2 拆出，新立
+  `delivery_policy.MAINLINE_DELETED` 面——与「排除面」**机器可辨**：排除描述"存在但主动不放行"
+  （条目被锁"必须在 git 索引里"），已删除描述"索引里根本没有"，写进排除面会直接判红；
+  ③ A1/A2 由单向子集升级为**双向相等**（清单条目回等/消失 = 陈旧记账，同样 FAIL——本清单就是从
+  48 静默漂到 61 而无人报错的）；④ 新增 **A6**（见下条）。
+- **fix(delivery,secrets,#41)**: 交付树密钥基线自洽（A6）——实测发现交付仓 CI 的 security job
+  **开盒即红**（4 处基线外 finding）。根因不是真密钥，而是**基线来源错了**：T' 沿用主线
+  `.secrets.baseline`，而交付侧 token 改写改变了 finding 的哈希（同一条误报、不同占位文本，
+  实测有 `src/rules/engine.py` 与 `tests/rules/test_security001_regression.py` 的配置键常量）。
+  基线属**生成物**，唯一正确来源就是 T' 自身内容，故由 `build_delivery_tree.regen_secrets_baseline`
+  重生成，三处 fail-closed（缺文件 / 被 `OVERRIDE_FILES` 占用 / detect-secrets 版本与仓库锁定
+  不符均拒绝构建）；`verify_delivery.py` 的 A6 在导出的 T' 上跑交付版 `--check` 常驻兜底。
+- **fix(scripts,secrets,#41)**: 同批抓到**第二个假门禁**：detect-secrets 默认只枚举 `git ls-files`，
+  在非 git 目录（重生成用的临时目录、A6 用的临时 staging）里仅往 stderr 警告一句就产出
+  **空 results 并 exit 0**——照默认实现会得到"空基线 + 永远绿的比对"，重生成与 A6 双双变摆设。
+  现由 `gen_secrets_baseline.scan_tree` 的 `_git_lists_tracked_files` 判据自动补 `--all-files`
+  （仓库根口径不变、既有基线不动；顺带修掉"库内未跟踪目录只扫到与跟踪文件同名的那些"的漏扫），
+  A6 另加非空性守卫（基线非空却报 0 处扫描即判红）。`_find_detect_secrets` 改为"解释器同目录
+  优先于 PATH"，避免本机 PATH 上另一份 1.5.47 与锁定的 1.5.0 不同源（issue #46 的本地表现）。
+  锁面：`tests/scripts/test_build_delivery_tree.py`（重生成 fail-closed + 成功路径）、
+  `tests/scripts/test_verify_delivery_a6.py`（A6 判定与非空性）、
+  `tests/scripts/test_gen_secrets_baseline_check.py`（枚举面判据）、
+  `tests/scripts/test_delivery_policy_consistency.py`（`MAINLINE_DELETED` 与索引/其他面互斥）。
+- **fix(scripts,secrets,#41)**: 同批抓到**第三个假门禁**：`core.quotepath` 默认把非 ASCII
+  路径转义成八进制（`"docs/\\347\\240\\224..."`），detect-secrets 拿它与遍历时的真实路径对不上 →
+  **名字含中文的文件永远进不了扫描面**（实测 4 个中文名文件整库漏检、单文件扫描却能抓到；
+  旧基线 39 个键零非 ASCII 即旁证）。现由 `gen_secrets_baseline._scan_env()` 注入
+  `GIT_CONFIG_COUNT/KEY_0/VALUE_0`（git ≥ 2.31）关闭该转义，`scan_tree` 的 scan 子进程统一携带；
+  基线随之重生成（71 → 75 findings / 39 → 43 files，+4/-0 全为合成占位与样例）。
+  同批把 `.git` 加进 `DIR_EXCLUDE`：`--all-files` 路径下没有 git 的枚举面兜底，否则
+  `.git/` 内部会被整体走进扫描面（含可能写着远端凭据的 `.git/config`）。
+- **docs(runbook,#41)**: 修掉两条**与实物对不上的验收口径**（同批实测）：① runbook 前置验证
+  第 4 步的敏感面残扫原本写"预期均 0 命中"却对**主线**执行——主线本就含内部词（实测
+  `iwhalecloud` 相关 47 文件、浩[鲸] 12 文件，全部落在构建器的排除/改名/改写面内），该条判据
+  拿来判主线**恒红**；现改述为"判据在 T'，机器化等价 = `verify_delivery.py` A4"，核对清单同行
+  同步。② `docs/研发云集成改造方案.md` M0 验收记的同一句话加更正块（日期 + 实测数字 + 改述后判据）。
+  另记 environment 事实：本仓库**当前一条 git 钩子都不执行**（`.git/config` 的本地
+  `core.hooksPath` 指向 E→D 迁移后的死路径，git 静默找不到钩子），故本批全部门禁为手工补跑，
+  已立 issue #53 并在 `AGENTS.md` 的质量门禁段写明自检命令（`git hook run pre-commit`）。
 - **chore(secrets)**: `.secrets.baseline` 收编 v0.4.0 批次新增的 2 处测试夹具假 token
   （`tests/test_review_entry.py` 的 `test-token`/`placeholder-offline-smoke`，CI 检出
   hash 经 sha1 反推逐一对应，均为合成值）——CI Secret Scanning job 在发版 push 上变红，

@@ -109,7 +109,8 @@
   `src/api/job_store.py`、`src/api/job_notifier.py`、`src/api/worker_lease.py`、`src/api/file_parsers.py`。
 - 单任务与批量分析端点：`src/api/routes/analyze.py`；探活 `/health` `/ready`；Token 认证 fail-closed、
   限流、CORS 白名单均在 `src/api/server.py` + `src/api/middleware.py`。
-- 交付分支构造纪律见 `docs/release-runbook.md`（**⛔ 未解锁**，前置是 **#41**）。
+- 交付分支构造纪律见 `docs/release-runbook.md`（#41 重基线后验收 A1–A6 全绿；第 2 步"移动交付分支
+  指针"是发布动作，未经明确指示不执行）。
 
 **缺口**：契约文档化（错误码/幂等语义/回调 vs 轮询的选型结论）、50/批上限是否够用、
 与研发云团队达成的集成方案。**这些是外部协商项，不是待写的代码。**
