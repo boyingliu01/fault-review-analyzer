@@ -359,6 +359,11 @@ class DeliveryBuilder:
                 '请用项目 venv 重建（pip install -e ".[dev]"），否则交付基线会被 CI 判 exit 2'
             )
             return
+        # `generated_at` 是 detect-secrets 打的墙钟时间戳（baseline.py:78），直接沿用会让
+        # 同源树两次构建产出**不同 tree hash** —— A5 幂等判红（实测 2a1c2c8e ≠ 9693dfc9）。
+        # 基线内容已完全由 T' 决定，唯一的不确定量在此消掉：取被重生成那份的时间戳。
+        # （该字段 detect-secrets 只写不读，取谁都不影响 `--check` 与 hook 的比对。）
+        fresh["generated_at"] = json.loads(built[rel][1]).get("generated_at")
         findings = sum(len(v) for v in fresh["results"].values())
         built[rel] = (
             built[rel][0],

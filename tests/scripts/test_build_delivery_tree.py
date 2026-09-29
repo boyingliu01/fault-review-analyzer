@@ -5,7 +5,8 @@
 `src/rules/engine.py` 与 `tests/rules/test_security001_regression.py` 的配置键常量）。
 修复 = 构建器在 T' 内容上重生成基线（唯一正确来源就是 T' 自身内容）。
 
-这里锁它的三个 fail-closed 与成功路径；真实扫描由 `verify_delivery.py` 的 A6 端到端覆盖
+这里锁它的四个 fail-closed、成功路径与**字节稳定性**（`generated_at` 是墙钟值，不消掉会让
+A5 幂等判红）；真实扫描由 `verify_delivery.py` 的 A6 端到端覆盖
 （在导出的 T' 上跑交付版 `--check`），本文件不依赖 detect-secrets 可执行文件。
 """
 
@@ -140,3 +141,30 @@ class TestRegenSuccess:
 
         assert seen["paths"] == sorted(built), "落盘集合必须等于待扫描的 T' 内容面"
         assert seen["out"].name.startswith("tprime-secrets-scan-")
+
+    def test_regen_is_byte_stable_across_scan_timestamps(
+        self, builder: bt.DeliveryBuilder, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """`generated_at` 是 detect-secrets 的墙钟值，必须消掉，否则 A5 幂等判红。
+
+        实测（2026-09-29 #41）：首版重生成直接把扫描结果序列化进 T'，两次构建产出
+        不同 tree hash（`2a1c2c8e…` ≠ `9693dfc9…`，文件数/差异数全同）——A5 因此 ✗。
+        """
+        outputs: list[str] = []
+
+        def _scan(_root: Path, _exe: str) -> dict[str, Any]:
+            fresh = _fresh_baseline(("src/a.py", "a" * 40))
+            fresh["generated_at"] = f"2026-09-29T13:{len(outputs):02d}:00Z"  # 每次墙钟都不同
+            return fresh
+
+        monkeypatch.setattr(GS, "scan_tree", _scan)
+        for _ in range(2):
+            built: dict[str, bt.BuildEntry] = {_REL: _entry(_baseline_text())}
+            builder.regen_secrets_baseline(built)
+            outputs.append(built[_REL][1])
+
+        assert not builder.report["errors"]
+        assert outputs[0] == outputs[1], "同源树两次重生成必须逐字节相同（A5 幂等）"
+        assert json.loads(outputs[0])["generated_at"] == "2026-09-29T00:00:00Z", (
+            "时间戳取被重生成那份（来源）的值，而不是扫描当下"
+        )

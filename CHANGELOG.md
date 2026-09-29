@@ -22,6 +22,10 @@
   基线属**生成物**，唯一正确来源就是 T' 自身内容，故由 `build_delivery_tree.regen_secrets_baseline`
   重生成，三处 fail-closed（缺文件 / 被 `OVERRIDE_FILES` 占用 / detect-secrets 版本与仓库锁定
   不符均拒绝构建）；`verify_delivery.py` 的 A6 在导出的 T' 上跑交付版 `--check` 常驻兜底。
+  **首版漏掉的确定性坑**：重生成会把 detect-secrets 的墙钟 `generated_at` 一并写进 T'，于是
+  同源树两次构建产出不同 tree hash（实测 `2a1c2c8e…` ≠ `9693dfc9…`，文件数与差异数全同），
+  **A5 幂等当场判红**；现取"被重生成那份"的时间戳消掉该变量（该字段只写不读，不影响比对），
+  锁面 `test_build_delivery_tree.py::test_regen_is_byte_stable_across_scan_timestamps`。
 - **fix(scripts,secrets,#41)**: 同批抓到**第二个假门禁**：detect-secrets 默认只枚举 `git ls-files`，
   在非 git 目录（重生成用的临时目录、A6 用的临时 staging）里仅往 stderr 警告一句就产出
   **空 results 并 exit 0**——照默认实现会得到"空基线 + 永远绿的比对"，重生成与 A6 双双变摆设。
