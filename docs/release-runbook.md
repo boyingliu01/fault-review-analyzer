@@ -158,6 +158,8 @@ rm -f "$MSG"
 > （实测漏检 4 个，含 `docs/研发云集成改造方案.md` 的 `api_key` 合成占位）；已由
 > `gen_secrets_baseline._scan_env()` 注入 `GIT_CONFIG_*` 关闭。核对基线时若发现
 > "某文件明明有疑似项却不在基线里"，先查枚举面再查规则面。
+> 重生成还**必须字节稳定**：detect-secrets 的 `generated_at` 是墙钟值，直接写进 T' 会让
+> 两次构建 tree hash 不同 → **A5 幂等判红**（实测踩过）；现取被重生成那份的时间戳。
 
 
 ## 发布约束
