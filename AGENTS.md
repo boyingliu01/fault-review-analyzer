@@ -52,21 +52,61 @@ output/               # 生成报告 (可安全清理)
     三项的处置与理由见 `docs/研发云集成改造方案.md` §4-3 末尾。
 - Windows 注意: `scripts/sprint-gate.sh` 与 xp-gate 适配器按 `python` / `python3` 探测解释器，仅装 `py` 启动器（PATH 无 `python`）会触发 `Gate MS: working python/python3 not found in PATH` 并阻断；先激活虚拟环境或把 `.venv/Scripts` 加入 PATH。
 - 质量门禁: 本仓库使用 **xp-gate** hooks，随仓库开箱生效、**无需手动安装**。
-  - ⚠️ **"哪份钩子在跑"必须先确认**：`git config --global core.hooksPath` 在本机指向
-    `~/.config/xp-gate/hooks`，此时 `.git/hooks/pre-commit` **不被执行**，且该目录下的
-    `adapters/python.sh` 优先于仓库的 `githooks/adapters/python.sh`（查找顺序
-    global flat → global nested → project）。实测后果：本地 Gate 5 输出的覆盖率阈值
-    （`79.9%`）在本机任何可见配置里都不存在（`pyproject.toml` 是 82），且报告记
-    `"coverage": "N/A"` 仍判绿 → issue #45。**推论：判"某门禁是否生效"时，先看执行的是哪份
+  - 🔑 **提交前必须激活虚拟环境**（或把 `.venv/Scripts` 加入 PATH）。2026-09-30 实测：钩子可达后，
+    工具缺失**不是**静默放行——Gate 1 因 `ruff` 不在 PATH 而 SKIP，Gate 5 却按
+    `QUALITY-GATES-CODE-OF-CONDUCT.md` 直接 `❌ BLOCKED - Required tool 'pytest' not available`
+    阻断提交。即"忘记激活 venv ⇒ 提交被拦"，不会假绿，但会白白拦你一次。
+  - ⚠️ **"哪份钩子/适配器在跑"必须先确认**：`git config --global core.hooksPath` 在本机指向
+    `~/.config/xp-gate/hooks`，此时 `.git/hooks/pre-commit` **不被执行**，且
+    `~/.config/xp-gate/adapters/` 优先于仓库的 `githooks/`（查找顺序
+    global flat → global nested → project；`ADAPTER_DIR` 定则 `GATE_DIR` 跟着定，仓库 `githooks/`
+    **完全没有机会赢**）。历史后果：本地 Gate 5 用 `--cov=. --cov-fail-under=80`（`pyproject` 是
+    82 且 `source=["src"]`），把测试目录算进分母 ⇒ 实测 **76.49% 假红 BLOCKED**（14.5 分钟白跑），
+    报告还记 `"coverage": "N/A"` → issue #45。**推论：判"某门禁是否生效"时，先看执行的是哪份
     适配器，再读它的内容；改 `githooks/` 不等于改了本机实际跑的代码。**
-  - ⛔ **本机当前一条钩子都不执行**（2026-09-29 实测，issue #53）：`.git/config` 的**本地**
-    `core.hooksPath = E:/Study/LLM/Bug聚类分析/.git/hooks` 是 E→D 迁移留下的死路径
-    （E 盘已并入 D），git 在目录不存在时不报错、只是**静默找不到钩子**：
-    `git rev-parse --git-path hooks` 仍输出该 E: 路径，`git hook run pre-commit` 报
-    `error: cannot find a hook named pre-commit`。⇒ **本仓库的"门禁通过"在任何时候都必须手工补跑**
-    （ruff / mypy / pytest --cov / gitleaks 全历史 / `gen_secrets_baseline --check`），
-    或以 `git hook run pre-commit` 自检钩子是否可达。修复需改 git config（禁止在会话里代改）：
-    `git config --unset core.hooksPath` 回落到全局 xp-gate；换机/迁移后同类故障一律先跑这条自检。
+  - 🔴 **#45 的第二条病灶（同日 2026-09-30 实测并已修全局层）：Stage 2 的覆盖率数值永远解析不到**。
+    全局钩子体 `~/.config/xp-gate/hooks/pre-commit` 用
+    `coverage report --format=total | grep -o '[0-9]*%'` 取值，而 `--format=total` 输出的是
+    **不带 `%` 的裸数字**（本机实测输出 `89`）⇒ grep 恒空 ⇒ 每次都打
+    `⚠️ Could not determine Python coverage percentage` 而**该阶段从未真正核过百分比**（就是 `"coverage": "N/A"` 的由来）。
+    现已改为取前导数字，并把阈值从硬编码 80 改为**读本仓库 `pyproject` 的 `fail_under`**（读不到才回落 80）；
+    修后特征行 = `Python coverage: 89% ✅ (≥ 82%)`。原件备份 `~/.config/xp-gate/backup/pre-covfix-20260930/`。
+    **同一份硬编码仍在 npm 包 `@boyingliu01/xp-gate@0.19.3` 里，升级/`setup-global` 会覆盖回来。**
+  - ⚠️ **裸 `pytest` 曾经必须先连内网**（2026-09-30 实测，Gate 5 第二条假红）：钩子跑的是
+    `pytest --cov`（不带 `-m`），而 `tests/e2e/*` 需内网可达 + 真实 `DEVCLOUD_TOKEN`，离线机器上
+    `tests/e2e/cli/test_fetch.py` 两条 `getaddrinfo failed` ⇒ 套件全绿也 exit 1。
+    现已把 `-m "not e2e"` 收进 `pyproject [tool.pytest.ini_options] addopts`（单一事实源，命令行
+    `-m e2e` 会覆盖它），`tests/e2e/run_e2e_tests.py` 各分支相应补显式 `-m e2e`（否则默认排除后
+    它收集 0 条却看起来"跑过了"）。**推论：新增需要外部网络的测试一律放 `tests/e2e/` 或自己打
+    `@pytest.mark.e2e`，`tests/e2e/conftest.py` 会给该目录自动打标。**
+  - 🟢 **#45 的本机处置（2026-09-30，用户授权）**：已把仓库口径的 `gate-8.sh` 与 `adapters/python.sh`
+    **覆盖进全局层**（`~/.config/xp-gate/{adapters,hooks}/…`，原件备份在
+    `~/.config/xp-gate/backup/pre-sync-20260930/`）。两条硬教训：
+    ① **`xp-gate` 升级/`setup-global` 会把这两份覆盖回去**，复验判据 = 跑一次钩子，看是否出现
+      `→ Gate 8: Secret scanning (gitleaks + detect-secrets)...`（仓库版特征行）且覆盖率不再打印
+      `Required test coverage of 80%`；`tests/test_gate8_secret_gate.py` 只锁**仓库**那份，锁不到全局层。
+    ② 覆盖时**不要**连 `adapter-common.sh` 一起拷——全局那份（Sep 22）比仓库那份（Sep 14）新，
+      仓库的 `python.sh`/`gate-8.sh` 靠 `source … || true` 兜底，函数仍从全局 adapter-common 取得。
+  - ✅ **`core.hooksPath` 死路径已修**（原 ⛔ 条，2026-09-29 实测，issue #53）：`.git/config` 的**本地**
+    值曾是 E→D 迁移留下的 `E:/Study/LLM/Bug聚类分析/.git/hooks`（E 盘已并入 D），git 在目录不存在时
+    不报错、只是**静默找不到钩子**（`git hook run pre-commit` 报 `cannot find a hook named pre-commit`），
+    于是一整批提交（含 #41 的两笔）在零门禁下落地。现已 `git config --unset core.hooksPath` 回落全局
+    xp-gate（原值备份 `/tmp/git-config.before-unset.bak`，`git rev-parse --git-path hooks` 现输出
+    `C:\Users\think\.config\xp-gate\hooks`）。**规则：本仓库的 `core.hooksPath` 只允许为空或相对路径，
+    绝不写绝对盘符路径**（E→D 已因此全灭一次）。**换机/迁移后一律先跑
+    `git hook run pre-commit` 自检钩子可达**；改 `git config` 属会话外权限，须先取得用户明确指示。
+  - ⚠️ **本机 Node.js 曾不在 PATH**（2026-09-30 实测）：`C:\Program Files\nodejs` 未登记进用户 PATH
+    （`%APPDATA%\Roaming\npm` 已在），导致 Gate 4/6/9 的 `npx tsx` 全部 SKIP 且 `xp-gate` 命令本身跑不起来
+    （`doctor` 报 `Environment: Node.js: Not found`）。已追加该目录到用户 PATH（回滚文件
+    `C:\Users\think\user-path-before-nodejs.txt`），**需新开终端**才生效。
+  - ⚠️ **E→D 迁移的第二处后遗症：venv 的 console-script launcher**（2026-09-30 实测）：
+    `.venv/Scripts/pytest.exe`、`mypy.exe` 内嵌的是旧 E: 解释器路径，执行时**无输出、exit 1**（静默失败），
+    `ruff.exe`/`detect-secrets.exe` 却正常 ⇒ 判据是"`python -m pytest` 能跑 ≠ `pytest` 能用"。
+    修复：`python -m pip install --force-reinstall --no-deps pytest mypy`（重生成 launcher）。
+    **同一病灶当天在 `coverage.exe` 上复发一次**，且它更阴：钩子只用 `command -v coverage` 判可用性
+    （launcher 存在即通过），随后执行得到空输出 ⇒ Stage 2 报 `Could not determine …`，
+    与上面的 grep 缺陷叠成"看起来只是警告、实则从未核对百分比"。已同法修复，判据：
+    `coverage report --format=total` 当场输出 `89` 且 exit 0。
   - ⚠️ **不要运行 `pre-commit install`** —— 它会覆盖 xp-gate 的 `.git/hooks/pre-commit`，导致全部质量/安全门禁（含 Gate 8 密钥扫描）失效。`.pre-commit-config.yaml` 当前为 INACTIVE 备用参考。
 
 ## Build, Test, and Development Commands
@@ -95,8 +135,8 @@ pytest tests/test_pipeline.py::TestAnalysisPipeline -v
 pytest tests/test_pipeline.py::TestAnalysisPipeline::test_pipeline_init -v
 
 # 按标记运行
-pytest -m "not e2e" -v                    # 排除e2e测试
-pytest -m "e2e" -v                        # 仅e2e测试
+pytest -v                               # 默认已排除 e2e：-m "not e2e" 在 pyproject addopts 里
+pytest -m "e2e" -v                      # 仅 e2e（需内网可达 + 真实 DEVCLOUD_TOKEN）
 
 # 覆盖率检查 (阈值见下方 Coverage Requirements；勿在命令行重复传 --cov-fail-under)
 pytest -v --cov=src --cov-report=term-missing
@@ -267,7 +307,8 @@ with patch.object(pipeline, "_fetch_task", new_callable=AsyncMock) as mock_fetch
   - pytest-cov 会自动读取它，因此 CI 与 `githooks/adapters/python.sh` 都**不再**传 `--cov-fail-under`；
     在命令行重复传值会造成双写漂移（历史上 pyproject 是 79.9 而文档宣称 80%，两边都对不上）
   - 调阈值只改 pyproject，并同步更新其注释中记录的实测基线
-- 实测基线: 86.45%（2026-09-14，`pytest tests/ -m "not e2e" --cov=src`，1892 passed）
+- 实测基线: 88.99%（2026-09-30，裸 `pytest --cov`，2258 passed / 93 deselected；e2e 已由
+  `addopts` 默认排除，故与 CI 的 `-m "not e2e"` 同集合）
 - 排除: `src/cli/*`, `src/ui/*`, `tests/*`, 所有 `__init__.py`
 - 使用 `pytest -v --cov=src` 验证
 
@@ -310,8 +351,18 @@ docs(readme): update installation instructions
 - **清理输出** - `output/` 内容分享前执行 `python scripts/sanitize_output.py`，导出到 `output-sanitized/`：真实单号一致性映射、邮箱与私网 IP 打码；内网域名与客户名经 `SANITIZE_INNER_DOMAINS` / `SANITIZE_CUSTOMER_NAMES`（或 `--inner-domains` / `--customer-names`）注入占位——**脚本自身零硬编码机密**，映射表仅本机打印，勿随导出物分享。
 - **密钥检测（M4 三件套已于 2026-09-14 全部落地，不要再按"待落地"描述）**:
   - gitleaks — xp-gate **Gate 8** 主防线，**fail-closed**：本机未安装或异常退出一律 `exit 1` 阻断提交（附安装指引），
-    不再 SKIP 放行（`githooks/gate-8.sh:48-62`）。本机经 winget 装有 gitleaks 8.30.1，其包目录已在注册表用户 PATH，
+    不再 SKIP 放行（`githooks/gate-8.sh:51-65`）。本机经 winget 装有 gitleaks 8.30.1，其包目录已在注册表用户 PATH，
     **新开终端**即可直接解析，无需会话级 export。
+  - 🔴 **Gate 8 的第四个"假门禁"：扫描旗标用错**（2026-09-30 实测）。三层副本（仓库 `githooks/gate-8.sh`、
+    全局 `~/.config/xp-gate/{adapters,hooks}/gate-8.sh`、`@boyingliu01/xp-gate@0.19.3` 包内）都写
+    `gitleaks git --pre-commit`，而 8.30.1 下该旗标扫的是 **`git diff`（未暂存内容）**，不是待提交的暂存区。
+    实测（把真·随机高熵值写入 `LLM_API_KEY`（前缀 `sk-proj-`）并 `git add`）：`--pre-commit` **扫 0 字节 / no leaks
+    found / exit 0**，`--staged` **扫 125 字节 / leaks found: 1 / exit 1**。⇒ 在此之前"本地暂存面已闭环"
+    的说法不成立，密钥只能等 CI 全历史扫描（push 之后）才发现。仓库侧已改 `git --staged`
+    （`githooks/gate-8.sh:31`）并由 `tests/test_gate8_secret_gate.py` 用临时 git 仓库 + 真 gitleaks
+    **双向锁住**（暂存密钥必须 BLOCK / 干净暂存必须 PASS，另加调用行文本锁）；全局层同步见上文 #45 条。
+    **上游未修**：npm 包内的 `gate-8.sh` 仍是 `--pre-commit`，任何机器重跑 `setup-global`/升级都会把本机
+    覆盖回假门禁 ⇒ 复验判据见上文，别只信 `xp-gate doctor`（它只报"gitleaks available"，不报旗标）。
   - detect-secrets — 已并入 Gate 8 作**次要防线**（基线比对，仅拦 `.secrets.baseline` 之外的新增密钥）；
     基线由 `python scripts/gen_secrets_baseline.py` 跨平台重生成，重跑后须 `git add`。
     版本锁在 pyproject dev extra，**必须同时满足两条**：与 `.secrets.baseline` 的 `version` 一致
@@ -347,7 +398,10 @@ docs(readme): update installation instructions
     过不了 `generic-api-key` 的 entropy 3.5）。**写验证样本时务必用真·随机高熵值**：用
     `sk-proj-TESTONLYaBcDeFg…` 这类占位串去测会得到"规则抓不到该形态"的假结论（本仓踩过）。
     补前缀规则 + fixture 锁面属 M4 范围。
-  - 结论：**本地暂存面 + CI 全历史面双向已闭环**，因此向本仓库提交任何内容前，Gate 8 会真实拦截密钥形态字符串。
+  - 结论：**本地暂存面（`git --staged`，2026-09-30 起）+ CI 全历史面双向闭环**，因此向本仓库提交任何内容前，
+    Gate 8 会真实拦截密钥形态字符串。⚠️ 但"本地暂存面"有三个前提，缺一即退化为摆设：
+    ①钩子可达（`git hook run pre-commit` 自检，见上文质量门禁段）；②执行的是仓库口径的 `gate-8.sh`
+    而不是全局层那份（#45）；③旗标是 `--staged` 而不是 `--pre-commit`（本节）。
 - **LLM 出站 fail-closed**（`src/analyzer/llm_provider.py:19-23`）：`api_key` 非空而 `base_url` 为空时抛
   `ValueError` 拒绝启动，不再静默回落公网 `https://api.openai.com/v1`——内部生产故障载荷（真实客户名 /
   内部用户 ID / 源码 diff / 截图 OCR）绝不可无声外送。清空 `LLM_API_KEY` 即为显式禁用 LLM。

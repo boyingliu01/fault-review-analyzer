@@ -32,6 +32,25 @@
   （14.5 分钟白跑）且报告记 `"coverage": "N/A"`，而仓库口径（`--cov=src`，阈值由 `pyproject` 单源）
   实测 89.01%。**未修的是上游**：npm 包内仍是旧旗标与旧适配器，任何 `setup-global`/升级都会覆盖回去，
   复验方法写进 AGENTS.md 质量门禁段（看钩子输出是否出现 `gitleaks + detect-secrets` 特征行）。
+- **fix(gates,#53,#45)**: 补掉同批遗留的**第三条假门禁与第二条假红**，并把 #53 的双向证据补齐。
+  ① **假红**：钩子跑的是裸 `pytest --cov`（不带 `-m`），而 `tests/e2e/*` 需内网 + 真实
+  `DEVCLOUD_TOKEN`——离线机器上 `tests/e2e/cli/test_fetch.py` 两条 `getaddrinfo failed`
+  使套件 2258 passed 也 exit 1，Gate 5 恒拦。已把 `-m "not e2e"` 收进
+  `[tool.pytest.ini_options] addopts`（单一事实源，命令行 `-m e2e` 可覆盖），并给
+  `tests/e2e/run_e2e_tests.py` 各分支补显式 `-m e2e`（否则默认排除后它收集 0 条仍看似"跑过了"）。
+  ② **假门禁**：全局钩子 Stage 2 用 `coverage report --format=total | grep -o '[0-9]*%'` 取百分比，
+  而该命令输出的是**不带 `%` 的裸数字**（本机 `89`）⇒ grep 恒空 ⇒ 每次都只警告
+  `Could not determine Python coverage percentage`，**该阶段从未真正核对过百分比**（正是 #45 的
+  `"coverage": "N/A"`）。同批触发因素还有第三个坏 launcher：`.venv/Scripts/coverage.exe` 内嵌死路径、
+  执行静默 exit 1，而钩子只用 `command -v coverage` 判可用。已改：取前导数字 + 阈值改读本仓库
+  `pyproject` 的 `fail_under`（读不到才回落 80）+ `pip install --force-reinstall --no-deps coverage`；
+  原件备份 `~/.config/xp-gate/backup/pre-covfix-20260930/`，**npm 包内同款未修**（`setup-global`/升级会覆盖回来）。
+  ③ **双向证据**（均为真实 `git commit` / `git hook run pre-commit` 集成态，非单测模拟）：
+  **该红会红** = 暂存面放真·随机高熵假 key → Gate 8 `leaks found: 1`、`❌ BLOCKED`、exit 1；
+  **该绿会绿** = 撤下探针后 `129eccd` 走完 Gate 0–12 全 PASS，含
+  `Python coverage: 89% ✅ (≥ 82%)` 与 Gate 8 `✅ PASSED - No secrets detected`。
+  ④ 文案侧：AGENTS.md 文档中引述的假 key 形态改写成"`LLM_API_KEY`（前缀 `sk-proj-`）"，
+  因为 `KEY="值"` 这种写法会被 detect-secrets 的 Secret Keyword 判为基线外新密钥（本轮实测 2 处）。
 
 - **chore(delivery,#41)**: 交付验收清单重基线（issue #41 收口）——四件事把"验收通过"从拿不到
   变成可重复拿到。① **61 条 A1 清单外差异逐条定性**（全部是「主线前进、交付清单没跟上」，裁定

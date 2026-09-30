@@ -156,7 +156,8 @@ exclude_lines = [
 # "Required test coverage of X% reached"），因此 githooks/adapters/python.sh 与 CI
 # 一律**不再**重复传 --cov-fail-under，避免多处硬编码漂移（曾出现 pyproject=79.9
 # 与文档宣称 80% 不一致）。
-# 基线：2026-09-14 实测 `pytest tests/ -m "not e2e" --cov=src` = 86.45%
+# 基线：2026-09-30 实测裸 `pytest --cov` = 88.99%（2258 passed / 93 deselected）。
+# 此前记录：2026-09-14 `pytest tests/ -m "not e2e" --cov=src` = 86.45%
 # （8823 stmts / 993 miss / 2524 branch / 347 partial，1892 passed）。
 # 取 82 而非贴近 86：CI 上 e2e 因无 DEVCLOUD_TOKEN 全部 skip，86.45% 是下界而非
 # 上界，此处留出后续重构批次的波动余量；提高阈值时请同步改写此处基线。
