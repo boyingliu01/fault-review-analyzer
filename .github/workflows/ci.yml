@@ -57,6 +57,18 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
 
+    - name: Install gitleaks (Gate 8 behavior locks need it)
+      # tests/test_gate8_secret_gate.py 在 gitleaks 缺失时**整域 skip**，而 skip 在 CI 上算绿。
+      # 没有这一步，"暂存密钥必须阻断提交"那条主防线的双向锁只活在作者本机，CI 永远假绿。
+      uses: ./.github/actions/install-gitleaks
+
+    - name: Assert gitleaks is reachable
+      # 把"静默 skip"变成"硬失败"：上面那步没接通 PATH 时，pytest 依旧全绿，门禁形同摆设。
+      run: |
+        set -euo pipefail
+        command -v gitleaks
+        gitleaks version
+
     - name: Run tests
       # -m "not e2e"：e2e 需要真实 DEVCLOUD_TOKEN（tests/e2e 全域 92 条，实测
       # 全部带 e2e 标记）。不排除时它们在 CI 上只是 skip，但会参与收集与网络预检，
@@ -120,14 +132,13 @@ jobs:
       run: python scripts/gen_secrets_baseline.py --check
 
     - name: Gitleaks (full-history secret scan)
-      # 固定版本二进制（避免供应链漂移）+ 仓库自带 .gitleaks.toml 规则；无需 action license。
-      # 版本与本机 xp-gate Gate 8 用的 gitleaks 对齐（8.30.1），否则本地绿 / CI 红的
-      # 规则差异无从解释。
-      run: |
-        VERSION=8.30.1
-        curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz" -o gitleaks.tar.gz
-        tar -xzf gitleaks.tar.gz gitleaks
-        ./gitleaks detect --config .gitleaks.toml --redact --exit-code 1
+      # 固定版本二进制由 composite action 装进 PATH（与 test job 同一份安装口径，
+      # 版本号只写一处）。仓库自带 .gitleaks.toml 规则；无需 action license。
+      uses: ./.github/actions/install-gitleaks
+
+    - name: Scan full history
+      # 8.30.1 下 `detect` 需要 git 仓库，工作目录即 checkout 出来的仓库根。
+      run: gitleaks detect --config .gitleaks.toml --redact --exit-code 1
 
   build:
     # 交付面：五个门禁全绿才打包，避免把红了门禁的树推成 release 产物

@@ -6,6 +6,27 @@
 
 ## [Unreleased]
 
+- **fix(gates,ci,#53,#45)**: Delphi R1 的 Major 处置，三条都指向同一个病灶——**判据必须能在别人的机器上
+  判假**，否则只是作者本机的叙述。① **CI 假绿**：`tests/test_gate8_secret_gate.py` 在 gitleaks 缺失时
+  整域 skip，而 skip 在 CI 算绿 ⇒ 那条主防线的双向锁此前从未在 CI 执行过。新增
+  `.github/actions/install-gitleaks`（固定 8.30.1 装进 PATH），`test` job 使用它并紧跟一步
+  `command -v gitleaks`（PATH 没接通时 pytest 依旧全绿，这里把它变成硬失败），`security` job 改用同一
+  action，版本号不再写两遍。② **全局层漂移无判据**：xp-gate 解析顺序是 global flat → global nested →
+  project，改完仓库 `githooks/gate-8.sh` 后本机执行的仍是 `~/.config/xp-gate` 那份旧副本。新增
+  `scripts/sync_xp_gate.py`：`--check` 同时判**全局副本内容漂移**、**钩子目录不可达**（#53 原始症状）、
+  **钩子体里 `COVERAGE_PERCENT=$(… | grep -o '[0-9]*%')` 这条已知病灶被 npm 覆盖回来**
+  （`--format=total` 输出裸数字 ⇒ grep 永不匹配，就是 #45 的 `"coverage": "N/A"` 仍判绿的由来；判据只看
+  赋值行，修复说明的注释里合法出现该字符串不算红）；`--sync` 覆盖前逐份进 `backup/auto-<UTC>/`，
+  且**绝不改 git config**（不可达只打印 `git config --unset core.hooksPath` 交人执行）。
+  锁面 `tests/scripts/test_sync_xp_gate.py`（6 条，含"该绿会绿"的注释误报回归）。本机已 `--sync`，
+  `--check` 现输出 8 份副本一致。③ **同批小改动**：Gate 8 报告路径可用 `GITLEAKS_REPORT_PATH` 覆盖
+  （不再多个临时仓库抢 `/tmp/gitleaks-report.json`）；`run_e2e_tests.py` 的 `--ui` 分支改用 ignore 收窄，
+  并对 pytest exit 5（0 collected）明确报错——漏传 `-m e2e` 时"跑了 0 条"与"全绿"在输出上无法区分；
+  `tests/ui/test_streamlit_app.py` 的 `default_timeout` 10 → 30（同数据探针实测 warm run 1.79s、
+  进程内首次约 5s 且 `at.exception` 为空 ⇒ 冷启动导入预算不足而非渲染缺陷，断言未放宽）。
+  **两个覆盖率数字的口径**：上面第 ④ 条记的 **89.01%** 是钩子那条
+  `pytest --exitfirst --tb=short --cov=src -m "not e2e"`，**88.99%** 是裸 `pytest --cov`（全套 2258 passed
+  / 93 deselected）；分母同为 `src`，差别在 `-x` 与用例集合，不是同一命令的两次读数。
 - **fix(gates,secrets,#53)**: 抓到**第四个假门禁**（比 #53 本身更严重）：Gate 8 主防线用
   `gitleaks git --pre-commit`，而 gitleaks 8.30.1 下该旗标扫的是 **`git diff`（未暂存内容）**，不是
   待提交的暂存区。把真·随机高熵值写入 `LLM_API_KEY`（前缀 `sk-proj-`）并 `git add` 后实测：`--pre-commit`
