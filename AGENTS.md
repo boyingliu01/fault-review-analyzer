@@ -79,12 +79,21 @@ output/               # 生成报告 (可安全清理)
     `-m e2e` 会覆盖它），`tests/e2e/run_e2e_tests.py` 各分支相应补显式 `-m e2e`（否则默认排除后
     它收集 0 条却看起来"跑过了"）。**推论：新增需要外部网络的测试一律放 `tests/e2e/` 或自己打
     `@pytest.mark.e2e`，`tests/e2e/conftest.py` 会给该目录自动打标。**
+    **默认排除不等于永不运行**——以下三种情况必须显式 `pytest -m e2e`（或
+    `python tests/e2e/run_e2e_tests.py --cli|--pipeline|--ui`）跑一遍，且在内网 + 真实
+    `DEVCLOUD_TOKEN` 的环境下跑：① 改过 `tests/e2e/` 任何文件；② 改过 `src/api/`、`src/cache/`
+    或研发云契约（这批改动的真实效果只有联网才可见）；③ 发版前（CI 五个 job 全是 `-m "not e2e"`，
+    它们绿了不代表集成面绿）。漏跑不会有任何报警：默认集合里压根没有它们。
   - 🟢 **#45 的本机处置（2026-09-30，用户授权）**：已把仓库口径的 `gate-8.sh` 与 `adapters/python.sh`
     **覆盖进全局层**（`~/.config/xp-gate/{adapters,hooks}/…`，原件备份在
     `~/.config/xp-gate/backup/pre-sync-20260930/`）。两条硬教训：
-    ① **`xp-gate` 升级/`setup-global` 会把这两份覆盖回去**，复验判据 = 跑一次钩子，看是否出现
-      `→ Gate 8: Secret scanning (gitleaks + detect-secrets)...`（仓库版特征行）且覆盖率不再打印
-      `Required test coverage of 80%`；`tests/test_gate8_secret_gate.py` 只锁**仓库**那份，锁不到全局层。
+    ① **`xp-gate` 升级/`setup-global` 会把这两份覆盖回去**。**跨机复验判据 = `python scripts/sync_xp_gate.py --check`**
+      （只读，exit 1 即不一致；它同时判三件事：全局副本内容漂移、钩子目录不可达、以及钩子体里
+      `COVERAGE_PERCENT=$(… | grep -o '[0-9]*%)` 那条旧病灶被 npm 写回来）。修复动作是同脚本的
+      `--sync`（覆盖前逐份进 `~/.config/xp-gate/backup/auto-<UTC>/`，**不改 git config**）。
+      人类可读的特征行仍然成立：跑钩子应看到 `→ Gate 8: Secret scanning (gitleaks + detect-secrets)...`
+      且覆盖率不再打印 `Required test coverage of 80%`；但**不要**再靠肉眼看它——`tests/test_gate8_secret_gate.py`
+      只锁**仓库**那份，锁不到全局层，`xp-gate doctor` 也只报"gitleaks available"、不报旗标。
     ② 覆盖时**不要**连 `adapter-common.sh` 一起拷——全局那份（Sep 22）比仓库那份（Sep 14）新，
       仓库的 `python.sh`/`gate-8.sh` 靠 `source … || true` 兜底，函数仍从全局 adapter-common 取得。
   - ✅ **`core.hooksPath` 死路径已修**（原 ⛔ 条，2026-09-29 实测，issue #53）：`.git/config` 的**本地**
@@ -107,6 +116,20 @@ output/               # 生成报告 (可安全清理)
     （launcher 存在即通过），随后执行得到空输出 ⇒ Stage 2 报 `Could not determine …`，
     与上面的 grep 缺陷叠成"看起来只是警告、实则从未核对百分比"。已同法修复，判据：
     `coverage report --format=total` 当场输出 `89` 且 exit 0。
+  - 🔴 **同一类病灶的第四处：Gate 1 的 shellcheck 此前从未执行过**（2026-09-30 实测，`deb6d1f` 提交时暴露）。
+    钩子继承**调用它的那次 shell 的 PATH**；那次 Bash 只 export 了 `.venv/Scripts` + nodejs，
+    `shellcheck`（在 `~/scoop/shims`）不在其中，于是 shell 分支被跳过，`githooks/gate-8.sh` 缺
+    shebang/shell 指令（SC2148）一直没被核过。把 scoop 补进 PATH 后 Gate 1 立刻以
+    `baseline: 0, current: 1` 阻断。**推论：某门禁"从没报过红"先查它依赖的工具在不在 PATH，再下结论说它通过过；
+    同一提交在不同 PATH 下得到的绿灯不是同一件事。** 现 `githooks/gate-8.sh` 首行为
+    `# shellcheck shell=bash`（它被 source 而非执行，故不给 shebang）。**同族
+    `githooks/gate-{3,4,7,9}.sh` 同样缺该指令**，本次未一并改（不在 diff 面内），下次动它们时补。
+  - ⚠️ **下列"恢复文件"只在本机存在，换机/迁移后即失效**，因此**不能**当跨机复验判据，判据一律写命令：
+    `/tmp/git-config.before-unset.bak`（#53 前的 `core.hooksPath` 原值）、
+    `C:\Users\think\user-path-before-nodejs.txt`（追加 nodejs 前的用户 PATH 原值）、
+    `~/.config/xp-gate/backup/{pre-sync-20260930,pre-covfix-20260930,auto-<UTC>}/`（全局层被覆盖前的原件）。
+    对应的可重跑判据分别是：`git hook run pre-commit`（钩子可达）、`xp-gate doctor`（工具齐备）、
+    `python scripts/sync_xp_gate.py --check`（全局层与仓库口径一致）。
   - ⚠️ **不要运行 `pre-commit install`** —— 它会覆盖 xp-gate 的 `.git/hooks/pre-commit`，导致全部质量/安全门禁（含 Gate 8 密钥扫描）失效。`.pre-commit-config.yaml` 当前为 INACTIVE 备用参考。
 
 ## Build, Test, and Development Commands
@@ -309,6 +332,9 @@ with patch.object(pipeline, "_fetch_task", new_callable=AsyncMock) as mock_fetch
   - 调阈值只改 pyproject，并同步更新其注释中记录的实测基线
 - 实测基线: 88.99%（2026-09-30，裸 `pytest --cov`，2258 passed / 93 deselected；e2e 已由
   `addopts` 默认排除，故与 CI 的 `-m "not e2e"` 同集合）
+- **两个读数不是同一命令的两次测量，不要互相"修正"**：88.99% = 裸 `pytest --cov`；
+  89.01% = 本地 Gate 5 那条 `pytest --exitfirst --tb=short --cov=src -m "not e2e"`
+  （分母同为 `src`，差别在 `-x` 与用例集合）。调阈值或核对门禁时以**自己实际跑的命令**为准。
 - 排除: `src/cli/*`, `src/ui/*`, `tests/*`, 所有 `__init__.py`
 - 使用 `pytest -v --cov=src` 验证
 
@@ -378,6 +404,9 @@ docs(readme): update installation instructions
     基线核对（检出基线外新密钥即 `exit 1`；**不要退回 `detect-secrets scan --baseline` 那种写法——
     它只把更新后的基线打到 stdout，恒退出 0，当门禁是摆设**）+ gitleaks **8.30.1 固定版本**（与本机对齐）
     全历史 `detect --redact --exit-code 1`。本机全历史实测 no leaks found / exit 0。
+    安装口径抽在 `.github/actions/install-gitleaks`，`test` job 也用同一个 action 把 gitleaks 放进
+    PATH，并紧跟一步 `command -v gitleaks`——否则 `tests/test_gate8_secret_gate.py` 三条行为锁在
+    缺 gitleaks 的 runner 上**整域 skip 而 skip 算绿**（2026-09-30 Delphi R1 的 C-1 Major 就是这个）。
   - ⚠️ **detect-secrets 的枚举面在非 git 目录里是空的**：`scan` 默认只走 `git ls-files`，非 git 目录
     下它仅往 stderr 警告一句，然后产出**空 results 并 exit 0**（2026-09-29 #41 实测）。交付构建器要在
     临时目录里重生成 `.secrets.baseline`、A6 要在临时 staging 上跑 `--check`，若沿用默认枚举就会得到
