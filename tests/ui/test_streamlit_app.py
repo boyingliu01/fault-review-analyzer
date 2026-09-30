@@ -36,7 +36,13 @@ def app(tmp_path: Path, monkeypatch):
     )
     # 将 review_data 的 _OUT_DIR 指向临时目录
     monkeypatch.setattr("src.ui.review_data._OUT_DIR", tmp_path)
-    at = AppTest.from_file(str(APP_PATH), default_timeout=10)
+    # default_timeout 覆盖的是**首次 run 的冷启动**：AppTest 把 `src/ui/streamlit_app.py` 的
+    # 全部导入（pandas/plotly/分析链）算进这一秒数。原值 10 在本机是边际值——2026-09-30 实测
+    # 全套跑时该文件第一条 `RuntimeError: AppTest script run timed out after 10(s)`，
+    # 同一条命令单跑也超时，但整文件跑 24 条全绿；用同数据探针实测 warm run=1.79s、
+    # 进程内首次 run≈5s 且 `at.exception` 为空。即"超时"而非渲染缺陷，故把预算抬到 30，
+    # 断言（not app.exception）不放宽。
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30)
     return at
 
 

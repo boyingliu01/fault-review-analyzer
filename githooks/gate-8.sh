@@ -1,3 +1,5 @@
+# shellcheck shell=bash
+# 本文件由 pre-commit **source**（不是可执行程序），所以给 shellcheck 目标 shell 指令而非 shebang。
 # ============================================================================
 # GATE 8: Secret Scanning (gitleaks + detect-secrets)
 # Detects secrets (API keys, passwords, tokens) in staged files.
@@ -28,7 +30,7 @@ if [ -n "$GITLEAKS_CMD" ]; then
   # pre-commit time is empty for fully-staged work → gitleaks reports "0 bytes
   # scanned / no leaks found / exit 0" and the gate is vacuous (measured 2026-09-30
   # with gitleaks 8.30.1: --pre-commit 0 bytes PASS, --staged 125 bytes FAIL).
-  GITLEAKS_OUTPUT=$($GITLEAKS_CMD git --staged --redact --no-banner $GITLEAKS_CONFIG --report-format=json --report-path=/tmp/gitleaks-report.json 2>&1)
+  GITLEAKS_OUTPUT=$($GITLEAKS_CMD git --staged --redact --no-banner $GITLEAKS_CONFIG --report-format=json --report-path="${GITLEAKS_REPORT_PATH:-/tmp/gitleaks-report.json}" 2>&1)
   GITLEAKS_EXIT=$?
 
   if [ "$GITLEAKS_EXIT" -eq 0 ]; then

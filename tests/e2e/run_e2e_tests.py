@@ -30,7 +30,10 @@ def run_tests(args):
     elif args.pipeline:
         cmd.extend(["-m", "e2e", "--ignore=tests/e2e/cli/", "--ignore=tests/e2e/ui/"])
     elif args.ui:
-        cmd.extend(["-m", "e2e", "tests/e2e/ui/"])
+        # Base cmd already carries `tests/e2e/` as the positional; appending
+        # `tests/e2e/ui/` makes pytest run the UNION (all e2e), not just UI.
+        # Narrow with ignores instead, matching the cli/pipeline branches.
+        cmd.extend(["-m", "e2e", "--ignore=tests/e2e/cli/", "--ignore=tests/e2e/pipeline/"])
     else:
         # 运行所有 E2E 测试（跳过需要真实浏览器的 UI 测试，除非指定）
         cmd.extend(["-m", "e2e"])

@@ -1,0 +1,31 @@
+name: 安装 gitleaks（固定版本）
+
+description: >
+  把 gitleaks 8.30.1 装进 `$HOME/.local/bin` 并写入 PATH。抽成 composite action 的理由
+  和 setup-env 同源：版本号和下载方式此前在 security job 里写了一次，test job 又需要
+  同一版本（Gate 8 行为锁要真跑 gitleaks），两处各写一份就会重演"CI=80 / pyproject=82"
+  那种双写漂移。固定二进制而非 community action：避免供应链漂移，也无需 action license。
+  版本必须与本机 xp-gate Gate 8 保持一致，否则"本地绿 / CI 红"的规则差异无从解释。
+
+inputs:
+  version:
+    description: "gitleaks release 版本（不带 v 前缀）"
+    required: false
+    default: "8.30.1"
+
+runs:
+  using: composite
+  steps:
+    - name: Download and install pinned gitleaks
+      shell: bash
+      run: |
+        set -euo pipefail
+        VERSION="${{ inputs.version }}"
+        curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+        tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+        mkdir -p "$HOME/.local/bin"
+        install -m 0755 /tmp/gitleaks "$HOME/.local/bin/gitleaks"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        # 这里只能用绝对路径自检：composite action 里写入的 $GITHUB_PATH 要对**调用方的后续
+        # 步骤**才生效，同一步内不保证已进 PATH。PATH 是否真的接通由调用方单独断言。
+        "$HOME/.local/bin/gitleaks" version
