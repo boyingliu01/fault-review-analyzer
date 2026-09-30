@@ -24,8 +24,11 @@ if [ -n "$GITLEAKS_CMD" ]; then
     GITLEAKS_CONFIG="--config=.gitleaks.toml"
   fi
 
-  # Run gitleaks on staged changes only (pre-commit mode for speed)
-  GITLEAKS_OUTPUT=$($GITLEAKS_CMD git --pre-commit --redact --no-banner $GITLEAKS_CONFIG --report-format=json --report-path=/tmp/gitleaks-report.json 2>&1)
+  # Scan the STAGED diff. `--pre-commit` scans `git diff` (unstaged), which at
+  # pre-commit time is empty for fully-staged work → gitleaks reports "0 bytes
+  # scanned / no leaks found / exit 0" and the gate is vacuous (measured 2026-09-30
+  # with gitleaks 8.30.1: --pre-commit 0 bytes PASS, --staged 125 bytes FAIL).
+  GITLEAKS_OUTPUT=$($GITLEAKS_CMD git --staged --redact --no-banner $GITLEAKS_CONFIG --report-format=json --report-path=/tmp/gitleaks-report.json 2>&1)
   GITLEAKS_EXIT=$?
 
   if [ "$GITLEAKS_EXIT" -eq 0 ]; then

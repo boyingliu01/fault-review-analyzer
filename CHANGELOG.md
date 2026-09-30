@@ -6,6 +6,33 @@
 
 ## [Unreleased]
 
+- **fix(gates,secrets,#53)**: 抓到**第四个假门禁**（比 #53 本身更严重）：Gate 8 主防线用
+  `gitleaks git --pre-commit`，而 gitleaks 8.30.1 下该旗标扫的是 **`git diff`（未暂存内容）**，不是
+  待提交的暂存区。把真·随机高熵值写入 `LLM_API_KEY`（前缀 `sk-proj-`）并 `git add` 后实测：`--pre-commit`
+  **扫 0 字节 / no leaks found / exit 0**，`--staged` **扫 125 字节 / leaks found: 1 / exit 1**
+  （同一份内容、同一份 `.gitleaks.toml`）。⇒ 仓库三层副本（`githooks/gate-8.sh`、
+  `~/.config/xp-gate/{adapters,hooks}/gate-8.sh`、`@boyingliu01/xp-gate@0.19.3` 包内）都是这一个旗标，
+  此前 AGENTS.md 宣称的"本地暂存面已闭环"不成立，密钥只能等 CI 全历史扫描（push 之后）才发现。
+  仓库侧改为 `git --staged`，锁面 `tests/test_gate8_secret_gate.py`：用临时 git 仓库 + 真 gitleaks
+  跑真实 `githooks/gate-8.sh`，双向验证（暂存密钥必须 `exit 1` BLOCK / 干净暂存必须 PASS），
+  外加只判调用行的文本锁（注释里允许出现旧旗标名）。
+- **fix(gates,env,#53)**: 修好"本仓库一条钩子都不执行"（issue #53）并顺带清掉 E→D 迁移的两处后遗症，
+  四条判据都可重跑。① `.git/config` 本地 `core.hooksPath` 指向已消失的 `E:/…/.git/hooks`，git 在目录
+  不存在时**静默找不到钩子**（`git hook run pre-commit` 报 `cannot find a hook named pre-commit`）——
+  已 `git config --unset core.hooksPath` 回落全局 xp-gate，原值备份 `/tmp/git-config.before-unset.bak`，
+  现 `git rev-parse --git-path hooks` 输出 `C:\Users\think\.config\xp-gate\hooks`；
+  ② `.venv/Scripts/pytest.exe`、`mypy.exe` 内嵌旧 E: 解释器路径，执行时**无输出、exit 1**
+  （`python -m pytest` 却能跑，故极易误判），已 `pip install --force-reinstall --no-deps pytest mypy`
+  重生成 launcher；③ `C:\Program Files\nodejs` 从未登记进用户 PATH（`Roaming\npm` 已在），
+  导致 Gate 4/6/9 的 `npx tsx` 全 SKIP 且 `xp-gate` 命令本身不可用（`doctor` 报
+  `Environment: Node.js: Not found`）——已追加，回滚文件 `C:\Users\think\user-path-before-nodejs.txt`；
+  ④ #45 的本机处置：全局层实际执行的 `gate-8.sh`/`adapters/python.sh` 覆盖为仓库口径（原件备份
+  `~/.config/xp-gate/backup/pre-sync-20260930/`）。这条修掉的是**假红**：过期适配器用
+  `pytest --cov=. --cov-fail-under=80` 把 `tests/` 与根脚本算进分母，实测 **76.49% 阻断提交**
+  （14.5 分钟白跑）且报告记 `"coverage": "N/A"`，而仓库口径（`--cov=src`，阈值由 `pyproject` 单源）
+  实测 89.01%。**未修的是上游**：npm 包内仍是旧旗标与旧适配器，任何 `setup-global`/升级都会覆盖回去，
+  复验方法写进 AGENTS.md 质量门禁段（看钩子输出是否出现 `gitleaks + detect-secrets` 特征行）。
+
 - **chore(delivery,#41)**: 交付验收清单重基线（issue #41 收口）——四件事把"验收通过"从拿不到
   变成可重复拿到。① **61 条 A1 清单外差异逐条定性**（全部是「主线前进、交付清单没跟上」，裁定
   T' 随包取主线新版），每条带 `# 提交号：理由` 尾注，另有 2 条陈旧条目（已回等却还挂在账上）

@@ -114,7 +114,12 @@ packages = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
-addopts = "-v --tb=short --ignore=tests/e2e/ui"
+# `-m "not e2e"` 放在这里而不是各调用点重复传：门禁钩子跑的是裸 `pytest --cov`，
+# 而 tests/e2e/* 需要内网可达 + 真实 DEVCLOUD_TOKEN（tests/e2e/conftest.py 自动打标）。
+# 不在默认集合里排除，离线机器上 Gate 5 就会被两条网络失败恒拦（2026-09-30 实测
+# getaddrinfo failed ×2 → exit 1）。命令行传 `-m e2e` 会覆盖此默认值，CI 的显式
+# `-m "not e2e"` 同样幂等。
+addopts = "-v --tb=short --ignore=tests/e2e/ui -m \"not e2e\""
 filterwarnings = [
     "ignore::DeprecationWarning",
     "ignore::starlette.exceptions.StarletteDeprecationWarning",

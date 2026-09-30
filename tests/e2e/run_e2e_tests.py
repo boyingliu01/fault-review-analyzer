@@ -23,14 +23,17 @@ def run_tests(args):
     cmd = [sys.executable, "-m", "pytest", "tests/e2e/", "-v"]
 
     # 根据参数添加标记过滤器
+    # 每条分支都必须显式传 -m e2e：pyproject 的 addopts 默认 `-m "not e2e"`（离线门禁），
+    # 命令行 -m 会覆盖它；漏传会让本脚本收集到 0 条测试而"全绿"。
     if args.cli:
         cmd.extend(["-m", "e2e", "--ignore=tests/e2e/ui/", "--ignore=tests/e2e/pipeline/"])
     elif args.pipeline:
         cmd.extend(["-m", "e2e", "--ignore=tests/e2e/cli/", "--ignore=tests/e2e/ui/"])
     elif args.ui:
-        cmd.append("tests/e2e/ui/")
+        cmd.extend(["-m", "e2e", "tests/e2e/ui/"])
     else:
         # 运行所有 E2E 测试（跳过需要真实浏览器的 UI 测试，除非指定）
+        cmd.extend(["-m", "e2e"])
         if not args.ui:
             cmd.extend(["--ignore=tests/e2e/ui/"])
 
