@@ -6,6 +6,7 @@ from collections import OrderedDict
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
+import httpx
 import numpy as np
 from openai import AsyncOpenAI
 
@@ -134,10 +135,22 @@ class EmbeddingGenerator:
                 "custom-openai",
                 "sentence-transformers",
             ):
+                # 显式注入 trust_env=False 的 httpx client（与 LLMProvider 同因）：
+                # AsyncOpenAI 在未传 http_client= 时会自建一个 trust_env=True 的 client，
+                # 进而解析环境代理变量。畸形 NO_PROXY token（如 "[::1]"）会被
+                # httpx._utils.get_environment_proxies() 展开成非法 URL 模式，使构造期直接抛
+                # httpx.InvalidURL: Invalid port: ':1]'（实测：畸形 NO_PROXY 下裸
+                # AsyncOpenAI() 复现，注入本 client 后正常）。企业网络中亦避免系统代理
+                # 干扰内网域名（同 APIClient）。
+                #
+                # ⚠️ 两条分支**各建各的**，不要提到 if 之外共用：`sentence-transformers`
+                # 分支根本不用 HTTP client（见下），共用会让它凭空多出一个永不关闭的
+                # 连接池（`AsyncOpenAI.close()` 只管自己持有的那个）。
                 if self.provider == "zhipu":
                     self._client = AsyncOpenAI(
                         api_key=self.api_key,
                         base_url="https://open.bigmodel.cn/api/paas/v4/",
+                        http_client=httpx.AsyncClient(trust_env=False, timeout=600.0),
                     )
                 elif self.provider == "sentence-transformers":
                     # 本地模型不需要 HTTP client，_init_local_model 初始化后直接调用
@@ -146,6 +159,7 @@ class EmbeddingGenerator:
                     self._client = AsyncOpenAI(
                         api_key=self.api_key,
                         base_url=self.base_url,
+                        http_client=httpx.AsyncClient(trust_env=False, timeout=600.0),
                     )
             elif self.provider == "local":
                 pass
@@ -214,8 +228,6 @@ class EmbeddingGenerator:
             raise
 
     async def _embed_volcengine_vision(self, text: str) -> list[float]:
-        import httpx
-
         base_url = (self.base_url or "").rstrip("/")
         if not base_url.endswith("/embeddings/multimodal"):
             if base_url.endswith("/embeddings"):
@@ -233,7 +245,11 @@ class EmbeddingGenerator:
             "input": [{"type": "text", "text": text}],
         }
 
-        async with httpx.AsyncClient() as client:
+        # trust_env=False 同 _get_client()：裸构造同样会在构造期解析环境代理变量并被
+        # 畸形 NO_PROXY token 打死（实测 bare httpx.AsyncClient() -> InvalidURL）。
+        # timeout= 显式给到 client 级：原代码只在请求级传 timeout=30，连接建立阶段仍吃
+        # httpx 默认的 5s，与"仅文本 embedding 走这条多模态通道"的长尾延迟不匹配。
+        async with httpx.AsyncClient(trust_env=False, timeout=60.0) as client:
             response = await client.post(base_url, json=payload, headers=headers, timeout=30)
             if response.status_code != 200:
                 raise Exception(f"HTTP {response.status_code}: {response.text}")

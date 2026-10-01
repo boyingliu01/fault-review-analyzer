@@ -435,6 +435,40 @@ docs(readme): update installation instructions
   `ValueError` 拒绝启动，不再静默回落公网 `https://api.openai.com/v1`——内部生产故障载荷（真实客户名 /
   内部用户 ID / 源码 diff / 截图 OCR）绝不可无声外送。清空 `LLM_API_KEY` 即为显式禁用 LLM。
   复盘分析类调用的 `LLM_TEMPERATURE` 必须 **< 0.2**（默认 0.1）。
+- 🔴 **构造 `httpx` 客户端时必须显式决定代理来源：`trust_env=False`，或显式传 `proxy=`/`mounts=`**
+  （2026-10-01 实测立规；同类缺陷当时一次抓出 **3 处**实例）。`httpx.AsyncClient()` 默认 `trust_env=True`，
+  会在 `__init__` 里读 `HTTP(S)_PROXY` / `NO_PROXY`；**`NO_PROXY` 里出现 `[::1]` 这类畸形 token 时，
+  `httpx._utils.get_environment_proxies()` 会产出畸形键 `all://*[::1]`，并当场抛
+  `httpx.InvalidURL: Invalid port: ':1]'`** —— 后果不是"某次请求失败"而是**对象根本构造不出来**：
+  `create_app()` 整体不可用、`AsyncOpenAI` 构造即崩、`EmbeddingGenerator._get_client()` 直接抛。
+  - **判据（实测，httpx 0.28.1）**：`AsyncClient.__init__` 里
+    `allow_env_proxies = trust_env and transport is None`（`httpx/_client.py`）。五条实测结论：
+    ①`trust_env=False` ⇒ OK；②显式 `proxy=<值>` ⇒ OK（环境代理被跳过）；③显式 `transport=` ⇒ OK；
+    ④**`mounts=` 不顶用** ⇒ 仍 FAIL（它只改路由，`transport` 仍是 `None`，`allow_env_proxies` 依旧为真）；
+    ⑤**`trust_env=True` + 什么都不传 ⇒ FAIL**（即默认的裸构造）。
+    ⚠️ 一个**容易记反**的点：`trust_env=True` 的"危险"与目标是不是内网**无关**——
+    **只要该进程会构造 client，畸形 `NO_PROXY` 就让它崩**，公网 SaaS 目标一样崩。
+    所以"目标是公网 ⇒ 保留 `trust_env=True`"是**错的口径**（本文件上一版曾这么写，已更正）；
+    正确说法是：**构造期必须显式给出代理来源，不能把决定权留给宿主环境变量。**
+  - 既有范例：`src/api/client.py:70,97`、`src/analyzer/llm_provider.py:86-91`、
+    `src/api/server.py:357`、`src/embedding/generator.py`（`_get_client()` 两处 + `_embed_volcengine_vision`）。
+  - **有意保留 `trust_env=True` 的唯一豁免**：`src/analyzer/image_evidence.py` 的 COS 通道——它**依赖**
+    企业出口代理才能访问公网（本机畸形 `NO_PROXY` 下该通道无测试覆盖，故未被本批暴露）。
+    改它属**行为变更**（会断开走代理的部署），需要单独立项评估，**不要顺手改**。
+  - ⚠️ **给 OpenAI 兼容 SDK 传 `http_client=` 时用的是同一个判据**：不传的话 SDK 会自建
+    `trust_env=True` 的 client（`AsyncHttpxClientWrapper`），等于绕过上面的决定。
+    实测：传了 `http_client=` 时 SDK **原样使用**该对象，且 `AsyncOpenAI.close()`（实现即
+    `await self._client.aclose()`）会**连带关闭**它 ⇒ 无需另写关闭逻辑（已实测 `is_closed` 翻转）。
+  - 🚫 **不要为它写"故意造畸形 `NO_PROXY`"的单测**：本机该变量由宿主/工具链注入、CI 不注入，
+    写进测试会造出一条依赖宿主环境的假门禁（且它锁的是 httpx 的解析行为，不是本仓的决定）。
+    真复现判据是目标测试文件（`tests/api/routes/test_reviews.py`、`tests/embedding/`）。
+    若要显式锁"本仓显式传参"，可判假的形态是**调用结构/文本锁**（同
+    `tests/test_gate8_secret_gate.py` 的调用行文本锁），而不是造环境。
+  - ⚠️ **本机 `pytest` 的一条既有假红，别误读成本批改动**：默认 temp 目录下，pytest 会在打印
+    `[100%]` **之后**、汇总行**之前**被宿主 harness 的 safe-delete 守卫杀掉，表现为
+    `[exit code: 1]` 且**没有** `passed` 汇总行（stderr 里是
+    `[safe-delete][SAFE_DELETE_BULK_CONFIRM_REQUIRED] {"count":…,"threshold":50}`）。
+    已在 `git stash` 干净树上复现过 ⇒ **与任何改动无关**。加 `--basetemp=<仓内目录>` 即可拿到完整汇总行。
 - 🚦 **`docs/release-runbook.md`「构建」小节的第 2 步（移动交付分支指针）是发布动作：未经用户明确
   指示不得执行。** 第 1 步（构建 + 验收）只读、随时可跑。交付树由
   `python scripts/build_delivery_tree.py`（策略清单 `scripts/delivery_policy.py`）构建，

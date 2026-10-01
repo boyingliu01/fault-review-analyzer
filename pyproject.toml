@@ -33,7 +33,15 @@ dependencies = [
     "pydantic>=2.0.0",
     "pydantic-settings>=2.0.0",
     "pyyaml>=6.0.0",
-    "httpx>=0.25.0",
+    # 上界是**防御性**的，不是任何现存故障的解药：httpx 与 starlette 都尚未发布 1.x 之外的
+    # 兼容承诺，下界单写等于把破坏性升级交给运气。实测（2026-09-30）`pip index versions
+    # starlette`：最新 1.7.0、最后一个 0.x = 0.52.1，1.0.0 起为 breaking 线。
+    # ⚠️ 不要给这两行编造"因为 X 所以失败"的归因：曾有一版说法称 starlette 1.x 改了
+    # `TestClient.__init__` 的 base_url 默认值致测试全红，实测**不成立**——实装 starlette
+    # 1.3.1 上该默认值仍是 'http://testserver'，`TestClient(app)` 正常可用；那次 37 条红的
+    # 真因在 `src/api/server.py` 的 `httpx.AsyncClient()`（默认 trust_env=True 撞上畸形
+    # `NO_PROXY` 键），与本文件无关。
+    "httpx>=0.25.0,<1.0",
     "openai>=1.0.0,<2.25",
     # 重复单识别的 issue-no 映射表与 Excel 单号列表都走 pandas（src/analyzer/duplicate、
     # src/utils/excel_reader 顶层 import），单故障链路确实会加载它，留在核心集。
@@ -45,6 +53,13 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "aiosqlite>=0.19.0",
     "fastapi>=0.109.0",
+    # starlette 显式列为**直接依赖**，而不是只靠 fastapi 的传递依赖：fastapi 0.139.2 只声明
+    # `starlette>=0.46.0`（无上界，实测 importlib.metadata.requires），因此对 fastapi 加约束
+    # 表达不了对 starlette 的约束。下界 0.46.0 取自 fastapi 自己的声明，与 `<1.0` 构成
+    # 非空区间 [0.46.0, 1.0)，pip 解析时被挡在 1.0 之前（实测 `pip index versions starlette`：
+    # 最新 1.7.0、最后一个 0.x = 0.52.1）。
+    # 同样**不要**给它编造因果归因——见上方 httpx 条目的说明：本轮 37 条红与本声明无关。
+    "starlette>=0.46.0,<1.0",
     "uvicorn>=0.27.0",
     "python-multipart>=0.0.6",
     "openpyxl>=3.1.0",
@@ -268,7 +283,25 @@ explicit_package_bases = true
 # scripts/temp/ 是 gitignored 草稿区（.gitignore:58，0 个 tracked 文件），只在本机存在。
 # 不排除会让 `mypy scripts/` 本地报 72 条草稿错误而 CI 全绿 —— 本地与 CI 口径必须一致，
 # 否则门禁在开发者机器上等于噪音。
-exclude = "(^|/)scripts/temp/"
+#
+# 与 [tool.ruff] exclude 同源（该处 :215 已写明 "与 [tool.mypy] exclude 同源"）：
+# 下面是那段"历史产物"口径在 mypy 侧的对应物，使 `mypy .` 与本仓声明的
+# `mypy src/` + `mypy scripts/`（CI type job，亦即 pre-commit 适配器口径）得到同一结论。
+# 背景：pre-commit 适配器原先跑 `mypy .`，而 CI 只跑 src/ + scripts/ ⇒ 钩子恒红
+# （实测 87 条 error）且与任何真实缺陷无关，阻断包括纯文档在内的所有提交。
+# 现在两侧口径一致，`mypy .` 也是 0 error。
+#
+# ⚠️ 三条子模式都必须**根锚定**（`^` 起头），且此处**只用单引号字面串**（TOML 基本串
+#    要写 `\\.`，容易被读成误伤 src 的写法）：
+#      ① `scripts/temp/`             —— gitignored 草稿区（原地保留）
+#      ② `tests/`                    —— CI 从不跑 `mypy tests/`，测试域无门禁面
+#      ③ `[^/]+\.py$` 带 `^` 前缀    —— 仅根目录直属 .py（fetch_*.py 等历史脚本）
+#    **反例（实测，切勿改成这样）**：把 ③ 写成不带 `^` 的 `(^|/)(…|[^/]+\.py$|…)`，
+#    `[^/]+\.py$` 会匹配**任意** .py 的 basename（`src/api/client.py` 同样命中 `client.py`）
+#    ⇒ `mypy .` 报 "There are no .py[i] files in directory '.'"，**src/ 整个被掏空**。
+#    这与 pyproject.toml:219 记录的 ruff `/*.py` 教训同源：排除表达式必须锚定，
+#    否则静默变绿比报错更危险（实测三种写法的命中矩阵见 tests/test_gate_mypy_scope.py）。
+exclude = '^(scripts/temp/|tests/|[^/]+\.py$)'
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true

@@ -120,7 +120,9 @@ def test_check_reports_unreachable_hooks_dir(tmp_path: Path, fake_home: Path) ->
     (repo / "githooks" / "gate-8.sh").write_text("#!/bin/sh\n", encoding="utf-8")
     (repo / "githooks" / "adapters" / "python.sh").write_text("#!/bin/sh\n", encoding="utf-8")
     subprocess.run(["git", "init", "-q", str(repo)], check=True, capture_output=True)
-    dead = tmp_path / "E:/gone/.git/hooks"
+    # 死路径一律用 tmp_path 下的相对名：写成 `tmp_path / "E:/gone/…"` 在 Windows 上会被
+    # 绝对路径吞掉（落到真实 E:\gone\…），于是这条锁依赖"作者机恰好没有 E 盘"这一机器事实。
+    dead = tmp_path / "a-hooks-dir-that-does-not-exist"
     subprocess.run(
         ["git", "-C", str(repo), "config", "core.hooksPath", str(dead)],
         check=True,
@@ -202,3 +204,103 @@ def test_marker_in_comment_does_not_trip_the_check(fake_repo: Path, fake_home: P
     result = _run("--check", "--repo-root", str(fake_repo), "--home-config", str(fake_home))
 
     assert result.returncode == 0, result.stdout
+
+
+class TestEnumerationIsNotAnAllowlist:
+    """Delphi R2 B-1：登记表之外的副本、以及"目录在文件不在"的部分同步，都不得逃逸。"""
+
+    # @test #53
+    def test_copy_outside_registered_layout_still_checked(
+        self, fake_repo: Path, fake_home: Path
+    ) -> None:
+        """npm 换布局（本脚本存在的理由）⇒ 新位置的陈旧副本也必须判红。"""
+        _consistent_home(fake_repo, fake_home)
+        strays = fake_home / "lib" / "gate-8"
+        strays.mkdir(parents=True)
+        (strays / "gate-8.sh").write_text(STALE_GATE_8, encoding="utf-8")
+
+        result = _run("--check", "--repo-root", str(fake_repo), "--home-config", str(fake_home))
+
+        assert result.returncode == 1, result.stdout
+        assert "未登记位置" in result.stdout, result.stdout
+
+        synced = _run("--sync", "--repo-root", str(fake_repo), "--home-config", str(fake_home))
+        assert synced.returncode == 0, synced.stdout
+        assert "--staged" in (strays / "gate-8.sh").read_text(encoding="utf-8")
+        assert (
+            _run(
+                "--check", "--repo-root", str(fake_repo), "--home-config", str(fake_home)
+            ).returncode
+            == 0
+        )
+
+    # @test #53
+    def test_missing_copy_in_existing_dir_is_red_and_sync_recreates(
+        self, fake_repo: Path, fake_home: Path
+    ) -> None:
+        """部分同步（python.sh 缺、gate-8.sh 在）曾经双向逃逸：check 不报、sync 不补。"""
+        _consistent_home(fake_repo, fake_home)
+        victim = fake_home / "adapters" / "python.sh"
+        victim.unlink()
+
+        checked = _run("--check", "--repo-root", str(fake_repo), "--home-config", str(fake_home))
+        assert checked.returncode == 1, checked.stdout
+        assert "缺副本" in checked.stdout, checked.stdout
+
+        synced = _run("--sync", "--repo-root", str(fake_repo), "--home-config", str(fake_home))
+        assert synced.returncode == 0, synced.stdout
+        assert victim.is_file(), "sync 没有补建缺失副本"
+        assert (
+            _run(
+                "--check", "--repo-root", str(fake_repo), "--home-config", str(fake_home)
+            ).returncode
+            == 0
+        )
+
+    # @test #53
+    def test_backup_tree_is_not_compared_as_a_copy(self, fake_repo: Path, fake_home: Path) -> None:
+        """备份里合法地留着旧字节；若把它当副本比对，--sync 之后立刻自判漂移。"""
+        _install_copies(fake_home, STALE_GATE_8, _repo_bodies(fake_repo)[1])
+        assert (
+            _run(
+                "--sync", "--repo-root", str(fake_repo), "--home-config", str(fake_home)
+            ).returncode
+            == 0
+        )
+        backups = list((fake_home / "backup").rglob("gate-8.sh"))
+        assert backups, "前置条件不成立：这次 sync 没产生备份"
+
+        result = _run("--check", "--repo-root", str(fake_repo), "--home-config", str(fake_home))
+        assert result.returncode == 0, result.stdout
+
+
+class TestProjectOnlyHookLayout:
+    """Delphi R2 B-4：钩子若真的走仓库项目层，全局层零副本不是问题 —— 别造一条恒红检查。"""
+
+    # @test #53
+    def test_zero_global_copies_is_not_red_when_hooks_are_local(
+        self, fake_repo: Path, fake_home: Path
+    ) -> None:
+        assert (fake_repo / ".git" / "hooks" / "pre-commit").is_file(), (
+            "前置条件：本 fixture 的钩子目录在项目层"
+        )
+        result = _run("--check", "--repo-root", str(fake_repo), "--home-config", str(fake_home))
+        assert result.returncode == 0, result.stdout
+
+    # @test #53
+    def test_zero_global_copies_is_red_when_hooks_are_global(
+        self, fake_repo: Path, fake_home: Path
+    ) -> None:
+        hooks = fake_home / "hooks"
+        hooks.mkdir(parents=True, exist_ok=True)
+        (hooks / "pre-commit").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+        subprocess.run(
+            ["git", "-C", str(fake_repo), "config", "core.hooksPath", str(hooks)],
+            check=True,
+            capture_output=True,
+        )
+
+        result = _run("--check", "--repo-root", str(fake_repo), "--home-config", str(fake_home))
+
+        assert result.returncode == 1, result.stdout
+        assert "npm 包安装的那一层" in result.stdout, result.stdout
