@@ -6,6 +6,48 @@
 
 ## [Unreleased]
 
+- **fix(gates)**: 门禁口径与 CI 对齐——**三类"钩子跑的命令从未被声明为口径"**导致的假红/假绿。
+  起因是提交被 pre-commit 拦住，而拦的理由与本次改动**无关**：钩子的 Python 适配器跑 `mypy .`，
+  而 CI type job 跑的是 `mypy src/` + `mypy scripts/`。实测三者差异：`mypy src/` 136 文件 exit 0、
+  `mypy scripts/` 42 文件 exit 0，而 **`mypy .` 在干净 HEAD 上有 87 条 error**（本批改动后 33 条）——
+  即当时钩子会阻断**任何**提交，包括纯文档改动。
+  ① **mypy 口径（`githooks/adapters/python.sh`）**：`mypy .` → `mypy src/ || return 1` + `mypy scripts/`，
+  与 CI 逐字一致。`|| return 1` 是**必需的**：函数末尾是 `return $?`，只写两条裸命令时
+  "src/ 失败而 scripts/ 通过"会把真实红吞成 0。同时给 `[tool.mypy] exclude` 补上与
+  `[tool.ruff] exclude` **同源**的排除面（根目录历史脚本 + `tests/`），使 `mypy .` 也得 0 error。
+  ⚠️ 排除表达式**必须根锚定**：写成不带 `^` 的 `(^|/)(…|[^/]+\.py$|…)` 会让 `[^/]+\.py$` 命中
+  **任意** .py 的 basename（`src/api/client.py` 命中 `client.py`）⇒ `mypy .` 报
+  `There are no .py[i] files in directory '.'`，**src/ 整个被掏空却"通过"**（实测非锚定式命中
+  178/191 个 tracked 文件，锚定式命中 0）。这与本文件 219 行记录的 ruff `/*.py` 教训同源。
+  ② **覆盖率口径（全局钩子体 `~/.config/xp-gate/hooks/pre-commit`）**：两条病灶一起修——
+  `pytest --cov=. --cov-fail-under=80` → `pytest --cov=src`（`--cov=.` 把 `tests/` 算进分母，
+  实测 **76.42% 假红**，而同树按 pyproject 的 `source=["src"]` 是 88.99%；阈值**不在命令行传**，
+  唯一事实源是 pyproject 的 `fail_under`）；以及 `coverage report --format=total | grep -o '[0-9]*%'`
+  → 取前导数字（`--format=total` 输出**不带 `%` 的裸数字**，实测 `89`，旧 grep 恒空 ⇒ 该阶段
+  **从未真正核过百分比**，只打警告——就是报告里 `"coverage": "N/A"` 的由来，issue #45 第二条病灶）。
+  修后特征行 = `Python coverage: 89% ✅ (≥ 82%)`；实测钩子覆盖率阶段首次打出真实数字。
+  ③ **shellcheck（`githooks/adapters/python.sh`）**：3 条 info 级告警**全部是 HEAD 上既有的**
+  （同一文件同一形态，只是行号因本次 +16 行而位移），本次一并清掉：`source` 加
+  `# shellcheck source=/dev/null`；mutmut 那行加 `# shellcheck disable=SC2086` 并注明
+  `$MUTMUT_CMD`/`$file_list` 是**故意按空白分词**（前者可能是 `python3 -m mutmut` 两个词，
+  加引号不是修 bug 而是造 bug）。
+  **锁面**：新增 `tests/test_gate_mypy_scope.py`（14 条）——口径**从适配器与 CI 各抽一次再比对**
+  （不把命令字符串在测试里重抄，免得变成第二份会漂移的事实源），双向验证成立（改回 `mypy .`
+  ⇒ 4 条失败）。本测试首次运行即抓到作者自己的一处 bug（正则不允许尾随 `|| return 1`，
+  把口径误抽成 `['scripts/']`），已修并记入注释。
+  **全局层已同步**：`python scripts/sync_xp_gate.py --sync`（覆盖前逐份进
+  `~/.config/xp-gate/backup/auto-20261001T150852Z/` 与 `…T151520Z/`，钩子体原件在
+  `~/.config/xp-gate/backup/pre-covfix-20261001/`；**不改 git config**），修后 `--check` 转绿
+  （9 份副本一致）。⚠️ 钩子体**不在** `TRACKED_FILES` 内（仓库没有该副本），故那两处只能手改
+  实际执行的那一份——`xp-gate` 升级/`setup-global` 会把它覆盖回旧口径。
+  **结果**：12 门禁 9 PASS / 3 SKIP（semgrep 运行时错误、build-integrity 无 npm 面），
+  **errors 0 / warnings 0**，Gate 5 由假红转为 `PASS (coverage: 89%)`。
+  ⚠️ **如实记账**：`tests/test_gate8_secret_gate.py::test_staged_secret_blocks_commit` 观察到
+  **1/3 次全量运行偶发失败**（3 次全量：1 次 `1 failed / 2294 passed`、2 次 `2295 passed`；
+  单跑 12 次全绿、`-k` 组合 52 条全绿）。**与本批改动无关**（本批未触及 `gate-8.sh`、
+  `.gitleaks.toml` 或该测试文件），初步归因在"临时 git 仓库 + 外部 gitleaks 进程"这条链上，
+  **未定位到根因、未修**，留作独立事项。
+
 - **fix(api,embedding)**: 铲掉"畸形 `NO_PROXY` 打死客户端构造"这一类缺陷的**两处实例**，并给依赖面补上
   防御性上界。这是接手 Qoder 未完成工作时**先撞上**的问题：全量回归实测 `3 failed / 2278 passed`，
   其中 2 条（`tests/api/routes/test_reviews.py` 37 条红、`tests/embedding/test_generator_extended.py`
@@ -21,10 +63,13 @@
   两处都不是为本机环境打的补丁，而是**收敛到本仓既有惯例**：`src/api/client.py:70,97` 与
   `src/analyzer/llm_provider.py:86-91` 早已显式 `trust_env=False` 并写明理由（后者注释记的正是"同类通道"
   的既有案例），上面两处是漏网的第 3、4 处。
-  **`trust_env` 的取值判据（从本批提炼）**：由**目标是否确定在内网**决定，而不是由"是不是 httpx client"决定——
-  确定内网（显式白名单 / 内网 base_url）关掉；可能是公网 SaaS（用户可配的 LLM 网关、公网域名）保留 `True`。
-  据此 `src/analyzer/image_evidence.py` 的 COS 通道**有意不动**（目标为公网域名，与内网回调不同类）。
-  ⚠️ 该判据目前只写在代码注释里，**尚未写进 `AGENTS.md`**（见"未做"项）。
+  **`trust_env` 的取值判据（从本批提炼，已写进 `AGENTS.md`）**：**构造期必须显式给出代理来源**
+  （`trust_env=False`，或显式传 `proxy=`/`transport=`），**不能把决定权留给宿主环境变量**。
+  ⚠️ 一个**容易记反**的点：`trust_env=True` 的危险与"目标是不是内网"**无关**——只要该进程会构造
+  client，畸形 `NO_PROXY` 就让它崩，**公网 SaaS 目标一样崩**。本条目初稿曾写作"确定内网关掉、
+  可能是公网 SaaS 保留 `True`"，那是**错的口径**，已更正（实测四种取值的命中矩阵见 `AGENTS.md`）。
+  `src/analyzer/image_evidence.py` 的 COS 通道是**唯一有意保留 `trust_env=True`** 的例外：它**依赖**
+  企业出口代理访问公网，改它属行为变更（会断开走代理的部署），需单独立项，本批未动。
   ③ **依赖面上界（防御性，非本批红的解药）**：`pyproject.toml` 的 `httpx>=0.25.0` → `httpx>=0.25.0,<1.0`，
   另把 `starlette` 显式列为直接依赖 `>=0.46.0,<1.0`——它是 fastapi 的传递依赖，而 fastapi 自身只声明
   `starlette>=0.46.0`（无上界），只约束 fastapi 表达不了对 starlette 的约束。实测 `pip index versions starlette`：
@@ -36,11 +81,12 @@
   实装 starlette 1.3.1 上该默认值仍是 `'http://testserver'`，`TestClient(app)` 正常返回 200；
   真因是上面的 `NO_PROXY`/`trust_env` 问题，触发点在 `httpx.AsyncClient()` 构造，**与 starlette 版本无关**。
   该错误归因已作为警告写进 `pyproject.toml` 的对应条目注释，防止后人重蹈。
-  **未做（如实记账，勿读成已完成）**：① `trust_env` 判据未写进 `AGENTS.md`；
-  ② `src/embedding/generator.py` 内另一处独立缺陷（`httpx.AsyncClient()` 裸构造、无 client 级
-  `timeout=`/`follow_redirects`，只在请求级给 `timeout=30` ⇒ 连接建立阶段仍吃 client 默认 5s）本批只做评估未改；
-  ③ 本机 `NO_PROXY` 是宿主/工具链注入的、CI 不注入，故**刻意不写**"造畸形 `NO_PROXY`"的单测——
-  那会造出一条依赖宿主环境的假门禁，真复现判据是上面两条目标测试文件。
+  **收尾（原"未做"三项的最终状态）**：① `trust_env` 判据**已写进 `AGENTS.md`**（含四种取值的实测矩阵与
+  "公网目标同样会崩"的反例更正）；② `src/embedding/generator.py` 那处裸 `httpx.AsyncClient()`
+  （`_embed_volcengine_vision`）**已修**——实测它同样在构造期被畸形 `NO_PROXY` 打死，属同族第 5 处，
+  另补 client 级 `timeout=60.0`（原先只在请求级给 30s，连接建立阶段仍吃 httpx 默认 5s）；
+  ③ "造畸形 `NO_PROXY`"的单测**仍未写**，且理由已独立复核：它锁的是 httpx 的解析行为而非本仓
+  "是否显式传参"的决定，httpx 一升级就可能假红；真复现判据仍是目标测试文件本身。
 
 - **fix(gates,ci,#53,#45)**: Delphi R2 处置——三条都落在**"复验脚本自己的判据面"**上，病灶与 R1 同族
   （#45 的全局层漂移复验、#53 的"钩子到底跑没跑"），但这次修的是 `scripts/sync_xp_gate.py` 里**枚举面**
