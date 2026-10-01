@@ -129,3 +129,27 @@
 | #18 Streamlit UI 缺口 | 原四条 AC 实测为"1 达成 / 3 未达成"，已把标题与正文**收窄**成剩余三条：聚类散点图未接线（组件齐全但 `src/ui/` 零引用 → #43）、无文本搜索入口、报告不可预览/下载（无 `download_button`） |
 | #26 skill 封装分发 | 用户明确要求保留为 issue；决策与预研事实已写在其正文 |
 | #27 之后的编号段 | 工程债与缺陷账，本仓库当前主要工作量；**本表故意不写上界**，新立的债直接落在这里 |
+
+## 8. 2026-10-01 接手批次留下的**未定位**缺陷（可判假，勿当成"已修"）
+
+### 8.1 `tests/test_gate8_secret_gate.py::test_staged_secret_blocks_commit` 偶发失败
+
+**现象（本机实测，3 次全量）**：1 次 `1 failed / 2294 passed`，2 次 `2295 passed`；同一测试
+**单跑 12 次全绿**、`-k` 组合 52 条全绿。失败时断言的正是"暂存真·高熵密钥必须 BLOCK"，
+而实际输出是 `✅ PASSED - No secrets detected.`。
+
+**已排除的假设**（都实测过，不是推断）：
+- **不是本次改动引入**：本批未触及 `githooks/gate-8.sh`、`.gitleaks.toml` 或该测试文件
+  （`git log -1 -- tests/test_gate8_secret_gate.py` 指向 `deb6d1f`，在本批之前）。
+- **不是密钥取值问题**：`secrets.token_urlsafe(40)` 实测 2000 次**零次**含 `+`/`/`
+  （它是 URL-safe base64），25 个真值过 gitleaks **0 miss**。
+- **不是"临时仓库没有 HEAD"**：手工复刻 fixture（`git init` 后不给初始提交）10 次
+  **全部 EXIT=1 正确 BLOCK**。
+- **不是并行**：未装 pytest-xdist，`addopts` 无 `-n`，串行执行。
+- **不是 `.gitleaks.toml` allowlist**：allowlist 的 9 条 paths + 3 条 regexes 都不覆盖该探针。
+
+**剩余怀疑方向（未验证）**：`_run_gate` 用 `subprocess.run` 起外部 bash + `gitleaks` 进程，
+并在 `cwd` 与 `GITLEAKS_REPORT_PATH` 之间传参；疑与 `tmp_path` 清理（本机 safe-delete 守卫
+会杀 `count>=50` 的批量删除）或 gitleaks 进程时序有关。**重启条件**：再次出现全量偶发失败时，
+先用 `--basetemp=<仓内目录>` 排除宿主守卫，再抓失败当次的 `result.stdout` 全量输出
+（该测试的断言信息里已经带了 STDOUT，直接看即可）。
