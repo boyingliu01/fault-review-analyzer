@@ -218,6 +218,98 @@ class TestNoDeadDeclaredDependencies:
         )
 
 
+class TestStarletteUpperBound:
+    """starlette / httpx 必须钉住 <1.0 上界——只写下界等于把 major 升级交给运气。
+
+    为什么这里锁的是"声明层有没有上界"，而不是某个具体测试的成败：
+    `<1.0` 挡的是 **major 破坏性变更线**——starlette 最后一个 0.x 是 0.52.1，
+    1.0.0 起是 breaking 线；httpx 同理（starlette 1.x 的 `full` extra 要求
+    `httpx<0.29.0,>=0.27.0`，仍在 0.x 线内）。不钉上界，`pip install` 会在某天
+    把运行时依赖拉到未评估过的大版本上，而**升级本身不报错**——失效要到运行期才显现，
+    届时"哪个依赖动的"与"哪里坏了"之间没有可见联系。所以约束写在声明层：
+    **删掉这里的上界 ⇒ 本类立刻变红**。
+
+    ⚠️ 本类**只**锁声明层的上界存在性。它**不**声称"有了上界 ⇒ 某些测试就恢复"：
+    本仓曾有一批 `TestClient` 测试同时红，事后实测其真因是 `NO_PROXY` 里的 `[::1]`
+    被 httpx 解析成畸形代理键、在建 `httpx.AsyncClient()` 时抛
+    `InvalidURL: Invalid port: ':1]'`（`src/api/server.py`），与 starlette 版本无关，
+    `TestClient` 的 `base_url` 默认值也没有变。**别把上界与那批失败绑成因果**。
+
+    为什么直接声明 `starlette` 而不是只给 `fastapi` 加上界：starlette 是 fastapi 的
+    传递依赖，fastapi 0.139.2 只声明 `starlette>=0.46.0`（无上界），所以对 fastapi
+    的约束表达不了对 starlette 的约束。显式列出来，pip 才会在解析时把 starlette 挡在 1.0 之前。
+    """
+
+    #: 需要上界的包名 -> 该包当前**唯一**可接受的排他上界。
+    #: 只认 `,<1.0` 这一种写法：`<=0.52.1` 之类的等价写法也没问题，但得先改本表，
+    #: 免得"换了个写法"被误判成"上界还在"。
+    REQUIRED_UPPER_BOUNDS = {
+        "starlette": "<1.0",
+        "httpx": "<1.0",
+    }
+
+    def _core_spec(self, name: str) -> str:
+        """取核心 dependencies 里某个包的完整 PEP 508 声明串（含版本区间）。"""
+        specs: list[str] = _load_pyproject()["project"]["dependencies"]
+        for spec in specs:
+            if name in _distribution_names([spec]):
+                return spec
+        return ""
+
+    @pytest.mark.parametrize("name", sorted(REQUIRED_UPPER_BOUNDS))
+    def test_core_dependency_has_starlette_upper_bound(self, name: str) -> None:
+        bound = self.REQUIRED_UPPER_BOUNDS[name]
+        spec = self._core_spec(name)
+
+        assert spec, (
+            f"pyproject 的 [project] dependencies 里没有 `{name}`。"
+            f"`{name}` 是 FastAPI 服务面的运行期依赖，必须显式声明并带 `{bound}` 上界"
+            f"（它经由 fastapi 传递引入，只给 fastapi 加上界表达不了对它的约束）。"
+            f'恢复方法：把它加回 dependencies 并写成 `"{name}>=<下界>,{bound}"`。'
+        )
+        assert bound in spec, (
+            f"`{name}` 的声明是 {spec!r}，缺 `{bound}` 上界。"
+            f"没有上界时解析器某天会把它拉到 1.x，即未评估成本的 major 升级；"
+            f"这类漂移不在安装期报错，只在运行期以别处的表象暴露，"
+            f'届时很难回溯到"是依赖动了"。恢复方法：把声明改回含 `{bound}`，'
+            f'即 `"{name}>=<下界>,{bound}"`。'
+        )
+
+    def test_starlette_absent_from_optional_extras(self) -> None:
+        """上界只写在核心集一处；extra 里再抄一份就是下次升级只改一边的漂移源。"""
+        extras = _load_pyproject()["project"]["optional-dependencies"]
+        offenders = sorted(
+            extra for extra, specs in extras.items() if "starlette" in _distribution_names(specs)
+        )
+        assert not offenders, (
+            f"optional-dependencies 的 {offenders} 里也声明了 starlette。"
+            "版本区间只允许有一份事实源（核心 dependencies），"
+            "两处各锁一个区间就是升级只改一边的那条漂移。"
+        )
+
+    def test_regression_rationale_is_recorded_in_pyproject(self) -> None:
+        """`<1.0` 这种裸上界看起来像洁癖，没有理由注释就会被"顺手清理"掉。
+
+        本类前两个测试锁的是**约束在不在**，这条锁的是**后人能不能看懂为什么**——
+        后人看到 `starlette<1.0` 只会觉得是历史洁癖，删掉它不会立刻有任何红。
+        注释只需说明**可证的事实**：1.0 是 major breaking 线、未评估迁移成本前不放开。
+        """
+        pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        assert '"starlette' in pyproject, (
+            "pyproject 里找不到 starlette 的显式声明条目"
+            "（若同类的上界断言已失败，本测试失败不代表新问题）"
+        )
+        assert "starlette" in pyproject and "<1.0" in pyproject, (
+            "pyproject 里找不到 starlette 的 <1.0 约束（前置测试失败时本测试失败不代表新问题）"
+        )
+        assert "breaking" in pyproject.lower() or "major" in pyproject.lower(), (
+            "pyproject 缺少说明 starlette 上界**为什么**存在的注释："
+            "应说明 1.0 是 major breaking 线、未评估迁移成本前不放开（这是可证表述）。"
+            "⚠️ 不要写「因为某批 TestClient 测试变红」之类的因果——那种归因已被实测推翻，"
+            "写进去等于把错误结论制度化。不给可证理由的裸上界会被后来人当成多余约束删掉。"
+        )
+
+
 class TestSecretsPinMatchesBaseline:
     """detect-secrets 的版本锁必须与 `.secrets.baseline` 的 `version` 同源。
 

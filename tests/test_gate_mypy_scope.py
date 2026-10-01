@@ -1,0 +1,203 @@
+"""pre-commit 的 mypy 口径必须等于 CI type job 的口径（2026-10-01 实测缺陷的回归锁）。
+
+实测缺陷：`githooks/adapters/python.sh` 的 `run_static_analysis()` 跑的是 `mypy .`，
+而仓库声明的口径在 `.github/workflows/ci.yml` 的 type job（`mypy src/` + `mypy scripts/`）。
+`mypy .` 会递归扫到仓库从未声明为门禁面的两类文件：
+
+- 根目录一次性调研/演示脚本（`fetch_*.py`、`demo_*.py`、`validate_*.py` 等），
+  `[tool.ruff] exclude`（pyproject.toml:217-238）已逐文件把它们列为"历史产物"；
+- `tests/`——CI 从不跑 `mypy tests/`。
+
+后果不是"某条测试红"，而是**钩子恒红且与本仓任何真实缺陷无关**：干净树上实测
+`mypy .` 87 条 error，而 `mypy src/`（136 files）与 `mypy scripts/`（42 files）
+各自 exit 0 ⇒ 当时钩子阻断**任何**提交，包括纯文档改动。
+
+本测试把"两侧口径一致"变成可判假的断言，否则下次有人把 `mypy .` 写回适配器时没有任何报警。
+**口径从两个文件里抽出来比对，而不是把命令字符串在测试里重抄一遍**——重抄会变成
+第二份会漂移的事实源（这正是 pyproject 里 `fail_under` 双写漂移的老毛病）。
+
+另锁一条与 Step 2 相关的**静默失效面**：`[tool.mypy] exclude` 的写法必须根锚定，
+否则会把 `src/` 一起排除掉（详见 `TestMypyExcludeDoesNotGutSrc`）。
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Final
+
+import pytest
+
+tomllib = pytest.importorskip("tomllib", reason="tomllib 为 3.11+ 标准库")
+
+REPO_ROOT: Final = Path(__file__).resolve().parents[1]
+ADAPTER: Final = REPO_ROOT / "githooks" / "adapters" / "python.sh"
+CI_WORKFLOW: Final = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+
+# 形如 `mypy <target>` 的调用行（可带尾随的 shell 操作符与行尾注释）：
+#   mypy src/
+#   mypy src/ || return 1
+#   mypy scripts/  # 注释
+# 尾随部分用「`||`、`&&`、`;`、`#` 或行尾」作为 target 的终止界，而不是要求整行只有命令，
+# 否则 `mypy src/ || return 1` 会被漏掉 ⇒ 抽出 ['scripts/'] 这种**错误的**口径，
+# 反而把一致性断言变成一个会误报的锁（本文件首次运行即此形态）。
+_MYPY_CALL_RE: Final = re.compile(
+    r"^\s*mypy\s+(?P<target>[^\s#|&;]+)(?:\s*(?:\|\||&&|;|#).*)?$", re.MULTILINE
+)
+
+
+def _mypy_targets(text: str) -> list[str]:
+    """抽出文本里所有 `mypy <target>` 调用的 target（按出现顺序，保留重复）。"""
+    return [m.group("target") for m in _MYPY_CALL_RE.finditer(text)]
+
+
+def _extract_function_body(script: str, name: str) -> str:
+    """取出 shell 函数 `name` 的函数体（从 `name() {` 到配对的第一个 `^}`）。
+
+    只看函数体而不看全文：文件里其它地方出现 `mypy` 字样（注释、文档）不应影响口径判定。
+    """
+    start = re.search(rf"^{re.escape(name)}\s*\(\)\s*\{{", script, re.MULTILINE)
+    assert start is not None, f"{ADAPTER.name} 里找不到函数 {name}()——函数被改名或删除？"
+    end = re.search(r"^\}", script[start.end() :], re.MULTILINE)
+    assert end is not None, f"{ADAPTER.name} 里函数 {name}() 没有配对的 '}}'"
+    return script[start.end() : start.end() + end.start()]
+
+
+@pytest.fixture(scope="module")
+def adapter_script() -> str:
+    return ADAPTER.read_text(encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def adapter_static_analysis_body(adapter_script: str) -> str:
+    return _extract_function_body(adapter_script, "run_static_analysis")
+
+
+@pytest.fixture(scope="module")
+def ci_type_job_body() -> str:
+    """CI 里 type job 的 `run: |` 块体。
+
+    用 type job 段落定位（而不是全文搜 mypy），否则别的 job 里出现 mypy 会污染比对。
+    """
+    workflow = CI_WORKFLOW.read_text(encoding="utf-8")
+    job = re.search(r"^  type:\s*$", workflow, re.MULTILINE)
+    assert job is not None, "ci.yml 里找不到 `type:` job——job 被改名/删除？"
+    rest = workflow[job.end() :]
+    # 下一个同级 job（两空格缩进 + 名字 + 冒号）或文件结束
+    nxt = re.search(r"^  \S.*:\s*$", rest, re.MULTILINE)
+    return rest[: nxt.start()] if nxt else rest
+
+
+class TestAdapterMatchesCiScope:
+    """适配器（pre-commit）与 CI type job 的 mypy 扫描面必须逐字一致。"""
+
+    def test_adapter_has_no_bare_mypy_dot(self, adapter_static_analysis_body: str) -> None:
+        """核心回归锁：函数体里不得再出现裸 `mypy .`。
+
+        `mypy .` 是这条缺陷的原始形态；它的扫描面（`[tool.mypy] exclude` 之外的一切）
+        从未被任何仓库声明承认为门禁口径。
+        """
+        targets = _mypy_targets(adapter_static_analysis_body)
+        assert "." not in targets, (
+            f"githooks/adapters/python.sh 的 run_static_analysis() 里又出现了 `mypy .`"
+            f"（实测 target={targets}）。`.` 会扫到 [tool.ruff] exclude 已声明的根目录历史脚本"
+            "与 tests/，二者都不在 CI 口径内 ⇒ 钩子恒红且与本仓真实缺陷无关。"
+            "口径应为 `mypy src/` + `mypy scripts/`（见 .github/workflows/ci.yml 的 type job）"
+        )
+
+    def test_adapter_scope_equals_ci_scope(
+        self, adapter_static_analysis_body: str, ci_type_job_body: str
+    ) -> None:
+        """两侧 target 列表必须相等——从两个文件各抽一次再比，而非在测试里重抄命令。"""
+        adapter_targets = _mypy_targets(adapter_static_analysis_body)
+        ci_targets = _mypy_targets(ci_type_job_body)
+        assert ci_targets, (
+            "从 ci.yml 的 type job 里抽不到任何 `mypy <target>` 调用——"
+            "要么 job 被改写，要么 _MYPY_CALL_RE 需要同步更新"
+        )
+        assert adapter_targets == ci_targets, (
+            f"pre-commit 适配器口径 {adapter_targets} != CI type job 口径 {ci_targets}。"
+            "两侧必须逐字一致：CI 是声明口径，适配器只是它在提交前的执行者；"
+            "分叉的后果是本地钩子与 CI 对同一提交给出不同结论"
+        )
+
+    def test_scope_covers_src_and_scripts(self, adapter_static_analysis_body: str) -> None:
+        """口径必须恰好覆盖 src/ 与 scripts/——防两处同时被改窄（一起漂移则上面的比对看不出来）。"""
+        targets = _mypy_targets(adapter_static_analysis_body)
+        assert set(targets) == {"src/", "scripts/"}, (
+            f"mypy 扫描面应恰为 src/ 与 scripts/（实测 {targets}）。"
+            "把任一目录移出口径等于让该目录退出类型门禁"
+        )
+
+
+class TestFailClosedSemanticsPreserved:
+    """改口径不得把"工具缺失即阻断"放宽成 SKIP（AGENTS.md 的既有硬要求）。"""
+
+    def test_require_tool_mypy_still_fails_closed(self, adapter_static_analysis_body: str) -> None:
+        assert 'require_tool mypy "mypy" || return 1' in adapter_static_analysis_body, (
+            'run_static_analysis() 丢了 `require_tool mypy "mypy" || return 1`：'
+            "mypy 不在 PATH 时会静默放行，与「工具缺失 fail-closed」的既有语义相悖"
+        )
+
+    def test_first_mypy_failure_short_circuits(self, adapter_static_analysis_body: str) -> None:
+        """第一条 `mypy src/` 必须 `|| return 1`：否则 src/ 红了仍会接着跑 scripts/，
+        且末尾 `return $?` 取的是**最后一条**的退出码 ⇒ scripts/ 绿会把 src/ 的红吃掉。"""
+        assert "mypy src/ || return 1" in adapter_static_analysis_body, (
+            "`mypy src/` 后面缺少 `|| return 1`。函数末尾是 `return $?`，"
+            "若 src/ 失败而 scripts/ 通过，$? 会是 scripts/ 的 0 ⇒ 真实红被吞掉"
+        )
+
+
+class TestMypyExcludeDoesNotGutSrc:
+    """`[tool.mypy] exclude` 必须根锚定：不得命中 src/ 与 scripts/ 下的任何文件。
+
+    为什么单列一类：非锚定写法**不会**在 `mypy src/`（显式目录参数）下暴露，
+    只在 `mypy .` 时把 src 整个排除 —— 实测不带 `^` 的 `[^/]+\\.py$` 会让
+    `mypy .` 报 "There are no .py[i] files in directory '.'"，**静默变绿**。
+    这与 pyproject.toml:227-229 记录的 ruff `/*.py` 教训同源。
+    """
+
+    def test_exclude_is_root_anchored(self) -> None:
+        with (REPO_ROOT / "pyproject.toml").open("rb") as fh:
+            pattern = str(tomllib.load(fh)["tool"]["mypy"]["exclude"])
+        assert "tests/" in pattern, (
+            f"[tool.mypy] exclude 少了 tests/ 规则（当前 {pattern!r}）："
+            "CI 从不跑 mypy tests/，不排除则 `mypy .` 与声明口径不一致"
+        )
+        assert "scripts/temp" in pattern, (
+            f"[tool.mypy] exclude 少了 scripts/temp 规则（当前 {pattern!r}）："
+            "未跟踪草稿只存在本机，会让本地与 CI 的门禁口径不一致"
+        )
+
+    @pytest.mark.parametrize(
+        "rel",
+        [
+            "src/api/client.py",
+            "src/cli/main.py",
+            "src/embedding/generator.py",
+            "scripts/delivery_policy.py",
+            "scripts/rerun_conclusions.py",
+        ],
+    )
+    def test_exclude_does_not_match_src_or_scripts(self, rel: str) -> None:
+        """用真·正则实测命中，而不是靠肉眼读模式串。"""
+        with (REPO_ROOT / "pyproject.toml").open("rb") as fh:
+            pattern = str(tomllib.load(fh)["tool"]["mypy"]["exclude"])
+        regex = re.compile(pattern)
+        assert not regex.search(rel), (
+            f"[tool.mypy] exclude {pattern!r} 命中了 {rel}——"
+            "门禁面被静默掏空。排除表达式必须根锚定（`^` 起头的单引号字面串），"
+            "尤其 `[^/]+\\.py$` 这类会匹配任意 basename 的写法"
+        )
+
+    @pytest.mark.parametrize(
+        "rel",
+        ["tests/test_pipeline.py", "demo_phase1_mock.py", "playwright.config.py"],
+    )
+    def test_exclude_still_matches_intended_targets(self, rel: str) -> None:
+        """反方向：该排除的仍要排除（否则 `mypy .` 又回到 87 条红）。"""
+        with (REPO_ROOT / "pyproject.toml").open("rb") as fh:
+            pattern = str(tomllib.load(fh)["tool"]["mypy"]["exclude"])
+        assert re.compile(pattern).search(rel), (
+            f"[tool.mypy] exclude {pattern!r} 不再命中 {rel}；`mypy .` 会重新变红"
+        )

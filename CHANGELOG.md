@@ -6,6 +6,89 @@
 
 ## [Unreleased]
 
+- **fix(api,embedding)**: 铲掉"畸形 `NO_PROXY` 打死客户端构造"这一类缺陷的**两处实例**，并给依赖面补上
+  防御性上界。这是接手 Qoder 未完成工作时**先撞上**的问题：全量回归实测 `3 failed / 2278 passed`，
+  其中 2 条（`tests/api/routes/test_reviews.py` 37 条红、`tests/embedding/test_generator_extended.py`
+  2 条红）同源，且**都不是**测试或业务逻辑的问题。
+  **根因**：`NO_PROXY` 含 `[::1]` 这个 token 时，`httpx._utils.get_environment_proxies()` 会产出畸形键
+  （实测 `{'all://*[::1]': None}`，畸形点是把 `*` 与方括号拼在一起），该键在 **`httpx.AsyncClient()`
+  构造期**就被当 URL 解析 ⇒ `httpx.InvalidURL: Invalid port: ':1]'`。因为是**构造期**抛错，
+  影响不是"某次请求失败"而是**对象根本建不出来**。
+  ① **`src/api/server.py:357`**（原 `:353`）：`create_app()` 里给回调通知器传的是裸 `httpx.AsyncClient()`，
+  于是 `create_app()` 整体不可用（`tests/api/routes/test_reviews.py` 实测 37 failed / 1 passed → **38 passed**）。
+  ② **`src/embedding/generator.py`**：两处 `AsyncOpenAI(...)` 未显式传 `http_client=`，而 OpenAI 兼容 SDK
+  会**自建**一个 `trust_env=True` 的 httpx client，撞同一个坑（该文件单测 2 failed / 29 passed → 全绿）。
+  两处都不是为本机环境打的补丁，而是**收敛到本仓既有惯例**：`src/api/client.py:70,97` 与
+  `src/analyzer/llm_provider.py:86-91` 早已显式 `trust_env=False` 并写明理由（后者注释记的正是"同类通道"
+  的既有案例），上面两处是漏网的第 3、4 处。
+  **`trust_env` 的取值判据（从本批提炼）**：由**目标是否确定在内网**决定，而不是由"是不是 httpx client"决定——
+  确定内网（显式白名单 / 内网 base_url）关掉；可能是公网 SaaS（用户可配的 LLM 网关、公网域名）保留 `True`。
+  据此 `src/analyzer/image_evidence.py` 的 COS 通道**有意不动**（目标为公网域名，与内网回调不同类）。
+  ⚠️ 该判据目前只写在代码注释里，**尚未写进 `AGENTS.md`**（见"未做"项）。
+  ③ **依赖面上界（防御性，非本批红的解药）**：`pyproject.toml` 的 `httpx>=0.25.0` → `httpx>=0.25.0,<1.0`，
+  另把 `starlette` 显式列为直接依赖 `>=0.46.0,<1.0`——它是 fastapi 的传递依赖，而 fastapi 自身只声明
+  `starlette>=0.46.0`（无上界），只约束 fastapi 表达不了对 starlette 的约束。实测 `pip index versions starlette`：
+  最新 1.7.0、最后一个 0.x = **0.52.1**，1.0.0 起为 breaking 线；`pip install --dry-run` 实测解析到 **0.52.1**。
+  锁面 `tests/test_dependency_hygiene.py::TestStarletteUpperBound`（4 条，含"starlette 不得抄进 extra"
+  与"理由注释必须留存"），双向验证 6 个方向全部成立（含"删上界 → 失败"）。
+  🚫 **一处已纠正的错误归因，留作反面教材**：本批起初把 37 条红归因于"starlette 1.x 改了
+  `TestClient.__init__` 的 `base_url` 默认值 ⇒ 本仓测试全红"，并据此准备改 15 个测试文件。实测**不成立**——
+  实装 starlette 1.3.1 上该默认值仍是 `'http://testserver'`，`TestClient(app)` 正常返回 200；
+  真因是上面的 `NO_PROXY`/`trust_env` 问题，触发点在 `httpx.AsyncClient()` 构造，**与 starlette 版本无关**。
+  该错误归因已作为警告写进 `pyproject.toml` 的对应条目注释，防止后人重蹈。
+  **未做（如实记账，勿读成已完成）**：① `trust_env` 判据未写进 `AGENTS.md`；
+  ② `src/embedding/generator.py` 内另一处独立缺陷（`httpx.AsyncClient()` 裸构造、无 client 级
+  `timeout=`/`follow_redirects`，只在请求级给 `timeout=30` ⇒ 连接建立阶段仍吃 client 默认 5s）本批只做评估未改；
+  ③ 本机 `NO_PROXY` 是宿主/工具链注入的、CI 不注入，故**刻意不写**"造畸形 `NO_PROXY`"的单测——
+  那会造出一条依赖宿主环境的假门禁，真复现判据是上面两条目标测试文件。
+
+- **fix(gates,ci,#53,#45)**: Delphi R2 处置——三条都落在**"复验脚本自己的判据面"**上，病灶与 R1 同族
+  （#45 的全局层漂移复验、#53 的"钩子到底跑没跑"），但这次修的是 `scripts/sync_xp_gate.py` 里**枚举面**
+  与**入口失败面**的假绿。① **列举式枚举 ⇒ 假绿（B-1）**：`global_copies()` 原按登记表 `GLOBAL_SUBDIRS`
+  逐个 `home/sub/name` 试 `is_file()`，于是只有"登记位置且已存在"的副本进入比对面——npm 换目录布局后陈旧
+  副本落在登记位置之外就**永远看不见**（而这正是本脚本存在的理由：抓 npm 覆盖），且返回空列表**不**产生
+  任何消息，复验照样绿。现改为 `home_config.rglob(name)` 全枚举（`scripts/sync_xp_gate.py:69`）并显式
+  排除 `backup/` 子树（`:64-68`；那是脚本自己写的历史副本，比对它会让 `--sync` 完立刻自判漂移），
+  未登记位置的副本以 `未登记位置的副本` 单独标名（`:157-160`），**至少不再无声**。② **"目录在、文件不在"
+  双向逃逸（B-1 同族）**：新增 `registered_paths()`（`:82`）——父目录已存在即说明 xp-gate 确实用到该位置，
+  此时文件缺失是"部分同步"，`--check` 判红、`--sync` 补建（`:161-172`、`:191`）。修前这条既不报红也永不
+  被补建，复验恒绿。③ **`datetime.UTC` 是 3.11+（B-2）**：`datetime.datetime.now(datetime.UTC)` 让
+  `--sync` 在 3.10 上 `AttributeError`，而 `pyproject.toml:6` 是 `requires-python >=3.10`、
+  `.github/workflows/ci.yml:52` 矩阵含 `'3.10'`——即 CI 那条 job 一跑 `--sync` 就崩。已改
+  `datetime.timezone.utc`（`:256`）。本机 venv 是 3.12.10，`hasattr(datetime, "UTC")` 为真，这个 bug
+  **在本机永不可见**；且本机 `py -0p` 只有 3.12，无法当场复现 3.10，故判据以 CI 矩阵为准。④ **别造恒红
+  检查（B-4）**：全局层零副本且钩子走项目层时**不得判红**（`:146`、`:164`、`:173` 三处都以
+  `global_layer_in_use = _is_under(hooks_dir, home_config)` 为前提）——那会造出一条恒红检查，而人对此的
+  标准处置是加 `|| true`，正是本仓在清理的"摆设检查"生成机制。⑤ **`--ignore` 累积且不可取消（C2-1）**：
+  `tests/e2e/run_e2e_tests.py` 抽出 `build_cmd()` 纯函数（`:21`）并加 `-o addopts=`
+  （`:33`）——这是**必须的**，不是风格：`pyproject.toml` 的 `addopts` 带 `--ignore=tests/e2e/ui`，而
+  `--ignore` 在 pytest 里**累积且无法被命令行取消**（不同于 `-m`，命令行可覆盖 addopts 的
+  `-m "not e2e"`）。本批实测同一条收集命令：**不重置 0 条 / 重置后 49 条（含 9 条 UI）**；若不重置，
+  `--ui` 支永远收不到 UI 用例、只剩退出码（即 R1 那条"`--ui` 分支改用 ignore 收窄"在 CHANGELOG 里
+  写着修好、代码里其实没有）。⑥ **exit 5 不再静默（M1）**：`run_tests()` 对 `returncode == 5`
+  （收集 0 条）打印指向根因的错误（`:71-80`）——exit 5 是最危险的一种"绿"：非零退出却没有任何失败信息，
+  看输出的人会以为"跑了并且没挂"。⑦ **锁面**：`tests/scripts/test_sync_xp_gate.py` 新增
+  `TestEnumerationIsNotAnAllowlist`（未登记位置判红且 `--sync` 覆盖、部分同步判红且补建、`backup/`
+  不参与比对）与 `TestProjectOnlyHookLayout`（项目层零副本**不得**判红 / 全局层零副本且钩子在全局层
+  则判红 双向）；新文件 `tests/scripts/test_run_e2e_tests.py`（四支都重置 addopts、四支都自带 `-m e2e`、
+  `--ui` 支不把自己 ignore 掉、exit 5 打印诊断、用真实 `--collect-only` 量一次 UI 支收集数）。两个文件
+  合跑 19 passed。⑧ **同批修一条机器依赖**：`tmp_path / "E:/gone/.git/hooks"` 在 Windows 上被绝对路径
+  吞掉，`pathlib` 实测解析到**真实 `E:\gone\.git\hooks`**，于是该锁依赖"作者机恰好没有 E 盘"这一机器
+  事实；改用 `tmp_path` 下的相对名。⑨ **`_KNOWN_BAD_COVERAGE_RE` 标为单版本 canary**：它对准 npm 包
+  0.19.3 的确切字节，上游若改变量名/换引号/加续行反斜杠就会**静默失配**，故在
+  `scripts/sync_xp_gate.py:42-45` 就地写明"升级后必须人工复核一次钩子体，不能只信 `--check` 绿"。
+  **本机实测（`--check`，只读）仍红，且红的原因与本批无关**：stash 掉本批 diff 后同一条命令输出逐字
+  相同（`钩子体的覆盖率解析退回已知病灶 ×2` + `内容漂移 adapters/gate-8.sh`）⇒ 本批只把 `内容漂移`
+  改标为 `内容漂移（全局副本）`；那条漂移恰恰因为落在**未登记布局**才只报漂移、不报"未登记位置"，即
+  B-1 的两条路径在真机上各有一次实证。⑩ **本批未做**：`global_copies()` 里 `GLOBAL_SUBDIRS` 已无读者，
+  docstring 与 `:33` 的 `discover_copies()` 指向的函数名也已不存在（实际叫 `global_copies`）——留作
+  清理项，未碰。⑪ **对 ① 的自我更正（复核时改的）**：`python.sh` 在全局层实有 **5** 份、
+  `GLOBAL_SUBDIRS` 只登记 4 个位置（多出 `~/.config/xp-gate/hooks/adapters/adapters/python.sh`，内容与
+  仓库版同哈希），**旧代码也会比对它**（第 5 份恰好落在登记位置 `hooks/adapters/` 的下一层），故
+  "漏比对"不成立；rglob 在判据面带来的真实变化只有两个：`backup/` 子树改由显式代码排除（旧代码是因为
+  登记表里没有它才不匹配），以及未登记位置的副本**改标名**、从"只报漂移"变成"明说这是未登记布局"。
+  上面 ① 已按此更正。
+
 - **fix(gates,ci,#53,#45)**: Delphi R1 的 Major 处置，三条都指向同一个病灶——**判据必须能在别人的机器上
   判假**，否则只是作者本机的叙述。① **CI 假绿**：`tests/test_gate8_secret_gate.py` 在 gitleaks 缺失时
   整域 skip，而 skip 在 CI 算绿 ⇒ 那条主防线的双向锁此前从未在 CI 执行过。新增

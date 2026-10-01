@@ -350,7 +350,11 @@ def create_app(
         app.state.job_store = job_store_instance
         notifier = CallbackNotifier(
             store=job_store_instance,
-            client=httpx.AsyncClient(),
+            # 企业网络中避免系统代理干扰内网回调目标（同 client.py:70/97 惯例）；
+            # 实测依据：NO_PROXY 含畸形 token `[::1]` 时 httpx.get_environment_proxies()
+            # 产出畸形键 `all://*[::1]`，构造期即抛 InvalidURL: Invalid port: ':1]'，
+            # 使 create_app() 整体不可用（2026-10-01 实测 httpx 0.28.1）。
+            client=httpx.AsyncClient(trust_env=False),
             # 与受理校验同源（delphi R1-C3）：app.state.callback_url_whitelist
             whitelist=app.state.callback_url_whitelist,
         )
