@@ -8,6 +8,17 @@
 
 ## [0.4.1] - 2026-10-01
 
+- **fix(ci)**: `pyproject.toml [tool.pytest.ini_options] filterwarnings` 里那条
+  `"ignore::starlette.exceptions.StarletteDeprecationWarning"` 会让 **CI 的 lint job 与整个 test 矩阵
+  全红，且 0 条测试被执行**。该类是 starlette **1.2.0** 才引入的（逐版本核对：0.46.0 / 0.52.1 /
+  1.0.0 / 1.1.0 均无），而本仓 starlette 下界是 0.46.0 ⇒ CI 全新解析可能装到 <1.2.0，此时 pytest
+  解析 warning filter 在**跑任何测试之前**以 `exit 4 (usage error)` 失败：
+  `AttributeError: module 'starlette.exceptions' has no attribute 'StarletteDeprecationWarning'`。
+  本机因 venv 里恰好是 1.3.1 而完全看不出来（本机 2297 passed 全绿）。改为**按消息文本匹配**
+  （`ignore:Using \`httpx\` with \`starlette.testclient\` is deprecated`），不引用任何可能不存在的类。
+  新增 `TestFilterwarningsAreParseableInEverySupportedEnv` 双向锁住：用 pytest 自己的
+  `parse_warning_filter` 逐条实测可解析，并禁止 filter 绑定到任何第三方**带点/第三方顶层**的类名上
+  （内置异常如 `DeprecationWarning` 无点、永远存在，显式放行）。实测注入原条目即判红。
 - **ci(#45)**: 把两条"只活在本机"的门禁口径判据接进 `lint` job —— `tests/scripts/test_sync_xp_gate.py`
   （钩子体 fail-closed 标记的正/反向判据）与 `tests/test_gate_mypy_scope.py`（钩子 mypy 作用域 == CI）。
   起因是 2026-10-02 Delphi 走查 architecture 专家指出：文档声称"CI 是唯一事实源"，而防回退判据
