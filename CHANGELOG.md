@@ -8,6 +8,14 @@
 
 ## [0.4.1] - 2026-10-01
 
+- **ci(#45)**: 把两条"只活在本机"的门禁口径判据接进 `lint` job —— `tests/scripts/test_sync_xp_gate.py`
+  （钩子体 fail-closed 标记的正/反向判据）与 `tests/test_gate_mypy_scope.py`（钩子 mypy 作用域 == CI）。
+  起因是 2026-10-02 Delphi 走查 architecture 专家指出：文档声称"CI 是唯一事实源"，而防回退判据
+  却只在人记得跑的时候才跑，属自相矛盾。
+  **刻意不把 `sync_xp_gate.py --check` 放进 CI**：它比对 `$HOME/.config/xp-gate/` 下的全局层，
+  runner 上无该目录时会报"✅ 一致（0 份副本）"并退 0，即**检查了零个对象**——放进 CI 只会新增一条
+  假绿。CI 跑的是**仓库侧逻辑**（判据本身能否识别病灶，用临时 fixture，不依赖本机状态）；
+  真·跨机复验仍以在目标机跑 `--check` 为准。
 - **fix(gates,#45)**: `sync_xp_gate.py` 的钩子体判据改成**双向**。原先只断言"旧病灶没有被写回来"
   （`grep -o '[0-9]*%'` 那条），防不住"新修复被整段抹掉且不带旧病灶"——npm 升级/setup-global 若
   把 Python 覆盖率分支换成"仅警告"的版本，`--check` 仍判绿而 #45 AC2 已静默回退（**这正是 2026-10-02
