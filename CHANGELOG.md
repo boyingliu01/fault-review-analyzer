@@ -8,6 +8,15 @@
 
 ## [0.4.1] - 2026-10-01
 
+- **fix(tests)**: `tests/test_gate_mypy_scope.py` 的 `tomllib` skip 从**模块头移进函数体**——
+  本仓最低支持 Python 3.10 而 `tomllib` 是 3.11+ 标准库，原先写在模块头会让**整文件 14 条**
+  在 3.10 上静默跳过（CI 矩阵含 3.10 ⇒ 这一层门禁在 3.10 上等于不存在）。
+  本文件的存在理由正是"防假绿"，自己却是假绿，性质更坏。实测：改前 3.10 上 0 条可跑，
+  改后 9 条可跑（只有 3 条真正读 `pyproject.toml` 的仍 skip）。
+  同仓既有范例是 `tests/test_dependency_hygiene.py:70-73`（skip 放函数里并写明理由），
+  本次照该口径改。**由 2026-10-01 的 Delphi 代码走查发现**（Expert B / technical），
+  是本批唯一由评审抓出的真实缺陷。
+
 - **fix(gates)**: 门禁口径与 CI 对齐——**三类"钩子跑的命令从未被声明为口径"**导致的假红/假绿。
   起因是提交被 pre-commit 拦住，而拦的理由与本次改动**无关**：钩子的 Python 适配器跑 `mypy .`，
   而 CI type job 跑的是 `mypy src/` + `mypy scripts/`。实测三者差异：`mypy src/` 136 文件 exit 0、

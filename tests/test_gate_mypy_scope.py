@@ -24,11 +24,12 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
-tomllib = pytest.importorskip("tomllib", reason="tomllib 为 3.11+ 标准库")
+if TYPE_CHECKING:
+    from types import ModuleType
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[1]
 ADAPTER: Final = REPO_ROOT / "githooks" / "adapters" / "python.sh"
@@ -149,7 +150,7 @@ class TestFailClosedSemanticsPreserved:
 
 
 class TestMypyExcludeDoesNotGutSrc:
-    """`[tool.mypy] exclude` 必须根锚定：不得命中 src/ 与 scripts/ 下的任何文件。
+    """`[tool.mypy] exclude` 的**写法**必须根锚定，否则 src/ 会被静默排除。
 
     为什么单列一类：非锚定写法**不会**在 `mypy src/`（显式目录参数）下暴露，
     只在 `mypy .` 时把 src 整个排除 —— 实测不带 `^` 的 `[^/]+\\.py$` 会让
@@ -157,9 +158,23 @@ class TestMypyExcludeDoesNotGutSrc:
     这与 pyproject.toml:227-229 记录的 ruff `/*.py` 教训同源。
     """
 
-    def test_exclude_is_root_anchored(self) -> None:
+    @staticmethod
+    def _mypy_exclude() -> str:
+        """读 `[tool.mypy] exclude`。
+
+        `tomllib` 是 3.11+ 标准库而本仓最低支持 3.10，故本类在 3.10 上 skip。
+        ⚠️ **skip 必须放在函数里，不能放模块头**：本文件另有 5 条只做文本解析的
+        口径一致性断言（`TestAdapterScopeMatchesCi`），它们在 3.10 上照样能跑，
+        放模块头会把那些一起静默跳过 —— 那正是本文件存在要防的"假绿"形态。
+        （本类原先把 `importorskip` 写在模块头，14 条测试在 3.10 上整体消失；
+        由 2026-10-01 的 Delphi 走查发现，见 CHANGELOG。）
+        """
+        tomllib: ModuleType = pytest.importorskip("tomllib", reason="tomllib 为 3.11+ 标准库")
         with (REPO_ROOT / "pyproject.toml").open("rb") as fh:
-            pattern = str(tomllib.load(fh)["tool"]["mypy"]["exclude"])
+            return str(tomllib.load(fh)["tool"]["mypy"]["exclude"])
+
+    def test_exclude_is_root_anchored(self) -> None:
+        pattern = self._mypy_exclude()
         assert "tests/" in pattern, (
             f"[tool.mypy] exclude 少了 tests/ 规则（当前 {pattern!r}）："
             "CI 从不跑 mypy tests/，不排除则 `mypy .` 与声明口径不一致"
@@ -181,8 +196,7 @@ class TestMypyExcludeDoesNotGutSrc:
     )
     def test_exclude_does_not_match_src_or_scripts(self, rel: str) -> None:
         """用真·正则实测命中，而不是靠肉眼读模式串。"""
-        with (REPO_ROOT / "pyproject.toml").open("rb") as fh:
-            pattern = str(tomllib.load(fh)["tool"]["mypy"]["exclude"])
+        pattern = self._mypy_exclude()
         regex = re.compile(pattern)
         assert not regex.search(rel), (
             f"[tool.mypy] exclude {pattern!r} 命中了 {rel}——"
@@ -196,8 +210,7 @@ class TestMypyExcludeDoesNotGutSrc:
     )
     def test_exclude_still_matches_intended_targets(self, rel: str) -> None:
         """反方向：该排除的仍要排除（否则 `mypy .` 又回到 87 条红）。"""
-        with (REPO_ROOT / "pyproject.toml").open("rb") as fh:
-            pattern = str(tomllib.load(fh)["tool"]["mypy"]["exclude"])
+        pattern = self._mypy_exclude()
         assert re.compile(pattern).search(rel), (
             f"[tool.mypy] exclude {pattern!r} 不再命中 {rel}；`mypy .` 会重新变红"
         )
