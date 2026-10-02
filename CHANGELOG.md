@@ -8,6 +8,20 @@
 
 ## [0.4.1] - 2026-10-01
 
+- **fix(gates,#45)**: 覆盖率门禁**解析不到就判红**（原为"⚠️ + PASSED"），并把成功行的阈值读数同源化。
+  AC2 要求"解析失败 ⇒ 非零退出"，原实现两处只打警告就继续（`Could not determine Python coverage
+  percentage`、`coverage.py not available`），于是"coverage launcher 静默失败"与"通过"外观完全一致——
+  这正是 issue 里 `"coverage": "N/A"` 却判绿的成因。现两处 `exit 1`（与 Gate 8 的 M4 同口径：
+  未知状态一律当红），提示指向 `pyproject.toml [tool.coverage.report] fail_under`。
+  另修一处误导性读数：成功行写死字面量 `(≥ 80%)`，而比较用的是 `$COVERAGE_THRESHOLD`
+  （实测解析为 82）⇒ 读输出的人会以为阈值是 80，现改为 `(≥ ${COVERAGE_THRESHOLD}%)`。
+  实测判据：干净树 `coverage report --format=total` 输出裸数字 `89` 且 exit 0；删掉 `.coverage` 后
+  门禁 `❌ BLOCKED` 且 exit 1。**改动落在全局层 `~/.config/xp-gate/hooks/pre-commit`**
+  （npm 包升级会覆盖回去，复验用 `python scripts/sync_xp_gate.py --check`）。
+- **docs(#45)**: 补 AC3 裁决——`docs/release-runbook.md` 新增「本地门禁绿能否当交付证据」，
+  结论是**不能单独作证据**，须同时满足钩子可达、`sync_xp_gate.py --check` 退 0、并附命令原文三条；
+  `AGENTS.md` 记入 AC2 的落地口径与复验判据。
+
 - **fix(tests)**: `tests/test_gate_mypy_scope.py` 的 `tomllib` skip 从**模块头移进函数体**——
   本仓最低支持 Python 3.10 而 `tomllib` 是 3.11+ 标准库，原先写在模块头会让**整文件 14 条**
   在 3.10 上静默跳过（CI 矩阵含 3.10 ⇒ 这一层门禁在 3.10 上等于不存在）。
