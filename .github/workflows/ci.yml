@@ -29,6 +29,28 @@ jobs:
         ruff check src/ tests/ scripts/
         ruff format --check src/ tests/ scripts/
 
+    - name: xp-gate 门禁口径的**仓库侧**判据（#45 防回退）
+      # 为什么单列这一步：`scripts/sync_xp_gate.py` 的钩子体判据此前**只存在于手动复验**
+      # （AGENTS.md 写"跨机复验判据 = --check"），CI 从不跑它 —— 2026-10-02 Delphi 走查
+      # 的 architecture 专家把这个不一致点为 Major：文档说"CI 是唯一事实源"，
+      # 而防回退判据却只在人记得跑的时候才跑。
+      #
+      # ⚠️ 这里**故意不跑 `sync_xp_gate.py --check`**：它比对的是 `$HOME/.config/xp-gate/`
+      # 下的全局层，runner 上没有该目录时它会报"✅ 一致（0 份副本）"并退 0 ——
+      # **检查了零个对象**。把一个空跑的判据放进 CI 只会新增一条假绿，
+      # 与本仓正在清理的"摆设检查"同类。
+      # CI 能判的是**仓库侧逻辑**（判据本身是否还能识别病灶），故跑那批测试：
+      # 它们用临时 fixture 构造三种钩子体（修复在位 / 修复被抹 / 无该分支），
+      # 真值判据不依赖任何本机状态。真·跨机复验仍以 `python scripts/sync_xp_gate.py --check`
+      # 在**目标机**上跑为准（见 AGENTS.md）。
+      run: pytest tests/scripts/test_sync_xp_gate.py -q -p no:cacheprovider
+
+    - name: mypy 作用域口径与 CI 一致（#45 同批）
+      # 同类"只活在本机"的口径：钩子适配器跑的 mypy 作用域必须等于本 job（mypy src/ + mypy scripts/），
+      # 否则"改了 githooks/ 不等于改了本机实际跑的代码"会反向复现——CI 绿而钩子红。
+      # 判据从两个文件里抽出来比对，不重抄命令字符串（见该测试模块 docstring）。
+      run: pytest tests/test_gate_mypy_scope.py -q -p no:cacheprovider
+
   type:
     runs-on: ubuntu-latest
     steps:
