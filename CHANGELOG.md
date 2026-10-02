@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-10-01
+
 - **fix(gates)**: 门禁口径与 CI 对齐——**三类"钩子跑的命令从未被声明为口径"**导致的假红/假绿。
   起因是提交被 pre-commit 拦住，而拦的理由与本次改动**无关**：钩子的 Python 适配器跑 `mypy .`，
   而 CI type job 跑的是 `mypy src/` + `mypy scripts/`。实测三者差异：`mypy src/` 136 文件 exit 0、
