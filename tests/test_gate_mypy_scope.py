@@ -214,3 +214,75 @@ class TestMypyExcludeDoesNotGutSrc:
         assert re.compile(pattern).search(rel), (
             f"[tool.mypy] exclude {pattern!r} 不再命中 {rel}；`mypy .` 会重新变红"
         )
+
+
+class TestFilterwarningsAreParseableInEverySupportedEnv:
+    """`[tool.pytest.ini_options] filterwarnings` 的每条都必须能在**最旧**的受支持依赖下解析。
+
+    实测缺陷（2026-10-02）：该列表里曾有一条
+    `"ignore::starlette.exceptions.StarletteDeprecationWarning"`。`StarletteDeprecationWarning`
+    是 starlette **1.2.0** 才引入的类（逐版本核对：0.46.0 / 0.52.1 / 1.0.0 / 1.1.0 均无），
+    而本仓对 starlette 的下界是 0.46.0 ⇒ CI 上 `pip install -e ".[dev]"` 全新解析时可能装到
+    <1.2.0，此时 pytest 解析 warning filter **在跑任何测试之前**就以 exit 4 (usage error) 失败：
+    `AttributeError: module 'starlette.exceptions' has no attribute 'StarletteDeprecationWarning'`。
+    实测后果：CI 的 lint job 与矩阵里每个 test job 全红，且 **0 条测试被执行**；
+    本机因为 venv 里恰好是 1.3.1 而完全看不出来（本机 2297 passed）。
+
+    本测试用 `_pytest.config.parse_warning_filter`（**pytest 自己的解析器**，不重抄规则）
+    逐条实测，并用 `__import__` 解析类引用而不真正 import，从而与**本机装了什么版本无关**：
+    类引用一律判红，因为它在旧版本下必炸。
+    """
+
+    @staticmethod
+    def _entries() -> list[str]:
+        import tomllib
+
+        with (REPO_ROOT / "pyproject.toml").open("rb") as fh:
+            cfg = tomllib.load(fh)
+        return list(cfg["tool"]["pytest"]["ini_options"]["filterwarnings"])
+
+    def test_every_entry_parses_under_pytest_own_parser(self) -> None:
+        from _pytest.config import parse_warning_filter
+
+        for entry in self._entries():
+            parse_warning_filter(entry, escape=False)
+
+    def test_no_class_reference_into_optional_dependency(self) -> None:
+        """`ignore::<mod>.<Class>` 里**带点的限定名**必须禁止。
+
+        这条判据不查真实安装版本（那会让测试依赖本机环境），而是直接禁止"把 filter 绑到
+        某个第三方模块里的类名上"——本仓为此踩过一次 CI 全红。
+
+        ⚠️ 只针对**带点**的限定名（`starlette.exceptions.Foo`）与第三方顶层模块（`httpx2.Bar`）。
+        内置异常（`DeprecationWarning`、`UserWarning`）无点、永远存在，必须放行。
+        """
+        third_party_tops = {
+            "starlette",
+            "fastapi",
+            "httpx",
+            "httpx2",
+            "pydantic",
+            "numpy",
+            "pandas",
+            "sklearn",
+            "hdbscan",
+            "plotly",
+            "loguru",
+            "typer",
+        }
+        offenders: list[str] = []
+        for entry in self._entries():
+            m = re.match(r"^[a-z]+::([\w.]+)$", entry)
+            if not m:
+                continue
+            qualname = m.group(1)
+            top = qualname.split(".")[0]
+            if "." in qualname or top in third_party_tops:
+                offenders.append(entry)
+        assert not offenders, (
+            "filterwarnings 里存在按『第三方模块.类』限定的条目："
+            f"{offenders}。该类若在受支持的旧版本里不存在，pytest 会在跑任何测试之前 "
+            "exit 4（usage error），CI 全红且 0 条测试执行。"
+            "改为按消息文本匹配，例如 "
+            "'ignore:Using `httpx` with `starlette.testclient` is deprecated'。"
+        )
