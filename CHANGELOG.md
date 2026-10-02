@@ -8,6 +8,14 @@
 
 ## [0.4.1] - 2026-10-01
 
+- **fix(gates,#45)**: `sync_xp_gate.py` 的钩子体判据改成**双向**。原先只断言"旧病灶没有被写回来"
+  （`grep -o '[0-9]*%'` 那条），防不住"新修复被整段抹掉且不带旧病灶"——npm 升级/setup-global 若
+  把 Python 覆盖率分支换成"仅警告"的版本，`--check` 仍判绿而 #45 AC2 已静默回退（**这正是 2026-10-02
+  Delphi 走查 architecture 专家提的 Major：修复只活在不受版本控制的全局层**）。现新增正向断言：
+  钩子体**在核 Python 覆盖率时**（判据取 `coverage report` 调用或 `"python")` 分支，不是取我们自己的
+  文案）必须带 fail-closed 标记，否则判红。判据刻意**不做**全文比对（那是 125KB 外部文件）；
+  也刻意不误伤不含 Python 覆盖率分支的钩子体。三条新测试锁住：修复在位的绿、修复被抹的红、
+  无该分支的不误报。实测 `--check` 在本机仍退 0。
 - **fix(gates,#45)**: 覆盖率门禁**解析不到就判红**（原为"⚠️ + PASSED"），并把成功行的阈值读数同源化。
   AC2 要求"解析失败 ⇒ 非零退出"，原实现两处只打警告就继续（`Could not determine Python coverage
   percentage`、`coverage.py not available`），于是"coverage launcher 静默失败"与"通过"外观完全一致——
