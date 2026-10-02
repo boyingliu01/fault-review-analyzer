@@ -166,6 +166,10 @@ BAD_COVERAGE_LINE = (
 FIXED_COVERAGE_LINE = (
     "COVERAGE_PERCENT=$(coverage report --format=total | grep -oE '^[0-9]+' | head -1)\n"
 )
+# #45 AC2 的 fail-closed 标记：钩子体只要**在核 Python 覆盖率**（含 `coverage report` 调用
+# 或 `"python")` 分支），判据就会要求这条断言在场。真实钩子体是两者都有的，故夹具照此建模；
+# 只有 `FIXED_COVERAGE_LINE` 而缺这条 ⇒ 会被判红，见 test_fix_present_but_not_fail_closed_is_red。
+FAIL_CLOSED_LINE = 'echo "❌ BLOCKED - Could not determine Python coverage percentage."\n'
 
 
 def _consistent_home(fake_repo: Path, fake_home: Path) -> None:
@@ -196,8 +200,50 @@ def test_marker_in_comment_does_not_trip_the_check(fake_repo: Path, fake_home: P
         "#!/usr/bin/env bash\n"
         f"# The previous {BAD_COVERAGE_LINE.strip()}\n"
         "# never matched, so the gate reported N/A and still passed.\n"
-        f"{FIXED_COVERAGE_LINE}\n"
+        f"{FIXED_COVERAGE_LINE}"
+        f"{FAIL_CLOSED_LINE}"
         "exit 0\n",
+        encoding="utf-8",
+    )
+
+    result = _run("--check", "--repo-root", str(fake_repo), "--home-config", str(fake_home))
+
+    assert result.returncode == 0, result.stdout
+
+
+def test_fix_present_but_not_fail_closed_is_red(fake_repo: Path, fake_home: Path) -> None:
+    """反向断言：#45 AC2 的修复被抹掉（且不带旧 grep 病灶）必须判红。
+
+    这是本判据存在的理由——旧判据只找"旧病灶写法回来了"，对"新修复被整段删掉"
+    完全无感，于是 --check 假绿而 AC2 已静默回退。
+    """
+    _consistent_home(fake_repo, fake_home)
+    body = fake_repo / ".git" / "hooks" / "pre-commit"
+    body.write_text(
+        "#!/usr/bin/env bash\n"
+        f"{FIXED_COVERAGE_LINE}"  # 解析已修好，但没有 fail-closed
+        'echo "⚠️  Could not determine Python coverage percentage."\n'
+        "exit 0\n",
+        encoding="utf-8",
+    )
+
+    result = _run("--check", "--repo-root", str(fake_repo), "--home-config", str(fake_home))
+
+    assert result.returncode == 1, result.stdout
+    assert "fail-closed" in result.stdout
+
+
+def test_hook_without_python_coverage_branch_is_not_required_to_have_marker(
+    fake_repo: Path, fake_home: Path
+) -> None:
+    """不含 Python 覆盖率分支的钩子体不该被要求带 fail-closed 标记（避免误伤）。
+
+    判据是"有没有在核 Python 覆盖率"这个事实，不是"有没有我们这句文案"。
+    """
+    _consistent_home(fake_repo, fake_home)
+    body = fake_repo / ".git" / "hooks" / "pre-commit"
+    body.write_text(
+        '#!/usr/bin/env bash\ncase "$LANG" in\n  "go")\n    go test ./...\n    ;;\nesac\nexit 0\n',
         encoding="utf-8",
     )
 

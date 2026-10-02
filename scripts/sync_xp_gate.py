@@ -44,6 +44,23 @@ GLOBAL_SUBDIRS: tuple[str, ...] = ("adapters", "adapters/adapters", "hooks", "ho
 # 不能只信 --check 绿。
 _KNOWN_BAD_COVERAGE_RE = re.compile(r"COVERAGE_PERCENT=\$\(.*grep -o '\[0-9\]\*%'")
 
+# 反向断言（issue #45 AC2，2026-10-02 加）：上面那条只防"旧病灶被写回来"，
+# 防不住"新修复被抹掉"。npm 升级/setup-global 若把钩子体换成**既没有旧 grep 病灶、
+# 也没有 fail-closed** 的版本（例如上游改了变量名或干脆回到"仅警告"），
+# _KNOWN_BAD_COVERAGE_RE 不会命中 ⇒ --check 假绿，而 #45 AC2 已静默回退。
+# 故此处再断言"未知覆盖率必须判红"这条行为标记仍在。
+# 判据取 echo 行的语义文本（不是行号、不是整段比对），上游改缩进/改变量名仍能命中。
+_FAILCLOSED_MARKER_RE = re.compile(r"BLOCKED\s*-\s*Could not determine Python coverage percentage")
+
+# "该钩子体确实在核 Python 覆盖率"的判据（用于决定要不要要求上面那条 fail-closed 标记）。
+# 两条任一命中即认为该分支存在：
+#   ① 语言分派写到了 python 分支（`"python")` 形态，容忍引号/空格差异）；
+#   ② 直接调用了 coverage 取值命令（`coverage report --format=total`）。
+# 之所以不直接找 `COVERAGE_PERCENT=`：上游可能改变量名，那样会把"存在该分支"误判成"不存在"，
+# 于是静默跳过断言 —— 又变回假绿。
+_PYTHON_COVERAGE_BRANCH_RE = re.compile(r"""["']python["']\s*\)""")
+_PY_COV_INVOCATION_RE = re.compile(r"coverage\s+report\b")
+
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -122,12 +139,18 @@ def effective_hooks_dir(repo_root: Path) -> tuple[Path, list[str]]:
 
 
 def hook_body_problems(hooks_dir: Path) -> list[str]:
-    """钩子体不可读时返回空（无法判定 ≠ 有问题）；能读到时只找已知病灶赋值行。"""
+    """钩子体不可读时返回空（无法判定 ≠ 有问题）；能读到时做**双向**断言。
+
+    旧病灶（覆盖率 grep 写成 `[0-9]*%` 而 `--format=total` 输出裸数字）必须**不在**；
+    新修复（解析不到覆盖率必须 fail-closed）必须**在**。只做前者会漏掉
+    "上游把修复整段抹掉、且不带旧病灶"的情形 ⇒ --check 假绿而 #45 AC2 已回退。
+    """
     body = hooks_dir / "pre-commit"
     if not body.is_file():
         return []
     messages: list[str] = []
-    for line in body.read_text(encoding="utf-8", errors="replace").splitlines():
+    text = body.read_text(encoding="utf-8", errors="replace")
+    for line in text.splitlines():
         if line.lstrip().startswith("#"):
             continue
         if _KNOWN_BAD_COVERAGE_RE.search(line):
@@ -135,6 +158,26 @@ def hook_body_problems(hooks_dir: Path) -> list[str]:
                 f"钩子体的覆盖率解析退回已知病灶（{body}）：{line.strip()[:120]} "
                 "——`--format=total` 输出裸数字，该 grep 永不匹配（issue #45 的 coverage N/A 假绿）"
             )
+    # 注释里提到该字符串是允许的（本仓的说明文字就是这么写的），故只看未注释的行。
+    live_lines = [ln for ln in text.splitlines() if not ln.lstrip().startswith("#")]
+    # ⚠️ 只有当钩子体**确实含 Python 覆盖率分支**时才要求 fail-closed 标记。
+    # 否则会误伤两类合法形态：①该语言无关的极简/桩钩子；②上游把整个 Python 覆盖率
+    # 分支删掉。判据取"有没有在核 Python 覆盖率"这个事实，而不是"有没有我们这句文案"。
+    has_python_coverage_branch = any(
+        _PYTHON_COVERAGE_BRANCH_RE.search(ln) or _PY_COV_INVOCATION_RE.search(ln)
+        for ln in live_lines
+    )
+    if has_python_coverage_branch and not any(
+        _FAILCLOSED_MARKER_RE.search(ln) for ln in live_lines
+    ):
+        messages.append(
+            f"钩子体缺少 #45 AC2 的 fail-closed 标记（{body}）："
+            "钩子体在核 Python 覆盖率，但未找到 "
+            "'BLOCKED - Could not determine Python coverage percentage' 这条生效断言。"
+            "若上游升级把该修复抹掉（且未带回旧 grep 病灶），覆盖率会退回"
+            "'⚠️ 警告后判绿' ⇒ 复验判据：删掉 .coverage 后门禁必须非零退出。"
+            "修复动作：人工把该分支改回 fail-closed，或运行 python scripts/sync_xp_gate.py --sync。"
+        )
     return messages
 
 
