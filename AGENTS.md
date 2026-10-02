@@ -72,6 +72,16 @@ output/               # 生成报告 (可安全清理)
     现已改为取前导数字，并把阈值从硬编码 80 改为**读本仓库 `pyproject` 的 `fail_under`**（读不到才回落 80）；
     修后特征行 = `Python coverage: 89% ✅ (≥ 82%)`。原件备份 `~/.config/xp-gate/backup/pre-covfix-20260930/`。
     **同一份硬编码仍在 npm 包 `@boyingliu01/xp-gate@0.19.3` 里，升级/`setup-global` 会覆盖回来。**
+  - 🔴 **#45 AC2 已落地：解析不到覆盖率 = 红，不再是"⚠️ + PASSED"**（2026-10-02 改全局层）。
+    原逻辑在两处只打警告就继续（`Could not determine Python coverage percentage`、
+    `coverage.py not available`），于是"工具坏了/launcher 静默失败"与"通过"外观完全一致。
+    现两处都 `exit 1`（与 Gate 8 的 M4 同口径：未知状态一律当红），提示指向
+    `pyproject.toml [tool.coverage.report] fail_under`。
+    同时修掉一处**只在成功分支低语的口径错**：成功行原写死字面量 `(≥ 80%)`，与比较用的
+    `$COVERAGE_THRESHOLD`（实测解析为 82）不一致 ⇒ 读输出的人会以为阈值是 80。现改为
+    `(≥ ${COVERAGE_THRESHOLD}%)`，两边同源。**复验判据**：干净树上 `coverage report --format=total`
+    打印裸数字且 exit 0；故意删掉 `.coverage` 后门禁必须 `❌ BLOCKED` 且 exit 1。
+    注：同一份钩子里 Go/TS/Flutter/PowerShell 分支的 80 是各自语言的**真实**阈值（非本次病灶），未改动。
   - ⚠️ **裸 `pytest` 曾经必须先连内网**（2026-09-30 实测，Gate 5 第二条假红）：钩子跑的是
     `pytest --cov`（不带 `-m`），而 `tests/e2e/*` 需内网可达 + 真实 `DEVCLOUD_TOKEN`，离线机器上
     `tests/e2e/cli/test_fetch.py` 两条 `getaddrinfo failed` ⇒ 套件全绿也 exit 1。
