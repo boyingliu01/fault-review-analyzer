@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+- **fix(tests)**: `TestFilterwarningsAreParseableInEverySupportedEnv` 的 `tomllib` 读取改走
+  **函数内** `pytest.importorskip`。前一笔把 `filterwarnings` 判据加进来时直接在函数里
+  `import tomllib`，而它是 3.11+ 标准库 ⇒ CI 的 **test (3.10)** job 上该两条以
+  `ModuleNotFoundError: No module named 'tomllib'` **报错**（`2 failed, 2242 passed`）。
+  这正是同文件另一类刚修过的形态（模块头 `importorskip` 会让整文件静默消失），本次是它的镜像：
+  漏了 skip 会报错、放错位置会假绿，两者都由"3.10 上没有 tomllib"这一条事实驱动。
+  实测 3.10 等价条件（屏蔽 `tomllib`）：**5 passed / 11 skipped / 0 failed**；3.12 上 16 passed。
+  ⚠️ 屏蔽 `tomllib` 复现时**必须同时 `sys.modules.pop("tomllib")`**，否则它已在 `sys.modules`
+  里，meta-path 拦截形同虚设，会得到"16 passed"的假结论（本次踩过）。
+
 ## [0.4.1] - 2026-10-01
 
 - **fix(ci)**: `pyproject.toml [tool.pytest.ini_options] filterwarnings` 里那条

@@ -231,12 +231,23 @@ class TestFilterwarningsAreParseableInEverySupportedEnv:
     本测试用 `_pytest.config.parse_warning_filter`（**pytest 自己的解析器**，不重抄规则）
     逐条实测，并用 `__import__` 解析类引用而不真正 import，从而与**本机装了什么版本无关**：
     类引用一律判红，因为它在旧版本下必炸。
+
+    ⚠️ 本类读 `pyproject.toml`，故在 3.10 上 skip（`tomllib` 为 3.11+）。skip 写在
+    `_entries()` **函数体内**而非模块头——模块头 skip 会让整文件在 3.10 上静默消失，
+    那正是本文件存在要防的假绿形态。3.10 实测：5 passed / 11 skipped / 0 failed。
     """
 
     @staticmethod
     def _entries() -> list[str]:
-        import tomllib
+        """读 `[tool.pytest.ini_options] filterwarnings`。
 
+        `tomllib` 是 3.11+ 标准库而本仓最低支持 3.10，故本类在 3.10 上 skip。
+        ⚠️ **skip 必须放在函数里，不能放模块头**（本文件上一条教训：
+        模块头 skip 会让整文件在 3.10 上静默消失，而那正是本文件要防的假绿形态）。
+        本类两条测试都读 pyproject，故两条都走这里，3.10 上一起 skip 是**正确**的；
+        但同文件另两类的文本解析断言在 3.10 上必须照常运行。
+        """
+        tomllib: ModuleType = pytest.importorskip("tomllib", reason="tomllib 为 3.11+ 标准库")
         with (REPO_ROOT / "pyproject.toml").open("rb") as fh:
             cfg = tomllib.load(fh)
         return list(cfg["tool"]["pytest"]["ini_options"]["filterwarnings"])
