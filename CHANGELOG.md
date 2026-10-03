@@ -77,6 +77,24 @@ CI `test (3.10)` 报 `ModuleNotFoundError: No module named 'tomllib'`。`tomllib
 才生效；且必须避开 pytest 自己读 `pyproject.toml` 的时机（从进程启动就屏蔽会让 pytest 崩）。
 **"我复现了 CI 的失败"与"我的复现真的能失败"是两件事**，故每版探针都做反向变异自证。
 
+### 修 `--version` 单独调用失效 + 版本三处漂移
+
+发版核对实测发现"版本"这一个事实上有**两个独立**缺陷：
+
+- **`fault-analyzer --version` 单独调用一律 exit 2（"Missing command"）**：`@app.callback()`
+  少了 `invoke_without_command=True` ⇒ `--help` 里宣传了该选项，但它单独用**永远不可用**
+  （只有 `--version cache` 这种带子命令的写法生效）。此前无人发现，是因为既有用法都是
+  `--help` 或带子命令，**没有任何测试单独调用过它**。
+- **同一个版本三个读数**：`pyproject.toml` = 0.5.0、`src/__init__.py` 硬编码 = 0.1.0
+  （`--version` 实际打印的）、editable 安装的 dist 元数据 = 0.4.0。即 v0.5.0 发行版
+  `--version` 报 0.1.0。形态与 `fail_under` 双写漂移同族。现 `__version__` 运行时从
+  **已安装元数据**解析（唯一事实源），未安装时回落常量并由测试钉住与 `pyproject` 同值。
+  ⚠️ 本仓**没有** `scripts/sync-version.cjs`（Gate 0 提示里提到它，但文件不存在），
+  "跑同步脚本消分歧"走不通，只能让读取端指向唯一事实源。
+
+新增 `tests/test_version_consistency.py`（4 条），其中 `--version` 那条**必须写成"单独调用"**
+—— 写成"带个子命令"正好绕开缺陷 1。
+
 ## [0.5.0] - 2026-10-03
 
 ### 清理 open issue 面板 A 类债务（22 条，sprint-20261003-43）
