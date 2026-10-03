@@ -92,6 +92,50 @@ C 类外部阻塞（#1/#2/#26）、D 类产品决策（#17/#18/#48/#51）共 11 
   ⚠️ 屏蔽 `tomllib` 复现时**必须同时 `sys.modules.pop("tomllib")`**，否则它已在 `sys.modules`
   里，meta-path 拦截形同虚设，会得到"16 passed"的假结论（本次踩过）。
 
+### Delphi code-walkthrough 评审（三专家三模型，148 文件拆两批）查出的 5 处真缺陷
+
+发版前的 Gate MW 代码走查**不是走形式**：它查出的缺陷**全量回归（2497→2555 passed）一条都没抓到**，
+因为既有测试锁的是"诚实形态"（`data=null`），而缺陷活在**不常见但真实**的形态里。
+**"测试全绿"与"没有缺陷"是两件事。**
+
+- **fix(api)**: `_unwrap_envelope` 的"`data` 存在即放行"——**同一处判据、被两位专家在互不可见的
+  Round 1 各自提出**。实测 `{"code":"ZCM-AGILE-TASK-00002","data":{"fallback":true}}` 以及
+  `data=0`/`False`/`"error details"`/`[]`/`{}` **全部被当成业务成功透传**，下游自己撞
+  `AttributeError`。这正是本 sprint 立论要消灭的"失败与成功外观一致"，而且**与本批自己写的
+  测试注释相矛盾**（`test_business_envelope.py` 早写明"失败信号是 code，`data` 有无不是"）。
+  现改为 code 非成功码即抛，与 `data` 无关。（#50）
+- **fix(api)**: **同一缺陷的侧门**（第二轮 architecture 提出）——`_looks_like_envelope` 还要求
+  `msg`/`message` 存在，于是 `{"code":"500","data":{…}}`（非成功码但**没带文案**）被判成
+  "不是信封"而直接放行。即**服务端少给一个文案字段 = 这次调用成功了**。现判形只看 `code`；
+  数字码 `{"code":0}` 与无 code 的裸响应仍放行（该形态从未实测，**有意不猜**）。（#50）
+- **fix(api)**: `_classify_business_failure` 裸子串匹配使 `author name is invalid`、
+  `token_count mismatch`、`tokenizer failed to init` 全被判成 `AuthenticationError`
+  ⇒ 会触发**错误的**换令牌/重试。⚠️ 首版用 `\b` 词边界**不够**：`(?<![a-z0-9])token(?![a-z0-9])`
+  仍命中 `token_count`，因为 `_` 是词字符 —— 改用精确短语表。
+- **fix(ui)**: `streamlit_app.py` 两处把异常原文插值进 `st.warning`/`logger.error`，
+  违反**同批自己确立**的 #31 掩蔽不变量（`preprocess.py` 已正确只写类别）。现只上屏类别、
+  日志只记 `type(e).__name__`；`OptionalDependencyError` 分支**保留原文**——那是本仓精心构造的
+  安装指引，不含 URL/密钥，与泛化兜底不同类。
+- **fix(analysis)**: `explainability.py` 三处文案称 plotly 属"核心安装面（在 `dependencies` 里）…
+  修复：`pip install -e .`"，**实测 plotly 只在 `[dev]`、不在 `dependencies`** ⇒ 照做修不好。
+  与同文件"plotly/matplotlib 不在其列"的注释自相矛盾。已更正为点名真实 extra。
+
+**评审中我自己引入并修正的回归（值得记）**：按专家建议收紧 `_has_image_placeholders`
+（裸 `.png`/`.jpg` 子串会让"参见 wiki 上的 screenshot.png"这类散文**多报**降级）时，
+首版写成 `![](` —— 而真实故障单的形状是 `![image.png](url)`（括号内是**文件名**，非空串）
+⇒ **恒不命中**，对确实有截图的单**漏报**。**教训：专家说"过宽"时不能只往窄改，
+必须同时问"真实数据长什么样"**——只做单向收紧，会把误报换成漏报，而漏报在本仓（#32）同样是缺陷。
+
+**锁**：新增 42 条（`TestFailureCodeBeatsPresenceOfData`、
+`TestEnvelopeShapeDoesNotRequireMessage`、`TestFailureClassificationPrecision`、
+`TestImagePlaceholderDetectionIsTwoWay`），**全部带反向变异证明**
+（还原旧实现 ⇒ 9/7/2/1 failed；还原修复后 sha256 逐字节一致）。
+
+**回归与门禁**：全量 **2597 passed / 2 skipped / 0 failed / 89.17% / exit 0**；
+`ruff check` + `format --check` 全绿；`mypy src/` 134 files 无错。
+第二轮重新评审（从 Round 2 起步，用 `addressed` 参数回传改动）**3 轮达成 100% 共识**，
+三专家全 APPROVED（置信度 8/9/10）。评审记录：`output/delphi-code-walkthrough-review.md`。
+
 ## [0.4.1] - 2026-10-01
 
 - **fix(ci)**: `pyproject.toml [tool.pytest.ini_options] filterwarnings` 里那条
