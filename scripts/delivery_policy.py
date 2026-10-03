@@ -68,7 +68,12 @@ EXCLUDE_FILES: frozenset[str] = frozenset(
         "EXECUTION_REPORT.md",
         "phase9_implementation_summary.md",
         "coverage.json",
-        ".code-walkthrough-result.json",
+        # 2026-10-03 移入 MAINLINE_DELETED：`.code-walkthrough-result.json` 原列此处，
+        # 但它是**每次 push 重生成**的走查证据，早被 .gitignore:61 覆盖却仍在索引里
+        # （`.gitignore` 从不让已跟踪文件脱管）。已 `git rm --cached`（保留工作区文件），
+        # 于是它在 git 索引里**不存在** ⇒ 留在此面即违反本面"必须在 git 索引里"的锁，
+        # CI 当场判红（`test_ledger_entries_point_at_existing_paths[EXCLUDE_FILES]`）。
+        # 这正是上面 2026-09-18 那条教训的第三次复发：**本地绿、fresh checkout 红**。
         "docs/研发云集成改造方案.md",  # §1.1-(a) 显式排除（含真实单号与内网信息）
         # 根目录一次性脚本（脱敏清单 §2 B 类；多数含真实单号/内网地址）
         # ✅ #34 已清面（2026-10-02）：原列 18 个根目录脚本，现全部处置完毕
@@ -564,6 +569,11 @@ ORACLE_ONLY_ALLOWED: frozenset[str] = frozenset(
 # 2026-09-29 #41 重基线登记（工程债清理批次实测，逐条依据 git log 145fbf0..HEAD）。
 MAINLINE_DELETED: frozenset[str] = frozenset(
     {
+        # 2026-10-03：走查证据移出版本库（由 EXCLUDE_FILES 迁入）。
+        # 它是**每 push 重生成**的瞬时物，入库只会留一份恒陈旧、且会被误读成
+        # "当前 push 已通过走查"的假事实源（实测：库里那份仍绑 baseline 5d6a919，
+        # 而 HEAD 已 8b1c472）。真证据由本机生成、由 Gate MW 当场校验绑定 HEAD。
+        ".code-walkthrough-result.json",
         "src/analyzer/orchestrator.py",  # bbcf2ff：#13 收口①删除死实现（handlers 步骤化取代）
         "src/rules/pdf_parser.py",  # f519d73：#7 删除 PDFRuleParser（无调用方）
         "tests/test_logger_enhanced.py",  # f890294：#12 随 logger 重写删旧用例（契约迁往 tests/utils/test_logger.py）

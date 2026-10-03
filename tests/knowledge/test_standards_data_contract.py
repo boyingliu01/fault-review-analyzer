@@ -72,6 +72,8 @@ VALID_LEVELS = {"强制", "推荐"}
 
 # 条数下界（防"解析退化产出 5 条"式静默缩水，与 #7 的 rules=0 同形状）。
 # 取值 = 实测入库条数向下留 5% 余量，故正常演进不会误报，但读成个位数会立刻红。
+# ⚠️ 这是条数的**唯一事实源**；`_expected_min_rules()` 只是按"当前存在哪几份"取子集求和。
+# ⚠️ `security_standards.json` 未入库（属 #48）⇒ 不要拿两份之和当无条件下界。
 MIN_RULES = {"java_coding_standards.json": 135, "security_standards.json": 35}
 
 # 只在入库 JSON 里、源文本已搜不到的 11 条（见模块 docstring）。
@@ -121,6 +123,40 @@ def _production_files() -> list[Path]:
     return sorted(PRODUCTION_DIR.glob("*_standards.json"))
 
 
+#: 未跟踪的那份（`.gitignore:51` 的 `data/` 规则覆盖它）——属 #48，本任务不 `git add`。
+#: 见模块 docstring「跟踪面」：对两份文件采用**不同的存在性判据**。
+UNTRACKED_PRODUCTION_FILE = "security_standards.json"
+
+#: ⚠️ 条数下界**只有一份事实源** = 上面的 `MIN_RULES`（单一事实源，勿再抄一份到别处：
+#: 本仓点名过 `fail_under` 式双写漂移，两份表早晚会不一致）。
+#: 这两条是给"按存在文件求和"用的**别名视图**，不是第二份数据。
+_ALL_MIN_RULES = MIN_RULES
+
+
+def _expected_min_rules() -> int:
+    """当前工作区**实际存在**的那几份文件的下界之和。
+
+    ⚠️ 为什么不能直接写死 170（2026-10-03 CI 实测）：`data/` 被 `.gitignore:51` 覆盖，
+    而 `security_standards.json` **从未入库**（模块 docstring 已如实记录它属 #48）。
+    于是**任何 fresh checkout（CI）都只有 java 那一份**，恒等于 135 —— 写死 170 的断言
+    在本机绿、在 CI 红，且红的原因**不是**代码退化，而是"测试要求了一份仓库里没有的文件"。
+
+    这正是本仓反复出现的形态：**契约测试拿工作区残留当事实源**（同 `EXCLUDE_FILES`
+    按 `Path.exists()` 判的那条教训）。故下界改为**按存在的文件求和**，
+    同时下方仍保留"至少命中一份已知文件"的守卫，避免求和退化成 0 而恒真。
+    """
+    present = {p.name for p in _production_files()}
+    known = set(present) & set(_ALL_MIN_RULES)
+
+    # 非空性守卫：一份已知文件都没有 ⇒ 说明枚举面被掏空，此时的"下界 0"毫无防守力。
+    assert known, (
+        f"production 目录里没有任何已知规范文件（实测 {sorted(present)}）。"
+        f"预期至少含 {sorted(_ALL_MIN_RULES)} 之一——"
+        "否则本文件所有断言都会「空集合恒真」地假绿"
+    )
+    return sum(_ALL_MIN_RULES[name] for name in known)
+
+
 @pytest.fixture(scope="module")
 def standards_files() -> dict[str, dict[str, Any]]:
     files = _production_files()
@@ -132,12 +168,29 @@ class TestProductionDataContract:
     """AC1：对**入库的那份** `data/standards/production/*.json` 做数据契约断言。"""
 
     def test_production_files_exist(self) -> None:
-        """非空性守卫：枚举面被掏空时，后面所有断言都会"空集合恒真"地假绿。"""
-        files = _production_files()
-        assert len(files) >= 2, (
-            f"production 规范文件少于 2 份（实测 {[p.name for p in files]}）。"
-            "issue #37 的取证面是 java_coding + security 两份"
+        """非空性守卫：枚举面被掏空时，后面所有断言都会"空集合恒真"地假绿。
+
+        ⚠️ 判据**不是**"≥2 份"（2026-10-03 CI 实测纠正）：`security_standards.json`
+        未入库（属 #48，见模块 docstring「跟踪面」），fresh checkout 上恒只有 java 一份。
+        要求 2 份等于**要求一份仓库里没有的文件** ⇒ 本机绿、CI 红，且红的原因与代码无关。
+        现按 docstring 已声明的口径分开判：**入库那份必须存在**，未跟踪那份**存在则必须合格**。
+        """
+        present = {p.name for p in _production_files()}
+
+        # ① 入库那份（唯一在 git 索引里的）必须真的在，否则整份契约失去证据面。
+        tracked = _git_ls_files("data/standards/production/*.json")
+        tracked_names = {Path(p).name for p in tracked}
+        assert tracked_names, "production 目录在 git 索引里一份文件都没有——枚举面被掏空"
+        missing = tracked_names - present
+        assert not missing, (
+            f"git 索引里有但工作区读不到：{sorted(missing)}。"
+            "这会让所有契约断言在「读不到就 no-op」的形态下静默通过"
         )
+
+        # ② 未跟踪那份若存在，它也必须被本文件的契约覆盖到（不能因"未跟踪"就豁免）。
+        for name in (UNTRACKED_PRODUCTION_FILE,):
+            if (PRODUCTION_DIR / name).exists():
+                assert name in present, f"{name} 在工作区存在却没被枚举到"
 
     def test_top_level_shape(self, standards_files: dict[str, dict[str, Any]]) -> None:
         for name, data in standards_files.items():
@@ -229,18 +282,23 @@ class TestCommittedDataIsWhatTheChainActuallyLoads:
     """AC4：**读入库那份**（而不是 fixture 复刻品）才能真正锁住这条链路。"""
 
     def test_standards_manager_loads_committed_production_data(self) -> None:
-        """默认 `StandardsManager()` 必须真的读到 production 那 183 条。
+        """默认 `StandardsManager()` 必须真的读到 production 那批规则。
 
         这是 issue #37 判据的原话落地：读**入库那份**。修复前测试面全读
         `tests/knowledge/conftest.py` 手写的 mock，这条链路对测试不可见。
+
+        ⚠️ 下界按**工作区实际存在的文件**求和，不是写死 170：`security_standards.json`
+        未入库（属 #48），fresh checkout 上只有 java 那份（135 条），写死 170 会
+        在 CI 上以"装载链路没读库文件"的措辞报出一个**与装载链路无关**的错误。
         """
         from src.knowledge.manager import StandardsManager
 
+        expected = _expected_min_rules()
         manager = StandardsManager(data_dir=PRODUCTION_DIR)
         assert manager.data_dir == PRODUCTION_DIR
-        assert manager.rule_count >= sum(MIN_RULES.values()) - 10, (
+        assert manager.rule_count >= expected - 10, (
             f"从 production 目录只装载了 {manager.rule_count} 条规则，"
-            f"远低于两份文件的下界之和 {sum(MIN_RULES.values())}——"
+            f"远低于**当前存在文件**的下界之和 {expected}——"
             "说明装载链路没有真的读入库文件"
         )
         # 逐条与磁盘 JSON 对齐（不是与 fixture 对齐）
