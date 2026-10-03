@@ -203,9 +203,11 @@ class FaultAnalysisUI:
             st.subheader("🔍 单起缺陷详情")
             self._render_single_detail(batch_recs, filtered, selection)
 
-        except Exception as e:
-            st.error(f"加载复盘结果失败: {e}")
-            logger.error(f"复盘结果加载失败: {e}")
+        except Exception as e:  # noqa: BLE001 页面级兜底：渲染失败只提示，不能崩整页
+            # #31 掩蔽不变量（Delphi B1 实测）：异常原文可能含 URL/密钥/内网地址，
+            # 既不上屏也不进日志——只记类别。preprocess.py 的降级登记同一口径。
+            st.error("加载复盘结果失败，请查看服务日志")
+            logger.error("复盘结果加载失败: {}", type(e).__name__)
 
     # ------------------------------------------------------------------
     # 批次过滤
@@ -314,12 +316,16 @@ class FaultAnalysisUI:
             )
             fig = viz.create_figure(prepared, title="故障聚类散点图")
         except OptionalDependencyError as e:
-            # 可选组缺件是可预期状态（核心安装不含 umap-learn），给安装指令而不是崩页面
+            # 可选组缺件是可预期状态（核心安装不含 umap-learn），给安装指令而不是崩页面。
+            # 这里**有意**透出 e 的原文：它是本仓 `optional_deps` 精心构造的安装指引，
+            # 不含 URL/密钥/内网地址，与下面那个泛化兜底不同类。
             st.info(f"聚类散点图需要可选组 `[clustering]`：{e}")
             return None
-        except Exception as e:
-            st.warning(f"聚类散点图渲染失败: {e}")
-            logger.error(f"聚类散点图渲染失败: {e}")
+        except Exception as e:  # noqa: BLE001 图表是增强项，失败不应崩整页
+            # #31 掩蔽不变量（Delphi B1 实测）：泛化异常的原文可能含 URL/密钥/内网地址，
+            # 既不上屏也不进日志——只记类别。
+            st.warning("聚类散点图渲染失败，详见服务日志")
+            logger.error("聚类散点图渲染失败: {}", type(e).__name__)
             return None
 
         if fig is None:

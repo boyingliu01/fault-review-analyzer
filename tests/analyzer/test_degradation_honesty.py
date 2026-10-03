@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -213,6 +214,77 @@ class TestDegradationReasonBoundary:
         assert "https://dev.internal.example.com" not in blob
         assert "SELECT * FROM" not in blob
         assert "RuntimeError" not in blob
+
+
+class TestImagePlaceholderDetectionIsTwoWay:
+    """`_has_image_placeholders` 必须两向都对（Delphi B3/F2 + 收紧时自撞的回归）。
+
+    这条判据决定"这单到底有没有截图"，直接决定降级清单里**有没有**那一条：
+
+    - **过宽**（原实现比 `.png`/`.jpg` 裸子串）：散文提到"参见 wiki 上的 screenshot.png"
+      也会被判成有图 ⇒ 对没有截图的单**多报**一条"读图失败"，降级清单失去可信度；
+    - **过窄**（收紧时首版改成 `![](`）：真实故障单的图片是
+      `![image.png](https://.../image.png)`（括号内是文件名，不是空串）⇒ **恒不命中**，
+      对确实有截图的单**漏报** —— 而这正是本函数存在的意义。
+
+    两个方向都实测过：过窄那版在真实 fixture 上返回 False，是收紧动作自己撞出来的回归。
+    """
+
+    @staticmethod
+    def _task(description: str) -> Any:
+        return SimpleNamespace(description=description, images=None, attachments=None)
+
+    @pytest.mark.parametrize(
+        ("label", "description"),
+        [
+            # 真实 fixture 形状（见 tests/analyzer/test_image_evidence.py:21）
+            ("markdown-with-filename-alt", "![image.png](https://x/cos-devspace/task/a/b/i.png)"),
+            ("markdown-empty-alt", "![](https://x/a.png)"),
+            ("cjk-placeholder", "详见 [图片] 所示"),
+            ("html-img", '<img src="x"/>'),
+        ],
+    )
+    def test_real_image_markers_are_detected(self, label: str, description: str) -> None:
+        from src.analyzer.handlers.preprocess import PreprocessHandler
+
+        assert PreprocessHandler._has_image_placeholders(self._task(description)) is True, label
+
+    @pytest.mark.parametrize(
+        ("label", "description"),
+        [
+            ("prose-mentions-png", "参见 wiki 上的 screenshot.png"),
+            ("prose-mentions-jpg", "附件 a.jpg 未上传"),
+            ("plain-text", "纯文字描述，无图"),
+            ("empty", ""),
+        ],
+    )
+    def test_bare_extensions_do_not_fake_an_image(self, label: str, description: str) -> None:
+        from src.analyzer.handlers.preprocess import PreprocessHandler
+
+        assert PreprocessHandler._has_image_placeholders(self._task(description)) is False, label
+
+    def test_structured_fields_still_count(self) -> None:
+        """结构化字段是比描述文本更硬的证据，不得因收紧文本判据而被丢掉。"""
+        from src.analyzer.handlers.preprocess import PreprocessHandler
+
+        assert (
+            PreprocessHandler._has_image_placeholders(
+                SimpleNamespace(description="", images=["a"], attachments=None)
+            )
+            is True
+        )
+        assert (
+            PreprocessHandler._has_image_placeholders(
+                SimpleNamespace(description="", images=None, attachments=["b"])
+            )
+            is True
+        )
+
+    def test_object_without_the_fields_is_false_not_an_error(self) -> None:
+        """老缓存记录/替身对象没有这些字段时保守返回 False（不登记），且不抛。"""
+        from src.analyzer.handlers.preprocess import PreprocessHandler
+
+        assert PreprocessHandler._has_image_placeholders(SimpleNamespace()) is False
 
 
 class TestDegradationReachesProducts:

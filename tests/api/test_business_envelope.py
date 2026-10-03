@@ -207,3 +207,109 @@ class TestParseTaskShapeTolerance:
     def test_non_dict_payload_does_not_explode(self) -> None:
         task = self._client()._parse_task("not a dict")  # type: ignore[arg-type]
         assert isinstance(task, TaskInfo)
+
+
+class TestFailureCodeBeatsPresenceOfData:
+    """非成功 code + **有 data** 不能算成功（Delphi code-walkthrough A1/F1/F2）。
+
+    背景：原实现按"`data` 存在即放行"处理 code 非成功码的信封，于是
+    `{"code": "ZCM-AGILE-TASK-00002", "msg": "单号不存在", "data": {"fallback": true}}`
+    以及 `data=0` / `False` / `"error details"` / `[]` / `{}` **全部被当成成功透传**，
+    下游自己撞 `AttributeError` —— 正是本 sprint 要消灭的"失败与成功外观一致"。
+    本文件 `test_dateless_success_envelope_still_returns` 的注释早已写明
+    **失败信号是 code**，这两条是同一条判据的两个方向。
+
+    两位专家（g-deepseek-v4-pro 与 g-qwen3.7-plus）在**互不可见**的 Round 1 各自提出，
+    故按"锁面缺陷"补齐：只测 `data=None` 那种诚实形态是**测不到**这个缺陷的。
+    """
+
+    #: 同一条失败 code，逐一配上"真值但非结构化"的 data —— 旧实现全部静默放行。
+    TRUTHY_DATA_VARIANTS: list[tuple[str, Any]] = [
+        ("non-empty-dict", {"fallback": True}),
+        ("zero", 0),
+        ("false", False),
+        ("non-empty-string", "error details"),
+        ("float-zero", 0.0),
+        ("empty-list", []),
+        ("empty-dict", {}),
+        ("non-empty-list", ["x"]),
+    ]
+
+    @pytest.mark.parametrize(("label", "data"), TRUTHY_DATA_VARIANTS, ids=lambda v: str(v))
+    async def test_non_success_code_raises_regardless_of_data(
+        self, client: APIClient, label: str, data: Any
+    ) -> None:
+        envelope = {"code": "ZCM-AGILE-TASK-00002", "msg": "单号不存在", "data": data}
+        with patch("httpx.AsyncClient.request", return_value=_response(envelope)):
+            async with client:
+                with pytest.raises(APIError) as exc:
+                    await client._request("POST", "/work-item/1/detail", json={})
+
+        assert str(exc.value) == "单号不存在", f"data 形态={label} 时原文未被透出"
+
+    async def test_non_success_code_with_dict_payload_is_not_treated_as_success(
+        self, client: APIClient
+    ) -> None:
+        """`data={"fallback": true}` 是专家 A1 举的原始反例，单独锁一条。"""
+        envelope = {
+            "code": "ZCM-AGILE-TASK-00002",
+            "msg": "单号[1]不存在，请检查输入",
+            "data": {"fallback": True},
+        }
+        with patch("httpx.AsyncClient.request", return_value=_response(envelope)):
+            async with client:
+                with pytest.raises(NotFoundError):
+                    await client.get_task(1)
+
+    async def test_success_code_with_empty_data_still_returns(self, client: APIClient) -> None:
+        """反方向：成功 code 下 `data` 为空是**合法**结果，不得被误杀。"""
+        envelope = {"code": "0", "msg": "ok", "data": []}
+        with patch("httpx.AsyncClient.request", return_value=_response(envelope)):
+            async with client:
+                result = await client._request("GET", "/some/empty/list")
+
+        assert result == envelope
+
+
+class TestFailureClassificationPrecision:
+    """业务失败的语义分类不得被裸子串误命中（Delphi A2/F2）。
+
+    原实现用 `keyword in haystack` 匹配 `auth`/`token`，于是
+    `author name is invalid`、`token_count mismatch`、`tokenizer failed to init`
+    全部被判成 `AuthenticationError` ⇒ 调用方会去**换令牌/重试**，而真正原因是别的。
+    """
+
+    @pytest.mark.parametrize(
+        ("label", "code", "message"),
+        [
+            ("author-name", "BIZ-0001", "author name is invalid"),
+            ("token-count", "BIZ-0004", "token_count mismatch in table"),
+            ("tokenizer", "BIZ-0005", "tokenizer failed to init"),
+            ("mathtext", "BIZ-0003", "mathtext parse error"),
+            ("path-invalid", "BIZ-0002", "the path /foo/bar is invalid"),
+        ],
+    )
+    def test_unrelated_failures_are_not_auth_errors(
+        self, label: str, code: str, message: str
+    ) -> None:
+        envelope = {"code": code, "msg": message, "data": None}
+        with pytest.raises(APIError) as exc:
+            APIClient._unwrap_envelope(envelope)
+
+        assert not isinstance(exc.value, AuthenticationError), f"{label} 被误判成认证失败"
+
+    @pytest.mark.parametrize(
+        ("label", "message"),
+        [
+            ("cjk-token-expired", "登录令牌已过期"),
+            ("ascii-auth-failed", "authentication failed"),
+            ("ascii-token-expired", "token expired"),
+            ("ascii-unauthorized", "unauthorized"),
+            ("ascii-credential", "credential missing"),
+        ],
+    )
+    def test_genuine_auth_failures_are_still_auth_errors(self, label: str, message: str) -> None:
+        """反方向：真认证失败必须仍归到 `AuthenticationError`（收紧不得收紧成漏判）。"""
+        envelope = {"code": "ZCM-AGILE-USER-00001", "msg": message, "data": None}
+        with pytest.raises(AuthenticationError):
+            APIClient._unwrap_envelope(envelope)

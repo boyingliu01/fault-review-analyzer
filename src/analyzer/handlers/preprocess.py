@@ -8,6 +8,7 @@ Issue: #13 — Pipeline 拆分重构（Stage B）
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -16,6 +17,10 @@ from src.analyzer.image_evidence import ImageEvidenceExtractor
 from src.core.models import DegradationNote
 from src.preprocessor.models import TextSegment
 from src.preprocessor.processor import DataPreprocessor
+
+#: markdown 图片语法 `![alt](url)` —— 真实故障单里图片就是这个形状（括号内是文件名，
+#: 不是空串），故不能用 `![](` 判。`[^\]]*` 允许 alt 文本任意（含 `image.png`）。
+_MARKDOWN_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(")
 
 if TYPE_CHECKING:
     from src.api.models import TaskInfo
@@ -152,6 +157,17 @@ class PreprocessHandler:
         取不到字段时保守返回 False（不登记）：宁可漏报一条降级，也不要把"这单本来
         就没有截图"报成证据缺口——后者会让整份降级清单失去可信度。
 
+        **只认结构化标记，不认裸扩展名**（Delphi B3/F2 实测）：原先还比 `.png`/`.jpg`
+        子串，但散文里提到"参见 wiki 上的 screenshot.png"会被误判成"有截图却没读出证据"，
+        从而**多报**一条降级 —— 与本函数"宁可漏报"的口径相反。
+
+        ⚠️ 但**markdown 图片语法必须保留**：真实故障单里图片就是
+        `![image.png](https://.../image.png)`（见 `tests/analyzer/test_image_evidence.py`
+        的实测 fixture），其括号内是文件名而非空串，所以判据是正则 `!\\[[^\\]]*\\]\\(`
+        而**不是** `![](` —— 后者在真实数据上恒不命中，会把"确实有截图"漏报成"没有截图"，
+        使降级清单少一条。这一条是收紧时**自己撞出来**的回归（首版改成 `![](` 后
+        真实 fixture 返回 False），已由本函数的两向测试钉住。
+
         走 `getattr` 而不是 `task_data.model_dump()`：这里只要 `description` 与
         `images`/`attachments` 三个字段，而 `model_dump` 会序列化**整张单**
         （于是要为"结构不可序列化"再加一个 blind except —— 那是 #32 立论的反面：
@@ -160,6 +176,8 @@ class PreprocessHandler:
         同样成立，且天然没有可抛点。
         """
         description = str(getattr(task_data, "description", "") or "")
-        if any(marker in description for marker in ("[图片]", "<img", "![](", ".png", ".jpg")):
+        if any(marker in description for marker in ("[图片]", "<img")):
+            return True
+        if _MARKDOWN_IMAGE_RE.search(description):
             return True
         return bool(getattr(task_data, "images", None) or getattr(task_data, "attachments", None))

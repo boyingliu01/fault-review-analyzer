@@ -1,4 +1,5 @@
 import asyncio
+import re
 from datetime import datetime
 from typing import Any
 
@@ -59,8 +60,14 @@ _BUSINESS_FAILURE_CLASSIFIERS: tuple[tuple[tuple[str, ...], str], ...] = (
             "过期",
             "unauthorized",
             "unauthenticated",
-            "token",
-            "auth",
+            "token expired",
+            "token invalid",
+            "invalid token",
+            "token missing",
+            "auth failed",
+            "auth error",
+            "authentication failed",
+            "authorization failed",
             "expired",
             "credential",
             # 研发云用户域错误码（令牌/登录态类）
@@ -83,11 +90,22 @@ def _looks_like_envelope(payload: dict[str, Any]) -> bool:
 
 
 def _classify_business_failure(code: str, message: str) -> type[APIError]:
-    """按 code/msg 语义把业务失败归到既有异常类型上；未命中回落到 `APIError`。"""
+    """按 code/msg 语义把业务失败归到既有异常类型上；未命中回落到 `APIError`。
+
+    **ASCII 关键词走词边界，CJK 关键词走子串**（Delphi 评审 A2/F2 实测）：
+    `str.lower()` 上的裸子串匹配会把无关失败判成 `AuthenticationError`
+    —— `author name is invalid`（含 `auth`）、`token_count mismatch`、
+    `tokenizer failed to init`（含 `token`）都会命中，进而触发**错误的**
+    重试/换令牌逻辑。CJK 无词边界，只能按子串匹配，故两套规则分开。
+    """
     haystack = f"{code} {message}".lower()
     for keywords, kind in _BUSINESS_FAILURE_CLASSIFIERS:
-        if any(keyword in haystack for keyword in keywords):
-            return NotFoundError if kind == "not_found" else AuthenticationError
+        for keyword in keywords:
+            if keyword.isascii():
+                if re.search(rf"(?<![a-z0-9]){re.escape(keyword)}(?![a-z0-9])", haystack):
+                    return NotFoundError if kind == "not_found" else AuthenticationError
+            elif keyword in haystack:
+                return NotFoundError if kind == "not_found" else AuthenticationError
     return APIError
 
 
@@ -262,14 +280,20 @@ class APIClient:
         "单号不存在"带成下游的 `AttributeError`，被 `run_single` 兜底掩蔽成
         "internal error"——服务器已经给出的可执行原因被整条丢掉。
 
-        判定规则（保守：只在能证明失败时抛）：
+        判定规则：
         - 非 dict（数组/标量）不是本仓认识的任何信封形态 → 抛 `APIError`。
           旧实现 `return result if isinstance(result, dict) else {}` 会把它折成 `{}`，
           安静产出一份 `task_id=0 / title=""` 的空 TaskInfo，**比崩溃更难发现**。
-        - 信封（带 `code` + `msg`/`message`）且 `data` 缺失/为 null 且 code 非成功码 → 抛。
-        - `data` 是 list（如 `list_introduce_bugs`）或 dict → 放行：这类接口的"空"由
-          调用方按形状处理，不属业务失败。
+        - 信封（带 `code` + `msg`/`message`）且 **code 不是成功码** → 抛。
+          **与 `data` 是否存在无关**：失败信号是 `code`，`data` 的有无不是。
         - 无 `code` 的裸响应 → 放行（`get_production_info` 等直接返回对象的接口就长这样）。
+
+        **"code 非成功码但 data 有值" 不是成功**（Delphi A1/F1/F2 实测，两模型独立提出）：
+        旧实现在这里按 `data` 是否存在放行，于是
+        `{"code": "ZCM-AGILE-TASK-00002", "msg": "单号不存在", "data": {"fallback": true}}`、
+        `data=0` / `False` / `"error details"` **全部被当成成功透传**，下游再自己撞
+        `AttributeError` —— 正是本 sprint 要消灭的"失败与成功外观一致"。
+        `data` 的有无**不能**推翻 `code` 给出的失败结论。
 
         异常消息用服务器 `msg` 原文：它是**可外泄的用户可读信息**，不属 #9 要掩蔽的
         "意外异常细节"（URL/密钥/SQL）。没有 msg 时退回 code，再退回通用措辞。
@@ -287,13 +311,14 @@ class APIClient:
         if code in _ENVELOPE_SUCCESS_CODES:
             return result
 
-        data = result.get("data")
-        if isinstance(data, (dict, list)):
-            # 有载荷即认为业务成功：宽松侧有意留在这里，宁可放行也不误杀有效数据
-            return result
-        if data is not None and data != "":
-            return result
-
+        # 到达此处即 **code 不是成功码** ⇒ 这就是一次业务失败，**与 `data` 有无无关**。
+        #
+        # Delphi 评审（A1/F1/F2，两模型独立提出）指出旧实现按 `data` 是否存在放行，
+        # 于是 `{"code":"ZCM-AGILE-TASK-00002","msg":"单号不存在","data":{"fallback":true}}`、
+        # `data=0`/`False`/`"error details"` 全部被**当成成功透传**，下游再自己撞
+        # `AttributeError` —— 正是本 sprint 要消灭的"失败与成功外观一致"。
+        # 本文件原有测试 `test_dateless_success_envelope_still_returns` 的注释也已写明：
+        # **失败信号是 code**，`data` 的有无不是。
         message = ""
         for key in ("msg", "message", "finalMessage"):
             value = result.get(key)
