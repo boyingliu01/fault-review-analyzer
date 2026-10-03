@@ -271,6 +271,53 @@ class TestFailureCodeBeatsPresenceOfData:
         assert result == envelope
 
 
+class TestEnvelopeShapeDoesNotRequireMessage:
+    """信封判形**只看 code，不要求 msg**（Delphi 第二轮 architecture 实测）。
+
+    原 `_looks_like_envelope` 还要求 `msg`/`message` 是非空字符串，于是
+    `{"code": "500", "data": {...}}`（非成功码但**没带文案**）被判成"不是信封"
+    而直接放行 —— 第一轮修好的 A1/F1/F2 从**侧门**又回来了。
+    服务端少给一个文案字段，不该等于"这次调用成功了"。
+    """
+
+    #: 非成功 code 且**完全没有** msg/message —— 修复前全部静默放行。
+    @pytest.mark.parametrize(
+        ("label", "payload"),
+        [
+            ("dict-data", {"code": "500", "data": {"x": 1}}),
+            ("null-data", {"code": "500", "data": None}),
+            ("zero-data", {"code": "500", "data": 0}),
+            ("no-data-key", {"code": "500"}),
+            ("empty-msg", {"code": "500", "msg": "", "data": {"x": 1}}),
+            ("zcm-code", {"code": "ZCM-AGILE-TASK-00002", "data": {"a": 1}}),
+        ],
+    )
+    def test_message_less_failure_envelope_still_raises(self, label: str, payload: Any) -> None:
+        with pytest.raises(APIError):
+            APIClient._unwrap_envelope(dict(payload))
+
+    def test_message_less_failure_uses_code_in_the_raised_text(self) -> None:
+        """没有可读文案时，异常里至少要带上 code，便于定位（不能是空消息）。"""
+        with pytest.raises(APIError) as exc:
+            APIClient._unwrap_envelope({"code": "500"})
+
+        assert "500" in str(exc.value)
+
+    @pytest.mark.parametrize(
+        ("label", "payload"),
+        [
+            ("success-code", {"code": "0", "data": {"a": 1}}),
+            ("success-code-no-data", {"code": "0"}),
+            ("no-code-at-all", {"data": {"a": 1}}),
+            ("numeric-code", {"code": 0, "data": {"a": 1}}),
+            ("blank-code", {"code": "   ", "data": {"a": 1}}),
+        ],
+    )
+    def test_non_envelope_shapes_are_still_passed_through(self, label: str, payload: Any) -> None:
+        """反方向：没有可用字符串 code 的响应仍按"不是信封"放行，不得误杀。"""
+        assert APIClient._unwrap_envelope(dict(payload)) == payload
+
+
 class TestFailureClassificationPrecision:
     """业务失败的语义分类不得被裸子串误命中（Delphi A2/F2）。
 

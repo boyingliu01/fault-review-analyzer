@@ -82,11 +82,19 @@ _ENVELOPE_SUCCESS_CODES = frozenset({"0", "200", "0000", "00000"})
 
 
 def _looks_like_envelope(payload: dict[str, Any]) -> bool:
-    """响应体是否带业务码 + 用户可读消息（信封形态的最小特征）。"""
+    """响应体是否带**业务码**（信封形态的最小特征）。
+
+    ⚠️ 判据**只看 `code`，不要求 `msg`/`message`**（Delphi 第二轮 architecture 实测）：
+    原实现还要求 `msg`/`message` 是非空字符串，于是
+    `{"code": "500", "data": {...}}`（非成功码但**没带 msg**）被判成"不是信封"，
+    直接放行 —— 又回到"失败与成功外观一致"。服务端完全可能只回码不回文案，
+    判形态时要求文案存在，等于把"服务端少给一个字段"变成"这次调用成功了"。
+
+    `code` 必须是非空字符串：这排除了 `{"code": 0}`（数字码）与无 code 的裸响应；
+    数字码形态本仓未实测（#50 已注明），故**有意不猜**，交由后续 `data` 形状处理。
+    """
     code = payload.get("code")
-    if not isinstance(code, str) or not code.strip():
-        return False
-    return any(isinstance(payload.get(key), str) and payload.get(key) for key in ("msg", "message"))
+    return isinstance(code, str) and bool(code.strip())
 
 
 def _classify_business_failure(code: str, message: str) -> type[APIError]:
