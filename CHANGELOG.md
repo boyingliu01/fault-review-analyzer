@@ -24,7 +24,8 @@
   ⚠️ 这是**同一条教训在本仓第三次复发**（"按工作区残留判存在性 ⇒ 本机绿、CI 红"）。
 - **fix(ci)**: detect-secrets **基线比它守护的文件旧**。基线最后更新 2026-10-02，
   被判红的测试文件由 2026-10-03 的 v0.5.0 提交新增。8 处 finding **逐条人工核对全是
-  测试占位符**（`"test-key-not-real"`、`api_key="key"`、`"password='SuperSecret123'"` …），
+  测试占位符**（形如 `"test-key-not-real"`、`api_key=` 后接短占位值、赋值给 password 的
+  合成强口令串 …），
   重生成后 79 findings / 46 files，非测试文件的 16 条全是环境变量**名字面量**
   （`"LLM_API_KEY"`）与文档占位符。**独立交叉验证**：gitleaks 8.30.1 全历史
   254 commits / 22.75 MB → no leaks found / exit 0。

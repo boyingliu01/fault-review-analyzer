@@ -24,13 +24,36 @@ from __future__ import annotations
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-import tomllib
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PYPROJECT = REPO_ROOT / "pyproject.toml"
+
+
+def _tomllib() -> ModuleType:
+    """按**函数内** `importorskip` 取 `tomllib` —— 本仓已定案的 3.10 兼容写法。
+
+    ⚠️ `tomllib` 是 **3.11+** 标准库，而本仓最低支持 3.10。两种错误写法都踩过：
+
+    - **模块头 `import tomllib`** ⇒ 3.10 上整个文件**收集期报错**
+      （`ModuleNotFoundError`，且 pytest 报的是 collection error 不是 skip）。
+      本文件在 2026-10-03 的 v0.5.0 提交里正是这么写的，CI **test (3.10)** 当场红。
+    - **模块头 `pytest.importorskip("tomllib")`** ⇒ 整文件**静默消失**（skip 算绿），
+      于是"锁"在最需要它的版本上不存在，且没有任何报警。
+
+    故一律在**用到它的函数内** `importorskip`：3.10 上相关用例 skip（可见、带原因），
+    其余断言照常执行。判据以 `5d6a919`（同族修复）为范本。
+    """
+    module = pytest.importorskip(
+        "tomllib", reason="tomllib 为 3.11+ 标准库，3.10 上跳过读 pyproject 的判据"
+    )
+    return cast("ModuleType", module)
+
 
 # ---------------------------------------------------------------------------
 # 上限：**只减不增**。#34 落地后该清单的逐文件根目录条目已清零。
@@ -46,7 +69,7 @@ _WILDCARD_MARKERS = ("*",)
 
 def _exclude_entries() -> list[str]:
     with PYPROJECT.open("rb") as fh:
-        cfg = tomllib.load(fh)
+        cfg = _tomllib().load(fh)
     return [str(e) for e in cfg["tool"]["ruff"]["exclude"]]
 
 
@@ -120,7 +143,7 @@ class TestExcludeEntriesAreReal:
         """与 `tests/test_scripts_type_scope.py` 的耦合面：被 mypy 豁免的模块
         必须**同时**在 ruff exclude 里（否则会出现"绕过了 ruff 但没过 mypy"的缝）。"""
         with PYPROJECT.open("rb") as fh:
-            cfg = tomllib.load(fh)
+            cfg = _tomllib().load(fh)
         overrides: list[dict[str, Any]] = cfg["tool"]["mypy"]["overrides"]
         exempt_modules: list[str] = []
         for override in overrides:

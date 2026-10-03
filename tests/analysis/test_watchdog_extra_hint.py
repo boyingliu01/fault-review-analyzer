@@ -39,7 +39,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-import tomllib
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ENGINE_ENHANCED = REPO_ROOT / "src" / "rules" / "engine_enhanced.py"
@@ -118,10 +118,22 @@ def _probe(blocked: list[str]) -> dict:
     assert proc.returncode == 0, f"探针失败：\n{proc.stdout}\n{proc.stderr}"
     line = next((ln for ln in proc.stdout.splitlines() if ln.startswith("JSON")), None)
     assert line, f"探针未产出结果：\n{proc.stdout}\n{proc.stderr}"
-    return json.loads(line[4:])
+    parsed = json.loads(line[4:])
+    assert isinstance(parsed, dict), f"探针输出不是对象：{parsed!r}"
+    return parsed
 
 
 def _declared_rules_watch_extra() -> list[str]:
+    """读 `pyproject.toml` 的 `rules-watch` extra 清单。
+
+    ⚠️ `tomllib` 是 **3.11+** 标准库，而本仓最低支持 3.10，故用**函数内**
+    `pytest.importorskip`（本仓已定案的写法，范本 `5d6a919`）。两种错误写法都踩过：
+    模块头 `import tomllib` ⇒ 3.10 上**收集期报错**（v0.5.0 提交即此形态，CI test (3.10) 当场红）；
+    模块头 `pytest.importorskip` ⇒ 整文件**静默消失**（skip 算绿）。
+    """
+    tomllib = pytest.importorskip(
+        "tomllib", reason="tomllib 为 3.11+ 标准库，3.10 上跳过读 pyproject 的判据"
+    )
     with (REPO_ROOT / "pyproject.toml").open("rb") as fh:
         data = tomllib.load(fh)
     return list(data["project"]["optional-dependencies"]["rules-watch"])
@@ -198,12 +210,16 @@ class TestCallSiteUsesTheSingleExistingImplementation:
 
     def test_call_site_delegates_to_import_optional(self) -> None:
         tree = ast.parse(ENGINE_ENHANCED.read_text(encoding="utf-8"))
-        calls = [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        # 先把 Call 节点收窄到 `ast.Call`，再单独判 `func` —— 写成
+        # `isinstance(node, ast.Call) and isinstance(node.func, ast.Name)` 的单条推导式时，
+        # mypy 无法把 `node.func` 收窄成 `ast.Name`（`ast.Call` 与 `ast.Name` 分支不同源），
+        # 会在 `c.func.id` 上报 `attr-defined`。
+        call_nodes: list[ast.Call] = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
+        helpers = [
+            c
+            for c in call_nodes
+            if isinstance(c.func, ast.Name) and c.func.id in {"import_optional", "_import_optional"}
         ]
-        helpers = [c for c in calls if c.func.id in {"import_optional", "_import_optional"}]
         assert helpers, (
             "`engine_enhanced.py` 里找不到对 `import_optional` 的调用 —— "
             "本仓缺件提示的唯一实现是 `src/utils/optional_deps.py`，"
