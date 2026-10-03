@@ -77,8 +77,15 @@ _BUSINESS_FAILURE_CLASSIFIERS: tuple[tuple[tuple[str, ...], str], ...] = (
     ),
 )
 
-#: 视为成功的业务码（研发云成功码为 "0"；兼容 HTTP 语境的 "200"）。
-_ENVELOPE_SUCCESS_CODES = frozenset({"0", "200", "0000", "00000"})
+#: 视为成功的业务码。
+#:
+#: ⚠️ **不是猜的，是实测**（2026-10-03，真实研发云 `work-item/{taskNo}/detail`）：
+#: 研发云成功响应返回 `code="9999"` + `msg="Operation success!"` + `data` 有值；
+#: 失败响应返回 `code="ZCM-AGILE-TASK-00002"` 等 + `data=null`。
+#: 曾误以为成功码是 `"0"`（见 #50 的合成信封），导致真实成功被 `_unwrap_envelope` 误判成失败，
+#: e2e 真端点必现。`"0"` / `"200"` / `"0000"` / `"00000"` 保留以兼容其它端点与合成测试，
+#: 但**真成功的判据来自接口实测**，不是这份集合的"合理猜测"。
+_ENVELOPE_SUCCESS_CODES = frozenset({"0", "200", "0000", "00000", "9999"})
 
 
 def _looks_like_envelope(payload: dict[str, Any]) -> bool:
