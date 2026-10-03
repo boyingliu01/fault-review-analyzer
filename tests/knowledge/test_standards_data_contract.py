@@ -53,6 +53,15 @@ from typing import Any
 
 import pytest
 
+from tests.knowledge.standards_fixtures import (
+    MIN_RULES as _MIN_RULES,
+)
+from tests.knowledge.standards_fixtures import (
+    TRACKED_PRODUCTION_FILE,
+    UNTRACKED_PRODUCTION_FILE,
+    expected_min_rules,
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRODUCTION_DIR = REPO_ROOT / "data" / "standards" / "production"
 PARSE_SCRIPT = REPO_ROOT / "scripts" / "parse_standards.py"
@@ -70,11 +79,10 @@ REQUIRED_FIELDS = (
 )
 VALID_LEVELS = {"强制", "推荐"}
 
-# 条数下界（防"解析退化产出 5 条"式静默缩水，与 #7 的 rules=0 同形状）。
-# 取值 = 实测入库条数向下留 5% 余量，故正常演进不会误报，但读成个位数会立刻红。
-# ⚠️ 这是条数的**唯一事实源**；`_expected_min_rules()` 只是按"当前存在哪几份"取子集求和。
-# ⚠️ `security_standards.json` 未入库（属 #48）⇒ 不要拿两份之和当无条件下界。
-MIN_RULES = {"java_coding_standards.json": 135, "security_standards.json": 35}
+# 条数下界：**唯一事实源**在 `standards_fixtures.MIN_RULES`（本文件与
+# `test_standards_matcher.py` 共用一份；原先两处各写一份，属双写漂移，Delphi 三位专家
+# 各自指出过）。此处只做 re-export，方便本文件内既有引用与判据可读。
+MIN_RULES = _MIN_RULES
 
 # 只在入库 JSON 里、源文本已搜不到的 11 条（见模块 docstring）。
 ORPHANED_JAVA_RULE_IDS = frozenset(
@@ -123,38 +131,13 @@ def _production_files() -> list[Path]:
     return sorted(PRODUCTION_DIR.glob("*_standards.json"))
 
 
-#: 未跟踪的那份（`.gitignore:51` 的 `data/` 规则覆盖它）——属 #48，本任务不 `git add`。
-#: 见模块 docstring「跟踪面」：对两份文件采用**不同的存在性判据**。
-UNTRACKED_PRODUCTION_FILE = "security_standards.json"
-
-#: ⚠️ 条数下界**只有一份事实源** = 上面的 `MIN_RULES`（单一事实源，勿再抄一份到别处：
-#: 本仓点名过 `fail_under` 式双写漂移，两份表早晚会不一致）。
-#: 这两条是给"按存在文件求和"用的**别名视图**，不是第二份数据。
-_ALL_MIN_RULES = MIN_RULES
-
-
 def _expected_min_rules() -> int:
-    """当前工作区**实际存在**的那几份文件的下界之和。
+    """当前工作区**实际存在**的那几份文件的下界之和（口径见 `standards_fixtures`）。
 
-    ⚠️ 为什么不能直接写死 170（2026-10-03 CI 实测）：`data/` 被 `.gitignore:51` 覆盖，
-    而 `security_standards.json` **从未入库**（模块 docstring 已如实记录它属 #48）。
-    于是**任何 fresh checkout（CI）都只有 java 那一份**，恒等于 135 —— 写死 170 的断言
-    在本机绿、在 CI 红，且红的原因**不是**代码退化，而是"测试要求了一份仓库里没有的文件"。
-
-    这正是本仓反复出现的形态：**契约测试拿工作区残留当事实源**（同 `EXCLUDE_FILES`
-    按 `Path.exists()` 判的那条教训）。故下界改为**按存在的文件求和**，
-    同时下方仍保留"至少命中一份已知文件"的守卫，避免求和退化成 0 而恒真。
+    抽到 `standards_fixtures` 是因为 `test_standards_matcher.py` 要用同一套判据 ——
+    原先两处各写一份 `MIN_RULES`，Delphi 评审三位专家各自指出那是双写漂移隐患。
     """
-    present = {p.name for p in _production_files()}
-    known = set(present) & set(_ALL_MIN_RULES)
-
-    # 非空性守卫：一份已知文件都没有 ⇒ 说明枚举面被掏空，此时的"下界 0"毫无防守力。
-    assert known, (
-        f"production 目录里没有任何已知规范文件（实测 {sorted(present)}）。"
-        f"预期至少含 {sorted(_ALL_MIN_RULES)} 之一——"
-        "否则本文件所有断言都会「空集合恒真」地假绿"
-    )
-    return sum(_ALL_MIN_RULES[name] for name in known)
+    return expected_min_rules()
 
 
 @pytest.fixture(scope="module")
@@ -167,7 +150,7 @@ def standards_files() -> dict[str, dict[str, Any]]:
 class TestProductionDataContract:
     """AC1：对**入库的那份** `data/standards/production/*.json` 做数据契约断言。"""
 
-    def test_production_files_exist(self) -> None:
+    def test_production_files_exist(self, standards_files: dict[str, dict[str, Any]]) -> None:
         """非空性守卫：枚举面被掏空时，后面所有断言都会"空集合恒真"地假绿。
 
         ⚠️ 判据**不是**"≥2 份"（2026-10-03 CI 实测纠正）：`security_standards.json`
@@ -177,20 +160,35 @@ class TestProductionDataContract:
         """
         present = {p.name for p in _production_files()}
 
-        # ① 入库那份（唯一在 git 索引里的）必须真的在，否则整份契约失去证据面。
-        tracked = _git_ls_files("data/standards/production/*.json")
-        tracked_names = {Path(p).name for p in tracked}
-        assert tracked_names, "production 目录在 git 索引里一份文件都没有——枚举面被掏空"
+        # ① **点名**入库那份必须真的在（不是"随便有一份 tracked 就算过"）。
+        #    Delphi architecture 专家第 1 轮指出：只判 `tracked_names` 非空的话，
+        #    java 那份被删、只剩别的 tracked 文件时这条仍会通过，而证据面其实已塌。
+        #    判据用 `git ls-files` 而不是 `Path.exists()` —— 工作区残留能让
+        #    "本机绿、fresh checkout 红"（本仓已在 EXCLUDE_FILES 上踩过一次）。
+        tracked_names = {Path(p).name for p in _git_ls_files("data/standards/production/*.json")}
+        assert TRACKED_PRODUCTION_FILE in tracked_names, (
+            f"{TRACKED_PRODUCTION_FILE} 不在 git 索引里（实测索引面={sorted(tracked_names)}）。"
+            "它是 production 规范库里**唯一入库**的那份，缺了它本文件的取证面就不成立"
+        )
         missing = tracked_names - present
         assert not missing, (
             f"git 索引里有但工作区读不到：{sorted(missing)}。"
             "这会让所有契约断言在「读不到就 no-op」的形态下静默通过"
         )
 
-        # ② 未跟踪那份若存在，它也必须被本文件的契约覆盖到（不能因"未跟踪"就豁免）。
-        for name in (UNTRACKED_PRODUCTION_FILE,):
-            if (PRODUCTION_DIR / name).exists():
-                assert name in present, f"{name} 在工作区存在却没被枚举到"
+        # ② 未跟踪那份若存在，它**实际被契约断言覆盖过**才算过。
+        #    Delphi feasibility 专家第 1 轮指出：原写法 `assert name in present` 与
+        #    `present` 出自同一个 glob ⇒ **近乎同义反复**，证明不了任何事。
+        #    真正要证的是"它进了 `standards_files` 这个取证面"，故改为比对 fixture 的键。
+        if (PRODUCTION_DIR / UNTRACKED_PRODUCTION_FILE).exists():
+            assert UNTRACKED_PRODUCTION_FILE in standards_files, (
+                f"{UNTRACKED_PRODUCTION_FILE} 在工作区存在，却没有进入契约取证的 fixture"
+                f"（fixture 键={sorted(standards_files)}）——"
+                "即它被排除在下面所有字段/条数断言之外，等于豁免"
+            )
+            assert standards_files[UNTRACKED_PRODUCTION_FILE]["rules"], (
+                f"{UNTRACKED_PRODUCTION_FILE} 的 rules 为空——静默缩水的第一种形态"
+            )
 
     def test_top_level_shape(self, standards_files: dict[str, dict[str, Any]]) -> None:
         for name, data in standards_files.items():
