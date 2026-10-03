@@ -122,7 +122,15 @@ class TestVersionHasOneSourceOfTruth:
         )
 
     def test_no_args_prints_help_and_exits_zero(self) -> None:
-        """无参调用打印帮助并 exit 0（加 `invoke_without_command` 后仍需保持）。"""
+        """无参调用打印帮助并 exit 0（加 `invoke_without_command` 后仍需保持）。
+
+        ⚠️ **不要断言输出文本里含 `--version`**：rich 会按终端宽度裁剪 Options 面板，
+        极窄宽度下渲染成 `-…  …`，字面量根本不存在 —— 该断言测的是**渲染器**而不是本仓契约，
+        且在本机绿、CI 红（CI 的 test (3.10) 实测就是这样挂的：
+        `AssertionError: 无参帮助里应仍列出 --version`）。实测宽度 20 列即复现。
+
+        故只断言真正的契约：**exit 0** 且输出里有 usage/命令面。
+        """
         from typer.testing import CliRunner
 
         from src.cli.main import app
@@ -131,4 +139,6 @@ class TestVersionHasOneSourceOfTruth:
         assert result.exit_code == 0, (
             f"无参调用应打印帮助并 exit 0，实测 {result.exit_code}：{result.output!r}"
         )
-        assert "--version" in result.output, "无参帮助里应仍列出 `--version`"
+        assert "Usage" in result.output or "usage" in result.output, (
+            f"无参调用应打印用法说明：{result.output!r}"
+        )
