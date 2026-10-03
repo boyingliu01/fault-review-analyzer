@@ -71,24 +71,10 @@ EXCLUDE_FILES: frozenset[str] = frozenset(
         ".code-walkthrough-result.json",
         "docs/研发云集成改造方案.md",  # §1.1-(a) 显式排除（含真实单号与内网信息）
         # 根目录一次性脚本（脱敏清单 §2 B 类；多数含真实单号/内网地址）
-        "debug_recommendations.py",
-        "demo_phase1_mock.py",
-        "demo_phase2_mock.py",
-        "example_feedback.py",
-        "example_observability.py",
-        "fetch_batch_live.py",
-        "fetch_final.py",
-        "fetch_final_v2.py",
-        "fetch_fixed.py",
-        "fetch_more_tasks.py",
-        "fetch_with_requests.py",
-        "parse_swagger.py",
-        "phase2_real_analysis.py",
-        "playwright.config.py",
-        "run_cli.py",
-        "run_explainability_test.py",
-        "validate_and_fix.py",
-        "validate_api_fields.py",
+        # ✅ #34 已清面（2026-10-02）：原列 18 个根目录脚本，现全部处置完毕
+        # （16 删 + run_cli.py 收编进 scripts/），条目已移入 MAINLINE_DELETED。
+        # ⚠️ 不要再往这里加根目录脚本：本面被锁"必须在 git 索引里"，而新脚本的
+        # 正确去处是 scripts/ 并保持 lint 清洁（见 pyproject 的 exclude 锁）。
         # scripts/ 下内部运维脚本（实物口径：交付树不含）
         "scripts/apply_violation_review.py",
         "scripts/compare_ai_vs_manual_review.py",  # 默认源 E:\work 本机路径 + 真实单号
@@ -383,7 +369,8 @@ MUST_INCLUDE: frozenset[str] = frozenset(
         "src/api/worker_lease.py",
         "src/api/file_parsers.py",
         "src/api/routes/reviews.py",
-        # tests/ 14 个
+        # tests/ 面：数量**现算不写死**（AGENTS.md 口径）——#34 删掉两份寄生测试后
+        # 此处曾写死的"14 个"立刻成了错账，故改为不记数。
         "tests/api/test_file_parsers.py",
         "tests/api/test_job_notifier.py",
         "tests/api/test_job_runner.py",
@@ -396,8 +383,11 @@ MUST_INCLUDE: frozenset[str] = frozenset(
         "tests/analyzer/test_incident_injection.py",
         "tests/report/test_batch_review_report.py",
         "tests/scripts/test_regenerate_improvements.py",
-        "tests/test_data_flow_validation.py",
-        "tests/test_fetch_batch_live.py",
+        # ⚠️ tests/test_data_flow_validation.py 与 tests/test_fetch_batch_live.py
+        # 已于 #34（2026-10-02）随其依赖的根目录脚本一并删除——它们的全部断言都
+        # import 那些脚本。已移入 MAINLINE_DELETED，不再是"必须包含"面。
+        # 新增（#34）：收编的 CLI 启动器，交付树需要它才能按仓库根载入 .env。
+        "scripts/run_cli.py",
     }
 )
 
@@ -533,7 +523,6 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         "src/report/templates/batch.md.j2",  # 23e418b：overall_summary 段
         "src/report/templates/cluster.md.j2",  # 23e418b：成员故障单表
         "src/report/templates/single.md.j2",  # 4c37c30/23e418b：代码变更分析等段
-        "src/rules/custom/example_custom_rules.yaml",  # f519d73：如实注明现不会被自动加载（#36）
         "src/utils/__init__.py",  # f890294/f7faf2d：日志装配 API 改名（setup_logger→setup_logging）
         "src/utils/helpers.py",  # 9a152bb：normalize_evidence 迁入（utils 层单一实现）
         "src/utils/logger.py",  # f890294/9a152bb：#12 重写（contextvar + 单一装配入口）
@@ -579,6 +568,47 @@ MAINLINE_DELETED: frozenset[str] = frozenset(
         "src/rules/pdf_parser.py",  # f519d73：#7 删除 PDFRuleParser（无调用方）
         "tests/test_logger_enhanced.py",  # f890294：#12 随 logger 重写删旧用例（契约迁往 tests/utils/test_logger.py）
         "tests/test_pdf_parser.py",  # f519d73：与实现同批删除
+        # 2026-10-03 规则装载面清账（#36）：内置规则唯一事实源改回
+        # `src/rules/engine.py::BUILTIN_RULES` 常量，下列三份零读者 YAML 随批删除。
+        # ⚠️ 它们此前登记在 INTENTIONAL_DIFF（"如实注明现不会被自动加载"），
+        # 但那份清单的语义是"两边都存在、T' 侧主动取不同内容"——文件已删，
+        # 留在那里就是 AGENTS.md 点名的"陈旧记账"（清单条目回等/消失须判红），
+        # 故按 docstring 口径移入 MAINLINE_DELETED。
+        "src/rules/custom/example_custom_rules.yaml",  # #36 删（承诺自动加载但从不生效）
+        "src/rules/builtin/java_rules.yaml",  # #36 删（9 条已并入 BUILTIN_RULES 常量）
+        "src/rules/builtin/database_rules.yaml",  # #36 删（同上）
+        # 2026-10-02 零读者资产清面（#33/#39/#34）：
+        # ⚠️ 这些原本登记在 EXCLUDE_FILES（"存在但不放行"），现文件已从主线删除 ⇒
+        # 按上一条同源教训移入 MAINLINE_DELETED——留在排除面就是"陈旧记账"，
+        # 且 EXCLUDE_FILES 被锁"必须在 git 索引里"，主线删除后会直接判红。
+        "src/utils/metrics.py",  # #33 删（MetricsCollector 全族零读者，无 collector）
+        "src/feedback/trigger.py",  # #39 删（RetrainingTrigger 零读者，无重训触发入口）
+        "tests/utils/test_metrics.py",  # #33 与实现同批删除
+        "tests/feedback/test_retraining_trigger.py",  # #39 与实现同批删除
+        # #34：18 个根目录一次性脚本的逐条处置（判据见 output/issue-34-acceptance.md）。
+        # 16 个删除，1 个（run_cli.py）收编进 scripts/run_cli.py（新路径在 MUST_INCLUDE）。
+        "debug_recommendations.py",
+        "demo_phase1_mock.py",
+        "demo_phase2_mock.py",
+        "example_feedback.py",
+        "example_observability.py",
+        "fetch_batch_live.py",
+        "fetch_final.py",
+        "fetch_final_v2.py",
+        "fetch_fixed.py",
+        "fetch_more_tasks.py",
+        "fetch_with_requests.py",
+        "parse_swagger.py",
+        "phase2_real_analysis.py",
+        "playwright.config.py",
+        "run_cli.py",  # #34 收编为 scripts/run_cli.py（本路径已删）
+        "run_explainability_test.py",
+        "validate_and_fix.py",
+        "validate_api_fields.py",
+        # 寄生测试：这两份测试的**全部**断言都 import 已删的根目录脚本，
+        # 实现没了它们就成了空壳（且会在收集期 ImportError），同批删除。
+        "tests/test_data_flow_validation.py",
+        "tests/test_fetch_batch_live.py",
     }
 )
 

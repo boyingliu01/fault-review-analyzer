@@ -29,8 +29,10 @@ def list_config(
 
     table.add_row("API", "base_url", config.api.base_url or "(未设置)")
     table.add_row("API", "timeout", str(config.api.timeout))
-    table.add_row("LLM", "provider", config.llm.provider)
+    # 无 "LLM / provider" 行（#28）：该字段已删。它曾在这里展示，是它在全仓唯一的
+    # "读者"——一个只被打印、从不影响行为的配置项，比不展示更糟。
     table.add_row("LLM", "model", config.llm.model)
+    table.add_row("LLM", "base_url", config.llm.base_url or "(未设置)")
     table.add_row("Embedding", "provider", config.embedding.provider)
     table.add_row("Embedding", "model", config.embedding.model)
     table.add_row("Clustering", "algorithm", config.clustering.algorithm)
@@ -43,7 +45,7 @@ def list_config(
 
 @app.command("set")
 def set_config(
-    key: str = typer.Argument(..., help="配置键 (如 llm.provider)"),
+    key: str = typer.Argument(..., help="配置键 (如 llm.model、rules.builtin_enabled)"),
     value: str = typer.Argument(..., help="配置值"),
     config_path: Path | None = typer.Option(None, "--config", "-c", help="配置文件路径"),
 ) -> None:

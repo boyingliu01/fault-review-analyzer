@@ -1,0 +1,250 @@
+"""零读者资产门禁的锁面（#43 自述的根治口径 / #34）。
+
+`scripts/scan_zero_reader_assets.py` 是那个"靠人想起来 grep 是做不完的"的长期化。
+本文件让它变成**可判假**的门禁，而不是又一个摆设。锁四件事：
+
+1. **存量不新增**：扫描结果里不得出现 `KNOWN_DEAD_MODULES` 之外的 A 类零读者模块。
+   新增即红——新长出来的零读者资产必须当场处置（删或接线），不许往清单里加一行。
+2. **账本不陈旧**：`KNOWN_DEAD_MODULES` 里的条目必须**真的仍是零读者**。
+   有人处置了却没销账 ⇒ 红（账本开始说谎，下一个人会照着它做错决定）。
+3. **上限不增长**：清单长度 ≤ `_MAX_KNOWN_DEAD_MODULES`（照 #9 门禁的等值/上限断言）。
+4. **判据本身没被削**：脚本必须真的实现"零读者"判定，而不是恒返回空。用
+   **合成的临时仓库**做双向验证——造一个零读者模块必须被抓到，接上线后必须消失。
+   只锁"当前清单为空"是不够的：把脚本改成 `return []` 同样能过。
+
+⚠️ 第 4 条是本文件的核心。前三条只证明"当前没问题"，第 4 条证明"门禁还活着"。
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCANNER = REPO_ROOT / "scripts" / "scan_zero_reader_assets.py"
+
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+
+def _run_scanner_json() -> dict:
+    """跑脚本本体（子进程，与 CI 同口径），取 JSON。"""
+    result = subprocess.run(  # noqa: S603 - 固定 argv，无 shell 注入面
+        [sys.executable, str(SCANNER), "--json"],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert result.stdout.strip(), f"扫描脚本无输出；stderr={result.stderr}"
+    return json.loads(result.stdout)
+
+
+class TestNoNewDeadModules:
+    """① 存量不新增。"""
+
+    def test_scanner_is_green_on_current_tree(self) -> None:
+        """当前工作区必须判绿（有任何新增零读者模块即红）。"""
+        result = subprocess.run(  # noqa: S603
+            [sys.executable, str(SCANNER)],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        assert result.returncode == 0, (
+            "零读者资产扫描判红：\n"
+            f"{result.stdout}\n{result.stderr}\n"
+            "新增的零读者模块必须当场处置（删除或接线），**不要**往 "
+            "KNOWN_DEAD_MODULES 加条目——那正是 #33/#39/#43 拖了三年的原因"
+        )
+
+    def test_no_new_dead_modules_beyond_baseline(self) -> None:
+        """没有 baseline 之外的新增条目。"""
+        payload = _run_scanner_json()
+        assert payload["new_dead_module_count"] == 0, f"发现新增零读者模块：{payload['findings']}"
+
+
+class TestBaselineLedgerIsHonest:
+    """②③ 账本不陈旧 + 上限不增长。"""
+
+    def test_baseline_has_no_stale_entries(self) -> None:
+        """登记的每条必须仍是零读者（处置了就得销账）。"""
+        payload = _run_scanner_json()
+        assert payload["stale_known_modules"] == [], (
+            f"KNOWN_DEAD_MODULES 里这些条目已不再是零读者模块："
+            f"{payload['stale_known_modules']}。请从清单删除对应行——陈旧记账会让"
+            "下一个人以为还有豁免面"
+        )
+
+    def test_baseline_does_not_exceed_limit(self) -> None:
+        """照 #9 门禁的做法：清单长度只减不增。"""
+        payload = _run_scanner_json()
+        assert len(payload["known_dead_modules"]) <= payload["known_dead_module_limit"], (
+            f"存量清单 {len(payload['known_dead_modules'])} 条，超过上限 "
+            f"{payload['known_dead_module_limit']}：新增零读者资产必须当场处置"
+        )
+
+    def test_baseline_limit_matches_scanner_constant(self) -> None:
+        """上限常量与清单条数**等值**（不是"小于等于一个宽松值"）。
+
+        等值断言的作用：删掉一个零读者模块后，必须**同时**把上限调小，
+        否则下一个人可以再长回来而不被发现——这正是"上限只减不增"的落地方式。
+        """
+        from scripts import scan_zero_reader_assets as scanner
+
+        assert len(scanner.KNOWN_DEAD_MODULES) == scanner._MAX_KNOWN_DEAD_MODULES, (
+            f"上限 {scanner._MAX_KNOWN_DEAD_MODULES} != 清单 "
+            f"{len(scanner.KNOWN_DEAD_MODULES)} 条。清掉一个存量后请把 "
+            "_MAX_KNOWN_DEAD_MODULES 同步调小（等值断言防回潮）"
+        )
+
+    def test_every_baseline_entry_has_a_reason(self) -> None:
+        """每条都要写清判据——空理由的清单等于没有清单。"""
+        from scripts import scan_zero_reader_assets as scanner
+
+        empty = sorted(p for p, reason in scanner.KNOWN_DEAD_MODULES.items() if not reason.strip())
+        assert not empty, f"KNOWN_DEAD_MODULES 中这些条目没有写明判据：{empty}"
+
+    def test_allowlist_is_empty_or_documented(self) -> None:
+        """逃生门（ALLOWLIST）的每条都要有理由；当前目标是空表。"""
+        from scripts import scan_zero_reader_assets as scanner
+
+        undocumented = sorted(
+            key for key, reason in scanner.ALLOWLIST.items() if not reason.strip()
+        )
+        assert not undocumented, f"ALLOWLIST 中这些条目没有写明理由：{undocumented}"
+
+
+class TestCriterionActuallyDetects:
+    """④ 判据本身没被削——用合成仓库双向实测。
+
+    没有这一类，脚本被改成 `return []`（或判据被悄悄放宽）也会全绿。
+    """
+
+    @staticmethod
+    def _write(tmp_path: Path, rel: str, text: str) -> None:
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        # 合成仓库被改写 ⇒ 让扫描器的读取/词法缓存失效（否则后续断言看到旧内容）
+        from scripts import scan_zero_reader_assets as scanner
+
+        scanner.refresh()
+
+    @staticmethod
+    def _scan_synthetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        """把扫描器的 REPO_ROOT/枚举面指向合成仓库，跑真判据。
+
+        每次都 `refresh()`：扫描器带读取/词法缓存（不带就 125 秒/次），而合成仓库在
+        同一条测试里会被改写多次，不失效缓存就会拿旧内容断言。
+
+        ⚠️ 用它的测试必须**只调 `scanner` 的函数**，不要在 monkeypatch 生效期间跑
+        子进程：子进程会重新 import 本模块，`REPO_ROOT` 回到真实仓库根，于是
+        "合成仓库"的断言会对着真仓库跑——实测这正是本轮 `PermissionError` 假失败的来源。
+        """
+        from scripts import scan_zero_reader_assets as scanner
+
+        monkeypatch.setattr(scanner, "REPO_ROOT", tmp_path)
+        scanner.refresh()
+        return scanner
+
+    def _seed_synthetic(self, tmp_path: Path) -> None:
+        """一个最小可判定仓库：一个零读者模块 + 一个被 src 引用的正常模块。"""
+        # 零读者模块：被 tests 引用，src 内无人用
+        self._write(
+            tmp_path,
+            "src/dead.py",
+            "class OrphanThing:\n    def run(self) -> int:\n        return 1\n",
+        )
+        # 正常模块：src 内真的被 import 且被调用
+        self._write(
+            tmp_path,
+            "src/live.py",
+            "def live_thing() -> int:\n    return 2\n",
+        )
+        self._write(
+            tmp_path,
+            "src/consumer.py",
+            "from src.live import live_thing\n\n\ndef go() -> int:\n    return live_thing()\n",
+        )
+        self._write(
+            tmp_path,
+            "tests/test_both.py",
+            "from src.dead import OrphanThing\nfrom src.live import live_thing\n\n\n"
+            "def test_a() -> None:\n"
+            "    assert OrphanThing().run() == 1\n"
+            "    assert live_thing() == 2\n",
+        )
+
+    def test_detects_dead_module(self, tmp_path, monkeypatch) -> None:
+        """零读者模块必须被抓到（否则门禁是摆设）。"""
+        self._seed_synthetic(tmp_path)
+        scanner = self._scan_synthetic(tmp_path, monkeypatch)
+
+        findings = scanner.scan_dead_modules(scanner._tests_referenced_symbols())[0]
+        paths = {f.path for f in findings}
+        assert "src/dead.py" in paths, f"漏判零读者模块；实测 {paths}"
+        assert "src/live.py" not in paths, "有 src/ 读者的模块被误判成零读者"
+
+    def test_wiring_makes_finding_disappear(self, tmp_path, monkeypatch) -> None:
+        """接上线（src/ 里出现读者）后必须不再报——反向也不是恒真。"""
+        self._seed_synthetic(tmp_path)
+        scanner = self._scan_synthetic(tmp_path, monkeypatch)
+        # 接线的两种真实形态：符号引用 + 模块 import，各验一次
+        self._write(
+            tmp_path,
+            "src/consumer.py",
+            "from src.dead import OrphanThing\nfrom src.live import live_thing\n\n\n"
+            "def go() -> int:\n"
+            "    return live_thing() + OrphanThing().run()\n",
+        )
+        findings = scanner.scan_dead_modules(scanner._tests_referenced_symbols())[0]
+        assert "src/dead.py" not in {f.path for f in findings}, (
+            "接上线后仍报零读者模块——判据恒真，门禁会误伤"
+        )
+
+    def test_reexport_is_not_a_reader(self, tmp_path, monkeypatch) -> None:
+        """`__init__.py` 的 re-export **不算读者**（#33/#39 的藏法）。"""
+        self._seed_synthetic(tmp_path)
+        scanner = self._scan_synthetic(tmp_path, monkeypatch)
+        self._write(
+            tmp_path,
+            "src/__init__.py",
+            "from src.dead import OrphanThing\n\n__all__ = ['OrphanThing']\n",
+        )
+        findings = scanner.scan_dead_modules(scanner._tests_referenced_symbols())[0]
+        assert "src/dead.py" in {f.path for f in findings}, (
+            "re-export 被当成读者了：这会让 #33/#39 那种「用导出符号冒充能力」的形态永远逃过门禁"
+        )
+
+    def test_module_import_counts_as_reader(self, tmp_path, monkeypatch) -> None:
+        """`from pkg import mod` / `pkg.mod` 形式必须算读者（否则 FastAPI 路由全误报）。"""
+        self._seed_synthetic(tmp_path)
+        scanner = self._scan_synthetic(tmp_path, monkeypatch)
+        self._write(
+            tmp_path,
+            "src/api/routes/analyze.py",
+            "def handler() -> int:\n    return 7\n",
+        )
+        self._write(
+            tmp_path,
+            "src/server.py",
+            "from src.api.routes import analyze\n\n\ndef boot() -> int:\n    return analyze.handler()\n",
+        )
+        self._write(
+            tmp_path,
+            "tests/test_route.py",
+            "from src.api.routes.analyze import handler\n\n\n"
+            "def test_h() -> None:\n    assert handler() == 7\n",
+        )
+        findings = scanner.scan_dead_modules(scanner._tests_referenced_symbols())[0]
+        assert "src/api/routes/analyze.py" not in {f.path for f in findings}, (
+            "以模块 import 形式被使用的模块被误判成零读者——实测这会让 src/api/routes/*.py 全进误报"
+        )

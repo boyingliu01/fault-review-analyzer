@@ -168,11 +168,23 @@ class TestConfigValidator:
         assert is_valid is False
         assert any("LLM base URL must start with" in err for err in errors)
 
-    def test_llm_provider_name_is_free_form(self, validator):
-        """provider 不参与必填检查；非白名单值归 models 层，本模块不管。"""
+    def test_llm_provider_field_is_gone(self, validator):
+        """#28：`llm.provider` 已从 `LLMConfig` 删除，校验器自然也不再管它。
+
+        原先本位置是 `test_llm_provider_name_is_free_form`——它断言"provider 不参与
+        必填检查、非白名单值归 models 层"。那条用例的存在前提就是字段还在；字段既已
+        删除（A/B 二选一里选了 B），留着它会让人以为还有个 provider 需要校验。
+
+        反向锁：配置里再写 `llm.provider` 也不该报错（pydantic 默认 ignore extra，
+        手改文档残留不会把服务拦在门外），但它**不产生任何行为**——这正是删除的理由。
+        """
+        from src.config.models import LLMConfig
+
+        assert not hasattr(LLMConfig(), "provider")
+
         config = _config(
             llm={
-                "provider": "totally-unknown-vendor",
+                "provider": "totally-unknown-vendor",  # 残留字段：被静默忽略
                 "model": "m",
                 "api_key": "k",
                 "base_url": "https://internal.example.com/v1",

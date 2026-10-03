@@ -206,10 +206,16 @@ class TestMypyExcludeDoesNotGutSrc:
 
     @pytest.mark.parametrize(
         "rel",
-        ["tests/test_pipeline.py", "demo_phase1_mock.py", "playwright.config.py"],
+        ["tests/test_pipeline.py", "demo_phase1_mock.py", "fetch_final.py"],
     )
     def test_exclude_still_matches_intended_targets(self, rel: str) -> None:
-        """反方向：该排除的仍要排除（否则 `mypy .` 又回到 87 条红）。"""
+        """反方向：该排除的仍要排除（否则 `mypy .` 又回到 87 条红）。
+
+        ⚠️ 这里刻意**不**用 `playwright.config.py`（#34 已删，见 `docs/ROADMAP.md` §2）。
+        参数化用例里钉住一个**具体的根目录文件名**，等于给该文件加了一条隐性存活锁：
+        删文件的人只会看到本测试变红，而看不出"锁的是文件名、不是规则"。改用同形的
+        另一个根文件（`fetch_final.py`）照样能证明 `[^/]+\\.py$` 这条规则在生效。
+        """
         pattern = self._mypy_exclude()
         assert re.compile(pattern).search(rel), (
             f"[tool.mypy] exclude {pattern!r} 不再命中 {rel}；`mypy .` 会重新变红"

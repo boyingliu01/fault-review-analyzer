@@ -25,6 +25,53 @@ description = "Internal platform API Token (requires token keyword context; bare
 regex = '''(?i)(api[_-]?token|access[_-]?token|auth[_-]?token)["']?\s*[:=]\s*["']?[a-f0-9]{32}\b'''
 tags = ["api-key", "internal"]
 
+# ---------------------------------------------------------------------------
+# issue #40：现代 OpenAI 前缀密钥的兜底规则。
+#
+# 为什么必须自建：8.30.1 默认规则原文（从 C:\...\gitleaks\8.30.1\gitleaks.exe 内嵌
+# config 抽出，非转述）是
+#   id = "openai-api-key"
+#   regex = '''\b(sk-(?:proj|svcacct|admin)-(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})T3BlbkFJ
+#              (?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})\b
+#             |sk-[a-zA-Z0-9]{20}T3BlbkFJ[a-zA-Z0-9]{20})(?:[\x60'"\s;]|\\[nr]|$)'''
+#   entropy = 3
+#   keywords = ["t3blbkfj"]
+# `T3BlbkFJ` **同时**是 keywords 预筛子串与正则必需片段，且要求总长 74/58 位。
+# 而当代发行密钥是 `sk-proj-<约 40-160 位随机>`，不含该标记、长度也对不上
+# ⇒ 该规则**结构性失效**，前缀面只能靠 `generic-api-key` 兜。
+#
+# 而 generic-api-key 的捕获组必须由**关键字上下文**引出（keywords = access/api/auth/
+# key/credential/creds/passwd/password/secret/token，正则里是
+# `(?i)[\w.-]{0,50}?(?:…keyword…)[ \t\w.-]{0,20}[\s'"]{0,3}(?:=|>|…)[\x60'"\s=]{0,5}(值)`）。
+# ⇒ **裸值**（`value = "sk-proj-…"` 这种没有任何关键字的前缀密钥）对默认规则完全不可见。
+#
+# ⚠️ 实测（2026-10-03，8.30.1，本机 `.gitleaks.toml`，`--no-git`）纠正了 issue #40
+#    正文的一处机制描述：正文称"无关键字上下文的裸 key 漏检、有 `key=` 上下文即命中"，
+#    实测**不成立**——`value = "sk-proj-<随机40位>"` 同样被 generic-api-key 命中，
+#    因为 `[\w.-]{0,50}?` 可以吃下 `value = "` 这一段非关键字文本，
+#    真正的判别式是**值的熵 ≥ 3.5** 而非关键字是否在紧邻位置。
+#    真正漏检的是：①裸值熵 < 3.5（顺序字母/字典词占位串）；②`sk-proj-<hex>` 这类
+#    字符表偏窄的值。本规则用**独立规则 + 独立熵阈值**覆盖 ①，与 generic-api-key 互补。
+#
+# 取值口径：`{24,}` 下界 —— 实测 `sk-<16位随机>`（总长 19）已被 generic-api-key 命中，
+# 故下界只用于排除噪声；真正的判别力来自 entropy 3.0（比 generic 的 3.5 更宽，
+# 这是**有意收紧覆盖面**的唯一一处，熵阈值是设计取舍不是 bug）。
+# ⚠️ 尾部**不能**用 `\b`，也**不能**用负向前瞻——gitleaks 8.30.1 用 **RE2**
+#    （wasilibs/go-re2），实测 `(?!…)` 会让进程 `panic: invalid perl operator`
+#    直接崩掉（配置加载期，连扫描都开始不了）。同理 `\b` 在值以 `-`/`_` 结尾时
+#    （`secrets.token_urlsafe()` 常见形态，实测
+#    `sk-2coXqBDHD_T1pqi6hv50GS4aJOQzyBO-YbSwFa11GFw4HzUUFGyR2A`）判定为假 ⇒ 整条漏检。
+#    改用**尾随哨兵字符类** `(?:[\x60'"\s;]|\\[nr]|$)`——与 gitleaks 默认规则自己用的
+#    收尾写法完全一致（见 binary 内嵌的 openai-api-key 规则），RE2 安全且语义为
+#    「前缀密钥到引号/空白/行尾为止」。代价：值后紧跟逗号或右括号这类形态不命中，
+#    但那些形态本就不是密钥落盘形态，属可接受的漏检面（由 fixture 显式登记）。
+[[rules]]
+id = "openai-prefix-key"
+description = "Modern OpenAI-issued prefix key (sk-proj-/sk-svcacct-/sk-admin-/sk-) without the legacy T3BlbkFJ marker; default openai-api-key rule is structurally blind to this form"
+regex = '''\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{24,}(?:[\x60'"\s;]|\\[nr]|$)|\bsk-[A-Za-z0-9_-]{24,}(?:[\x60'"\s;]|\\[nr]|$)'''
+entropy = 3.0
+tags = ["api-key", "openai"]
+
 [allowlist]
 description = "Minimal allowlist, three groups only: (1) tracked placeholder/sample files that intentionally contain fake credentials — no real credentials exist in-tree (includes CLAUDE.md placeholder examples); (2) .qoder/ tool-cache history — AI-generated doc cache, untracked in HEAD, contains localhost curl examples with placeholder auth headers; (3) scan-infrastructure self-references (.gitleaks.toml itself and .secrets.baseline baseline file)"
 paths = [

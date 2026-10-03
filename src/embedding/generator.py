@@ -10,6 +10,7 @@ import httpx
 import numpy as np
 from openai import AsyncOpenAI
 
+from src.core.exceptions import EmbeddingError
 from src.embedding.models import BatchEmbeddingResult, EmbeddingResult
 from src.utils.circuit_breaker import CircuitBreaker, CircuitBreakerError
 from src.utils.rate_limiter import AdaptiveRateLimiter
@@ -225,7 +226,16 @@ class EmbeddingGenerator:
         except Exception as e:
             self._circuit_breaker.record_failure(e)
             self._rate_limiter.record_failure()
-            raise
+            # #30：抹成类型化异常上抛，让监控能按 error_code 聚合"向量通道挂了"。
+            # 原异常留在 __cause__，排查信息不丢（#31 已确立"对内不掩蔽"的口径）。
+            raise EmbeddingError(
+                f"向量化失败: {type(e).__name__}",
+                context={
+                    "provider": self.provider,
+                    "model": self.model,
+                    "exception_type": type(e).__name__,
+                },
+            ) from e
 
     async def _embed_volcengine_vision(self, text: str) -> list[float]:
         base_url = (self.base_url or "").rstrip("/")
@@ -395,7 +405,11 @@ class EmbeddingGenerator:
     async def _embed_batch_internal(self, texts: list[str]) -> list[list[float]]:
         client = self._get_client()
         if client is None:
-            raise ValueError("Embedding client not initialized")
+            raise EmbeddingError(
+                "向量化客户端未初始化",
+                error_code="EMBED_001",
+                context={"provider": self.provider, "model": self.model},
+            )
 
         try:
             response = await client.embeddings.create(
@@ -411,7 +425,16 @@ class EmbeddingGenerator:
             raise
         except Exception as e:
             self._circuit_breaker.record_failure(e)
-            raise
+            # #30：与 embed_text 同一口径（类型化 + 保留 __cause__）。
+            raise EmbeddingError(
+                f"批量向量化失败: {type(e).__name__}",
+                context={
+                    "provider": self.provider,
+                    "model": self.model,
+                    "exception_type": type(e).__name__,
+                    "batch_size": len(texts),
+                },
+            ) from e
 
     async def embed_tasks(
         self,

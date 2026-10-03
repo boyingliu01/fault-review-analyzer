@@ -140,15 +140,16 @@ class TestCLIConfigCommands:
 
     def test_config_set_writes_and_reports_target(self, runner: CliRunner, config_file: Path):
         """合法键应落盘，并如实打印写入的文件路径。"""
+        # #28：原用 llm.provider（已删），改用 llm.model——测的是 set/save 机制
         result = runner.invoke(
-            app, ["config", "set", "llm.provider", "qwen", "--config", str(config_file)]
+            app, ["config", "set", "llm.model", "qwen-max", "--config", str(config_file)]
         )
         assert result.exit_code == 0
         assert "已设置" in result.output
         # 终端宽度不足时 rich 会把长路径折行（且不在词间断），比对前先去掉换行
         assert str(config_file) in result.output.replace("\n", "")
         # save() 用 yaml.dump 整体重写，纯标量不带引号
-        assert "provider: qwen" in config_file.read_text(encoding="utf-8")
+        assert "model: qwen-max" in config_file.read_text(encoding="utf-8")
 
     def test_config_set_rejects_unknown_key(self, runner: CliRunner, config_file: Path):
         """schema 里没有的键不能被回显成"已设置"（pydantic 会静默丢掉它）。"""

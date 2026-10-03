@@ -1,65 +1,61 @@
 {
   "_schema_version": 1,
   "evidence_schema_version": 2,
-  "id": "sprint-20260904-37",
-  "task_description": "三场景复盘API适配：单个故障复盘API(研发云集成)、批量故障单Excel集中复盘API、Incident批量复盘API，含异步任务机制",
-  "phase": 6,
+  "id": "sprint-20261003-43",
+  "task_description": "处理 33 条 open issue：A 类 22 条工程债/缺陷全量修复（全量回归），B/C/D 类 11 条出具处置意见不改代码",
+  "phase": 5,
   "status": "in_progress",
-  "started_at": "2026-09-04T04:10:04.794Z",
+  "started_at": "2026-10-03T03:25:10.650Z",
   "phase_history": [
     {
       "phase": 1,
       "name": "PREP",
       "status": "completed",
-      "started_at": "2026-09-04T04:10:04.794Z",
-      "completed_at": "2026-09-04T04:10:53.316Z",
-      "duration_seconds": 49
+      "started_at": "2026-10-03T03:25:10.650Z",
+      "completed_at": "2026-10-03T03:25:35.216Z",
+      "duration_seconds": 25
     },
     {
       "phase": 2,
       "phase_name": "DESIGN",
       "status": "completed",
-      "completed_at": "2026-09-04T06:24:33.412Z"
+      "started_at": "2026-10-03T03:25:38.838Z",
+      "completed_at": "2026-10-03T03:29:39.698Z",
+      "duration_seconds": 241
     },
     {
       "phase": 3,
       "phase_name": "BUILD",
-      "status": "completed",
-      "completed_at": "2026-09-04T12:10:30.710Z"
+      "status": "in_progress",
+      "started_at": "2026-10-03T03:29:47.222Z"
     },
     {
       "phase": 4,
       "phase_name": "VERIFY",
       "status": "completed",
-      "started_at": "2026-09-04T12:10:46.349Z",
-      "completed_at": "2026-09-04T14:02:14.325Z",
-      "duration_seconds": 6688
+      "completed_at": "2026-10-03T05:40:03.960Z"
     },
     {
       "phase": 5,
       "phase_name": "SHIP",
-      "status": "completed",
-      "completed_at": "2026-09-06T01:47:09.450Z"
-    },
-    {
-      "phase": 6,
-      "phase_name": "CLOSE",
-      "status": "completed",
-      "completed_at": "2026-09-06T02:05:36.374Z"
+      "status": "in_progress",
+      "started_at": "2026-10-03T05:40:07.090Z"
     }
   ],
   "isolation": {
-    "worktree_path": "E:\\Study\\LLM\\Bug聚类分析\\.worktrees\\sprint-20260904-beta-api",
-    "branch": "sprint/2026-09-04-beta-api",
-    "merged": true
+    "worktree_path": "D:\\Study\\LLM\\Bug聚类分析",
+    "branch": "master"
   },
   "outputs": {
-    "design_doc": ".sprint-state/design.md",
-    "specification": ".sprint-state/phase-outputs/specification.yaml",
-    "delphi_reviewed": ".sprint-state/delphi-reviewed.json",
-    "consensus": "3/3 APPROVED (rounds=3)",
-    "summary": ".sprint-state/phase-outputs/phase-3-summary.md",
-    "emergent": ".sprint-state/emergent-issues.md"
+    "plan": "docs/plans/2026-10-03-open-issues-plan.md",
+    "issues": "33 open (22 A-class)",
+    "baseline": "2299 passed / 88.99%",
+    "head": "5d6a919",
+    "workstreams": 6,
+    "issues_assigned": 22,
+    "tasks": "task-1..task-6",
+    "independent_verifier": "verifier",
+    "delphi": "SKIPPED-tool-unavailable"
   },
   "metrics": {}
 }

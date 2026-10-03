@@ -1,4 +1,5 @@
 import html
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -8,6 +9,7 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader, Template, select_autoescape
 from loguru import logger
 
+from src.core.exceptions import ReportGenerationError
 from src.utils.helpers import normalize_evidence
 
 from .models import BatchReport, BatchReviewReport, ClusterReport
@@ -140,7 +142,15 @@ DEFAULT_TEMPLATE = """# 故障复盘分析报告
 - **标题**: {{ title }}
 - **概要**: {{ summary }}
 
-{% if segments %}
+{% if degradations %}
+## ⚠️ 证据缺口（本次结论是在缺少这些证据的情况下得出的）
+
+下列条目是本次执行的**事实陈述**，不是对结论质量的评价：它们说明本次没有拿到哪类证据、因此哪些维度缺少依据。
+
+{% for note in degradations %}
+- **[{{ note.step }}]** {{ note.reason }}{% if note.impact %} —— 影响：{{ note.impact }}{% endif %}
+{% endfor %}
+{% endif %}{% if segments %}
 ## 故障详情
 
 {% for segment in segments %}
@@ -186,6 +196,11 @@ DEFAULT_TEMPLATE = """# 故障复盘分析报告
 ### 分析摘要
 
 {{ code_change_analysis.analysis_text }}
+{% endif %}
+{% if code_change_analysis.diff_unreliable %}
+> ⚠️ **本次 diff 口径不可靠**{% if code_change_analysis.diff_scope %}（scope: {{ code_change_analysis.diff_scope }}）{% endif %}{% if code_change_analysis.diff_unreliable_reason %}：{{ code_change_analysis.diff_unreliable_reason }}{% endif %}。基于该 diff 的代码结论请人工核对。
+{% elif code_change_analysis.diff_scope %}
+- diff 口径: {{ code_change_analysis.diff_scope }}
 {% endif %}
 {% endif %}
 
@@ -424,11 +439,29 @@ h3 { color: #4a5568; }
 /* 边界声明要盖过 .meta 的浅灰小字：它是这份文件对读者唯一 self-describing 的
    "我只是参考输入"提示，被转发的 HTML 里没人会去翻手册。 */
 .disclaimer { color: #b31d1d; font-size: 0.95em; font-weight: 600; }
+/* 证据缺口区块（#32）：结论是在缺证据的情况下得出的，这件事必须在结论**前面**被看到。
+   转发的 HTML 里没有手册、也没有 stderr——只有这一块能替本次运行说话。 */
+.gap { background: #fffbea; border: 1px solid #f6c343; border-left: 5px solid #e0a800; padding: 12px 16px; margin: 10px 0; }
+.gap h2 { border-bottom: none; margin-top: 0; color: #8a6100; }
+.gap ul { margin: 8px 0 0 0; }
+.gap li { margin-bottom: 6px; }
 </style>
 </head>
 <body>
 <h1>故障复盘分析报告</h1>
-
+{% if degradations %}
+<div class="section">
+<div class="gap">
+<h2>⚠️ 证据缺口（本次结论是在缺少这些证据的情况下得出的）</h2>
+<p class="meta">下列条目是本次执行的<strong>事实陈述</strong>，不是对结论质量的评价：它们说明本次没有拿到哪类证据、因此哪些维度缺少依据。判断结论是否可用时请先看这里。</p>
+<ul>
+{% for note in degradations %}
+<li><strong>[{{ note.step }}]</strong> {{ note.reason }}{% if note.impact %} —— 影响：{{ note.impact }}{% endif %}</li>
+{% endfor %}
+</ul>
+</div>
+</div>
+{%- endif %}
 <div class="section">
 <h2>基本信息</h2>
 <p><strong>任务ID:</strong> {{ task_id }}</p>
@@ -481,7 +514,11 @@ h3 { color: #4a5568; }
 <h3>分析摘要</h3>
 <p>{{ code_change_analysis.analysis_text }}</p>
 {% endif %}
-</div>
+{% if code_change_analysis.diff_unreliable %}
+<p class="violation">⚠️ <strong>本次 diff 口径不可靠</strong>{% if code_change_analysis.diff_scope %}（scope: {{ code_change_analysis.diff_scope }}）{% endif %}{% if code_change_analysis.diff_unreliable_reason %}：{{ code_change_analysis.diff_unreliable_reason }}{% endif %}。基于该 diff 的代码结论请人工核对。</p>
+{% elif code_change_analysis.diff_scope %}
+<p class="meta">diff 口径: {{ code_change_analysis.diff_scope }}</p>
+{% endif %}</div>
 {% endif %}
 
 {% if violations %}
@@ -620,6 +657,52 @@ h3 { color: #4a5568; }
 """
 
 
+def normalize_degradations(
+    degradations: Iterable[Any] | None,
+) -> list[dict[str, str]]:
+    """降级清单归一成载荷里的 dict 形状（#32 / #49）。
+
+    两种来源都要吃得下，且**四种格式同源**：
+
+    - `DegradationNote`（pydantic 模型，主 CLI 链路）：取 `step`/`reason`/`impact`；
+    - `str`（skill 入口链路的执行事实文案，如"本次未走向量通道"）：包成
+      `{"step": "skill", "reason": <原文>, "impact": ""}`，不让调用方为了塞一条
+      字符串而现造一个模型。
+
+    这里只做**形状**归一，不做措辞加工——登记点写的文案就是产物里的文案。降级清单
+    只陈述执行事实，不陈述结论质量（不引入"产物可信度"评分，见使用说明 §6.2）。
+    """
+    notes: list[dict[str, str]] = []
+    for item in degradations or []:
+        if isinstance(item, str):
+            text = item.strip()
+            if text:
+                notes.append({"step": "skill", "reason": text, "impact": ""})
+            continue
+        if isinstance(item, dict):
+            reason = str(item.get("reason", "")).strip()
+            if reason:
+                notes.append(
+                    {
+                        "step": str(item.get("step", "")),
+                        "reason": reason,
+                        "impact": str(item.get("impact", "")),
+                    }
+                )
+            continue
+        # pydantic 模型 / dataclass：按属性取值，取不到就跳过（不猜、不 toString）
+        reason = str(getattr(item, "reason", "") or "").strip()
+        if reason:
+            notes.append(
+                {
+                    "step": str(getattr(item, "step", "") or ""),
+                    "reason": reason,
+                    "impact": str(getattr(item, "impact", "") or ""),
+                }
+            )
+    return notes
+
+
 def build_single_report_payload(
     task_data: dict[str, Any],
     segments: list[dict[str, Any]] | None = None,
@@ -632,6 +715,7 @@ def build_single_report_payload(
     conclusion_review: dict[str, Any] | None = None,
     delphi_review: dict[str, Any] | None = None,
     improvements: list[dict[str, Any]] | None = None,
+    degradations: Iterable[Any] | None = None,
     generated_at: str = "",
 ) -> dict[str, Any]:
     """单故障报告的唯一渲染载荷。
@@ -641,6 +725,12 @@ def build_single_report_payload(
     violations / code_change_analysis / standard_matches / conclusion_review 全部
     丢掉，"给 LLM 读的那份 JSON"因此比给人读的 markdown 还少一半信息。
     新增字段只需加到这里，任何格式都不可能再漏。
+
+    `degradations`（#32 / #49）是"本次是在缺了哪类证据的情况下得出结论"的执行事实
+    清单：内容来自各降级点的显式登记（`DegradationNote`）与 skill 链路的执行事实
+    文案（`str`），经 `normalize_degradations` 归一。它进 JSON、进 HTML 的顶部区块、
+    也进 markdown——**因为实际用法是把文件转发出去，手册不会跟着走**。缺省是空列表
+    （不是 None）：老缓存/旧调用点读出来也是 `[]`。
     """
     return {
         "task_data": task_data,
@@ -664,6 +754,7 @@ def build_single_report_payload(
         "standard_matches": standard_matches or [],
         "conclusion_review": conclusion_review,
         "delphi_review": delphi_review,
+        "degradations": normalize_degradations(degradations),
         "metadata": {"generated_at": generated_at, "disclaimer": REVIEW_DISCLAIMER},
     }
 
@@ -716,6 +807,7 @@ class ReportGenerator:
         conclusion_review: dict[str, Any] | None = None,
         delphi_review: dict[str, Any] | None = None,
         improvements: list[dict[str, Any]] | None = None,
+        degradations: Iterable[Any] | None = None,
     ) -> str:
         """Generate a single task analysis report."""
         payload = build_single_report_payload(
@@ -730,6 +822,7 @@ class ReportGenerator:
             conclusion_review=conclusion_review,
             delphi_review=delphi_review,
             improvements=improvements,
+            degradations=degradations,
             generated_at=self._get_timestamp(),
         )
 
@@ -865,12 +958,21 @@ class ReportGenerator:
         # First validate data
         is_valid, errors = self.validate_data(data)
         if not is_valid:
-            raise ValueError(f"Invalid report data: {', '.join(errors)}")
+            # #30 接线点：报告生成失败原先抛裸 ValueError，与"输入校验失败"无从区分。
+            # 类型化后调用方/监控可按 error_code=REPORT_000 聚合"报告没生成出来"。
+            raise ReportGenerationError(
+                f"报告数据校验失败: {', '.join(errors)}",
+                context={"format": str(format), "errors": list(errors)},
+            )
 
         # Excel 导出为二进制文件（GAP G11）
         if format == ReportFormat.EXCEL:
             if not (filename and self.output_dir):
-                raise ValueError("Excel export requires both filename and output_dir")
+                raise ReportGenerationError(
+                    "Excel 导出需要同时提供 filename 与 output_dir",
+                    error_code="REPORT_001",
+                    context={"format": str(format), "has_filename": bool(filename)},
+                )
             ext = self._get_format_extension(format)
             full_filename = filename if filename.endswith(f".{ext}") else f"{filename}.{ext}"
             output_path = self.output_dir / full_filename
@@ -930,14 +1032,19 @@ class ReportGenerator:
             output_path: 输出文件路径
 
         Raises:
-            ValueError: openpyxl 不可用或写入失败
+            ReportGenerationError: openpyxl 不可用或写入失败
         """
         try:
-            from openpyxl import Workbook  # type: ignore[import-untyped]
-            from openpyxl.styles import Font  # type: ignore[import-untyped]
+            from openpyxl import Workbook
+            from openpyxl.styles import Font
         except ImportError as e:  # pragma: no cover - 依赖缺失场景
-            raise ValueError(
-                "openpyxl is required for Excel export. Install with: pip install openpyxl"
+            # #30 接线点：原先抛裸 ValueError，调用方无法与"数据非法"区分；
+            # 且缺件提示应点名包与安装动作（同 `optional_deps` 的口径）。
+            raise ReportGenerationError(
+                "Excel 导出需要 openpyxl。执行：pip install 'fault-review-analyzer[excel]' "
+                "或 pip install openpyxl",
+                error_code="REPORT_002",
+                context={"format": "excel", "missing_module": "openpyxl"},
             ) from e
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1276,12 +1383,12 @@ def render_batch_review_report(report: BatchReviewReport, fmt: str) -> str:
 
 def export_batch_summary_xlsx(report: BatchReviewReport, path: Path) -> None:
     """导出批量复盘汇总 xlsx（S8）：任务明细 + 汇总双 sheet（m8 原子写）。"""
-    from openpyxl import Workbook  # type: ignore[import-untyped]
+    from openpyxl import Workbook
 
     workbook = Workbook()
     detail = workbook.active
-    detail.title = "任务明细"  # type: ignore[union-attr]
-    detail.append(  # type: ignore[union-attr]
+    detail.title = "任务明细"
+    detail.append(
         [
             "task_id",
             "status",
@@ -1294,7 +1401,7 @@ def export_batch_summary_xlsx(report: BatchReviewReport, path: Path) -> None:
         ]
     )
     for task in report.tasks:
-        detail.append(  # type: ignore[union-attr]
+        detail.append(
             [
                 task.task_id,
                 task.status,

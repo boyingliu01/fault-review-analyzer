@@ -18,6 +18,15 @@ from src.report.generator import (
 )
 
 
+def _as_path(value: Path | str) -> Path:
+    """`ReportGenerator.generate()` 返回 `Path | str`；测试要按路径断言，先收窄。
+
+    刻意不写成 `assert isinstance(value, Path)`：那会把"返回 str 也算合法"这一
+    实现自由度变成硬约束，属另一件事，不在本测试面内。
+    """
+    return value if isinstance(value, Path) else Path(value)
+
+
 class TestReportType:
     """Tests for ReportType enum."""
 
@@ -171,8 +180,10 @@ class TestReportGenerator:
         """Test generating a JSON report."""
         generator = ReportGenerator(output_dir=temp_output_dir)
 
-        output_path = generator.generate(
-            data=sample_report_data, format=ReportFormat.JSON, filename="test_report"
+        output_path = _as_path(
+            generator.generate(
+                data=sample_report_data, format=ReportFormat.JSON, filename="test_report"
+            )
         )
 
         assert output_path.exists()
@@ -188,8 +199,10 @@ class TestReportGenerator:
         """Test generating a Markdown report."""
         generator = ReportGenerator(output_dir=temp_output_dir)
 
-        output_path = generator.generate(
-            data=sample_report_data, format=ReportFormat.MARKDOWN, filename="test_report"
+        output_path = _as_path(
+            generator.generate(
+                data=sample_report_data, format=ReportFormat.MARKDOWN, filename="test_report"
+            )
         )
 
         assert output_path.exists()
@@ -210,8 +223,10 @@ class TestReportGenerator:
         )
 
         generator = ReportGenerator(output_dir=temp_output_dir)
-        output_path = generator.generate(
-            data=sample_report_data, format=ReportFormat.HTML, filename="test_report"
+        output_path = _as_path(
+            generator.generate(
+                data=sample_report_data, format=ReportFormat.HTML, filename="test_report"
+            )
         )
 
         assert output_path is not None
@@ -255,19 +270,26 @@ class TestReportGenerator:
             tables=[],
         )
 
-        # Should raise ValueError for invalid data
-        with pytest.raises(ValueError):
+        # #30：校验失败抛 ReportGenerationError（error_code=REPORT_000），
+        # 不再是裸 ValueError——调用方要能按类型与错误码分流
+        from src.core.exceptions import ReportGenerationError
+
+        with pytest.raises(ReportGenerationError) as excinfo:
             generator.generate(data=invalid_data, format=ReportFormat.JSON, filename="test")
+        assert excinfo.value.error_code == "REPORT_000"
+        assert excinfo.value.context["errors"]
 
     def test_generate_with_auto_format(self, temp_output_dir, sample_report_data):
         """Test auto-determining format from filename."""
         generator = ReportGenerator(output_dir=temp_output_dir)
 
         # Should infer JSON from .json extension
-        output_path = generator.generate(
-            data=sample_report_data,
-            format=ReportFormat.JSON,  # Explicit format still required
-            filename="report.json",
+        output_path = _as_path(
+            generator.generate(
+                data=sample_report_data,
+                format=ReportFormat.JSON,  # Explicit format still required
+                filename="report.json",
+            )
         )
 
         assert output_path.suffix == ".json"

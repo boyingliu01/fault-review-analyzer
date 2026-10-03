@@ -89,8 +89,10 @@ class RecurrenceDetector:
             if pattern is not None:
                 patterns.append(pattern)
 
-        # 按出现次数降序排序
-        patterns.sort(key=lambda p: p.occurrence_count, reverse=True)
+        # 按出现次数降序排序。**同数时必须有确定的次级键**（issue #38 第 1 条）：
+        # 原先只按 occurrence_count 排，同数项的相对顺序取决于成簇顺序（即输入顺序），
+        # 于是"模式列表"本身也在抖。用 name（内容派生指纹）作次级键即可稳定。
+        patterns.sort(key=lambda p: (-p.occurrence_count, p.name))
         return patterns
 
     def _extract_features(self, task: dict[str, Any]) -> str:
@@ -116,29 +118,66 @@ class RecurrenceDetector:
         self,
         features: list[str],
     ) -> list[dict[str, Any]]:
-        """基于特征文本相似度聚合任务。"""
+        """基于特征文本相似度聚合任务（**确定性**）。
+
+        ## 为什么需要排序（issue #38 第 1 条）
+
+        原实现是"以第一个未分配项为种子"的贪心成簇，**输入顺序直接决定分组**：
+        种子不同 ⇒ 相似度关系是"传递但不完备"的那些项会跟不同的族走。
+        实测（issue 原文，真实 181 单）：倒序喂入时阈值 0.7 共现对对称差 4、
+        0.5 差 10、0.4 差 6。而 API 侧输入顺序由 SQLite 返回顺序决定 ⇒
+        **同一份数据两次请求可能给出不同的复发分组**。
+
+        ## 修法：先按特征文本规范化排序，再在**排序后的位置**上贪心
+
+        关键点是"排序必须发生在成簇之前，且排序键只依赖内容"：
+        本方法在入口把 `features` 按 `(规范化文本, 原下标)` 排序，得到一份
+        **输入排列无关**的序列，贪心只在这份序列上进行 ⇒ 同一个多重集合
+        （不管以什么顺序到达）都会得到同一组共现对。
+
+        `_canonical_order` 里用"原下标"作次级键只是为了**同文本内部的稳定性**
+        （相同文本彼此相似度必然 >= 阈值，谁先谁后不影响结果），
+        不参与跨文本的排序决策——故不破坏顺序不变性。
+        """
+        order = self._canonical_order(features)
+        sorted_features = [features[i] for i in order]
+
         clusters: list[dict[str, Any]] = []
         assigned: set[int] = set()
 
-        for i, feature in enumerate(features):
-            if i in assigned:
+        for pos, feature in enumerate(sorted_features):
+            if pos in assigned:
                 continue
 
-            cluster: dict[str, Any] = {"indices": [i], "feature": feature}
-            for j in range(i + 1, len(features)):
-                if j in assigned:
+            cluster: dict[str, Any] = {"indices": [order[pos]], "feature": feature}
+            for other in range(pos + 1, len(sorted_features)):
+                if other in assigned:
                     continue
-                sim = self._compute_similarity(feature, features[j])
+                sim = self._compute_similarity(feature, sorted_features[other])
                 if sim >= self._similarity_threshold:
                     indices = cluster["indices"]
                     if isinstance(indices, list):
-                        indices.append(j)
-                    assigned.add(j)
+                        indices.append(order[other])
+                    assigned.add(other)
 
-            assigned.add(i)
+            assigned.add(pos)
             clusters.append(cluster)
 
         return clusters
+
+    @staticmethod
+    def _canonical_order(features: list[str]) -> list[int]:
+        """输入下标的**内容派生**排列：同一多重集合必得同一排列。
+
+        规范化（折叠空白、大小写）保证"看起来相同的文本"不会被排到不同位置；
+        原下标仅作同文本内的稳定次级键（用 `list.sort` 的稳定性即可，无需显式比较）。
+        """
+        import re
+
+        def normalize(text: str) -> str:
+            return re.sub(r"\s+", " ", text).strip().casefold()
+
+        return sorted(range(len(features)), key=lambda i: (normalize(features[i]), i))
 
     def _compute_similarity(self, text_a: str, text_b: str) -> float:
         """计算两个文本的相似度（0~1）。
@@ -250,11 +289,17 @@ class RecurrenceDetector:
         # 置信度：基于相似度
         confidence = min(0.95, 0.6 + 0.05 * (len(member_tasks) - 1))
 
+        # issue #38 第 2 条：成员必须**排序**，且 name 由**内容**派生。
+        # 原实现 `name=f"复发模式 #{indices[0]+1}"` 把输入下标写进名字——
+        # 顺序一变名字就变，面板/告警无从按 name 去重；
+        # `pattern_id` 又是每次 uuid4()，同样不能作跟踪键。
+        stable_ids = sorted(str(tid) for tid in member_ids)
+
         return RecurrencePattern(
-            name=f"复发模式 #{indices[0] + 1}",
+            name=self._pattern_name(stable_ids),
             description=cluster["feature"][:200],
             keywords=keywords,
-            task_ids=member_ids,
+            task_ids=stable_ids,
             occurrence_count=len(member_tasks),
             first_seen=first_seen,
             last_seen=last_seen,
@@ -262,6 +307,24 @@ class RecurrenceDetector:
             confidence=round(confidence, 2),
             severity=severity,
         )
+
+    @staticmethod
+    def _pattern_name(stable_ids: list[str]) -> str:
+        """内容派生的稳定模式名（issue #38 第 2 条）。
+
+        取**排序后 task_ids** 的 SHA-256 前 12 位十六进制作为指纹，
+        形如 `复发模式 #a1b2c3d4e5f6`。
+
+        为什么是哈希而不是"用第一个 task_id"：成员集合才是这个模式的**同一性**；
+        用任意单成员当代表会让"成员增加一个"看起来像"换了个模式"，
+        而去重键要的正是"同一族 → 同一 name"。
+        指纹只依赖集合内容（已排序），故与输入顺序无关，可跨请求作去重键。
+        """
+        import hashlib
+
+        payload = "\x1f".join(stable_ids).encode("utf-8")
+        digest = hashlib.sha256(payload).hexdigest()[:12]
+        return f"复发模式 #{digest}"
 
     @staticmethod
     def _aggregate_keywords(tasks: list[dict[str, Any]]) -> list[str]:

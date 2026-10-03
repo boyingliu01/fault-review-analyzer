@@ -34,6 +34,15 @@ output/
 !data/*.xlsx
 docs/*.pdf
 swagger.txt
+# 根目录临时测试草稿（#34 已清面，2026-10-02）。
+# 规则一直是 `/test_*.py`：只挡**仓库根**的通配，不挡 tests/ 下的正式用例。
+# 实测代价（#34 处置时发现）：这条规则让 4 个根目录测试脚本
+# （test_explainability_minimal.py、test_feedback_{final,simple,standalone}.py）
+# **只存在于部分机器上**——本机有、CI 与别人机器没有，于是"跑过没跑过"取决于
+# 你在哪台机器上，且它们从不进任何门禁面（gitignore 面外 ⇒ ruff/mypy/覆盖率都看不到）。
+# 那 4 个文件已随 #34 删除（它们引用的 src/feedback/trigger.py 同批删除）。
+# **保留规则本身**（本机草稿仍有价值），但把口径收窄到"只有确实临时才用"：
+# 正式用例一律放 tests/，根目录 `test_*.py` 不再作为交付物存在。
 /test_*.py
 *.log
 *.swo

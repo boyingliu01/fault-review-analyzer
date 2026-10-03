@@ -21,7 +21,9 @@ async def test_llm() -> None:
     config = config_manager.get_config()
 
     print("\n配置信息:")
-    print(f"  Provider: {config.llm.provider}")
+    # #28：config.llm.provider 已删（它从不影响任何行为），改报端点——那才是
+    # 真正决定请求去哪的字段。
+    print(f"  Base URL: {config.llm.base_url or '(未配置)'}")
     print(f"  Model: {config.llm.model}")
     print(f"  API Key: {config.llm.api_key[:10]}...")
 

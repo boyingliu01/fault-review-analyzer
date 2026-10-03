@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from src.analyzer.image_evidence import ImageEvidenceExtractor
+from src.core.models import DegradationNote
 from src.preprocessor.models import TextSegment
 from src.preprocessor.processor import DataPreprocessor
 
@@ -75,20 +76,40 @@ class PreprocessHandler:
         }
 
     async def enrich_with_image_evidence(
-        self, task_data: TaskInfo, preprocessed: ProcessedTask
+        self,
+        task_data: TaskInfo,
+        preprocessed: ProcessedTask,
+        degradations: list[DegradationNote] | None = None,
     ) -> str:
         """下载并读取故障单中的占位符图片，把图片证据追加为 segment。
 
         图片证据使 LLM 能基于完整信息（描述 + 截图内容）做根因分析，
         避免因读不到图片而得出"信息不足/无法定位"的结论。
 
-        无占位符图片或提取失败时返回空串，不影响主分析流程。
+        无占位符图片或提取失败时返回空串，不影响主分析流程。**但两者语义不同**：
+        "这单没传截图"是输入事实，"有截图但读图通道失败"是证据缺口——后者登记进
+        `degradations`（#32），否则产物里两段长得一模一样。
+
+        Args:
+            degradations: 降级登记回写通道（`PipelineResult.degradations`）。None 表示
+                调用方不收集——既有直接调用本方法的路径行为不变。
         """
         try:
             evidence = await self._image_evidence_extractor.get_image_evidence(
                 task_data.model_dump()
             )
             if not evidence:
+                # 提取器无异常返回空：要么本单没有占位符图片（输入事实，不登记），
+                # 要么图在但逐图读取失败被内部吞掉（证据缺口，登记）。
+                # 判据取"单上到底有没有图片",避免把"没传截图"误报成降级。
+                if degradations is not None and self._has_image_placeholders(task_data):
+                    degradations.append(
+                        DegradationNote(
+                            step="preprocess.image_evidence",
+                            reason="故障单截图存在，但读图通道未返回任何证据（逐图提取失败）",
+                            impact="截图内容未进入根因分析输入，结论仅基于文字描述",
+                        )
+                    )
                 return ""
             preprocessed.segments.append(
                 TextSegment(
@@ -112,4 +133,33 @@ class PreprocessHandler:
                 task_data.task_id,
                 str(e)[:100],
             )
+            if degradations is not None:
+                # reason 只写类别，不写异常消息本体（#32 文案边界：异常消息可能带
+                # URL/密钥/内网地址，与 run_single 兜底同一掩蔽判据）。
+                degradations.append(
+                    DegradationNote(
+                        step="preprocess.image_evidence",
+                        reason="故障单截图证据提取过程异常，本次未使用任何截图内容",
+                        impact="截图内容未进入根因分析输入，结论仅基于文字描述",
+                    )
+                )
             return ""
+
+    @staticmethod
+    def _has_image_placeholders(task_data: TaskInfo) -> bool:
+        """故障单里是否存在图片（判"没传截图"与"读图失败"的分界）。
+
+        取不到字段时保守返回 False（不登记）：宁可漏报一条降级，也不要把"这单本来
+        就没有截图"报成证据缺口——后者会让整份降级清单失去可信度。
+
+        走 `getattr` 而不是 `task_data.model_dump()`：这里只要 `description` 与
+        `images`/`attachments` 三个字段，而 `model_dump` 会序列化**整张单**
+        （于是要为"结构不可序列化"再加一个 blind except —— 那是 #32 立论的反面：
+        为了不藏起缺证据，反而加一个静默吞异常的分支）。
+        `getattr` 对非 pydantic 的替身对象（测试里的 `MagicMock`、老缓存记录）
+        同样成立，且天然没有可抛点。
+        """
+        description = str(getattr(task_data, "description", "") or "")
+        if any(marker in description for marker in ("[图片]", "<img", "![](", ".png", ".jpg")):
+            return True
+        return bool(getattr(task_data, "images", None) or getattr(task_data, "attachments", None))

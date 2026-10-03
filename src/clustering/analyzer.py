@@ -2,6 +2,7 @@ from typing import Any
 
 import numpy as np
 
+from src.core.exceptions import ClusteringError
 from src.core.models import ClusterInfo, ClusterResult
 from src.utils.optional_deps import import_optional
 
@@ -21,8 +22,13 @@ class ClusterAnalyzer:
         self._model: Any = None
 
     def fit_predict(self, embeddings: np.ndarray) -> ClusterResult:
+        # #30：抛出类型化异常而不是裸 ValueError——调用方/监控要能按类型聚合
+        # "聚类阶段失败"，并与"输入校验失败"分开处置（error_code=CLUSTER_000）。
         if embeddings.size == 0:
-            raise ValueError("Embeddings cannot be empty")
+            raise ClusteringError(
+                "聚类输入为空：没有可聚类的向量",
+                context={"algorithm": self.algorithm, "min_cluster_size": self.min_cluster_size},
+            )
 
         if len(embeddings.shape) == 1:
             embeddings = embeddings.reshape(1, -1)
@@ -33,7 +39,11 @@ class ClusterAnalyzer:
             except ImportError:
                 labels = self._fit_sklearn(embeddings)
         else:
-            raise ValueError(f"Unknown algorithm: {self.algorithm}")
+            raise ClusteringError(
+                f"未知的聚类算法: {self.algorithm}",
+                error_code="CLUSTER_001",
+                context={"algorithm": self.algorithm, "supported": ["hdbscan"]},
+            )
 
         clusters = self._build_clusters(labels, embeddings)
         n_noise = sum(1 for label in labels if label == -1)

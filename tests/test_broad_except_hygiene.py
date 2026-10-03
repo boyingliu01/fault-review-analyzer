@@ -148,20 +148,12 @@ class TestBlindExceptCarriesReason:
 
 _EXCEPTIONS_MODULE: Final = REPO_ROOT / "src" / "core" / "exceptions.py"
 
-# 批次6 取证时的零抛出点类。接线或删类后必须删掉对应条目（#30）。
-_EXEMPT_NO_RAISE_SITE: Final = {
-    "FaultAnalyzerError": "基类：按设计只用于统一捕获，自身从不抛出",
-    "AnalysisError": "src/ 与 scripts/ 既无 raise 也无捕获点；失败以 result.error 呈现；#30 决断",
-    "ClusteringError": "聚类拟合失败当前未经类型化直接上抛（run_clustering 无兜底）；#30 决断",
-    "LabelingError": "标签生成失败当前降级为空/兜底标签，无人抛；#30 决断",
-    "RootCauseError": "根因分析失败当前以 INSUFFICIENT_CAUSE 结论呈现，无人抛；#30 决断",
-    "ReportGenerationError": "报告失败当前抛 ValueError 或底层异常（如缺 openpyxl）；#30 决断",
-    "ConfigurationError": "配置校验走 validator 返回错误列表，不抛异常；#30 决断",
-    "DataProcessingError": "#7 删 pdf_parser.py 带走其唯一 3 个 raise 点；现仅作下面两类的分组基类，两者同样零抛出；#30 决断",
-    "EmbeddingError": "向量化失败当前 record_failure 后原样上抛，未经类型化；#30 决断",
-    "PreprocessingError": "src/preprocessing 零 except，预处理失败原样上抛；#30 决断",
-    "RulesEngineError": "规则正则执行失败当前只 warning 后跳过该条规则，无人抛；#30 决断",
-}
+# 批次6 取证时的零抛出点类。**#30 收口后本表已清空**——11 条旧条目按
+# "接线 3 个、删 7 个（外加基类不抛）"逐条处置完毕，故这里不再有任何豁免。
+# 保留这个空表本身是**承重**的：`test_exempt_entries_are_not_stale` 与
+# `test_each_class_is_raised_or_exempt_with_reason` 都靠它，
+# 而"豁免表只允许变短"的纪律要求它现在必须为空。
+_EXEMPT_NO_RAISE_SITE: Final[dict[str, str]] = {}
 
 
 def _defined_exception_classes(path: Path) -> list[str]:
@@ -234,19 +226,57 @@ class TestDegradationLogsAreRenderable:
 
 
 class TestExceptionClassEarnsItsPlace:
-    """异常体系不允许再积累「定义了但没人抛」的装饰类型。"""
+    """异常体系不允许再积累「定义了但没人抛」的装饰类型。
 
-    def test_each_class_is_raised_or_exempt_with_reason(self) -> None:
+    #30 收口后的**更强形态**：豁免表已清空，故本组测试从"每个类都要接线或写理由"
+    升级为"**每个类都必须真有抛出点**"——不再接受任何理由式豁免。
+    抛出点的**行为**锁在 `tests/test_exception_wiring.py`（真实失败路径 + 双向反证）。
+    """
+
+    def test_exempt_table_is_empty_after_issue_30(self) -> None:
+        """#30 已把 11 条豁免逐条处置（接线 3 / 删 7 / 基类不抛）——表必须为空。
+
+        这条是"豁免表只允许变短"纪律的**终点断言**：谁再往里加条目，就会在这里红，
+        并被迫回答"为什么这个类不能有抛出点"。
+        """
+        assert _EXEMPT_NO_RAISE_SITE == {}, (
+            f"#30 收口后豁免表应清空，实测仍有 {sorted(_EXEMPT_NO_RAISE_SITE)}。"
+            "新增异常类必须自带抛出点（或先在本测试里说明为何它确实无法被抛）"
+        )
+
+    def test_base_class_is_exempt_only_and_that_is_recorded_here(self) -> None:
+        """`FaultAnalyzerError` 是唯一按设计**从不抛出**的类（只用于统一捕获）。
+
+        它不进豁免表（表已清空），故这条测试就是它"零抛出点"这件事的**唯一登记处**：
+        若哪天它被接上了抛出点，这条会红，提示去更新 `test_exception_wiring.py`。
+        """
+        assert "FaultAnalyzerError" not in _raised_exception_names(), (
+            "基类出现了直接的 raise 点——请复核是否符合 #30 的"
+            "「基类只用于捕获」口径，并同步 tests/test_exception_wiring.py"
+        )
+
+    def test_each_class_has_a_real_raise_site(self) -> None:
+        """除基类外，**每个**异常类都必须在 src/ 或 scripts/ 里被 raise。"""
         defined = _defined_exception_classes(_EXCEPTIONS_MODULE)
         assert defined, "异常模块解析失败：一个类都没找到"
         raised = _raised_exception_names()
         offenders = [
-            f"{name}: 定义了但 src/ 与 scripts/ 中无 raise；要么接线、要么删类、"
-            "要么进豁免表并写明失败当前怎么表现"
+            f"{name}: 定义了但 src/ 与 scripts/ 中无 raise 点"
             for name in defined
-            if name not in raised and name not in _EXEMPT_NO_RAISE_SITE
+            if name != "FaultAnalyzerError" and name not in raised
         ]
-        assert not offenders, "\n".join(offenders)
+        assert not offenders, "#30 已经把零抛出点的装饰类清干净了，不要再加回来：\n" + "\n".join(
+            offenders
+        )
+
+    def test_defined_class_count_is_the_retained_set(self) -> None:
+        """类数量必须等于 #30 决断后的保留集（5 个），防"顺手加一个"。"""
+        defined = _defined_exception_classes(_EXCEPTIONS_MODULE)
+        assert len(defined) == 5, (
+            f"异常类数量为 {len(defined)}（{sorted(defined)}），"
+            "#30 决断后的保留集是 5 个（基类 + ClusteringError/EmbeddingError/"
+            "ReportGenerationError/LLMError）。新增类必须同时补抛出点与行为锁"
+        )
 
     def test_exempt_entries_are_not_stale(self) -> None:
         """已有抛出点的类不该再占豁免位——删条目，让豁免表只减不增。"""
@@ -257,10 +287,3 @@ class TestExceptionClassEarnsItsPlace:
         defined = set(_defined_exception_classes(_EXCEPTIONS_MODULE))
         unknown = sorted(set(_EXEMPT_NO_RAISE_SITE) - defined)
         assert not unknown, f"豁免表含已不存在的类（删类后请同步删条目）：{unknown}"
-
-    def test_exempt_reason_states_the_actual_failure_path(self) -> None:
-        for name, reason in _EXEMPT_NO_RAISE_SITE.items():
-            assert len(reason) >= 15, f"{name} 的豁免理由过短：{reason!r}"
-            if "基类" in reason:
-                continue
-            assert "#30" in reason, f"{name} 的豁免缺少决断入口 #30 的指向"

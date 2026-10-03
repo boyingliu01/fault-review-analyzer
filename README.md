@@ -58,11 +58,13 @@ cp .env.example .env
 主要配置项：
 - `API_BASE_URL`: 研发管理系统API地址
 - `DEVCLOUD_TOKEN`: 研发云访问令牌（**必填**，缺失时 `fetch` / `analyze` 直接拒绝启动）
-- `LLM_PROVIDER`: LLM 供应商标识（**当前仅记录用途**：所有供应商都走 OpenAI 兼容客户端，
-  实际端点由 `LLM_BASE_URL` 决定；`EMBEDDING_PROVIDER` 则真实参与分发）
 - `LLM_API_KEY`: LLM API密钥
 - `LLM_BASE_URL`: LLM 端点（填了 `LLM_API_KEY` 就必须填，否则拒绝启动——防止内部故障数据被静默送往公网）
-- `EMBEDDING_PROVIDER`: Embedding服务提供商
+- `EMBEDDING_PROVIDER`: Embedding服务提供商（**真参与分发**：按 provider 选客户端实现）
+
+> 无 `LLM_PROVIDER`：该配置项已删除（#28）。它曾经存在但从不影响行为——`create_llm_provider()`
+> 一律返回 OpenAI 兼容客户端，端点完全由 `LLM_BASE_URL` 决定；配一个不存在的供应商名也照跑。
+> 留着它只会让人以为"换供应商只需改这一行"，故按"能配就必须被读，否则删"的口径移除。
 
 配置解析口径：`.env` 与 `config/config.yaml` 都从**仓库根**开始找（换目录启动不再丢配置），
 且**已导出的环境变量优先于 `.env` 文件**。不使用 LLM 就把 `LLM_API_KEY` 留空（降级为纯规则模式，

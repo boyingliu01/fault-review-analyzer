@@ -152,8 +152,11 @@
 > 生产代码里的唯一构造点），流水线与 CLI 都不产生该产物；而且在该 route 被
 > `GET /feedback/{feedback_id}` 按声明顺序吞掉期间它实际不可达（已修复并加锁面
 > `tests/api/test_route_shadowing.py`）。"标记为复发"也未落地：结果只作为 HTTP 响应返回，
-> 不落库、不打标签，UI/报告侧零消费。算法级缺陷见 issue #38，下游
-> `RetrainingTrigger`（"复发 → 再训练"）是生产零构造的死代码，见 issue #39。
+> 不落库、不打标签，UI/报告侧零消费。算法级缺陷见 issue #38。
+> 下游 `RetrainingTrigger`（"复发 → 再训练"）是生产零构造的死代码，**已按 #39 删除**
+> （`src/feedback/trigger.py` + 其单测 + `src/feedback/__init__.py` 的导出；"再训练闭环"
+> 的表述同步从这里与 `docs/ROADMAP.md` §2 移除）——即"反馈→复发→再训练"闭环当前
+> 任何一环都不成立，不要再按"闭环已存在"描述。
 
 **验证**：全量测试 **1370 passed**，ruff lint/format 通过，mypy 通过。
 

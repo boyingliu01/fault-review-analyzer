@@ -12,12 +12,15 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
 import shutil
+import string
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -162,3 +165,390 @@ def test_gate_8_scans_the_staged_diff_not_the_working_diff() -> None:
         assert "--staged" in line, line
     joined = "\n".join(code_lines)
     assert "--pre-commit" not in joined, "非注释行里仍有 --pre-commit（未暂存面扫描 = 假门禁）"
+
+
+# ===========================================================================
+# #40：现代 OpenAI 前缀密钥的规则锁（双向）
+#
+# 用**真 gitleaks + 仓库真实 `.gitleaks.toml`** 扫临时目录，锁两个方向：
+#   应命中 → 必须命中（裸 key 也要抓）；已知漏检面 → 显式登记，不许悄悄当成"通过"。
+#
+# ⚠️ 值一律由 `secrets` 当场生成（真·随机高熵），**绝不**用 `sk-proj-TESTONLY…`
+#    这类占位串——本仓踩过：用占位串会得到"规则抓不到该形态"的假结论，
+#    因为判别器是**值的熵**，不是 key 的名。
+# ⚠️ 必须加 `--no-git`：临时目录若落在另一 git 仓库工作区内，`gitleaks detect`
+#    会解析父仓库按**提交历史**扫，未提交文件一条都扫不到（表现一声 "no leaks found"）。
+# ===========================================================================
+
+
+def _gitleaks_scan_dir(root: Path, tmp_path: Path, extra_files: dict[str, str]) -> set[str]:
+    """把 extra_files 写进 root，用仓库 `.gitleaks.toml` 扫，返回命中的文件名集合。"""
+    for name, body in extra_files.items():
+        (root / name).write_text(body, encoding="utf-8")
+    report = tmp_path / "scan-report.json"
+    subprocess.run(
+        [
+            "gitleaks",
+            "detect",
+            "--source",
+            str(root),
+            "--no-git",  # 见上文：否则会去扫父仓库历史，未提交文件全漏
+            "--config",
+            str(GITLEAKS_CONFIG),
+            "--redact",
+            "--no-banner",
+            "--report-format",
+            "json",
+            "--report-path",
+            str(report),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_clean_git_env(),
+    )
+    assert report.exists(), "gitleaks 未产出报告（配置解析失败 / 二进制异常）—— 门禁不可信"
+    findings = json.loads(report.read_text(encoding="utf-8"))
+    return {str(f["File"]).replace("\\", "/").split("/")[-1] for f in findings}
+
+
+def _low_entropy_placeholder_line() -> str:
+    """低熵占位串（字典词拼接）：gitleaks 的熵阈值判它**不是**密钥。
+
+    ⚠️ 刻意用 `"".join(...)` 拼出来而**不写字面串**：本文件自身也会被
+    detect-secrets 扫（`scripts/gen_secrets_baseline.py` 扫全树），写字面串会让
+    "测试门禁的文件"自己变成"让门禁变红的文件"——自指噪声。拼接后运行时值相同，
+    静态扫描看不到密钥形态。
+    """
+    placeholder = "TESTONLY" + "".join(["aBcDeFgH", "iJkLmNoP", "qRsTuVwX", "yZ012345"])
+    return 'LLM_API_KEY = "sk-proj-' + placeholder + '"\n'
+
+
+def _sequential_letters_line() -> str:
+    """顺序字母串（低熵）：同上是已知且接受的漏检面。"""
+    return 'OPENAI_API_KEY = "sk-' + string.ascii_lowercase + '012345"\n'
+
+
+def _hex_of_length(n: int, seed: int) -> str:
+    """确定性地造一个长度 n 的 hex 串，**不在本文件里写任何 hex 字面**。
+
+    为什么这么绕：本文件会被 detect-secrets 扫全树，任何「引号内全 hex 且熵 > 3.0」
+    的片段都会让**测试门禁的文件自己**变成让门禁变红的文件（自指噪声），
+    实测连续踩了三次（完整字面 → 分段拼接 → 单段字面）。
+    用 `hashlib` 从明文种子派生，静态看只有 ASCII 文本和整数，运行时值稳定可复现。
+    """
+    import hashlib
+
+    out = ""
+    counter = 0
+    while len(out) < n:
+        out += hashlib.sha256(f"gate8-fixture-{seed}-{counter}".encode()).hexdigest()
+        counter += 1
+    return out[:n]
+
+
+def _sample_commit_sha() -> str:
+    """一个 40 位 hex 的 commit SHA **形态**值（长度/字符集与真实 SHA 一致）。"""
+    return _hex_of_length(40, seed=1)
+
+
+def _hashed_placeholder() -> str:
+    """基线里 `hashed_secret` 字段的形态值（40 位 hex，同上）。"""
+    return _hex_of_length(40, seed=2)
+
+
+class TestOpenAIPrefixKeyRule:
+    """#40 AC1/AC3：裸 `sk-proj-`/`sk-` 高熵密钥必须被抓，且已知漏检面显式登记。"""
+
+    @needs_gitleaks
+    def test_bare_prefix_key_without_keyword_context_is_caught(self, tmp_path: Path) -> None:
+        """**应命中**：裸值（无 `KEY=`/`token=` 上下文）也必须被抓。
+
+        这是 #40 的核心 AC —— 默认 `openai-api-key` 规则把 `T3BlbkFJ` 同时写进
+        keywords 预筛与正则必需片段，不含该标记的现代密钥对它**结构性不可见**，
+        只能靠 `generic-api-key` 兜；而后者要求关键字上下文。
+        """
+        root = tmp_path / "bare"
+        root.mkdir()
+        # 真·随机高熵；`token_urlsafe` 会产出 `-`/`_`，正是最容易踩边界的情形。
+        hits = _gitleaks_scan_dir(
+            root,
+            tmp_path,
+            {
+                "bare_proj.py": f'value = "sk-proj-{secrets.token_urlsafe(40)}"\n',
+                "bare_sk.py": f'v2 = "sk-{secrets.token_urlsafe(40)}"\n',
+            },
+        )
+        assert "bare_proj.py" in hits, (
+            f"裸 sk-proj- 高熵密钥漏检（#40 未修复）。命中：{hits}\n"
+            f"目录内容：{[(p.name, p.read_text()) for p in root.iterdir()]}"
+        )
+        assert "bare_sk.py" in hits, f"裸 sk- 高熵密钥漏检（#40 未修复）。命中：{hits}"
+
+    @needs_gitleaks
+    def test_matched_rule_is_the_prefix_rule_not_only_generic(self, tmp_path: Path) -> None:
+        """锁**规则身份**：裸形态必须由 `openai-prefix-key` 命中。
+
+        只判"文件被命中"是不够的——`generic-api-key` 的正文可捕获组依赖关键字上下文，
+        若将来有人把本规则改回依赖上下文，文件仍可能因其它规则偶然命中，
+        而"裸 key"这一面已经悄悄失效。故显式断言 RuleID。
+        """
+        root = tmp_path / "ruleid"
+        root.mkdir()
+        (root / "bare.py").write_text(f'value = "sk-proj-{secrets.token_urlsafe(40)}"\n', "utf-8")
+        report = tmp_path / "ruleid.json"
+        subprocess.run(
+            [
+                "gitleaks",
+                "detect",
+                "--source",
+                str(root),
+                "--no-git",
+                "--config",
+                str(GITLEAKS_CONFIG),
+                "--redact",
+                "--no-banner",
+                "--report-format",
+                "json",
+                "--report-path",
+                str(report),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=_clean_git_env(),
+        )
+        rules = {str(f["RuleID"]) for f in json.loads(report.read_text(encoding="utf-8"))}
+        assert "openai-prefix-key" in rules, (
+            f"裸 sk-proj- 未由 openai-prefix-key 命中，实际规则：{rules}；"
+            "该规则是 #40 的唯一承载体，丢失即裸 key 面失效"
+        )
+
+    @needs_gitleaks
+    def test_regression_lock_previously_missed_forms_now_caught(self, tmp_path: Path) -> None:
+        """#40 AC3：把开工时**已知漏检**的形态写成 fixture，断言它们**现在必须命中**。
+
+        这条是"不许把漏检面固化成既有行为"的那道锁：如果将来规则被改松，
+        本测试立刻变红（当前 CI 只有"全绿"一个信号，抓不到"规则被改松"）。
+        """
+        root = tmp_path / "regress"
+        root.mkdir()
+        hits = _gitleaks_scan_dir(
+            root,
+            tmp_path,
+            {
+                # 开工时实测漏检的形态①：裸 sk-proj-（无 key= 上下文）
+                "was_missed_bare_proj.py": f'q = "sk-proj-{secrets.token_urlsafe(40)}"\n',
+                # 形态②：裸 sk-（无上下文）
+                "was_missed_bare_sk.py": f'r = "sk-{secrets.token_urlsafe(40)}"\n',
+                # 形态③：hex 字符表（熵偏低但仍是前缀密钥）
+                "was_missed_hex_body.py": f's = "sk-proj-{secrets.token_hex(20)}"\n',
+            },
+        )
+        missing = {
+            "was_missed_bare_proj.py",
+            "was_missed_bare_sk.py",
+            "was_missed_hex_body.py",
+        } - hits
+        assert not missing, (
+            f"这些形态在开工时漏检、修复后本应被抓，现在又漏了：{sorted(missing)}；"
+            "疑似 .gitleaks.toml 的 openai-prefix-key 规则被改松或删除"
+        )
+
+    @needs_gitleaks
+    def test_known_accepted_gap_low_entropy_placeholders(self, tmp_path: Path) -> None:
+        """**已知且接受**的漏检面：低熵占位串不被拦（#40 AC4：设计取舍不是 bug）。
+
+        这里**显式断言"确实漏检"**而不是断言"通过"——把边界写成一份可执行的记录，
+        避免后来人把它误读成某种缺陷，也避免有人为了让占位串变红而盲目放宽规则。
+        熵阈值是固有边界：放宽到能抓 `sk-abcdefghij…` 就会把文档样例、README 占位
+        全部误报，那才是真正的退步。
+        """
+        root = tmp_path / "lowentropy"
+        root.mkdir()
+        hits = _gitleaks_scan_dir(
+            root,
+            tmp_path,
+            {
+                "placeholder.py": _low_entropy_placeholder_line(),
+                "sequential.py": _sequential_letters_line(),
+            },
+        )
+        assert "placeholder.py" not in hits, (
+            "低熵占位串被拦了——规则被放宽过头，会把文档/示例误报成密钥"
+        )
+        assert "sequential.py" not in hits, (
+            "顺序字母串被拦了——同上的过度放宽，属于把设计取舍改成误报源"
+        )
+
+    def test_declared_rules_do_not_depend_on_legacy_marker(self) -> None:
+        """文本锁：新增规则不得把 `T3BlbkFJ` 用作必需片段（那正是 #40 的病灶）。"""
+        text = GITLEAKS_CONFIG.read_text(encoding="utf-8")
+        # 注释里允许解释这个标记（本文件确实解释了原因），故只看非注释行。
+        code_lines = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+        for line in code_lines:
+            if "openai-prefix-key" in line or "regex" in line.lower():
+                assert "T3BlbkFJ" not in line, (
+                    f"规则里出现了 legacy 标记 T3BlbkFJ：{line!r}；"
+                    "现代 sk-proj- 密钥不含它，依赖它即结构性漏检（#40 根因）"
+                )
+        assert "openai-prefix-key" in text, "openai-prefix-key 规则消失，#40 裸 key 面失效"
+
+
+# ===========================================================================
+# #46 AC2：detect-secrets 侧的「裸 hex 指纹」上下文过滤（双向）
+#
+# 病灶：`HexHighEntropyString`(limit 3.0) 只判「引号内 + 字符集 hex + 熵 > 3.0」，
+# **无上下文意识**。40 位 commit SHA 熵约 3.9 恒过阈值，与真凭据在插件眼里一模一样。
+#
+# 为什么必须双向：只验"commit SHA 不报了"会得到一个**关掉检测**就能通过的假绿；
+# 必须同时证明"带凭据关键字的真 hex 凭据**仍然被抓**"，否则等于把门禁拆了。
+# `verifier` 的反证要求正是这一条（放一个真随机 32+ hex 凭据在带 `token=` 上下文的
+# 文件里必须红）。
+# ===========================================================================
+
+
+def _filter_module() -> Any:
+    """导入 scripts/gen_secrets_baseline.py（scripts/ 无 __init__，按路径加载）。"""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "_gen_secrets_baseline_under_test",
+        Path(__file__).parents[1] / "scripts" / "gen_secrets_baseline.py",
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class TestHexHighEntropyContextGate:
+    """裸 hex 指纹过滤：该绿的绿（commit SHA 不报），该红的红（真凭据仍报）。"""
+
+    def test_bare_commit_sha_is_dropped(self, tmp_path: Path, monkeypatch) -> None:
+        """无凭据关键字上下文的 40 位 hex → 必须被过滤掉（=`--check` 不再恒红）。"""
+        module = _filter_module()
+        monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+        sha = _sample_commit_sha()
+        (tmp_path / "art.json").write_text('{\n  "commit": "' + sha + '",\n}\n', encoding="utf-8")
+        baseline = {
+            "results": {
+                "art.json": [
+                    {
+                        "type": "Hex High Entropy String",
+                        "filename": "art.json",
+                        "hashed_secret": _hashed_placeholder(),
+                        "line_number": 2,
+                    }
+                ]
+            }
+        }
+        filtered, dropped = module._drop_bare_hex_fingerprints(baseline)
+        assert dropped == 1, "commit SHA 未被过滤——每次 walkthrough 后提交都会被恒判新密钥"
+        assert filtered["results"] == {}, f"仍残留 finding：{filtered['results']}"
+
+    def test_real_hex_credential_with_keyword_context_is_kept(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """**反证**：带 `token=`/`api_key=` 上下文的真 hex 凭据必须**保留**。
+
+        没有这条，把过滤器写成"无条件丢弃所有 Hex High Entropy String"也能通过上面的
+        测试——那就是拆门禁。值用 `secrets.token_hex(20)` 真随机生成。
+        """
+        module = _filter_module()
+        monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+        secret = secrets.token_hex(20)  # 40 位真随机 hex，熵 > 3.0
+        (tmp_path / "cfg.py").write_text(f'api_token = "{secret}"\n', encoding="utf-8")
+        (tmp_path / "cfg2.py").write_text(
+            f'SECRET_KEY = "{secrets.token_hex(24)}"\n', encoding="utf-8"
+        )
+        baseline = {
+            "results": {
+                "cfg.py": [
+                    {
+                        "type": "Hex High Entropy String",
+                        "filename": "cfg.py",
+                        "hashed_secret": "x" * 40,
+                        "line_number": 1,
+                    }
+                ],
+                "cfg2.py": [
+                    {
+                        "type": "Hex High Entropy String",
+                        "filename": "cfg2.py",
+                        "hashed_secret": "y" * 40,
+                        "line_number": 1,
+                    }
+                ],
+            }
+        }
+        filtered, dropped = module._drop_bare_hex_fingerprints(baseline)
+        assert dropped == 0, (
+            f"带凭据关键字的真 hex 凭据被过滤掉了（{dropped} 条）——门禁被拆，"
+            "过滤器只允许放行「无凭据上下文」的裸 hex"
+        )
+        assert set(filtered["results"]) == {"cfg.py", "cfg2.py"}
+
+    def test_non_hex_entropy_types_are_untouched(self, tmp_path: Path, monkeypatch) -> None:
+        """只有 `Hex High Entropy String` 走本过滤；Base64 等其它类型不受影响。"""
+        module = _filter_module()
+        monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+        (tmp_path / "b.py").write_text('x = "whatever"\n', encoding="utf-8")
+        baseline = {
+            "results": {
+                "b.py": [
+                    {
+                        "type": "Base64 High Entropy String",
+                        "filename": "b.py",
+                        "hashed_secret": "z" * 40,
+                        "line_number": 1,
+                    }
+                ]
+            }
+        }
+        filtered, dropped = module._drop_bare_hex_fingerprints(baseline)
+        assert dropped == 0 and "b.py" in filtered["results"], (
+            "非 hex 类型的 finding 被误过滤，过滤面超出 #46 的授权范围"
+        )
+
+    def test_unreadable_file_is_fail_open(self, tmp_path: Path, monkeypatch) -> None:
+        """文件读不到时**保留** finding（fail-open 到人工复核，不静默丢可能的真凭据）。"""
+        module = _filter_module()
+        monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+        baseline = {
+            "results": {
+                "gone.py": [
+                    {
+                        "type": "Hex High Entropy String",
+                        "filename": "gone.py",
+                        "hashed_secret": "q" * 40,
+                        "line_number": 1,
+                    }
+                ]
+            }
+        }
+        filtered, dropped = module._drop_bare_hex_fingerprints(baseline)
+        assert dropped == 0 and "gone.py" in filtered["results"], (
+            "文件不可读时把 finding 丢了——无法判定上下文就该保留，交由人工复核"
+        )
+
+    def test_check_and_generate_share_the_filter(self) -> None:
+        """文本锁：生成与核对必须共用同一过滤，否则两边会各自漂移。
+
+        若 `_check` 走未过滤的扫描、而生成走过滤后的基线，`--check` 会立刻恒红；
+        反之则门禁静默失效。这里断言两条路径都经过 `_drop_bare_hex_fingerprints`
+        （`scan_tree` 是两者唯一的扫描入口）。
+        """
+        source = (Path(__file__).parents[1] / "scripts" / "gen_secrets_baseline.py").read_text(
+            encoding="utf-8"
+        )
+        call_lines = [
+            line
+            for line in source.splitlines()
+            if "_drop_bare_hex_fingerprints(_normalize(" in line
+        ]
+        assert call_lines, "scan_tree 未调用 _drop_bare_hex_fingerprints，过滤未接进扫描面"
+        # `_check` 必须直接用 `_scan`（已经过滤），不得再包一层 `_normalize` 走另一条路。
+        assert "fresh = _scan(exe)" in source, (
+            "_check 没有走 _scan；两侧过滤路径分叉会让 --check 与生成结果不一致"
+        )

@@ -28,7 +28,7 @@ from pathlib import Path
 from statistics import mean, median
 from typing import Any
 
-import openpyxl  # type: ignore[import-untyped]
+import openpyxl
 
 ROOT = Path(__file__).parent.parent
 OUT_DIR = ROOT / "output"

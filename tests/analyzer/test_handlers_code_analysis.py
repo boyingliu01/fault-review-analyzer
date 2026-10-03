@@ -59,7 +59,14 @@ def _detector(*, is_violation: bool = True, **fields: Any) -> MagicMock:
 class TestToAnalysisCommits:
     """提交视图是全仓唯一一份映射（曾在 pipeline 与聚类侧各写一遍）。"""
 
-    def test_maps_eight_keys(self) -> None:
+    def test_maps_every_key_exactly(self) -> None:
+        """映射是**精确**的：多一个少一个键都算契约变更。
+
+        原断言是 8 个键（名字 `test_maps_eight_keys`）。#52 加了 3 个（`diff_scope` /
+        `diff_unreliable` / `code_changes`）——diff 的**来源口径与可信度**必须跟着证据
+        走到产物，否则失真的 `diff_stats` 会被当成事实（实测 11802887）。
+        本条随之改名（不再钉住"8"这个会漂移的计数），判据本身不变：键集必须精确相等。
+        """
         row = to_analysis_commits([_commit()])[0]
 
         assert row == {
@@ -71,7 +78,26 @@ class TestToAnalysisCommits:
             "branch": "main",
             "repository": "repo",
             "timestamp": "2026-08-24T10:30:00",
+            # #52：diff 口径与可信度（见 output/issue-52-acceptance.md）
+            "diff_scope": "",
+            "diff_unreliable": False,
+            "code_changes": [],
         }
+
+    def test_provenance_fields_are_forwarded(self) -> None:
+        """#52：口径与可信度确实被**转发**（不是恒为默认值）。"""
+        commit = _commit().model_copy(
+            update={
+                "diff_scope": "branch-aggregate aaaa..bbbb",
+                "diff_unreliable": True,
+                "code_changes": [],
+            }
+        )
+
+        row = to_analysis_commits([commit])[0]
+
+        assert row["diff_scope"] == "branch-aggregate aaaa..bbbb"
+        assert row["diff_unreliable"] is True
 
     def test_missing_time_serializes_to_empty(self) -> None:
         """`time` 为 None 时落空串而不是字符串 "None"（model_copy 绕过校验构造该形态）。"""

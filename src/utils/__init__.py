@@ -20,13 +20,6 @@ from src.utils.logger import (
     use_correlation_id,
     use_log_fields,
 )
-from src.utils.metrics import (
-    Counter,
-    Gauge,
-    Histogram,
-    MetricsCollector,
-    get_metrics_collector,
-)
 
 __all__ = [
     "atomic_write_json",
@@ -45,9 +38,4 @@ __all__ = [
     "normalize_whitespace",
     "count_tokens_estimate",
     "chunk_text",
-    "MetricsCollector",
-    "Counter",
-    "Gauge",
-    "Histogram",
-    "get_metrics_collector",
 ]

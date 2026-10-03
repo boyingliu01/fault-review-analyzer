@@ -1,40 +1,61 @@
----
-phase: 2
-phase_name: DESIGN
-sprint: sprint-20260904-37
+# Phase 2/6 DESIGN — Summary
+
+**Sprint**: `sprint-20261003-43`
+**Date**: 2026-10-03
+
+## 状态
+
 status: completed
-outputs:
-  - path: ".sprint-state/design.md"
-    type: file
-    note: "设计文档 v5（5 次迭代），Delphi APPROVED 3/3"
-  - path: ".sprint-state/phase-outputs/specification.yaml"
-    type: file
-    note: "7 REQs + 8 slices + build_order"
-  - path: ".sprint-state/delphi-reviewed.json"
-    type: file
-    note: "design mode APPROVED, consensus 1.0, rounds=3"
-  - path: ".sprint-state/decisions.md"
-    type: file
-    note: "DR-001~013 全部用户决策与评审降级记录"
-decisions:
-  - title: "统一异步任务模型 + 单任务可选同步 (D1/DR-001)"
-    rationale: "单耗 5-15 分钟，同步必超时；研发云集成需异步受理"
-  - title: "conclusion_mode 双模式 force/reuse (D9/DR-011)"
-    rationale: "用户明确要求区分'返回已有结论'与'强制重算覆盖'；质量闸防空结论入库"
-  - title: "Incident 注入 LLM 双链路 (D2/DR-002/DR-007/DR-012)"
-    rationale: "segments(普通链路)+FaultAnalysisInput(深度链路)；人工结论列防锚定不进 LLM 仅报告对照"
-  - title: "幂等 = 部分唯一索引 + 文件锁租约 (M1r/M2r)"
-    rationale: "专家 B 本机 SQLite 3.49.1 实测部分唯一索引原子性"
-unresolved_issues:
-  - "研发云触发环节待定（用户侧事项，不阻塞 BUILD）"
-next_phase_context: "specification.yaml 就绪。build_order S1→S8。约束：现有 /analyze 契约零改动；context=None prompt 字节级不变；测试禁连真实 data/jobs.db；enable_job_worker 默认 False。"
----
 
-## Phase 2/6: DESIGN (设计)
+## 设计产出：22 条 A 类 issue → 6 个不相交写面工作流
 
-- 设计文档 v1→v5 五次迭代（三轮 Delphi 评审驱动：Round 1 三专家 3C+9M → Round 2 仅 2 major → Round 3 全 APPROVED）
-- 8 项用户决策（AskUserQuestion 三轮）+ 真实 eDo 样例文件列结构验证（39 列：33 蓝/4 黄/2 无底色）
-- Delphi 降级记录：原生 delphi-* Custom Agent 底层模型弃用（error 40506），以 GeneralPurpose 子代理承载角色分离专家（A架构/B技术/C可行性）
-- 关键被证伪并修正的设计错误：①v1"结论命中缓存"建立在不存在机制上 → conclusion_mode+conclusions 表；②注入点 handlers/analyze.py 是死文件 → pipeline 两链路+reasoning+root_cause
-- specification.yaml：REQ-1(异步基础设施) REQ-2(conclusion_mode) REQ-3(Excel解析) REQ-4(upload) REQ-5(Incident注入) REQ-6(基础设施加固) REQ-7(批量输出物)；S1→S8 垂直切片
+| 任务 | 工作流 | issues | 负责 |
+|---|---|---|---|
+| task-1 | G1 API 证据链真实性 | 50, 52, 29 | `api-evidence` |
+| task-2 | G2 产物诚实度 | 32, 49, 31 | `artifact-honesty` |
+| task-3 | G3 配置面/规则装载面 | 27, 28, 35, 36 | `config-rules` |
+| task-4 | G4 零读者资产清面 | 33, 34, 39, 43 | `dead-asset-sweep` |
+| task-5 | G5 门禁/依赖/类型面 | 40, 42, 44, 46, 47 | `gates-deps` |
+| task-6 | G6 测试面/算法面 | 30, 37, 38 | `test-algo`（依赖 task-2/task-4）|
 
+依赖：**task-6 blocked_by task-2, task-4**（G2 改 `PipelineResult`；G4 改 `src/feedback/trigger.py`
+与同目录的 `recurrence_detector.py`）。task-1/3/4/5 无依赖，并行开工。
+
+## 设计阶段的事实核实（开工前逐条验证，非采信 issue 自述）
+
+| issue | issue 自述 | 实测核实 |
+|---|---|---|
+| #50 | `client.py:526` `data.get("data", {})` 在 `{"data": null}` 时返回 None | ✅ 核实，行号与行为一致 |
+| #52 | `client.py:295` 取分支聚合 diff；`operType=modify` + `latestContent=""` 无校验 | ✅ 核实（`:295/:321-344`）|
+| #29 | LLM 门槛与违规初筛共用"有无新增行" | ✅ 核实（`code_analysis.py:90/:185`）|
+| #33/#39/#43 | 三者生产零引用 | ✅ grep 核实，均只有定义 + re-export，`src/` 零调用点 |
+| #28 | `create_llm_provider` 无视 provider | ✅ 核实（`llm_provider.py:171`）|
+
+结论：issue 描述**未腐烂**，可直接作为施工依据；但 #37 原文有一处过期事实
+（"`git ls-files data/standards` 只跟踪 1 个文件"），已在 task-6 描述中标注要求先实跑确认。
+
+## 关键设计约束（写进各任务描述）
+
+1. **写面不相交**：六个组的文件域互斥；交界处（`handlers/code_analysis.py` 的降级登记 vs 门槛、
+   `pyproject.toml` 的 exclude 段 vs mypy 段）显式标注归属。
+2. **统一判据族**：G3"能配就必须被读，否则删"；G4"零读者资产要么接线要么删"——
+   两组都是本仓反复出现的"看起来生效、实际不生效"形态。
+3. **门禁双向验证**：G5 必须证明"该红的能红"，只验绿等于没验。
+4. **掩蔽不变式**：#31 不得静默反转被测试保护的"日志不含消息体"契约。
+5. **验证口径**（用户决策）：每条 issue 全量回归 2299 + 覆盖率 ≥82%。
+6. **独立验证**：`verifier` 对五组做对抗性复核，重点查假绿/假门禁/静默放宽/AC 部分达成当全达成。
+
+## 决策
+
+| 决策 | 内容 |
+|---|---|
+| DR-004 | 不采用 sprint-flow 默认的 worktree 隔离：本批是仓库级债（跨 6 个系统面），且用户要求在 master 上处理项目 issue；改用**任务级写面隔离**控制并发冲突 |
+| DR-005 | teammate 一律**不 commit**，由 Lead 统一暂存/提交/推送，避免并发 `git add` 互相污染 |
+| DR-006 | 独立验证者只读不写代码，结论写入 `output/verification-report.md` |
+
+## next_phase_context
+
+- 6 个任务已建，5 个已认领开工，task-6 待 task-2/task-4 完成后唤醒；
+- 每组完成后须向 lead 报：AC 逐条判据 + 锁面测试名 + 全量回归数字；
+- verifier 已启动，先建立判据基线，收到 Lead 通知后逐组复核；
+- 任一组的全量回归失败（<2299 passed 或覆盖率 <82%）即回 BUILD 修复（最多 3 轮）。

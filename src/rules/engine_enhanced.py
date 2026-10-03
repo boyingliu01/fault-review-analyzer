@@ -8,6 +8,8 @@ from typing import Any
 
 from loguru import logger
 
+from src.utils.optional_deps import import_optional as _import_optional
+
 from .advanced_models import (
     AdvancedRule,
     EnhancedRuleViolation,
@@ -78,6 +80,18 @@ class EnhancedRulesEngine(BaseRulesEngine):
         if hasattr(self, "_hot_reloader"):
             return
 
+        # #44 AC3：降级点必须点名缺失的包**与该装的 extra**，不接受裸 ModuleNotFoundError。
+        # 裸导入会让调用方只看到 "No module named 'watchdog'"，无从知道该装哪个 extra。
+        # 用 `import_optional` 而不是就地手写 try/except：那个 helper 是本仓对这件事的
+        # **既有唯一实现**（`src/utils/optional_deps.py`，为 #26 而建），它的异常同时带
+        # `module`/`extra` 两个**可机器判定**的属性。就地再写一份等于新造第二份事实源
+        # ——正是 #33/#36 整批在删的那类资产。
+        #
+        # 形态取 (a)：先用 helper 做一次"缺件即报对错"的探测，再按原样 from-import 子模块。
+        # 不取 (b)（从返回的模块对象取属性）是因为 `watchdog.events`/`watchdog.observers`
+        # 是否已挂在父包命名空间上取决于包自身的导入副作用，靠不住。
+        import_optional = _import_optional
+        import_optional("watchdog", extra="rules-watch", feature="规则热重载")
         from watchdog.events import FileSystemEventHandler
         from watchdog.observers import Observer
 

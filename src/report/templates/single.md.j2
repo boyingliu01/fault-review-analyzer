@@ -6,7 +6,15 @@
 - **标题**: {{ title }}
 - **概要**: {{ summary }}
 
-{% if segments %}
+{% if degradations %}
+## ⚠️ 证据缺口（本次结论是在缺少这些证据的情况下得出的）
+
+下列条目是本次执行的**事实陈述**，不是对结论质量的评价：它们说明本次没有拿到哪类证据、因此哪些维度缺少依据。
+
+{% for note in degradations %}
+- **[{{ note.step }}]** {{ note.reason }}{% if note.impact %} —— 影响：{{ note.impact }}{% endif %}
+{% endfor %}
+{% endif %}{% if segments %}
 ## 故障详情
 
 {% for segment in segments %}
@@ -52,6 +60,11 @@
 ### 分析摘要
 
 {{ code_change_analysis.analysis_text }}
+{% endif %}
+{% if code_change_analysis.diff_unreliable %}
+> ⚠️ **本次 diff 口径不可靠**{% if code_change_analysis.diff_scope %}（scope: {{ code_change_analysis.diff_scope }}）{% endif %}{% if code_change_analysis.diff_unreliable_reason %}：{{ code_change_analysis.diff_unreliable_reason }}{% endif %}。基于该 diff 的代码结论请人工核对。
+{% elif code_change_analysis.diff_scope %}
+- diff 口径: {{ code_change_analysis.diff_scope }}
 {% endif %}
 {% endif %}
 

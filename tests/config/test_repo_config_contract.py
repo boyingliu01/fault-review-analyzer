@@ -71,7 +71,7 @@ class TestRepoConfigContract:
 
         # 断言的是 config.yaml 里写死、且与 pydantic 默认值**不同**的项：
         # 只有这种差异才能区分"读到文件了"和"读到了个寂寞"。
-        assert config.llm.provider == "volcengine"  # 默认 "openai"
+        assert config.llm.model == "doubao-seed-1-8-251228"  # 默认 "gpt-4"
         assert config.llm.temperature == 0.1  # 默认曾写 0.2
         assert config.clustering.min_cluster_size == 2  # 默认 5
         assert config.clustering.min_samples == 1  # 默认 3

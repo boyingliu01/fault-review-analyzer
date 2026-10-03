@@ -412,6 +412,45 @@ llm:
         result = manager.load(validate=False)
         assert result.cache.enabled is True
 
+    def test_llm_provider_env_is_no_longer_read(self, monkeypatch):
+        """#28：`LLM_PROVIDER` 已从 env 映射表移除，设了也不该出现在配置里。
+
+        这条是"删除是否彻底"的反向判据：映射表若残留，值会被塞进
+        `llm.provider`；而该字段**已从 `LLMConfig` 删除**，于是
+        `AppConfig(**dict)` 会因 extra 键被 pydantic 忽略——**照样不报错**，
+        只是"配了不生效"。所以只能靠"字段根本不出现"来判，不能靠异常。
+        """
+        monkeypatch.setenv("LLM_PROVIDER", "definitely-not-a-real-provider")
+        manager = ConfigManager()
+
+        config = manager.load(validate=False)
+
+        assert not hasattr(config.llm, "provider")
+        # 也确认它没被塞进 _config 的 llm 段（否则 config set / save 会把它写回文件）
+        assert "provider" not in (manager.config.get("llm") or {})
+
+    def test_rules_custom_path_env_becomes_a_list(self, monkeypatch):
+        """#36：`RULES_CUSTOM_PATH` 是新增的映射项，且目标是 `list[str]`。
+
+        若沿用"int → float → str"的通用回落，值会变成裸串，`AppConfig` 构造时抛
+        `list_type` —— 那不是"配置生效"，只是把错误推后。分隔符拆项在此锁住。
+        """
+        monkeypatch.setenv("RULES_CUSTOM_PATH", "./a/rules/, ./b/rules/")
+        manager = ConfigManager()
+
+        config = manager.load(validate=False)
+
+        assert config.rules.custom_paths == ["./a/rules/", "./b/rules/"]
+
+    def test_rules_custom_path_env_single_value(self, monkeypatch):
+        """单路径（含常见尾斜杠）不该被拆坏。"""
+        monkeypatch.setenv("RULES_CUSTOM_PATH", "./data/rules/custom/")
+        manager = ConfigManager()
+
+        config = manager.load(validate=False)
+
+        assert config.rules.custom_paths == ["./data/rules/custom/"]
+
     def test_save_method(self, tmp_path):
         """Test save method."""
         config_file = tmp_path / "config.yaml"

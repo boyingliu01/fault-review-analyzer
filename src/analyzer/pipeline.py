@@ -31,6 +31,7 @@ from src.api.models import TaskInfo
 from src.cache.manager import CacheManager
 from src.clustering.analyzer import ClusterAnalyzer
 from src.config.manager import ConfigManager
+from src.core.models import DegradationNote
 from src.embedding.generator import EmbeddingGenerator
 from src.knowledge.manager import StandardsManager
 from src.preprocessor.models import ProcessedTask
@@ -103,6 +104,13 @@ class PipelineResult:
     reports: dict[str, str] = field(default_factory=dict)
     error: str = ""
     image_evidence: str = ""  # 图片证据文本（无则空串，供报告/UI展示）
+    #: 本次执行的**降级登记**（#32）：每条说明"这一步没拿到证据、结论是在缺什么的情况下
+    #: 得出的"。由各 handler 在降级点显式 append（不靠日志反推），随报告进产物。
+    #:
+    #: 缺省必须是**空列表**而不是 None：老缓存记录/旧构造点读出来也要是 `[]`
+    #: （批次4 已立"缺字段以确定性空值表达"的先例），否则读产物的人要同时处理
+    #: "没有降级"与"字段缺失"两种空形状。
+    degradations: list[DegradationNote] = field(default_factory=list)
     processing_time: float = 0.0  # 处理耗时（秒，不含 LLM 调用延迟）
 
 
@@ -390,17 +398,33 @@ class AnalysisPipeline:
                 await self._review_violations_with_delphi(task_data, result)
                 self._generate_result_report(task_data, preprocessed, result)
 
-            except Exception as error:  # noqa: BLE001 编排兜底：任一步失败都要产出 result（对外契约是"永不抛异常"），日志只留 task_id + exception_type
+            except Exception as error:  # noqa: BLE001 编排兜底：任一步失败都要产出 result（对外契约是"永不抛异常"）
+                # #31（方案③ 摘要 + 关联 ID）：兜底此前只留 exception_type，代价是**对内也
+                # 掩蔽**——线上某单失败后只能拿到"RuntimeError + task_id"，不知炸在哪一步，
+                # 只能翻 traceback。这里补一份**结构化摘要**：异常**最内层**的
+                # 文件名:行号 + 抛异常的函数名 + 异常类型 + 本单执行到哪一步(operation)。
+                #
+                # 为什么这样不破坏既有不变式：摘要里**一个变量值都不带**——没有 str(error)、
+                # 没有源码行文本、没有异常 args。被测试钉住的契约是"日志不含异常消息体"
+                # （tests/analyzer/test_pipeline_refactored.py::test_run_single_redacts_unexpected_exception
+                # 用 sentinel 字符串同时锁 result 与 log 两侧），本摘要天然满足它：
+                # 文件名/行号/函数名/异常类型都不是异常消息。
+                #
+                # 定位复现命令：correlation_id 由外层 use_correlation_id 绑定（入口/批处理），
+                # 与该单其余日志行同 id，`grep <id>` 即得全链路。
+                summary = self._exception_summary(error)
                 logger.bind(
                     task_id=task_id,
                     exception_type=type(error).__name__,
-                ).error("Analysis pipeline failed")
+                    exception_site=summary,
+                ).error("Analysis pipeline failed | site={}", summary)
                 # 安全掩蔽：意外异常消息可能含敏感内容（URL/密钥/SQL），
                 # 不写入对外结果；排查通过日志中的 correlation_id + exception_type + task_id
-                # 关联（后两个绑在 extra 上，默认 console 格式不渲染，需 LOG_FORMAT=json）。
+                # 关联（后两个绑在 extra 上，默认 console 格式不渲染，需 LOG_FORMAT=json；
+                # 而摘要走 message 本体，console 也能看到）。
                 # 注：这条不变式由测试同时锁在 result 与 log 两侧
                 # （tests/analyzer/test_pipeline_refactored.py::test_run_single_redacts_unexpected_exception），
-                # 因此这里也不打 traceback/消息本体——代价与替代方案记在 #9 的遗留项里（#31）。
+                # 因此这里仍不打 traceback、不打消息本体。
                 result.error = "Analysis failed due to an internal error"
 
             finally:
@@ -411,6 +435,30 @@ class AnalysisPipeline:
     async def _fetch_task_data(self, task_id: int) -> TaskInfo | None:
         """Fetch task data from API or cache."""
         return await self._fetch_task(task_id)
+
+    @staticmethod
+    def _exception_summary(error: BaseException) -> str:
+        """异常的结构化**脱敏**摘要（#31 方案③）：`文件:行号 函数名（异常类型）`。
+
+        只取 traceback **最内层**那一帧（真正抛出点，不是本兜底帧），且只取**位置与名字**
+        ——不取 `str(error)`、不取异常 args、不取源码行文本。这样既能回答"炸在哪一步"
+        （此前只能拿到 `RuntimeError` + task_id），又不违反"日志不含异常消息体"的既有契约
+        （该契约由 `test_run_single_redacts_unexpected_exception` 用 sentinel 同时锁 result
+        与 log 两侧）。
+
+        任何一步取不到都退回降级形态（例如 `line=?` / `file=?`），**绝不**为了凑信息去
+        `str(error)`——那正是要避免的泄露面。traceback 本身不可用时返回 "(site unknown)"。
+        """
+        tb = error.__traceback__
+        if tb is None:
+            return "(site unknown)"
+        innermost = tb
+        while innermost.tb_next is not None:
+            innermost = innermost.tb_next
+        frame = innermost.tb_frame
+        filename = Path(frame.f_code.co_filename).name or "?"
+        function = frame.f_code.co_name or "?"
+        return f"{filename}:{innermost.tb_lineno} {function}() [{type(error).__name__}]"
 
     async def _prepare_task_data(
         self, task_data: TaskInfo, result: PipelineResult
@@ -425,19 +473,26 @@ class AnalysisPipeline:
         result.task_data = task_data.model_dump()
         preprocessed = handler.process(task_data)
         # 图片证据增强：若有占位符图片，下载 + 视觉读图，追加为 image_evidence segment
-        result.image_evidence = await self._enrich_with_image_evidence(task_data, preprocessed)
+        # （降级登记通道随行：读图失败必须进 result.degradations，否则产物里
+        # "没传截图"与"读图挂了"完全同形）
+        result.image_evidence = await self._enrich_with_image_evidence(
+            task_data, preprocessed, result.degradations
+        )
         result.preprocessed = handler.to_result_dict(preprocessed)
         return preprocessed
 
     async def _enrich_with_image_evidence(
-        self, task_data: TaskInfo, preprocessed: ProcessedTask
+        self,
+        task_data: TaskInfo,
+        preprocessed: ProcessedTask,
+        degradations: list[Any] | None = None,
     ) -> str:
         """下载并读取占位符图片，把图片证据追加为 segment（实现住在 PreprocessHandler）。
 
-        无占位符图片或提取失败时返回空串，不影响主分析流程。
+        无占位符图片或提取失败时返回空串，不影响主分析流程；后者会登记降级（#32）。
         """
         return await self._get_preprocess_handler().enrich_with_image_evidence(
-            task_data, preprocessed
+            task_data, preprocessed, degradations
         )
 
     async def _analyze_with_llm(
@@ -478,6 +533,7 @@ class AnalysisPipeline:
                     prior_root_causes=result.root_causes,
                     introduce_task_diff=introduce_diff,
                     incident_context=incident_context,
+                    degradations=result.degradations,
                 )
 
     async def _try_reuse_related_conclusion(
@@ -526,15 +582,19 @@ class AnalysisPipeline:
         all_diff_content = handler.collect_diff_content(task_data)
 
         # 异步LLM代码分析（解决同步方法中无法await的问题）
+        # 门槛**与初筛分开**（#29）：LLM 看的是原始 diff（含删除行），它要区分
+        # "删除代码"与"移入条件分支"；初筛看的是新增行（见下方 `if all_diff_content:`）。
+        # 两者曾共用 `all_diff_content`，于是"删除引入的故障"从未被 LLM 看过一眼。
         llm_analysis = ""
-        if self._pipeline_config.use_llm and all_diff_content:
-            llm_analysis = await self._llm_analyze_code_diff(commits_data)
+        if self._pipeline_config.use_llm and handler.has_raw_diff(commits_data):
+            llm_analysis = await self._llm_analyze_code_diff(commits_data, result.degradations)
 
         result.code_change_analysis = handler.build_analysis(commits_data, llm_analysis)
 
         # 使用ViolationDetector进行Java规范违规检测
         if all_diff_content:
             violation_violations = self._detect_violations(all_diff_content, task_data)
+            result.violations = []
             if violation_violations:
                 # 合并到result.violations
                 existing = result.violations or []
@@ -564,10 +624,22 @@ class AnalysisPipeline:
         那份映射重复过一次的实际后果就是 #26 预研记下的"JSON 分支只 dump 5 个键"：
         报告静默少几个章节，没人发现。
         """
+        self.rerender_result_report(task_data.model_dump(mode="json"), result)
+
+    def rerender_result_report(self, task_dict: dict[str, Any], result: PipelineResult) -> None:
+        """用 `result` 当前字段**重新渲染**报告到 `result.report(s)`。
+
+        `result → 渲染入参` 的这一份映射只住在这里（`_generate_result_report` 也走它），
+        因此"渲染完又改了 result 的某个字段、要再出一次产物"时不必在调用方重抄一遍入参
+        ——#49 的场景正是如此：skill 入口在执行**之后**才把"本次没走向量通道 / 没做
+        Delphi 复审"这些执行事实追加进 `result.degradations`，追加完必须让产物跟着变，
+        否则那些事实仍旧只活在 stderr 上。
+
+        入参取 `task_dict`（而非 `TaskInfo`）是因为重渲染发生在 run_single 之外，
+        此时 `result.task_data` 已是 dict 形态。
+        """
         if not self._pipeline_config.generate_report:
             return
-
-        task_dict = task_data.model_dump(mode="json")
 
         def render(fmt: ReportFormat) -> str:
             return self._generate_report(
@@ -581,6 +653,7 @@ class AnalysisPipeline:
                 conclusion_review=result.conclusion_review,
                 delphi_review=result.delphi_review,
                 improvements=result.improvements,
+                degradations=result.degradations,
                 format=fmt,
             )
 
@@ -929,18 +1002,22 @@ class AnalysisPipeline:
         prior_root_causes: list[dict[str, Any]] | None = None,
         introduce_task_diff: str = "",
         incident_context: dict[str, Any] | None = None,
+        degradations: list[Any] | None = None,
     ) -> dict[str, Any]:
         """Perform enhanced 5-layer root cause analysis.
 
         实现住在 AnalyzeHandler.analyze_root_cause_deep（唯一一份）。委托后本链路
         才吃到该实现里的"需求-测试传导链证据采集"——该特性此前只存在于 handler 副本，
         pipeline 这份副本从未调用过 fetch_requirement_context（见 #13 收口说明）。
+
+        `degradations` 是 #32 的登记回写通道（证据采集三件套取不到时逐条登记）。
         """
         return await self._get_analyze_handler().analyze_root_cause_deep(
             task_data,
             prior_root_causes=prior_root_causes,
             introduce_task_diff=introduce_task_diff,
             incident_context=incident_context,
+            degradations=degradations,
         )
 
     def _check_rules(self, task_data: dict[str, Any]) -> list[dict]:
@@ -968,7 +1045,9 @@ class AnalysisPipeline:
         """
         return self._get_code_analysis_handler().detect_violations(diff_content, task_data)
 
-    async def _llm_analyze_code_diff(self, commits: list[dict[str, Any]]) -> str:
+    async def _llm_analyze_code_diff(
+        self, commits: list[dict[str, Any]], degradations: list[Any] | None = None
+    ) -> str:
         """异步调用LLM分析代码变更diff。
 
         实现在 CodeAnalysisHandler.llm_analyze_code_diff（唯一一份）：那边是同步的
@@ -977,11 +1056,12 @@ class AnalysisPipeline:
 
         Args:
             commits: commit信息列表（含diff）
+            degradations: 降级登记回写通道（#32，LLM 调用异常时登记）
 
         Returns:
             LLM分析结果摘要（最多500字符）
         """
-        return await self._get_code_analysis_handler().llm_analyze_code_diff(commits)
+        return await self._get_code_analysis_handler().llm_analyze_code_diff(commits, degradations)
 
     def _generate_report(
         self,
@@ -995,6 +1075,7 @@ class AnalysisPipeline:
         conclusion_review: dict[str, Any] | None = None,
         delphi_review: dict[str, Any] | None = None,
         improvements: list[dict[str, Any]] | None = None,
+        degradations: list[Any] | None = None,
         format: ReportFormat | None = None,
     ) -> str:
         """Generate report for task.
@@ -1016,5 +1097,6 @@ class AnalysisPipeline:
             conclusion_review=conclusion_review,
             delphi_review=delphi_review,
             improvements=improvements,
+            degradations=degradations,
             format=format or self._pipeline_config.report_format,
         )

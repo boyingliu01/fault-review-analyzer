@@ -15,13 +15,24 @@
   留空 = 显式不使用，pipeline 侧 `if emb_config.api_key` 同口径）。若不分级就把
   可选能力校验成硬要求，`load()` 会把"纯规则模式/离线模式"判成配置非法——这也是
   本校验器过去一直没被接进 `load()` 的真实原因。
+- 🔴 **本模块不打任何日志**（#35）。校验失败**只**经返回的 `errors` 列表上抛，
+  由 `ConfigValidationError.errors` 交给渲染层（CLI 的 `load_config_or_exit` 逐行
+  彩色打印）。
+
+为什么"不打日志"是正确的选择，而不是省事：`ConfigManager.load()` 的调用点在
+`src/cli/config_entry.py` 里**排在 `setup_logging()` 之前**——而且这个顺序不能改，
+它是 #12 的有意选择（日志装配必须看见 `-c` 指定的那份配置，否则 `-c 别的配置`
+跑分析时仍按默认级别输出）。两个约束同时成立时，"校验期间的日志"必然落在装配之前，
+于是它不受 `LOG_LEVEL` / `LOG_FORMAT` 约束：生产配了 JSON 形态，那几条仍是彩色
+console 行。校验器自己闭嘴，这个矛盾就不存在了——错误信息一个字都没少，只是改走
+`errors` 这条本来就存在、且渲染得更完整的通路（逐项清单 vs 一句
+`failed with N errors` 的计数）。判据见
+`tests/config/test_validator_silence.py`。
 """
 
 from __future__ import annotations
 
 from typing import Any
-
-from loguru import logger
 
 
 def _blank(value: Any) -> bool:
@@ -39,6 +50,9 @@ class ConfigValidator:
     def validate_dict(self, config_dict: dict[str, Any]) -> tuple[bool, list[str]]:
         """Validate the complete configuration from a dictionary.
 
+        本方法**不写日志**（#35）：配置错误一律经返回值传给调用方，由
+        `ConfigValidationError.errors` 交给渲染层。见模块 docstring 说明。
+
         Args:
             config_dict: Configuration dictionary to validate
 
@@ -52,12 +66,7 @@ class ConfigValidator:
         errors.extend(self._validate_embedding_config_dict(config_dict.get("embedding") or {}))
         errors.extend(self._validate_cache_config_dict(config_dict.get("cache") or {}))
 
-        if errors:
-            logger.warning(f"Configuration validation failed with {len(errors)} errors")
-            return False, errors
-
-        logger.debug("Configuration validation passed")
-        return True, []
+        return len(errors) == 0, errors
 
     def _validate_api_config_dict(self, api_config: dict[str, Any]) -> list[str]:
         """Validate API configuration from dict.

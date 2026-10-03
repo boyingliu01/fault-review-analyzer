@@ -293,7 +293,10 @@ class ConfigManager:
             "API_TIMEOUT": ("api", "timeout"),
             "API_RETRY": ("api", "retry"),
             "DEVCLOUD_TOKEN": ("api", "api_key"),
-            "LLM_PROVIDER": ("llm", "provider"),
+            # 无 LLM_PROVIDER（#28）：LLMConfig.provider 已删——它从不被
+            # create_llm_provider() 读，端点只由 LLM_BASE_URL 决定。留着这条映射
+            # 会把值塞进一个不存在（或已删）的字段，反而让"配了不生效"继续。
+            # 对照组 EMBEDDING_PROVIDER 是真分发，保留。
             "LLM_MODEL": ("llm", "model"),
             "LLM_API_KEY": ("llm", "api_key"),
             "LLM_TEMPERATURE": ("llm", "temperature"),
@@ -313,6 +316,10 @@ class ConfigManager:
             "CACHE_STORAGE": ("cache", "storage"),
             "CACHE_DB_PATH": ("cache", "db_path"),
             "RULES_BUILTIN_ENABLED": ("rules", "builtin_enabled"),
+            # #36：此前 `RULES_CUSTOM_PATH` 只在 .env.example 里被文档化，映射表**没有**
+            # 这一项——即"写了看起来生效、实际不生效"的假配置。补上后两个 rules 旋钮
+            # 都真被读；取值是逗号/分号分隔的路径列表（单路径同样合法）。
+            "RULES_CUSTOM_PATH": ("rules", "custom_paths"),
             "OUTPUT_FORMAT": ("output", "format"),
             "OUTPUT_DIRECTORY": ("output", "directory"),
             "LOG_LEVEL": ("logging", "level"),
@@ -325,10 +332,20 @@ class ConfigManager:
             if env_value is not None:
                 if section not in config_dict:
                     config_dict[section] = {}
-                config_dict[section][field] = self._parse_env_value(env_value)
+                config_dict[section][field] = self._parse_env_value(env_key, env_value)
 
-    def _parse_env_value(self, value: str) -> Any:
-        """Parse environment variable value to appropriate type."""
+    def _parse_env_value(self, env_key: str, value: str) -> Any:
+        """Parse environment variable value to appropriate type.
+
+        `env_key` 参与判定：`RULES_CUSTOM_PATH` 的目标字段是 `list[str]`，若按
+        "int → float → str" 的通用回落塞进一个裸串，pydantic 会在构造 `AppConfig`
+        时抛 `list_type` —— 那不是"配置生效"，只是把错误推后。列表型旋钮在此显式
+        按分隔符拆项（空项丢弃），与 `_parse_custom_paths` 同口径。
+        """
+        if env_key == "RULES_CUSTOM_PATH":
+            from src.rules.engine import _parse_custom_paths
+
+            return _parse_custom_paths(value)
         if value.lower() in ("true", "false"):
             return value.lower() == "true"
         try:

@@ -20,6 +20,7 @@ from plotly import graph_objects as go
 
 from src.ui.review_data import (
     add_annotation,
+    build_cluster_scatter_data,
     build_detail_df,
     build_detail_url,
     build_improvement_summary_df,
@@ -30,6 +31,7 @@ from src.ui.review_data import (
     load_batches,
     load_review_records,
 )
+from src.utils.optional_deps import OptionalDependencyError
 
 # 配置页面
 st.set_page_config(
@@ -167,6 +169,11 @@ class FaultAnalysisUI:
             st.subheader("📊 根因帕累托图")
             pareto_event = self._render_pareto_chart(summary_df)
 
+            # 聚类散点图（#43 接线：组件齐全但长期无人调用，见 output/issue-43-acceptance.md）
+            st.markdown("---")
+            st.subheader("🧭 聚类散点图（UMAP 降维）")
+            scatter_event = self._render_cluster_scatter(batch_recs)
+
             # 改进措施帕累托图
             st.markdown("---")
             st.subheader("🎯 改进措施帕累托")
@@ -188,6 +195,7 @@ class FaultAnalysisUI:
                 violation_df,
                 imp_event,
                 imp_summary_df,
+                scatter_event,
             )
 
             # 单起详情（联动）
@@ -273,9 +281,121 @@ class FaultAnalysisUI:
             key="pareto_chart",
         )
 
+    # ------------------------------------------------------------------
+    # 聚类散点图（#43 接线）
+    # ------------------------------------------------------------------
+    def _render_cluster_scatter(self, batch_recs: dict[int, dict]) -> object:
+        """渲染聚类散点图（UMAP 降维 + 簇着色），返回选择事件用于联动明细。
+
+        #43 的事实是"组件完整、9 条自有单测全绿、`src/ui/` 零引用"——即
+        `ClusterScatterVisualizer` 的全部分支从未在生产路径上被走过。这里把它接进
+        真实视图，并让 `on_select` 与帕累托图同源（选择事件 → 明细表联动）。
+
+        三种**明确不渲染**的情形，各自给出原因而不是画一张空图（空图等于用一张图
+        冒充一次降维）：数据无 embedding/簇分配、样本不足、可选组 `[clustering]` 未装。
+        """
+        scatter_data = build_cluster_scatter_data(batch_recs)
+        if scatter_data is None:
+            st.info(
+                "本批次记录不含 embedding + cluster_label，无法绘制聚类散点图"
+                "（散点图需要每单同时带向量与簇分配）"
+            )
+            return None
+
+        try:
+            from src.visualization.cluster_scatter import ClusterScatterVisualizer
+
+            viz = ClusterScatterVisualizer()
+            prepared = viz.prepare_data(
+                embeddings=scatter_data["embeddings"],
+                labels=scatter_data["labels"],
+                task_ids=scatter_data["task_ids"],
+                metadata=scatter_data["metadata"],
+            )
+            fig = viz.create_figure(prepared, title="故障聚类散点图")
+        except OptionalDependencyError as e:
+            # 可选组缺件是可预期状态（核心安装不含 umap-learn），给安装指令而不是崩页面
+            st.info(f"聚类散点图需要可选组 `[clustering]`：{e}")
+            return None
+        except Exception as e:
+            st.warning(f"聚类散点图渲染失败: {e}")
+            logger.error(f"聚类散点图渲染失败: {e}")
+            return None
+
+        if fig is None:
+            st.info("聚类散点图数据不足，未生成图表")
+            return None
+
+        # 联动索引：create_figure 把每个簇画成一条 trace，x 是降维坐标、真实 urId 只在
+        # hover 文本里。记下"trace 顺序 → 该 trace 的 urId 列表"供选择事件反查。
+        # 顺序必须与 create_figure 的遍历一致（sorted(set(labels))，噪声 -1 排最前）。
+        group_task_ids: list[list[str]] = []
+        for label in sorted(set(scatter_data["labels"])):
+            group_task_ids.append(
+                [
+                    tid
+                    for tid, lb in zip(
+                        scatter_data["task_ids"], scatter_data["labels"], strict=True
+                    )
+                    if lb == label
+                ]
+            )
+        st.session_state["cluster_scatter_task_ids"] = scatter_data["task_ids"]
+        st.session_state["cluster_scatter_groups"] = group_task_ids
+
+        st.caption(
+            f"{len(scatter_data['task_ids'])} 起缺陷 · "
+            f"{len(set(scatter_data['labels']))} 个簇（含噪声 -1） · 点击点位可定位明细"
+        )
+        return st.plotly_chart(
+            fig,
+            width="stretch",
+            on_select="rerun",
+            selection_mode=("points",),
+            key="cluster_scatter_chart",
+        )
+
+    @staticmethod
+    def _scatter_selected_urid(scatter_event: Any) -> int | None:
+        """从聚类散点图选择事件提取选中的 urId（联动明细表）。
+
+        点位是 marker（每个簇一条 trace），`create_figure` 把 x 设为降维坐标而非 urId，
+        故用 `curve_number`（第几条 trace）+ `point_index` 反查 `_render_cluster_scatter`
+        记下的分组表；表对不上时回落到 hover 文本里的"任务单: <urId>"。
+
+        任何一段对不上就返回 None（初始渲染未选中、取消选中、事件形状变了），
+        **不抛异常**：联动是增强，不该让详情区变红。
+        """
+        if scatter_event is None or not getattr(scatter_event, "selection", None):
+            return None
+        selection = scatter_event.selection
+        points = selection.get("points", []) if hasattr(selection, "get") else []
+        if not points:
+            return None
+
+        point = points[0]
+        curve_number = point.get("curve_number")
+        point_index = point.get("point_index")
+        if curve_number is not None and point_index is not None:
+            groups = st.session_state.get("cluster_scatter_groups") or []
+            try:
+                return int(groups[int(curve_number)][int(point_index)])
+            except (IndexError, KeyError, TypeError, ValueError):
+                pass
+
+        hover = point.get("text")
+        if isinstance(hover, str) and "任务单: " in hover:
+            head = hover.split("任务单: ", 1)[1].split("<br>", 1)[0]
+            try:
+                return int(head)
+            except ValueError:
+                return None
+        return None
+
     @staticmethod
     def _render_improvement_pareto_chart(imp_summary_df: pd.DataFrame) -> object:
         """渲染改进措施帕累托图（措施降序柱状 + 累计占比线），返回选择事件。"""
+
         if imp_summary_df.empty:
             st.info("暂无改进措施数据")
             return None
@@ -345,12 +465,13 @@ class FaultAnalysisUI:
         violation_df: pd.DataFrame | None = None,
         imp_event: object = None,
         imp_summary_df: pd.DataFrame | None = None,
+        scatter_event: object = None,
     ) -> tuple[pd.DataFrame, object]:
         """渲染缺陷明细表（含筛选 + 联动 + 研发云链接），返回过滤后表和选择事件。
 
         联动来源：帕累托图选中根因 → 根因筛选；改进措施帕累托选中措施 →
         改进措施筛选；规范违规分布选中条款 → 规范条款筛选（再次点击取消
-        选择即恢复"全部"）。
+        选择即恢复"全部"）；聚类散点图选中点位 → 只留该 urId（#43）。
         """
         # 从帕累托图联动获取选中根因
         selected_cause = self._pareto_selected_cause(pareto_event)
@@ -358,9 +479,16 @@ class FaultAnalysisUI:
         selected_measure = self._improvement_selected_measure(imp_event)
         # 从规范违规分布联动获取选中条款
         selected_rule = self._violation_selected_rule(violation_event, violation_df)
+        # 从聚类散点图联动获取选中 urId（#43）
+        selected_urid = self._scatter_selected_urid(scatter_event)
         if selected_rule:
             st.caption(
                 f"已联动规范违规分布选中条款: **{selected_rule}**（点击该行取消选择可恢复全部）"
+            )
+        if selected_urid is not None:
+            st.caption(
+                f"已联动聚类散点图选中故障单: **{selected_urid}**"
+                "（在散点图上点击空白处取消选择可恢复全部）"
             )
 
         # 筛选控件
@@ -422,6 +550,9 @@ class FaultAnalysisUI:
             mask &= detail_df["违规数"] > 0
         if hide_no_cause:
             mask &= detail_df["首要根因"] != "无根因"
+        if selected_urid is not None:
+            # 散点图联动是"定位单点"，优先级最高：选中后只留这一起
+            mask &= detail_df["urId"] == selected_urid
         filtered: pd.DataFrame = detail_df.loc[mask]
 
         st.caption(f"筛选结果: {len(filtered)} 起")

@@ -13,10 +13,12 @@ class TestClusterAnalyzerBoundary:
     """ClusterAnalyzer 边界场景测试"""
 
     def test_empty_embeddings(self):
-        """测试空嵌入向量"""
+        """测试空嵌入向量（#30：类型化为 ClusteringError）。"""
+        from src.core.exceptions import ClusteringError
+
         analyzer = ClusterAnalyzer()
 
-        with pytest.raises(ValueError, match="Embeddings cannot be empty"):
+        with pytest.raises(ClusteringError, match="空"):
             analyzer.fit_predict(np.array([]))
 
     def test_single_embedding(self):
@@ -141,12 +143,15 @@ class TestClusterAnalyzerBoundary:
         assert len(result.labels) == 100
 
     def test_unknown_algorithm(self):
-        """测试未知算法"""
+        """测试未知算法（#30：类型化为 ClusteringError，error_code=CLUSTER_001）。"""
+        from src.core.exceptions import ClusteringError
+
         analyzer = ClusterAnalyzer(algorithm="unknown")
         embeddings = np.array([[0.1, 0.2], [0.3, 0.4]])
 
-        with pytest.raises(ValueError, match="Unknown algorithm"):
+        with pytest.raises(ClusteringError, match="未知的聚类算法") as excinfo:
             analyzer.fit_predict(embeddings)
+        assert excinfo.value.error_code == "CLUSTER_001"
 
     def test_hdbscan_import_error_fallback(self):
         """测试 HDBSCAN 导入失败回退"""
@@ -183,6 +188,7 @@ class TestClusterAnalyzerBoundary:
 
         for cluster in result.clusters:
             assert hasattr(cluster, "centroid")
+            assert cluster.centroid is not None
             assert len(cluster.centroid) == 2
 
     def test_cluster_info_with_sample_ids(self):

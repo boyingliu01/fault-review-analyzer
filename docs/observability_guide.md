@@ -81,15 +81,29 @@ API 走 `ConfigManager().load_logging_config()`——只取本段、不构造整
 
 ### 输出格式
 
+> ⚠️ **样本说明（2026-10-02）**：下面两份样本来自已删除的 `example_observability.py`
+> （根目录一次性示例，随 #34 处置）。**形状仍然成立**，但模块名/行号不再对得上，
+> 故只作为格式示意。要拿到**当场可复现**的样本，跑：
+>
+> ```bash
+> python -c "from src.utils.logger import setup_logging; from loguru import logger; \
+> setup_logging(); logger.info('Request received')"
+> ```
+>
+> 该命令实测输出（2026-10-02）：
+> `2026-10-03 12:22:40 | INFO     | - | __main__:<module>:1 - Request received`。
+> 注意 correlation_id 位是 `-`——**没有绑定上下文时它就是空的**，绑定后才有值
+> （见下面"高级功能"的 `use_log_fields` / `new_correlation_id`）。
+
 **console（DEV）:**
 ```
-2026-09-15 21:32:56 | INFO     | 231bd470ce5b | __main__:example_logger:19 - Request received
+2026-09-15 21:32:56 | INFO     | 231bd470ce5b | __main__:<module>:1 - Request received
 ```
 列为：时间 | 级别 | correlation_id | `name:function:line` | 消息。
 
 **json（PROD，loguru 原生 `serialize=True`）:**
 ```json
-{"text": "2026-09-15 21:32:56 | INFO     | 58ac2d41024d | __main__:example_logger:32 - machine readable line\n", "record": {"elapsed": {"repr": "0:00:00.016032", "seconds": 0.016032}, "exception": null, "extra": {"task_id": "12345", "correlation_id": "58ac2d41024d"}, "file": {"name": "example_observability.py", "path": "E:\\Study\\LLM\\Bug聚类分析\\example_observability.py"}, "function": "example_logger", "level": {"icon": "ℹ️", "name": "INFO", "no": 20}, "line": 32, "message": "machine readable line", "module": "example_observability", "name": "__main__", "process": {"id": 27480, "name": "MainProcess"}, "thread": {"id": 29896, "name": "MainThread"}, "time": {"repr": "2026-09-15 21:32:56.779149+08:00", "timestamp": 1789479176.779149}}}
+{"text": "2026-09-15 21:32:56 | INFO     | 58ac2d41024d | __main__:<module>:1 - machine readable line\n", "record": {"elapsed": {"repr": "0:00:00.016032", "seconds": 0.016032}, "exception": null, "extra": {"task_id": "12345", "correlation_id": "58ac2d41024d"}, "file": {"name": "<string>", "path": "<string>"}, "function": "<module>", "level": {"icon": "ℹ️", "name": "INFO", "no": 20}, "line": 1, "message": "machine readable line", "module": null, "name": "__main__", "process": {"id": 27480, "name": "MainProcess"}, "thread": {"id": 29896, "name": "MainThread"}, "time": {"repr": "2026-09-15 21:32:56.779149+08:00", "timestamp": 1789479176.779149}}}
 ```
 上下文字段在 `record.extra`；`file.path` 是运行机的绝对路径。
 
@@ -111,137 +125,34 @@ with use_log_fields(task_id="12345", phase="clustering"):
 cid = new_correlation_id()
 ```
 
-## 性能指标收集 (Metrics)
+## 性能指标收集 (Metrics) — **已于 #33 删除，本仓库不再提供**
 
-> **现状（如实记）**：`src/utils/metrics.py` 本身可用（有单测、能导出 Prometheus 文本格式），
-> 但**产线代码零调用点**——`git grep MetricsCollector -- src/` 只有 `src/utils/` 自己。它没有
-> `/metrics` 端点、没有请求计时、没有任何读者。接线属独立范围，已记 issue **#33**；在那之前
-> 下面的用法是"可用但未接"，不要以为指标已经在采集。
-
-### 基本使用
-
-```python
-from src.utils.metrics import MetricsCollector
-
-metrics = MetricsCollector(namespace="fault_analyzer")
-
-# 计数器 - 记录 API 请求数
-metrics.counter("api_requests_total", labels={"endpoint": "/tasks", "method": "GET"}).inc()
-
-# 直方图 - 记录响应时间
-metrics.histogram("api_response_duration", labels={"endpoint": "/tasks"}).observe(0.123)
-
-# 仪表盘 - 记录活跃请求数
-metrics.gauge("api_requests_active").inc()
-```
-
-### 指标类型
-
-#### 1. Counter (计数器)
-用于累计值，只增不减：
-```python
-# 记录 API 错误数
-metrics.counter("api_errors_total", labels={"endpoint": "/tasks", "status_code": "500"}).inc()
-```
-
-#### 2. Histogram (直方图)
-用于记录分布情况：
-```python
-# 记录查询时间
-metrics.histogram("db_query_duration", labels={"table": "users"}).observe(0.042)
-```
-
-#### 3. Gauge (仪表盘)
-用于记录当前值，可以增或减：
-```python
-# 记录队列长度
-metrics.gauge("queue_length").set(15)
-```
-
-### 导出 Prometheus 格式
-
-```python
-prometheus_data = metrics.export_prometheus()
-print(prometheus_data)
-
-# 输出格式
-# # TYPE fault_analyzer_api_requests_total counter
-# fault_analyzer_api_requests_total{endpoint="/tasks",method="GET"} 2.0 1774886418073
-# # TYPE fault_analyzer_api_response_duration histogram
-# fault_analyzer_api_response_duration_bucket{le="0.1"} 1 1774886418073
-# fault_analyzer_api_response_duration_sum 0.366 1774886418073
-# fault_analyzer_api_response_duration_count 3 1774886418073
-```
-
-### 全局收集器
-
-```python
-from src.utils.metrics import get_metrics_collector
-
-# 全局共享的收集器实例
-metrics = get_metrics_collector(namespace="fault_analyzer")
-```
-
-## 使用场景示例
-
-### API 服务监控
-
-```python
-from loguru import logger
-from src.utils.metrics import get_metrics_collector
-
-metrics = get_metrics_collector()
-
-
-async def handle_request(request):
-    # 日志侧不需要手写 correlation_id：请求中间件已绑定，响应头 X-Correlation-ID 同源
-    logger.info("Request received", endpoint=request.url.path)
-    metrics.gauge("api_requests_active").inc()
-
-    try:
-        duration = await process_request()
-        metrics.counter("api_requests_total", labels={"endpoint": "/tasks", "method": "GET"}).inc()
-        metrics.histogram("api_response_duration", labels={"endpoint": "/tasks"}).observe(duration)
-        return {"success": True, "job_id": current_job_id()}
-    finally:
-        metrics.gauge("api_requests_active").dec()
-```
-
-异步作业的全链路追踪靠 `job_id`：把它当 correlation_id，于是
-`GET /api/jobs/{job_id}` 的响应值和日志里的 `correlation_id` 列是同一个字符串。
-
-### 数据处理流程监控
-
-```python
-from loguru import logger
-from src.utils.metrics import MetricsCollector
-
-metrics = MetricsCollector()
-
-
-def run_clustering(tasks):
-    logger.info("Clustering started", task_count=len(tasks))
-    metrics.counter("clustering_runs_total").inc()
-
-    try:
-        with timer():
-            clusters = cluster(tasks)
-        metrics.histogram("clustering_duration_seconds").observe(elapsed)
-        logger.info("Clustering completed", cluster_count=len(clusters))
-    except Exception:
-        logger.exception("Clustering failed")  # exception() 而不是 error(str(e))：要留栈
-        metrics.counter("clustering_errors_total").inc()
-        raise
-```
+> **裁定（#33，2026-10-02）**：`src/utils/metrics.py` 曾是"实现完整 + 单测齐全 + 产线零调用点"
+> 的资产：没有 `/metrics` 端点、没有请求计时、没有任何读者。判据是**近两个迭代内是否真有采集端
+> （Prometheus/Grafana 或运维侧拉取作业）落地**——没有，故按该 issue 的 B 案删除
+> （模块 + 单测 + `src/utils/__init__.py` 的 re-export + `example_observability.py` 的两个 metrics
+> 函数）。
+>
+> **不要**因为"以后可能会用到"把这段重新加回来：本仓 #12 的 JSON 输出用"以后可能会用到"用了三年。
+> 要恢复指标能力，重启条件是**先有采集端**（谁抓、抓去哪、谁看板/告警），再按
+> `docs/ROADMAP.md` §0 立一条可判假的实现 issue——届时 `MetricsCollector` 的形态应当由那个采集端
+> 的契约决定，而不是照抄这段历史文本。
+>
+> 本节只保留**仍然有效**的部分：日志侧的 correlation_id 与结构化字段。
 
 字段值直接当 kwargs 传即可（进 `record["extra"]`）；同一段代码内反复使用的字段用
 `logger.bind(...)` 或 `use_log_fields(...)`。
+
+### 异步作业的全链路追踪
+
+异步作业靠 `job_id` 当 correlation_id：于是 `GET /api/jobs/{job_id}` 的响应值
+和日志里的 `correlation_id` 列是同一个字符串。**这段不依赖任何指标设施**，
+`JobRunner.submit` 侧已由 `tests/api/test_job_runner.py -k CorrelationId` 锁住。
 
 ## 测试
 
 ```bash
 pytest tests/utils/test_logger.py -v      # 装配/形态/contextvar 语义/单一装配点结构锁
-pytest tests/utils/test_metrics.py -v
 ```
 
 correlation_id 的**生产侧**锁不在 utils 里，而在被接线的模块（跨模块传递只有站在别的模块里
@@ -260,8 +171,6 @@ pytest tests/api/test_job_runner.py -k CorrelationId -v                 # 作业
   - 新代码不需要为传日志对象加参数：直接 `from loguru import logger`，字段走上下文
   - 避免在高频代码路径中记录过多调试日志
 
-- **指标设计原则：**
-  - 使用清晰且有描述性的名称
-  - 合理使用标签来增加维度
-  - 避免过度使用标签导致基数爆炸
-  - 为关键操作添加指标，如 API 调用、数据库查询等
+- **没有指标（Metrics）这一节**：见上文 #33 裁定。要加回指标，先有采集端，
+  并同时给出"谁读它"的判据——**不可读的指标等于没有指标**。
+

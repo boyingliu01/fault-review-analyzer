@@ -29,7 +29,23 @@ class APIConfig(BaseModel):
 
 
 class LLMConfig(BaseModel):
-    provider: str = Field(default="openai", description="LLM服务提供商")
+    """LLM 通道配置。
+
+    **没有 `provider` 字段**（#28）：它曾经存在，但 `create_llm_provider()` 从不读它——
+    一律返回 `OpenAILLMProvider`，真实端点完全由 `base_url` 决定。全仓唯一"读者"是
+    `fault-analyzer config list` 的展示行，于是它是个纯粹的装饰字段：配
+    `LLM_PROVIDER=definitely-not-a-real-provider` 照跑不误，而读配置的人会以为
+    换供应商只需改这一项。
+
+    对照组 `embedding.provider` 是**真分发**（`src/embedding/generator.py` 按
+    openai/zhipu/sentence-transformers/local/volcengine 分支 + 本文件的白名单校验），
+    所以那个字段保留。
+
+    处置口径是"少一个能骗人的配置面，比留着更诚实"：当前所有目标模型都走 OpenAI
+    兼容网关，因此删字段而不是补一层只有一种实现的分发。要接非 OpenAI 兼容的供应商，
+    届时连同真实分发一起加回来，并有"配置取值 ↔ 实际行为"的测试钉住。
+    """
+
     model: str = Field(default="gpt-4", description="模型名称")
     api_key: str = Field(default="", description="API密钥")
     # 默认 0.1：AGENTS.md / .env.example / config.yaml / llm_provider.py 四处口径

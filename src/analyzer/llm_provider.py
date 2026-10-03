@@ -169,7 +169,16 @@ class OpenAILLMProvider:
 
 
 def create_llm_provider(config: Any) -> OpenAILLMProvider | None:
-    """Create an LLM provider based on configuration."""
+    """Create an LLM provider based on configuration.
+
+    **只按 `api_key` 决定开关、按 `base_url` 决定端点**——不再看 `config.provider`。
+
+    `LLMConfig.provider` 已在 #28 中删除：它从来没有被这里读过（一律走
+    `OpenAILLMProvider`），保留只会让人以为"换个 provider 名就能换供应商"。
+    当前所有目标模型都走 OpenAI 兼容网关，所以正确形状是删字段，而不是补一层
+    只有一种实现的分发。将来真接非 OpenAI 兼容的供应商时，在此按 provider 分发
+    并同时恢复 `LLMConfig.provider` 与其白名单。
+    """
     if not config.api_key:
         return None
 

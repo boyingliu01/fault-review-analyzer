@@ -72,20 +72,22 @@ class FaultAnalyzer:
         )
 
     def init_llm_provider(self) -> bool:
-        """初始化LLM Provider"""
+        """初始化LLM Provider。
+
+        #28：不再按 `config.llm.provider` 分支——该字段已从 `LLMConfig` 删除，
+        因为生产路径 `src/analyzer/llm_provider.py::create_llm_provider()` 从不读它
+        （一律返回 `OpenAILLMProvider`，端点只由 `base_url` 决定）。本脚本原先按
+        provider 硬编三套端点，与生产路径**行为不一致**：同一份配置在这里指向
+        智谱、在 CLI 里指向 `base_url`。现统一为"端点来自 `llm.base_url`"，
+        与 `create_llm_provider()` 同口径。
+        """
         if not self.config.llm.api_key:
             return False
-
-        base_url = "https://api.openai.com/v1"
-        if self.config.llm.provider == "zhipu":
-            base_url = "https://open.bigmodel.cn/api/paas/v4/"
-        elif self.config.llm.provider == "volcengine":
-            base_url = self.config.llm.base_url or "https://ark.cn-beijing.volces.com/api/v3"
 
         self.llm_provider = OpenAILLMProvider(
             api_key=self.config.llm.api_key,
             model=self.config.llm.model,
-            base_url=base_url,
+            base_url=self.config.llm.base_url,
             temperature=self.config.llm.temperature,
             max_tokens=self.config.llm.max_tokens,
         )
@@ -324,7 +326,7 @@ async def main():
     config = config_manager.get_config()
     print(f"    API: {config.api.base_url}")
     print(f"    Embedding: {config.embedding.provider} / {config.embedding.model}")
-    print(f"    LLM: {config.llm.provider} / {config.llm.model}")
+    print(f"    LLM: {config.llm.base_url or '(未配置端点)'} / {config.llm.model}")
 
     analyzer = FaultAnalyzer(config)
     results = await analyzer.analyze(task_ids)

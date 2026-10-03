@@ -48,7 +48,15 @@ class RuleCheckResult:
 
 @dataclass
 class RulesConfig:
-    """Configuration for rules engine."""
+    """规则引擎的装载参数（**不入 AppConfig**）。
+
+    规则装载的配置面只有一处：`src.config.models.RulesConfig`（`AppConfig.rules`），
+    字段名是 `builtin_enabled` / `custom_paths`（复数列表）。本类是同名的
+    **dataclass 影子**，字段名与语义都与那份对不上（`custom_path` 单数、多一个
+    `cache_enabled`），且全仓零生产消费者——留着就是"M5-3 判过的假配置"的另一种
+    形态：两个同名类型，改错一个不生效还查不出来。保留仅为兼容既有导入，
+    **不要**在此新增字段；规则装载一律读 `AppConfig.rules`。
+    """
 
     builtin_enabled: bool = True
     custom_path: str = "./data/rules/custom/"

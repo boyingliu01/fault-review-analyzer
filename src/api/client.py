@@ -23,6 +23,73 @@ from src.api.models import (
 from src.utils.circuit_breaker import CircuitBreaker, CircuitBreakerError
 from src.utils.rate_limiter import AdaptiveRateLimiter
 
+#: 业务失败的**消息关键词 → 异常类型**分类表（#50）。
+#:
+#: 研发云对业务失败返回 **HTTP 200 + 信封**，所以按状态码分类的 401/404 分支在取数主路径上
+#: 永远不触发（实测：`code='ZCM-AGILE-TASK-00002'`、`msg='单号[1]不存在，请检查输入'`、
+#: `data=None`、状态码 200）。这里按服务器已给出的 `code`/`msg` 原文分类，让调用方能决定
+#: "改单号"还是"换令牌"。
+#:
+#: **有意不把 code 写死成前缀枚举**：`ZCM-AGILE-TASK-*` 之外的码没人实测过（令牌失效走
+#: 200+信封这一形态在 #50 里也标注为"尚未实测"），写死一张码表只会让未登记的码掉回
+#: "静默成功"。这里改判 code/msg 里的**语义关键词**，未命中的码一律抛通用 `APIError`——
+#: 未知状态当红。
+_BUSINESS_FAILURE_CLASSIFIERS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (
+        (
+            "不存在",
+            "not found",
+            "no such",
+            "does not exist",
+            "invalid task",
+            "task-00001",
+            "task-00002",
+            "task-00003",
+        ),
+        "not_found",
+    ),
+    (
+        (
+            "登录",
+            "令牌",
+            "未授权",
+            "鉴权",
+            "认证",
+            "失效",
+            "过期",
+            "unauthorized",
+            "unauthenticated",
+            "token",
+            "auth",
+            "expired",
+            "credential",
+            # 研发云用户域错误码（令牌/登录态类）
+            "user-000",
+        ),
+        "auth",
+    ),
+)
+
+#: 视为成功的业务码（研发云成功码为 "0"；兼容 HTTP 语境的 "200"）。
+_ENVELOPE_SUCCESS_CODES = frozenset({"0", "200", "0000", "00000"})
+
+
+def _looks_like_envelope(payload: dict[str, Any]) -> bool:
+    """响应体是否带业务码 + 用户可读消息（信封形态的最小特征）。"""
+    code = payload.get("code")
+    if not isinstance(code, str) or not code.strip():
+        return False
+    return any(isinstance(payload.get(key), str) and payload.get(key) for key in ("msg", "message"))
+
+
+def _classify_business_failure(code: str, message: str) -> type[APIError]:
+    """按 code/msg 语义把业务失败归到既有异常类型上；未命中回落到 `APIError`。"""
+    haystack = f"{code} {message}".lower()
+    for keywords, kind in _BUSINESS_FAILURE_CLASSIFIERS:
+        if any(keyword in haystack for keyword in keywords):
+            return NotFoundError if kind == "not_found" else AuthenticationError
+    return APIError
+
 
 class APIClient:
     def __init__(
@@ -141,7 +208,7 @@ class APIClient:
                     self._circuit_breaker.record_success()
                     if self._rate_limiter is not None:
                         self._rate_limiter.record_success()
-                    return result if isinstance(result, dict) else {}
+                    return self._unwrap_envelope(result)
                 elif response.status_code == 401:
                     # Auth errors don't indicate service failure
                     raise AuthenticationError()
@@ -185,6 +252,60 @@ class APIClient:
             if self._rate_limiter is not None:
                 self._rate_limiter.record_failure()
         raise last_error or APIConnectionError("Unknown error")
+
+    @staticmethod
+    def _unwrap_envelope(result: Any) -> dict[str, Any]:
+        """校验 HTTP 200 响应的**业务信封**，失败即抛（#50 的唯一判定点）。
+
+        研发云把业务失败也走 200：`{"code": "ZCM-AGILE-TASK-00002",
+        "msg": "单号[1]不存在，请检查输入", "data": null}`。不看信封就会把
+        "单号不存在"带成下游的 `AttributeError`，被 `run_single` 兜底掩蔽成
+        "internal error"——服务器已经给出的可执行原因被整条丢掉。
+
+        判定规则（保守：只在能证明失败时抛）：
+        - 非 dict（数组/标量）不是本仓认识的任何信封形态 → 抛 `APIError`。
+          旧实现 `return result if isinstance(result, dict) else {}` 会把它折成 `{}`，
+          安静产出一份 `task_id=0 / title=""` 的空 TaskInfo，**比崩溃更难发现**。
+        - 信封（带 `code` + `msg`/`message`）且 `data` 缺失/为 null 且 code 非成功码 → 抛。
+        - `data` 是 list（如 `list_introduce_bugs`）或 dict → 放行：这类接口的"空"由
+          调用方按形状处理，不属业务失败。
+        - 无 `code` 的裸响应 → 放行（`get_production_info` 等直接返回对象的接口就长这样）。
+
+        异常消息用服务器 `msg` 原文：它是**可外泄的用户可读信息**，不属 #9 要掩蔽的
+        "意外异常细节"（URL/密钥/SQL）。没有 msg 时退回 code，再退回通用措辞。
+        """
+        if not isinstance(result, dict):
+            raise APIError(
+                f"Unexpected non-object JSON response: {type(result).__name__}",
+                status_code=200,
+            )
+
+        if not _looks_like_envelope(result):
+            return result
+
+        code = str(result.get("code", "")).strip()
+        if code in _ENVELOPE_SUCCESS_CODES:
+            return result
+
+        data = result.get("data")
+        if isinstance(data, (dict, list)):
+            # 有载荷即认为业务成功：宽松侧有意留在这里，宁可放行也不误杀有效数据
+            return result
+        if data is not None and data != "":
+            return result
+
+        message = ""
+        for key in ("msg", "message", "finalMessage"):
+            value = result.get(key)
+            if isinstance(value, str) and value:
+                message = value
+                break
+        if not message:
+            message = f"Business failure from API (code={code})"
+
+        error_type = _classify_business_failure(code, message)
+        logger.warning(f"API 业务失败信封: code={code} msg={message}")
+        raise error_type(message)
 
     async def verify_token(self) -> bool:
         """Verify that the current API token is valid and can access the API.
@@ -284,6 +405,14 @@ class APIClient:
         调用研发云 POST /task-branch/{taskNo}/changes/content API，
         获取特性分支上的文件变动详情。
 
+        ⚠️ **口径（#52 AC3）**：该接口按契约返回的是
+        **特性分支创建点（headCommitId）→ 分支最新点（lastCommitId）的聚合 diff**，
+        **不是修复提交的单次 diff**。返回值在 `CommitInfo.diff_scope` 上显式标注这一口径
+        （`branch-aggregate <head8>..<last8>`），产物因此能区分"我拿到的是分支聚合"
+        与"我拿到的是那个修复提交"——此前两者在产物里同形，人读时会当成提交记录。
+
+        本批契约里**没有按 commit 取 diff 的接口**（调研结论见 `get_commit_diff`）。
+
         Args:
             task_id: 任务单号
             with_content: 是否返回文件内容和 diff（默认 True）。
@@ -317,6 +446,7 @@ class APIClient:
         all_diffs: list[str] = []
         file_paths: list[str] = []
         code_changes: list[CodeChange] = []
+        unreliable_files: list[str] = []
 
         for fd in file_details:
             file_path = fd.get("filePath", "") or ""
@@ -332,15 +462,40 @@ class APIClient:
                 all_diffs.append(diff_content)
 
             change_type_map = {"added": "add", "modified": "modify", "removed": "delete"}
+            change_type = change_type_map.get(oper_type, "modify")
+
+            # #52 AC2：operType=modify 而 latestContent 为空 ⇒ diffContent 已是"整文件删除"
+            # （实测 11802887：真实修复 3 插入 1 删除，链路拿到 -1573/+0）。服务端没给
+            # 修改后内容，是**证据缺失**，不是"这个文件被删光了"。不得静默入库。
+            unreliable_reason = ""
+            if with_content and change_type == "modify" and not latest_content and diff_content:
+                unreliable_reason = (
+                    f"operType=modify 但 latestContent 为空（{file_path}）："
+                    "服务端未返回修改后内容，diffContent 呈现为'整文件删除'，"
+                    "该文件 diff 不可信"
+                )
+                unreliable_files.append(file_path)
+
             code_changes.append(
                 CodeChange(
                     file_path=file_path,
                     old_content=head_content,
                     new_content=latest_content,
-                    change_type=change_type_map.get(oper_type, "modify"),
+                    change_type=change_type,
                     head_commit_id=fd_head_commit,
                     latest_commit_id=fd_latest_commit,
+                    diff_unreliable=bool(unreliable_reason),
+                    diff_unreliable_reason=unreliable_reason,
                 )
+            )
+
+        if unreliable_files:
+            logger.warning(
+                "diff 证据不可信（{} 个文件，operType=modify 但 latestContent 为空，"
+                "diff 呈现为整文件删除）: task={} files={}",
+                len(unreliable_files),
+                task_id,
+                ", ".join(unreliable_files[:5]),
             )
 
         combined_diff = "\n".join(all_diffs)
@@ -363,6 +518,14 @@ class APIClient:
             base_branch=base_branch,
             head_commit_id=head_commit_id,
             code_changes=code_changes,
+            # #52 AC3：口径是**常态标注**，不是只在出错时才出现——产物必须能区分
+            # "分支聚合 diff" 与 "单提交 diff"，拿不到 commit id 时显式写 unknown
+            # 也不留空（空串会让人默认当成单提交口径）。
+            diff_scope=(
+                "branch-aggregate "
+                f"{(head_commit_id or 'unknown')[:8]}..{(last_commit_id or 'unknown')[:8]}"
+            ),
+            diff_unreliable=bool(unreliable_files),
         )
 
         return [commit]
@@ -402,9 +565,26 @@ class APIClient:
         return result
 
     async def get_commit_diff(self, task_id: int, commit_id: str) -> str:  # noqa: ARG002
-        """获取单个commit的diff内容（已废弃，diff通过get_commits一次性获取）。
+        """获取单个 commit 的 diff —— **能力缺口，不是"待实现"**。
 
-        保留此方法以兼容旧接口，实际diff数据已通过 get_commits() 获取。
+        #52 AC1 的调研结论（2026-10-03，逐份核对 `docs/研发云API/` 现存四份契约）：
+
+        - 本批契约里的 paths 只有四个：`task-branch/{taskNo}/changes/content`、
+          `task-branch/{taskNo}/commit-range`、`task-branch/repo-commit-range`、
+          `task/{taskNo}/change-file`。**没有任何按 commit（或 commit-range）取 diff 的接口。**
+        - `commit-range` 的返回体（`ApiFeatureBranchCommitRangeRespDto`）只有
+          `branchName`/`baseBranchName`/`repoUrl`/`repoName`/`headCommitId`/`lastCommitId`
+          ——**没有 commit 列表、没有 parent**，因此也无法靠 `parent..commit` 自行拼出单提交 diff。
+        - `changes/content` 的请求体只有 `{"withContent": bool}`，不接受 commitId 参数。
+
+        即：研发云 UI「提交记录」页能渲染单提交 diff，说明该数据在服务端存在，
+        但**未开放到本批开放 API**。因此保留本桩，返回空串（既有契约：
+        "API 不可用时 diff 为空"），并让调用方通过 `CommitInfo.diff_scope`
+        知道手上那份 diff 是**分支聚合**口径。
+
+        重启条件（须先有新契约或服务端确认）写在 `docs/ROADMAP.md` §6：
+        一旦开放按 commit 取 diff 的接口，实现本方法并把 `get_commits()` 的
+        `diff_scope` 从 `branch-aggregate` 切到单提交口径。
         """
         return ""
 
@@ -523,7 +703,30 @@ class APIClient:
         return data if isinstance(data, list) else []
 
     def _parse_task(self, data: dict[str, Any]) -> TaskInfo:
-        task_data = data.get("data", {}).get("apiTask", data)
+        """从详情响应解析 `TaskInfo`（形状容错，见 #50）。
+
+        `data.get("data", {}).get("apiTask", data)` 有两个"默认值不生效"的坑：
+        键存在而值为 null 时 `.get(key, default)` 返回的是 **None** 而不是默认值。
+        于是 `{"data": null}` 会在下一句炸成 `AttributeError`（被 `run_single` 掩蔽成
+        internal error），`{"data": {"apiTask": null}}` 同理。
+
+        这里逐层归一：非 dict 的载荷（含 None）按空 dict 处理，`apiTask` 为 null 时回落到
+        **`data` 层**（而不是整份信封——信封顶层的 `taskId` 是单号回显，取它会把"响应没带
+        任务体"伪装成"任务解析成功"），`data` 层没有任务字段时才回落到顶层。
+        **注意这只是第二层防线**——真正的判据在 `_unwrap_envelope`：形状容错
+        不能把"单号不存在"变成一份 `task_id=0 / title=""` 的空 TaskInfo 继续流向产物。
+        """
+        payload: dict[str, Any] = data if isinstance(data, dict) else {}
+        envelope_data = payload.get("data")
+        nested: dict[str, Any] = envelope_data if isinstance(envelope_data, dict) else {}
+        api_task = nested.get("apiTask")
+        task_data: dict[str, Any]
+        if isinstance(api_task, dict):
+            task_data = api_task
+        elif nested:
+            task_data = nested
+        else:
+            task_data = payload
         create_time = self._parse_datetime(
             task_data.get("createdDate", task_data.get("create_time", ""))
         )
@@ -533,10 +736,18 @@ class APIClient:
         from datetime import datetime as dt
 
         now = dt.now()
+        # 归一成声明类型：信封里这些键可能是 null，`Any | None` 不能直接喂给
+        # TaskInfo 的非 Optional 字段（mypy arg-type）。缺失/null 都退回默认值，
+        # 与"字段没有给出"同义。
+        raw_task_id = task_data.get("taskId", task_data.get("task_id", 0))
+        raw_title = task_data.get("taskTitle", task_data.get("title", ""))
+        raw_description = task_data.get("comments", task_data.get("description", ""))
         return TaskInfo(
-            task_id=task_data.get("taskId", task_data.get("task_id", 0)),
-            title=task_data.get("taskTitle", task_data.get("title", "")),
-            description=task_data.get("comments", task_data.get("description", "")),
+            task_id=int(raw_task_id)
+            if isinstance(raw_task_id, (int, str)) and raw_task_id != ""
+            else 0,
+            title="" if raw_title is None else str(raw_title),
+            description="" if raw_description is None else str(raw_description),
             status="closed" if task_data.get("finishFlag") == 1 else "open",
             priority=self._map_priority(task_data.get("taskPriId")),
             create_time=create_time or now,
