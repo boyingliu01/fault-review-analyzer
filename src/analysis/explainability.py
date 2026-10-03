@@ -43,9 +43,13 @@ try:
     import plotly.express as px
 except ImportError:
     px = None
+    # Delphi B3（feasibility）实测纠正：plotly **不在** `dependencies` 里，只在 `[dev]`
+    # 里（`pyproject.toml`，实测 `[dev]` 段有 `"plotly>=5.0.0"`）。原文案写"plotly 属核心
+    # 安装面 … pip install -e ."是**假话**：生产安装本就不含它，照做也修不好。
+    # 本仓 `src/visualization/` 是真正依赖 plotly 的消费方，运行时缺它就应点名安装方式。
     logger.warning(
-        "plotly.express 不可用（缺 `<plotly>`）——plotly 属核心安装面，"
-        "出现本警告说明安装不完整：pip install -e ."
+        "plotly.express 不可用（缺 `<plotly>`）——plotly 属**可选**依赖，"
+        "核心安装面不含它。需要可视化时执行：pip install 'fault-review-analyzer[dev]'"
     )
 
 try:
@@ -53,8 +57,8 @@ try:
 except ImportError:
     go = None
     logger.warning(
-        "plotly.graph_objects 不可用（缺 `<plotly>`）——plotly 属核心安装面，"
-        "出现本警告说明安装不完整：pip install -e ."
+        "plotly.graph_objects 不可用（缺 `<plotly>`）——plotly 属**可选**依赖，"
+        "核心安装面不含它。需要可视化时执行：pip install 'fault-review-analyzer[dev]'"
     )
 
 
@@ -439,10 +443,11 @@ class ExplainabilityVisualizer:
         """
         if go is None:
             # #44 AC3：降级点必须点名缺失的包**与该装的 extra**，不接受静默/含糊 except。
-            # plotly 是核心安装面（在 `dependencies` 里），出现本告警说明安装本身不完整。
+            # Delphi B3 纠正：plotly 在 `[dev]` 里而**不在** `dependencies` 里，
+            # 所以"核心安装面不完整、pip install -e . 即可修"是错的安装指令。
             logger.warning(
-                "plotly.graph_objects 不可用（缺 `<plotly>`）——plotly 属核心安装面，"
-                "无法创建可视化。修复：pip install -e ."
+                "plotly.graph_objects 不可用（缺 `<plotly>`）——plotly 属**可选**依赖，"
+                "无法创建可视化。安装：pip install 'fault-review-analyzer[dev]'"
             )
             return None
 
