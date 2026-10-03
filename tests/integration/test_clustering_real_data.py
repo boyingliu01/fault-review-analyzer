@@ -191,11 +191,13 @@ class TestClusteringEdgeCases:
         assert result.labels[0] == -1  # 噪声
 
     def test_empty_raises(self):
-        """空数据应抛出异常。"""
+        """空数据应抛出异常（#30：类型化为 ClusteringError）。"""
+        from src.core.exceptions import ClusteringError
+
         analyzer = ClusterAnalyzer(algorithm="hdbscan")
         empty = np.array([]).reshape(0, 3)
 
-        with pytest.raises(ValueError, match="[Ee]mpty"):
+        with pytest.raises(ClusteringError, match="空"):
             analyzer.fit_predict(empty)
 
     def test_cosine_metric(self, clustered_data: np.ndarray):

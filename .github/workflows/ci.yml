@@ -95,15 +95,18 @@ jobs:
       # -m "not e2e"：e2e 需要真实 DEVCLOUD_TOKEN（tests/e2e 全域 92 条，实测
       # 全部带 e2e 标记）。不排除时它们在 CI 上只是 skip，但会参与收集与网络预检，
       # 显式排除让「CI 跑的是哪一批」写在命令里而不是写在 skip 里。
+      #
+      # 覆盖率门禁就在这一步**本地**完成：pytest-cov 读 pyproject 的
+      # `[tool.coverage.report] fail_under`（现 82%），不达标即 exit 1。
+      # 这里**故意不再有** "Upload coverage" 步骤（#47，2026-10-03 删除）：
+      # codecov-action 无 token 时对 private 仓库恒失败（`Token required - not
+      # valid tokenless upload`），而 `fail_ci_if_error: false` 把它吞成绿色 ——
+      # 于是那一步从合并进来那天起**一次都没成功过**，却每次留 3 行 error 日志，
+      # 且"结构性失败"与"上传服务抖动"在观感上无从区分。
+      # ⇒ 删掉不会让覆盖率失去牙齿（判定全在下面这条命令里完成）；
+      #   将来真要覆盖率趋势，连同 `CODECOV_TOKEN`（仓库 secrets，严禁入库）
+      #   与 `fail_ci_if_error: true` 一起加回，不要留"无 token + 失败不阻塞"的中间态。
       run: pytest tests/ -m "not e2e" --cov=src --cov-report=xml --cov-report=term
-
-    - name: Upload coverage
-      # 只在矩阵的一个版本上传：三份同名报告只会让 codecov 比较结果互相覆盖
-      if: matrix.python-version == '3.12'
-      uses: codecov/codecov-action@v4
-      with:
-        files: ./coverage.xml
-        fail_ci_if_error: false
 
   smoke:
     # 离线冒烟：不联网、不需要任何 API key。`actions/checkout` 本身就是 fresh clone，

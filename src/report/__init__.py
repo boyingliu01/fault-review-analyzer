@@ -13,6 +13,7 @@ from .generator import (
     ReportType,
     TableData,
     build_single_report_payload,
+    normalize_degradations,
     parse_report_format,
 )
 from .models import AnalysisReport, BatchReport, ClusterReport, ReportSection
@@ -27,6 +28,7 @@ __all__ = [
     "REPORT_FILE_EXTENSIONS",
     "parse_report_format",
     "build_single_report_payload",
+    "normalize_degradations",
     "AnalysisReport",
     "BatchReport",
     "ClusterReport",

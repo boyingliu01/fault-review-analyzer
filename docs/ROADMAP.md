@@ -47,12 +47,48 @@
 （`src/clustering/analyzer.py:22`、`:96`；调用侧 `src/analyzer/handlers/cluster.py:105`），
 没有簇中心持久化，也没有 `predict` 路径。HDBSCAN 本身不提供增量拟合。
 
-**相关的已开单债务**：**#39** — `src/feedback/trigger.py` 的 `RetrainingTrigger` 生产零构造，
+**相关的已开单债务**：~~**#39** — `src/feedback/trigger.py` 的 `RetrainingTrigger` 生产零构造，
 名字像"触发重训"实则只返回文案。它是本条目的占位钩子：增量聚类落地时，**要么把 #39 的
-触发器接到真实重算入口，要么删掉那个类**，不能留着当装饰。
+触发器接到真实重算入口，要么删掉那个类**，不能留着当装饰。~~
+→ **#39 已于 2026-10-02 裁定为「删除」并落地**：`src/feedback/trigger.py`、`tests/feedback/
+test_retraining_trigger.py`、`src/feedback/__init__.py` 的 re-export，以及
+`example_feedback.py`/`debug_recommendations.py` 两个调用示例一并移除。依据是该 issue 自己的
+判据——"触发"是假的（`:126-136` 认真拼出的 `training_data` 只被 `len()` 用到、`next_steps`
+是四条给人看的中文步骤，无调用方、不落库、不入队），且阈值硬编码、`AppConfig` 无对应字段。
+**本条目因此不再有占位钩子**：增量聚类落地时若要"旧簇失效 → 触发全量重算"，那是**新写**一个
+入口（形态由当时的重算契约决定），不要去找回那个类；长期门禁
+`scripts/scan_zero_reader_assets.py`（`tests/test_zero_reader_assets.py` 锁）会拦住
+"零读者公开类"再次长出来。
 
-**重启条件**：需要先回答"簇中心怎么存、旧簇失效何时触发全量重算"两个问题（决定了 #39 的
-去留），再谈实现。
+**重启条件**：需要先回答"簇中心怎么存、旧簇失效何时触发全量重算"两个问题（#39 已不再是其中
+一环），再谈实现。
+
+### 2.1 根目录一次性脚本已清面（#34 · 2026-10-02）
+
+**背景**：仓库根曾有 **18 个** tracked `.py`，全部躺在 `[tool.ruff].exclude` 里、不在任何
+lint/mypy/覆盖率面上，合计约 2189 行。它们的共同形态是"当时能用、后来没人再看"。
+
+**处置（逐条，不是一刀切；判据见 `output/issue-34-acceptance.md`）**：
+- **删除 16 个**：`fetch_*` 6 个、`validate_and_fix.py`、`validate_api_fields.py`、
+  `parse_swagger.py`、`phase2_real_analysis.py`、`run_explainability_test.py`、
+  `demo_phase1_mock.py`、`demo_phase2_mock.py`、`playwright.config.py`、`example_observability.py`。
+  全部有 git 历史可回退。其中 `playwright.config.py` 值得单记：它**从未被 pytest 加载过**
+  （名字像 pytest 插件，却没有 `pytest_plugins` 引用、也不是 conftest.py——`--browser`/`--headed`
+  实际来自 `pytest-playwright`），且带 **2 处 F821**（`pytest` 未 import，两个 fixture 的装饰器
+  根本求值不了）；因为它在 exclude 里，没有任何门禁报过。
+- **收编 1 个**：`run_cli.py` → `scripts/run_cli.py`（并修掉"`.env` 按 cwd 相对解析 ⇒ 从别的
+  目录调用时静默不载入"的缺陷，改为按仓库根解析）。
+- **寄生测试同批删除**：`tests/test_data_flow_validation.py`、`tests/test_fetch_batch_live.py`
+  ——它们的**全部**断言都 import 上述已删脚本，实现没了就是空壳（且会收集期 ImportError）。
+
+**落地判据（两道长期门禁，不是"这次清干净了"）**：
+- `[tool.ruff].exclude` 的根目录条目**已清零**，由 `tests/test_ruff_exclude_lock.py` 的
+  等值/上限断言 + "根目录条目必须为空"的方向性断言钉住——往清单加一行 = 让一个文件退出 lint
+  门禁，会当场变红。
+- `scripts/scan_zero_reader_assets.py`（`tests/test_zero_reader_assets.py` 锁，含合成仓库双向
+  实测）扫"零读者模块"，防同类资产再次长出来。
+
+**重启条件**：不需要重启。**新增根目录脚本一律拒绝**——正确去处是 `scripts/` 并保持 lint 清洁。
 
 ## 3. 多模态向量化 — 图片进入向量空间（原 #16 · 迭代5 · P3）
 
@@ -118,6 +154,34 @@
 **重启条件**：与研发云团队开会定下回调方式与超时容忍度之后，把结论写成可判假的实现 issue
 （大概率是"补幂等键 + 回调重试"这一类，而不是"做 API"）。
 
+## 6.1 按 commit 取精确 diff 的取数通道（原 #52 AC1 · 2026-10-03 调研结论）
+
+**意图**：复盘对"代码变更"的全部分析应基于**修复提交粒度**的 diff，而不是分支聚合 diff
+（#52 实测 11802887：真实修复 3 插入 1 删除，链路拿到 -1573/+0 的整文件假删除，
+导致本来正确的"编码错误"结论被复审闸门以"证据不足"撤销）。
+
+**调研结论（2026-10-03，实查 `docs/研发云API/` 四份现存契约）**：**本批契约不提供该能力。**
+
+| 接口 | 能力 | 为什么不够 |
+|---|---|---|
+| `task-branch/{taskNo}/changes/content` | 分支聚合 diff | 请求体只有 `{"withContent": bool}`，**无 commitId 参数** |
+| `task-branch/{taskNo}/commit-range` | 仅返回 `headCommitId`(分支创建点) / `lastCommitId`(分支最新点) + repo/branch 元数据 | **无 commit 列表、无 parent**，拼不出 `parent..commit` 单提交 diff |
+| `task-branch/repo-commit-range` | 同类边界信息 | 同上 |
+| `task/{taskNo}/change-file` | 变更文件清单 | 无 diff 内容 |
+
+研发云 UI「提交记录」页能渲染出 4 行 diff ⇒ 该数据**在服务端存在但未开放到本批 API**。
+
+**当前基础（实测）**：`src/api/client.py` 的 `get_commit_diff` 是废弃桩；`get_commits()` 唯一取数
+入口仍是分支聚合接口。本批已让**证据链诚实化**（#52 AC2/AC3：假删除不再静默入库，
+产物显式标注 `diff_scope: "branch-aggregate <head>..<last>"` 与 `diff_unreliable: true`），
+但**没有**解决"拿不到精确 diff"本身。
+
+**缺口**：按 commit 取 diff 的接口开放（或 UI 那套数据的服务端能力开放给 API）。
+
+**重启条件**：研发云团队开放"按 commit/commit-range 取单提交 diff"的接口后，改造 `get_commits()`
+或实现 `get_commit_diff()`，并补一条"修复行必须出现在 `diff_stats`"的锁面测试
+（判据见 #52 AC1/AC4）。在此之前，任何"精确复盘代码变更"的说法都要先看产物里的 `diff_scope`。
+
 ## 7. 面板上仍开着的特性/能力条目（不要重复登记）
 
 | issue | 为什么不关 |
@@ -126,7 +190,7 @@
 | #2 端到端冒烟（真实数据） | 批次 11 的 CI `smoke` job 是**离线**冒烟：只跑 `gen_sample_fixtures.py` + `align_duplicate_conclusions.py --dry-run` 的内容断言（合成 fixture，假 urId 900001+），**不含** `fault-analyzer fetch/analyze/report` 三件套，更不碰真实 API |
 | #3 ~ #6 人工验收 | 从未执行；关单等于谎称已验收 |
 | #17 复发检测引擎 | 出口已可用（`d1f491a`：修路由遮蔽、事件循环阻塞、静默退化），但算法级缺陷未清 → #38 |
-| #18 Streamlit UI 缺口 | 原四条 AC 实测为"1 达成 / 3 未达成"，已把标题与正文**收窄**成剩余三条：聚类散点图未接线（组件齐全但 `src/ui/` 零引用 → #43）、无文本搜索入口、报告不可预览/下载（无 `download_button`） |
+| #18 Streamlit UI 缺口 | 原四条 AC 实测为"1 达成 / 3 未达成"，已把标题与正文**收窄**成剩余三条。其中**聚类散点图接线（#43）已于 2026-10-02 完成**（`ClusterScatterVisualizer` 进 `src/ui/`，带 `on_select` 联动与 UI 层锁面测试），剩两条仍开：无文本搜索入口、报告不可预览/下载（无 `download_button`） |
 | #26 skill 封装分发 | 用户明确要求保留为 issue；决策与预研事实已写在其正文 |
 | #27 之后的编号段 | 工程债与缺陷账，本仓库当前主要工作量；**本表故意不写上界**，新立的债直接落在这里 |
 

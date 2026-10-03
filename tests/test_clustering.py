@@ -55,9 +55,12 @@ class TestClusterAnalyzer:
             assert all(0 <= idx < len(sample_embeddings) for idx in members)
 
     def test_empty_input(self, analyzer):
+        """#30：空输入抛 ClusteringError（不再是裸 ValueError）。"""
+        from src.core.exceptions import ClusteringError
+
         embeddings = np.array([])
 
-        with pytest.raises(ValueError):
+        with pytest.raises(ClusteringError):
             analyzer.fit_predict(embeddings)
 
     def test_single_sample(self, analyzer):

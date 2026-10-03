@@ -15,7 +15,8 @@ def env_vars():
         "API_PATH_PREFIX": os.getenv(
             "API_PATH_PREFIX", "/portal/ai-gateway/devspace/rpc/v3/work-item"
         ),
-        "LLM_PROVIDER": os.getenv("LLM_PROVIDER", "volcengine"),
+        # 无 LLM_PROVIDER（#28）：该字段已删，端点改由 LLM_BASE_URL 决定
+        "LLM_BASE_URL": os.getenv("LLM_BASE_URL", ""),
     }
 
 

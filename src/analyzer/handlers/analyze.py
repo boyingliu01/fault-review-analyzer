@@ -18,7 +18,8 @@ from src.analysis.root_cause.prompts import ROOT_CAUSE_SYSTEM_PROMPT, render_inc
 from src.analyzer.introduce_diff import fetch_introduce_task_diff
 from src.analyzer.labeling import LabelGenerator
 from src.analyzer.reasoning import RootCauseAnalyzer
-from src.analyzer.requirement_context import fetch_requirement_context
+from src.analyzer.requirement_context import degrade_requirement_gaps, fetch_requirement_context
+from src.core.models import DegradationNote
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -220,6 +221,7 @@ class AnalyzeHandler:
         prior_root_causes: list[dict[str, Any]] | None = None,
         introduce_task_diff: str = "",
         incident_context: dict[str, Any] | None = None,
+        degradations: list[DegradationNote] | None = None,
     ) -> dict[str, Any]:
         """Perform enhanced 5-layer deep root cause analysis.
 
@@ -230,6 +232,9 @@ class AnalyzeHandler:
         但 analyzer.analyze() 本身失败**照常抛出** —— 由调用方决定如何处理，
         不在这里静默换成空结果（沿用 AnalysisPipeline 既有语义）。
 
+        降级登记（#32）：三件套取不到时除日志外**显式登记**进 `degradations`，
+        否则读者无法区分"这单没有历史复盘结论"与"复盘结论接口挂了"。
+
         Args:
             task_data: Task data as dict.
             prior_root_causes: 普通根因链路（基于代码 diff）的结论，
@@ -238,6 +243,7 @@ class AnalyzeHandler:
                 （缺陷引入的直接候选证据；空串表示无引入单号）。
             incident_context: 复盘文件附带的关联 Incident 信息（S6, design.md §5；
                 None 时 prompt 与注入前字节级一致）。
+            degradations: 降级登记回写通道（`PipelineResult.degradations`）。
 
         Returns:
             Deep root cause analysis result dict, or empty dict if unavailable.
@@ -263,6 +269,15 @@ class AnalyzeHandler:
                 existing_analysis = self._convert_api_to_existing_analysis(existing_api_data)
             except Exception as e:  # noqa: BLE001 接口返回结构不可控，取不到既有结论时以空结论继续分析即可
                 logger.warning(f"获取故障复盘结论失败，使用空结论: {e}")
+                if degradations is not None:
+                    # 不写异常消息本体（#32 文案边界）：接口异常常带 URL 与响应原文。
+                    degradations.append(
+                        DegradationNote(
+                            step="analyze.existing_fault_analysis",
+                            reason="既有故障复盘结论拉取失败，本次按无历史结论继续",
+                            impact="深度根因分析缺少既有复盘结论作为对照输入",
+                        )
+                    )
 
         # 图片证据注入：把故障单截图提取内容并入描述，
         # 使 5 层深挖基于完整信息（描述+截图）而非残缺文本。
@@ -274,6 +289,14 @@ class AnalyzeHandler:
                 description = f"{description}\n\n## 故障单截图证据\n{evidence}"
         except Exception as e:  # noqa: BLE001 截图证据是增强项（提取器内部已逐图降级），失败退化为纯文本描述
             logger.warning(f"图片证据注入失败(忽略，降级为纯描述): {str(e)[:80]}")
+            if degradations is not None:
+                degradations.append(
+                    DegradationNote(
+                        step="analyze.deep_image_evidence",
+                        reason="深度根因链路的截图证据注入失败，本次按纯文字描述分析",
+                        impact="深度结论缺少截图内容支撑",
+                    )
+                )
 
         # 需求-测试传导链证据采集（例行检查输入，失败时降级为 gap 声明）
         requirement_ctx = RequirementContext()
@@ -282,6 +305,10 @@ class AnalyzeHandler:
         except Exception as e:  # noqa: BLE001 采集内部已逐字段降级，这里兜住未预期异常并显式记 gap，不让整单失败
             logger.warning(f"需求上下文采集失败(降级忽略): {str(e)[:80]}")
             requirement_ctx.data_gaps.append("需求上下文采集过程异常")
+        # data_gaps 并入统一的降级结构（#32 AC②）：它此前只进 FaultAnalysisInput 给 LLM 看，
+        # 不在 PipelineResult 对外字段里 —— 读产物的人看不到"需求链证据没采到"。
+        if degradations is not None:
+            degrade_requirement_gaps(requirement_ctx, degradations)
 
         fault_input = FaultAnalysisInput(
             task_no=task_no,

@@ -11,7 +11,6 @@ from src.feedback.models import (
     FeedbackStatsResponse,
     FeedbackType,
 )
-from src.feedback.trigger import RetrainingTrigger
 
 __all__ = [
     "Feedback",
@@ -23,5 +22,4 @@ __all__ = [
     "FeedbackListResponse",
     "FeedbackStatsResponse",
     "FeedbackManager",
-    "RetrainingTrigger",
 ]

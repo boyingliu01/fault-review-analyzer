@@ -68,6 +68,7 @@ class ReportHandler:
         conclusion_review: dict[str, Any] | None = None,
         delphi_review: dict[str, Any] | None = None,
         improvements: list[dict[str, Any]] | None = None,
+        degradations: list[Any] | None = None,
         format: ReportFormat = ReportFormat.MARKDOWN,
     ) -> str:
         """Generate a report for a task.
@@ -89,6 +90,9 @@ class ReportHandler:
             conclusion_review: 结论域 Delphi 复审记录 (optional).
             delphi_review: 违规域 Delphi 复审记录 (optional).
             improvements: 结构化改进措施（优先于兜底填充句）(optional).
+            degradations: 本次执行的降级登记（`DegradationNote`）(optional)。本层只做
+                透传，不加任何措辞：产物里的文案就是登记点写的文案（#32——降级由登记点
+                显式声明，不在渲染层二次解释，也不许在这里"看情况补一句"）。
             format: 输出格式，默认 markdown。
 
         Returns:
@@ -117,4 +121,5 @@ class ReportHandler:
             conclusion_review=conclusion_review,
             delphi_review=delphi_review,
             improvements=improvements,
+            degradations=degradations,
         )

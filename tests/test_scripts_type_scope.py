@@ -146,7 +146,7 @@ class TestScriptsTypeScopeIsReal:
 
 
 class TestScriptsDeclaredDependencies:
-    """scripts/ 的第三方 import 必须落在 pyproject 声明面内（幽灵依赖门禁）。
+    """scripts/ 与 src/ 的第三方 import 必须落在 pyproject 声明面内（幽灵依赖门禁）。
 
     触发原因（实测）：`scripts/resolve_cos_images.py` 长期 `import requests`，而
     requests 既不在 `dependencies` 也不在任何 extras。本机因为别的包把它传递装上了
@@ -160,22 +160,82 @@ class TestScriptsDeclaredDependencies:
     唯一事实源。未安装的模块在映射里为空 → 同样判为未声明（它必然会在某台机器上
     ImportError），方向正确。
 
-    扫描面只取 tracked 的 `scripts/*.py`：根目录散落的一次性脚本早已被
-    `[tool.ruff]`/`[tool.mypy]` exclude 推出门禁面，纳入本测试只会得到无法处置的红。
+    **扫描面**：tracked 的 `scripts/*.py` + tracked 的 `src/**/*.py`。
+    src/ 面是 issue #44 补上的（2026-10-03）——原先只扫 scripts/，于是
+    `shap`/`matplotlib`/`watchdog` 这三个 `src/` 里的第三方 import 靠
+    `[[tool.mypy.overrides]] ignore_missing_imports` 让 type job 闭嘴，
+    **在 CI 上完全看不见**，而按声明装机的环境里它们恒不可用。
+    根目录散落的一次性脚本仍不纳入：它们早已被 `[tool.ruff]`/`[tool.mypy]`
+    exclude 推出门禁面，纳入只会得到无法处置的红。
     """
 
     def test_no_undeclared_third_party_import(self) -> None:
-        declared = _declared_distribution_names()
-        installed = importlib.metadata.packages_distributions()
-        orphans = sorted(
-            module
-            for module in _third_party_imports(_tracked_scripts())
-            if not (declared & {_normalize(name) for name in installed.get(module, [])})
-        )
+        orphans = _undeclared_modules(sorted(_third_party_imports(_tracked_scripts())))
         assert not orphans, (
             f"scripts/ 导入了未在 pyproject 声明的依赖 {orphans}：本机可能因传递依赖"
             "跑得起来，但 CI/新克隆环境不保证；要么把包补进 dependencies，要么换用"
             "已声明的库（HTTP 客户端是 httpx）"
+        )
+
+    def test_src_has_no_undeclared_third_party_import(self) -> None:
+        """#44 AC1：扫描面扩到 tracked `src/**/*.py`，幽灵依赖无处可藏。
+
+        反证过：**补声明之前**本测试会红在 `['matplotlib', 'shap']` 上（实测输出），
+        补上 `[explain]` extra 后转绿——门禁确实判的是"pyproject 声明面"。
+        """
+        orphans = _undeclared_modules(sorted(_third_party_imports(_tracked_src())))
+        assert not orphans, (
+            f"src/ 导入了未在 pyproject 声明的依赖 {orphans}："
+            "本机可能因传递依赖跑得起来，但按声明装机的环境里恒不可用（#44 形态）；"
+            "要么补进 dependencies，要么声明成可选 extra 并让降级点提示该 extra"
+        )
+
+    def test_undeclared_detector_actually_detects(self) -> None:
+        """**反证**：门禁判据本身必须真会红，而不是"恰好本机都装齐了"。
+
+        用一个人造未声明模块名走**完全相同**的判据函数 `_undeclared_modules`，
+        证明它会把这个模块报出来。没有这条，"扫描面扩到 src/" 可能只是把恒空集合
+        扫了一遍而看起来全绿。
+        """
+        probe = "definitely_not_a_real_distribution_xyz"
+        assert probe in _undeclared_modules([probe]), (
+            "判据对一个人造未声明模块名也判为已声明 ⇒ 门禁恒绿、是摆设"
+        )
+
+    def test_declared_and_installed_are_judged_separately(self) -> None:
+        """判据必须按**声明面**判，不能按"是否已安装"判。
+
+        这两者被混同是一个真实的假绿源：若写成"模块已安装 **且** 已声明才算通过"，
+        那么一个**已声明但本机未安装**的包（正是 #44 里 shap/matplotlib 的处境）
+        会被判为"未安装 ⇒ 不在已声明集合 ⇒ 报未声明"，看似能红；
+        但反过来"未被任何声明覆盖、只是被传递依赖装上"的包会**假绿**——
+        而那正是 scripts/resolve_cos_images.py 的 requests 形态。
+
+        这里直接断言：判据函数的输入只有"模块名集合"与"pyproject 声明面"，
+        不读 `importlib.metadata.packages_distributions()` 的安装状态来放宽结论。
+        """
+        declared = _declared_distribution_names()
+        # `httpx` 是核心依赖里明确声明的
+        assert "httpx" in declared, "httpx 不在声明面内，前提失效"
+        assert "httpx" not in _undeclared_modules(["httpx"]), (
+            "已声明的 httpx 被判为未声明 ⇒ 判据方向错了"
+        )
+
+    def test_scan_face_is_not_empty(self) -> None:
+        """非空性守卫：扫描面被掏空时，"0 个未声明"会伪装成绿色。
+
+        这是本仓 #41 的同族教训（detect-secrets 在非 git 目录里枚举面为空 ⇒
+        "空基线 + 永远绿的比对"）。门槛取保守下界，只拦"被掏空/路径规则写错"，
+        不拦正常增删文件。
+        """
+        src_files = _tracked_src()
+        script_files = _tracked_scripts()
+        assert len(src_files) > 50, (
+            f"src/ 扫描面只剩 {len(src_files)} 个文件（预期 > 50）——"
+            "路径模式写错或被 exclude 掏空，门禁会以「0 个未声明」的形式假绿"
+        )
+        assert len(script_files) > 10, (
+            f"scripts/ 扫描面只剩 {len(script_files)} 个文件（预期 > 10）——同上"
         )
 
 
@@ -198,6 +258,57 @@ def _declared_distribution_names() -> set[str]:
     return names
 
 
+#: import 名 → 发行版名（PEP 503 归一后）的别名表。
+#:
+#: 为什么需要它：`packages_distributions()` 报的是**本机已安装**的发行版，
+#: 而本门禁要判的是"pyproject 声明面是否覆盖该 import"。一个**已声明但本机未安装**
+#: 的包（#44 里 shap/matplotlib 的处境）在 `packages_distributions()` 里根本没有条目，
+#: 若只靠它比对就会把"已声明"误判成"未声明"。别名表补上这层静态映射。
+#:
+#: ⚠️ 只收录**已知**的 import≠发行版 差异；表里没有的模块仍走
+#: `packages_distributions()` 兜底（避免为每个包手写一遍而开始腐烂）。
+_IMPORT_TO_DISTRIBUTION: Final = {
+    "dotenv": "python-dotenv",
+    "yaml": "pyyaml",
+    "sklearn": "scikit-learn",
+    "umap": "umap-learn",
+    "sentence_transformers": "sentence-transformers",
+    "PIL": "pillow",
+    "cv2": "opencv-python",
+    "bs4": "beautifulsoup4",
+    "dateutil": "python-dateutil",
+    "pkg_resources": "setuptools",
+    "OpenSSL": "pyopenssl",
+}
+
+
+def _undeclared_modules(modules: list[str]) -> list[str]:
+    """在给定模块名集合里找出**未被 pyproject 声明面覆盖**的那些。
+
+    判定顺序（任一命中即算已声明）：
+      ① 别名表里映射到的发行版名在声明面内；
+      ② `packages_distributions()` 报的**任一**提供方在声明面内。
+
+    ② 用于覆盖别名表未收录的包（别名为空、或表还没跟上新依赖时），
+    但它**单独不够**——已声明而未安装的包在它眼里是空的（见别名表注释）。
+    """
+    declared = _declared_distribution_names()
+    installed = importlib.metadata.packages_distributions()
+    orphans: list[str] = []
+    for module in modules:
+        alias = _IMPORT_TO_DISTRIBUTION.get(module)
+        if alias is not None and _normalize(alias) in declared:
+            continue
+        providers = {_normalize(name) for name in installed.get(module, [])}
+        if declared & providers:
+            continue
+        # 模块名本身就直接等于某个声明的发行版名（`httpx`、`watchdog` 这类）
+        if _normalize(module) in declared:
+            continue
+        orphans.append(module)
+    return sorted(orphans)
+
+
 def _third_party_imports(paths: list[str]) -> set[str]:
     """解析 tracked 脚本的顶层 import 名，剔除标准库与一等包。"""
     modules: set[str] = set()
@@ -218,13 +329,41 @@ def _third_party_imports(paths: list[str]) -> set[str]:
 _FIRST_PARTY_MODULES: Final = frozenset({"src", "scripts", "__future__"})
 
 
-def _tracked_scripts() -> list[str]:
-    """git 视角的 tracked scripts/*.py（天然不含 gitignored 的 scripts/temp/）。"""
+def _tracked_python(patterns: list[str], *, label: str) -> list[str]:
+    """git 视角的 tracked .py 中**在当前工作区实际存在**的那些。
+
+    用 `git ls-files` 而不是 `rglob`：库内可能有未跟踪的草稿（`scripts/temp/` 同族），
+    按文件系统遍历会把它们纳入门禁面，而 CI 上那些文件根本不存在 ⇒ 本地红、CI 绿。
+    git 的跟踪面两侧一致。
+
+    ⚠️ 但 `git ls-files` 报的是**索引**，索引里可能有工作区已删除、尚未提交的文件
+    （实测：`src/feedback/trigger.py` 被删但仍在索引中）。那种文件读不到内容，
+    逐文件 `ast.parse` 会 `FileNotFoundError` 崩掉整条门禁——而它与"未声明依赖"
+    毫无关系。故按存在性过滤：扫描面 = tracked ∩ 存在。
+    排除掉的那些由 `test_scan_face_is_not_empty` 兜住规模，不会静默掏空。
+    """
     result = subprocess.run(  # noqa: S603
-        ["git", "ls-files", "scripts/*.py"],
+        ["git", "ls-files", *patterns],
         cwd=str(REPO_ROOT),
         capture_output=True,
         text=True,
     )
     assert result.returncode == 0, result.stderr
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    listed = {line.strip() for line in result.stdout.splitlines() if line.strip()}
+    present = sorted(rel for rel in listed if (REPO_ROOT / rel).is_file())
+    missing = sorted(listed - set(present))
+    if missing:
+        # 不判红：索引与工作区不一致是**其它改动在途**的正常状态，不是本门禁的债。
+        # 但必须可见，否则"扫描面被静默缩小"会伪装成绿色。
+        print(f"[{label}] 索引中但工作区不存在（已跳过）：{missing}")
+    return present
+
+
+def _tracked_scripts() -> list[str]:
+    """git 视角的 tracked scripts/*.py（天然不含 gitignored 的 scripts/temp/）。"""
+    return _tracked_python(["scripts/*.py"], label="scripts")
+
+
+def _tracked_src() -> list[str]:
+    """git 视角的 tracked `src/**/*.py`（#44 AC1：把幽灵依赖门禁扩到 src/）。"""
+    return _tracked_python(["src/*.py", "src/**/*.py"], label="src")

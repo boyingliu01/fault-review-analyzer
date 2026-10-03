@@ -7,13 +7,31 @@ from fastapi.testclient import TestClient
 from loguru import logger
 
 from src.analyzer.pipeline import PipelineResult
+from src.api.dependencies import get_cloud_config_manager
 from src.api.server import create_app
+from src.config.manager import ConfigManager
+
+
+def _stub_cloud_config_manager() -> ConfigManager:
+    """`/analyze` 的配置依赖替身：本文件测的是**路由逻辑**，不是配置门。
+
+    #27 把 `/analyze`、`/analyze/batch` 划为"真访问研发云"档，依赖换成
+    `get_cloud_config_manager()`（fail-closed）。本文件关心的是参数校验、结果映射、
+    脱敏，与"进程里有没有研发云凭据"无关——不替换依赖的话每个用例都会先撞上 503，
+    于是要么给测试环境伪装一整套凭据（#27 明确否掉的方案 ① 的翻版），要么这里显式
+    声明"配置门不参与本用例"。
+
+    配置门的**真实行为**（缺凭据必须 503、写明缺哪个变量、配好了必须放行）由
+    `tests/api/test_config_gate.py` 单独锁，不受这里影响。
+    """
+    return ConfigManager().load(validate=False)
 
 
 @pytest.fixture
 def client():
     """Create test client with a valid token."""
     app = create_app(valid_tokens={"test-token-123"})
+    app.dependency_overrides[get_cloud_config_manager] = _stub_cloud_config_manager
     return TestClient(app)
 
 

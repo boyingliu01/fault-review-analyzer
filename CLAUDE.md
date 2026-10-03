@@ -127,7 +127,7 @@ variable overrides（环境变量赢过文件，`.env` 同样从仓库根解析�
 DEVCLOUD_TOKEN=<devcloud-access-token>
 
 # LLM configuration
-LLM_PROVIDER=volcengine
+# 无 LLM_PROVIDER：该配置项已删除（#28），端点完全由 LLM_BASE_URL 决定
 LLM_MODEL=doubao-seed-1-8-251228
 LLM_API_KEY=...
 LLM_BASE_URL=https://ark.cn-beijing.volces.com/api/v3
@@ -141,8 +141,9 @@ EMBEDDING_BASE_URL=https://ark.cn-beijing.volces.com/api/v3
 
 Key config sections:
 - `api.api_key` — 研发云访问令牌 (DEVCLOUD_TOKEN)
-- `llm.provider` / `llm.model` — LLM provider and model
-- `embedding.provider` / `embedding.model` — Embedding provider and model
+- `llm.model` / `llm.base_url` — LLM 模型与端点（**无 `llm.provider`**：该字段已按 #28 删除，
+  它从不影响行为，端点只由 `base_url` 决定）
+- `embedding.provider` / `embedding.model` — Embedding provider and model（**真分发**，与上面相反）
 - `clustering.min_cluster_size` — HDBSCAN minimum cluster size (default: 5, ge=2)
 - `clustering.metric` — Distance metric (cosine)
 - `cache.ttl` — SQLite cache TTL in seconds (default: 86400)

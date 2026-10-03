@@ -1,25 +1,38 @@
-"""Tests for unified exception hierarchy (REQ-1, Issue #9)."""
+"""Tests for unified exception hierarchy (REQ-1, Issue #9; 收窄于 #30)。"""
 
 from pathlib import Path
 
 import pytest
 
 from src.core.exceptions import (
-    AnalysisError,
     ClusteringError,
-    ConfigurationError,
-    DataProcessingError,
     EmbeddingError,
     FaultAnalyzerError,
-    LabelingError,
     LLMError,
-    PreprocessingError,
     ReportGenerationError,
-    RootCauseError,
-    RulesEngineError,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# #30 决断后**保留**的异常类（每个都必须有真实抛出点，见 tests/test_exception_wiring.py）。
+RETAINED_CLASSES = (
+    FaultAnalyzerError,
+    ClusteringError,
+    EmbeddingError,
+    ReportGenerationError,
+    LLMError,
+)
+
+# #30 删除的装饰类。留着它们当"预留位"正是 issue #30 要清的债。
+DELETED_CLASSES = (
+    "AnalysisError",
+    "LabelingError",
+    "RootCauseError",
+    "ConfigurationError",
+    "DataProcessingError",
+    "PreprocessingError",
+    "RulesEngineError",
+)
 
 
 class TestFaultAnalyzerError:
@@ -55,95 +68,63 @@ class TestFaultAnalyzerError:
             raise FaultAnalyzerError("test error")
 
 
-class TestAnalysisError:
-    """Test analysis-specific errors."""
+class TestRetainedErrorsShareTheBase:
+    """保留的每个类都必须挂在基类下（既能单独捕获、也能统一兜底）。"""
 
-    def test_analysis_error_inherits_base(self) -> None:
-        """AnalysisError inherits from FaultAnalyzerError."""
-        error = AnalysisError("analysis failed")
+    @pytest.mark.parametrize("error_cls", RETAINED_CLASSES)
+    def test_inherits_base(self, error_cls: type[FaultAnalyzerError]) -> None:
+        error = error_cls("boom")
         assert isinstance(error, FaultAnalyzerError)
         assert isinstance(error, Exception)
+        with pytest.raises(FaultAnalyzerError):
+            raise error
 
-    def test_clustering_error_inherits_analysis(self) -> None:
-        """ClusteringError inherits from AnalysisError."""
-        error = ClusteringError("no clusters found")
-        assert isinstance(error, AnalysisError)
-        assert isinstance(error, FaultAnalyzerError)
+    @pytest.mark.parametrize("error_cls", RETAINED_CLASSES)
+    def test_to_dict_is_serialisable(self, error_cls: type[FaultAnalyzerError]) -> None:
+        payload = error_cls("boom").to_dict()
+        assert set(payload) == {"error_code", "message", "context"}
+        assert payload["message"] == "boom"
 
-    def test_labeling_error_inherits_analysis(self) -> None:
-        """LabelingError inherits from AnalysisError."""
-        error = LabelingError("LLM timeout")
-        assert isinstance(error, AnalysisError)
-
-    def test_root_cause_error_inherits_analysis(self) -> None:
-        """RootCauseError inherits from AnalysisError."""
-        error = RootCauseError("insufficient data")
-        assert isinstance(error, AnalysisError)
+    def test_each_retained_class_has_a_distinct_error_code(self) -> None:
+        """error_code 是监控聚合键——同一个码出现在两个类上就失去区分度。"""
+        codes = [cls("x").error_code for cls in RETAINED_CLASSES]
+        assert len(codes) == len(set(codes)), f"error_code 重复：{codes}"
 
 
-class TestReportGenerationError:
-    """Test report generation errors."""
+class TestErrorHierarchyCatching:
+    """层次结构仍支持"按类捕获"与"统一兜底"两种写法。"""
 
-    def test_report_error_inherits_base(self) -> None:
-        """ReportGenerationError inherits from FaultAnalyzerError."""
-        error = ReportGenerationError("template not found")
-        assert isinstance(error, FaultAnalyzerError)
+    def test_catch_all_with_base_error(self) -> None:
+        for error_cls in RETAINED_CLASSES:
+            with pytest.raises(FaultAnalyzerError):
+                raise error_cls("x")
 
-    def test_report_error_with_format_context(self) -> None:
-        """Report error can include format context."""
-        error = ReportGenerationError(
-            "unsupported format",
-            context={"format": "xml"},
-        )
-        assert error.context["format"] == "xml"
+    def test_clustering_and_embedding_are_catchable_separately(self) -> None:
+        """两类分别代表"聚类阶段"与"向量通道"，调用方要能分开处置。"""
+        with pytest.raises(ClusteringError):
+            raise ClusteringError("empty")
+        with pytest.raises(EmbeddingError):
+            raise EmbeddingError("circuit open")
+        # 互不误捕
+        assert not issubclass(EmbeddingError, ClusteringError)
+        assert not issubclass(ClusteringError, EmbeddingError)
 
+    def test_llm_error_is_catchable_separately_from_report_and_clustering(self) -> None:
+        """LLMError 与两者平级：前者查网关与配额。"""
+        assert not issubclass(LLMError, ClusteringError)
+        assert not issubclass(LLMError, EmbeddingError)
+        assert not issubclass(LLMError, ReportGenerationError)
 
-class TestConfigurationError:
-    """Test configuration errors."""
+    def test_api_errors_not_in_hierarchy(self) -> None:
+        """API errors are separate (not part of FaultAnalyzerError)."""
+        from src.api.exceptions import APIError
 
-    def test_config_error_inherits_base(self) -> None:
-        """ConfigurationError inherits from FaultAnalyzerError."""
-        error = ConfigurationError("missing API key")
-        assert isinstance(error, FaultAnalyzerError)
-
-
-class TestDataProcessingError:
-    """Test data processing errors."""
-
-    def test_data_processing_error_inherits_base(self) -> None:
-        """DataProcessingError inherits from FaultAnalyzerError."""
-        error = DataProcessingError("invalid data format")
-        assert isinstance(error, FaultAnalyzerError)
-
-    def test_embedding_error_inherits_data_processing(self) -> None:
-        """EmbeddingError inherits from DataProcessingError."""
-        error = EmbeddingError("dimension mismatch")
-        assert isinstance(error, DataProcessingError)
-        assert isinstance(error, FaultAnalyzerError)
-
-    def test_preprocessing_error_inherits_data_processing(self) -> None:
-        """PreprocessingError inherits from DataProcessingError."""
-        error = PreprocessingError("empty input")
-        assert isinstance(error, DataProcessingError)
-
-
-class TestRulesEngineError:
-    """Test rules engine errors."""
-
-    def test_rules_error_inherits_base(self) -> None:
-        """RulesEngineError inherits from FaultAnalyzerError."""
-        error = RulesEngineError("rule not found")
-        assert isinstance(error, FaultAnalyzerError)
+        api_error = APIError("api fail")
+        assert not isinstance(api_error, FaultAnalyzerError)
 
 
 class TestLLMError:
     """批次6 新增：模型通道失败（Issue #9）。"""
-
-    def test_inherits_base_but_not_analysis(self) -> None:
-        """LLMError 与 AnalysisError 平级：前者查网关与配额，后者调 prompt 或补数据。"""
-        error = LLMError("gateway 502")
-        assert isinstance(error, FaultAnalyzerError)
-        assert not isinstance(error, AnalysisError)
 
     def test_carries_transport_context(self) -> None:
         """AC#5：异常携带排查所需上下文，且可序列化。"""
@@ -169,6 +150,40 @@ class TestLLMError:
         assert set(payload["context"]) == {"exception_type"}
 
 
+class TestDeletedDecorationClasses:
+    """#30：删掉的 7 个装饰类**不得**悄悄回来。
+
+    issue #30 原文的判据是"留下 3 个能真正捕获的类胜过 12 个装饰类"。
+    本批接线 3 个 + 保留基类与 LLMError、删掉 7 个零抛出点的。
+    这条测试是**唯一**能阻止"下次有人顺手把它们加回来"的地方——
+    单靠 code review 挡不住。
+    """
+
+    @pytest.mark.parametrize("name", DELETED_CLASSES)
+    def test_class_is_gone(self, name: str) -> None:
+        import src.core.exceptions as module
+
+        assert not hasattr(module, name), (
+            f"`{name}` 被重新定义到 src/core/exceptions.py。"
+            "它在 #30 里因'定义了但从不抛出'被删除；要加回来必须先有一个真实抛出点，"
+            "并在 tests/test_exception_wiring.py 里补上该抛出点的断言"
+        )
+
+    def test_module_exports_exactly_the_retained_set(self) -> None:
+        """模块里的异常类集合必须**恰好**是保留的那 5 个（不多不少）。"""
+        import src.core.exceptions as module
+
+        defined = {
+            name
+            for name, obj in vars(module).items()
+            if isinstance(obj, type) and issubclass(obj, Exception) and not name.startswith("_")
+        }
+        assert defined == {cls.__name__ for cls in RETAINED_CLASSES}, (
+            f"异常类集合与 #30 决断不符：多出 {sorted(defined - {c.__name__ for c in RETAINED_CLASSES})}，"
+            f"缺少 {sorted({c.__name__ for c in RETAINED_CLASSES} - defined)}"
+        )
+
+
 class TestSingleSourceOfTruth:
     """异常体系只允许有一份事实源（#13 的教训：同一职责不留第二份）。"""
 
@@ -181,7 +196,7 @@ class TestSingleSourceOfTruth:
         offenders = list((REPO_ROOT / "src").glob("exceptions.py"))
         assert not offenders, f"出现了第二份异常体系：{offenders}"
 
-    def test_every_analysis_module_imports_from_core(self) -> None:
+    def test_every_analyzer_module_imports_from_core(self) -> None:
         """analyzer 域要用异常时只能从 core 引，避免各自定义局部基类。"""
         offenders: list[str] = []
         for path in (REPO_ROOT / "src" / "analyzer").rglob("*.py"):
@@ -189,41 +204,3 @@ class TestSingleSourceOfTruth:
             if "exceptions import" in text and "from src.core.exceptions" not in text:
                 offenders.append(path.relative_to(REPO_ROOT).as_posix())
         assert not offenders, f"从非 core 位置引入异常体系：{offenders}"
-
-
-class TestErrorHierarchyCatching:
-    """Test that errors can be caught at different hierarchy levels."""
-
-    def test_catch_all_with_base_error(self) -> None:
-        """All custom errors catchable with FaultAnalyzerError."""
-        errors = [
-            AnalysisError("a"),
-            ClusteringError("b"),
-            ReportGenerationError("c"),
-            ConfigurationError("d"),
-            DataProcessingError("e"),
-            RulesEngineError("f"),
-            LLMError("g"),
-        ]
-        for error in errors:
-            with pytest.raises(FaultAnalyzerError):
-                raise error
-
-    def test_catch_analysis_errors_specifically(self) -> None:
-        """Analysis sub-errors catchable with AnalysisError."""
-        for error_cls in [ClusteringError, LabelingError, RootCauseError]:
-            with pytest.raises(AnalysisError):
-                raise error_cls("test")
-
-    def test_catch_data_processing_errors_specifically(self) -> None:
-        """Data processing sub-errors catchable with DataProcessingError."""
-        for error_cls in [EmbeddingError, PreprocessingError]:
-            with pytest.raises(DataProcessingError):
-                raise error_cls("test")
-
-    def test_api_errors_not_in_hierarchy(self) -> None:
-        """API errors are separate (not part of FaultAnalyzerError)."""
-        from src.api.exceptions import APIError
-
-        api_error = APIError("api fail")
-        assert not isinstance(api_error, FaultAnalyzerError)

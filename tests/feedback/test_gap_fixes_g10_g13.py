@@ -157,7 +157,13 @@ class TestExcelExport:
         assert "摘要" in wb.sheetnames
 
     def test_generate_excel_requires_filename(self, tmp_path):
-        """G11: Excel export requires filename and output_dir."""
+        """G11 + #30: Excel export requires filename and output_dir.
+
+        #30 把这里从裸 `ValueError` 换成 `ReportGenerationError`
+        （`error_code=REPORT_001`），故断言按新类型收紧——
+        调用方现在能按类型/错误码区分"参数缺失"与"数据非法"。
+        """
+        from src.core.exceptions import ReportGenerationError
         from src.report.generator import ReportGenerator
 
         data = ReportData(
@@ -168,8 +174,9 @@ class TestExcelExport:
         )
         gen = ReportGenerator(output_dir=tmp_path)
 
-        with pytest.raises(ValueError, match="requires both filename and output_dir"):
+        with pytest.raises(ReportGenerationError, match="filename") as excinfo:
             gen.generate(data, ReportFormat.EXCEL, filename=None)
+        assert excinfo.value.error_code == "REPORT_001"
 
     def test_generate_excel_with_tables(self, tmp_path):
         """G11: Excel export includes table sheets."""

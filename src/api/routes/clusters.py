@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from loguru import logger
 
 from src.analyzer.pipeline import AnalysisPipeline, PipelineConfig
-from src.api.dependencies import get_config_manager
+from src.api.dependencies import get_cloud_config_manager, get_config_manager
 from src.api.server_models import (
     ClusterDetailResponse,
     ClusterInfo,
@@ -32,16 +32,20 @@ _cluster_cache: dict[int, dict[str, Any]] = {}
 )
 async def analyze_clusters(
     task_ids: list[int],
-    config_manager: ConfigManager = Depends(get_config_manager),
+    config_manager: ConfigManager = Depends(get_cloud_config_manager),
 ) -> Any:
     """
     执行聚类分析并更新聚类缓存
 
     运行 HDBSCAN 聚类，并将结果写入内存缓存供 /clusters 查询。
 
+    #27 端点分级：本端点会 `run_clustering(task_ids)`——它经 pipeline 拉取故障单
+    （研发云）并做向量化，因此要 fail-closed。查询类端点（`GET /clusters`、
+    `/clusters/{id}`）只读内存缓存，保持 `validate=False`。
+
     Args:
         task_ids: 待聚类的任务ID列表
-        config_manager: 配置管理器
+        config_manager: 配置管理器（已 fail-closed 校验）
 
     Returns:
         dict: 聚类结果摘要
@@ -117,6 +121,9 @@ async def get_clusters(
 ) -> Any:
     """
     获取聚类列表
+
+    #27 端点分级：本端点只读**进程内内存缓存**，不碰研发云，因此保持
+    `validate=False`——缺云凭据时它仍应可用。
 
     Returns:
         ClusterListResponse: 聚类列表

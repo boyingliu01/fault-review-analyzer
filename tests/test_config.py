@@ -20,7 +20,7 @@ _CONFIG_ENV_VARS = [
     "API_TIMEOUT",
     "API_RETRY",
     "DEVCLOUD_TOKEN",
-    "LLM_PROVIDER",
+    # 无 LLM_PROVIDER（#28）：LLMConfig.provider 已删。
     "LLM_MODEL",
     "LLM_API_KEY",
     "LLM_TEMPERATURE",
@@ -66,21 +66,26 @@ class TestConfigModels:
 
     def test_llm_config_defaults(self):
         config = LLMConfig()
-        assert config.provider == "openai"
         assert config.model == "gpt-4"
         # 0.1 而非 0.2：与 AGENTS.md / .env.example / config.yaml / llm_provider.py
         # 对齐（见 models.LLMConfig.temperature 注释）
         assert config.temperature == 0.1
         assert config.max_tokens == 4096
 
+    def test_llm_config_has_no_provider_field(self):
+        """#28：provider 已删——它从不影响行为，留着就是"能骗人的配置面"。
+
+        反向锁：`ConfigManager._apply_env_overrides` 也不该再读 `LLM_PROVIDER`
+        （否则值会被塞进一个不存在的字段，或静默丢掉），见 `test_llm_provider_env_is_not_read`。
+        """
+        assert not hasattr(LLMConfig(), "provider")
+
     def test_llm_config_custom(self):
         config = LLMConfig(
-            provider="qwen",
             model="qwen-max",
             temperature=0.5,
             max_tokens=8192,
         )
-        assert config.provider == "qwen"
         assert config.model == "qwen-max"
         assert config.temperature == 0.5
         assert config.max_tokens == 8192
@@ -139,7 +144,6 @@ api:
   api_key: "test-key"
   timeout: 60
 llm:
-  provider: "qwen"
   model: "qwen-max"
 """
         )
@@ -148,7 +152,6 @@ llm:
 
         assert config.api.base_url == "https://api.example.com"
         assert config.api.timeout == 60
-        assert config.llm.provider == "qwen"
         assert config.llm.model == "qwen-max"
 
     def test_env_override_config(self, temp_dir):
@@ -212,14 +215,12 @@ api:
   base_url: "https://api.example.com"
   api_key: "test-key"
 llm:
-  provider: "openai"
   model: "gpt-4"
 """
         )
         manager = ConfigManager(config_path=config_file)
         manager.load()
 
-        assert manager.get("llm.provider") == "openai"
         assert manager.get("llm.model") == "gpt-4"
         assert manager.get("nonexistent.key", "default") == "default"
 
@@ -251,19 +252,20 @@ api:
         )
         manager = ConfigManager(config_path=config_file)
         manager.load()
-        manager.set("llm.provider", "qwen")
+        # 用 llm.model 而不是已删的 llm.provider（#28）——本用例测的是 save/load 往返
+        manager.set("llm.model", "qwen-max")
         manager.save()
 
         manager2 = ConfigManager(config_path=config_file)
         config = manager2.load()
-        assert config.llm.provider == "qwen"
+        assert config.llm.model == "qwen-max"
 
     def test_default_config_when_file_not_exists(self, temp_dir):
         nonexistent_file = temp_dir / "nonexistent.yaml"
         manager = ConfigManager(config_path=nonexistent_file)
         config = manager.load(validate=False)
 
-        assert config.llm.provider == "openai"
+        assert config.llm.model == "gpt-4"
         assert config.cache.enabled is True
 
     def test_config_property(self, temp_dir):
@@ -349,7 +351,6 @@ api:
   timeout: 30
   retry: 3
 llm:
-  provider: "openai"
   model: "gpt-4"
   api_key: "llm-key"
   base_url: "https://api.openai.com"
@@ -375,7 +376,6 @@ logging:
         config = manager.load()
 
         assert config.api.base_url == "https://api.example.com"
-        assert config.llm.provider == "openai"
         assert config.embedding.provider == "openai"
         assert config.clustering.algorithm == "hdbscan"
         assert config.cache.enabled is True

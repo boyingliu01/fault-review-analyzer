@@ -331,3 +331,53 @@ def get_detail_by_urid(recs: dict[int, dict[str, Any]], urid: int) -> dict[str, 
     if not rec:
         return {}
     return rec
+
+
+# ---------------------------------------------------------------------------
+# 聚类散点图数据（#43 接线）
+# ---------------------------------------------------------------------------
+def build_cluster_scatter_data(
+    recs: dict[int, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """从复盘记录里抽出聚类散点图所需的（embedding, label, urId, metadata）四元组。
+
+    返回 `None` 表示**这批数据没有向量/簇分配**，调用方必须据此**不渲染**散点图
+    （而不是渲染一张空图或占位图——那等于用一张图冒充一次降维）。
+
+    判据取"每单都同时带非空 `embedding` 与 `cluster_label`"：只带其中一样的记录
+    无法参与降维（`prepare_data` 要求三个列表等长），混进来只会让整张图抛异常。
+
+    排序按 urId：UMAP 的 `random_state` 固定，但输入顺序变了坐标就会变，
+    排序让同一批数据每次渲染出同一张图（也便于测试断言）。
+    """
+    embeddings: list[list[float]] = []
+    labels: list[int] = []
+    task_ids: list[str] = []
+    metadata: list[dict[str, Any]] = []
+
+    for urid in sorted(recs):
+        rec = recs[urid]
+        embedding = rec.get("embedding")
+        label = rec.get("cluster_label")
+        if not embedding or label is None:
+            continue
+        embeddings.append(list(embedding))
+        labels.append(int(label))
+        task_ids.append(str(urid))
+        metadata.append(
+            {
+                "root_cause": primary_cause(rec),
+                "is_violation": bool(rec.get("violations")),
+            }
+        )
+
+    if len(embeddings) < 2:
+        # UMAP 在 n_samples < 2 时无意义（也拿不到 2D 坐标）；1 个点不构成散点图。
+        return None
+
+    return {
+        "embeddings": embeddings,
+        "labels": labels,
+        "task_ids": task_ids,
+        "metadata": metadata,
+    }

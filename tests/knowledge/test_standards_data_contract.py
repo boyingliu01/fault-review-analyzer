@@ -1,0 +1,615 @@
+"""#37：规范链路的锁面 —— 入库的那 183 条规范数据、解析脚本、StandardsMatcher。
+
+## 病灶（issue #37 原文，本文件逐条给判据）
+
+真正在跑的规范链路是
+`scripts/parse_standards.py` → `data/standards/production/*.json`
+→ `StandardsManager` → `ViolationDetector` / `StandardsMatcher`，
+但它有**两个无人看管的面**：
+
+1. **production JSON 从不被测试加载**：`git grep "data/standards" -- tests/` 零命中；
+   `tests/knowledge/conftest.py` 的 `standards_data_dir` 在 `tmp_path` 下**自己手写**
+   两份 mock JSON，`StandardsManager` 的测试全读那份手工数据。于是仓库里真实存在、
+   真正会被 production 优先策略选中的 183 条规则**一次都没被任何测试加载过**。
+2. `scripts/parse_standards.py` 与 `StandardsMatcher` 都**零专属测试**。
+
+判据（issue 原文 §"建议方案"第 4 条）：**任何"手工跑一次生成、结果入库"的产物，
+都必须有一个读入库那份的测试，而不是读 fixture 复刻品。**
+
+## 本文件实测到的额外结论（比 issue 原文更严重，已在契约测试里钉住）
+
+**入库的 `java_coding_standards.json` 无法由当前 `parse_standards.py` 从
+`docs/规范库内容.txt` 复现**——重跑解析得到 **132** 条，入库那份是 **143** 条：
+
+- **11 条只在入库 JSON 里存在**（`J00001601`、`J00007601`、`J000128`~`J000136`），
+  它们的 id 在源文本里**完全搜不到**（`git grep J000128` 只命中该 JSON 自己）；
+- 其余规则**内容漂移**（如 `J000025` 入库标题 `避免Random实例被多线程使⽤`，
+  重跑得 `避免 Random 实例被多线程使⽤`）；
+- 成因是**源文本 2026-03-06 提交（`41e8659`）晚于生成它的脚本与 JSON
+  （均为 2026-07-26 的 `cd0148b`）**，且此后源文本又演进过。⇒ 入库数据是**旧快照**。
+
+**处置边界**：本任务**不重跑解析、不改入库数据**（重跑会静默删掉 11 条已入库规则，
+那是数据决策不是测试决策）。本文件的作用是把这个分歧**变成可判假的事实**：
+`test_committed_data_matches_a_reparse` 用**方向性**断言（入库 ⊇ 重跑 的 id 集合）
+钉住"不许静默缩水"，并把 11 条孤儿登记成常量——将来谁重跑解析，测试会当场报出
+少了哪些，而不是安静地少 11 条。
+
+## 跟踪面（issue 原文的事实更正）
+
+issue 原文说 `git ls-files data/standards` 只跟踪 `production/java_coding_standards.json`
+一个文件——**实测该描述仍然成立**（`security_standards.json` 未跟踪，属 #48）。
+故本文件对两份文件采用**不同的存在性判据**：java 那份断言必须在 git 索引里；
+security 那份只断言"若在工作区存在则必须满足契约"，**不 `git add`**（那是 #48 的范围）。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PRODUCTION_DIR = REPO_ROOT / "data" / "standards" / "production"
+PARSE_SCRIPT = REPO_ROOT / "scripts" / "parse_standards.py"
+
+# 契约字段（#37 取证：id/category/subcategory/title/content/level/code/examples）
+REQUIRED_FIELDS = (
+    "id",
+    "category",
+    "subcategory",
+    "title",
+    "content",
+    "level",
+    "code",
+    "examples",
+)
+VALID_LEVELS = {"强制", "推荐"}
+
+# 条数下界（防"解析退化产出 5 条"式静默缩水，与 #7 的 rules=0 同形状）。
+# 取值 = 实测入库条数向下留 5% 余量，故正常演进不会误报，但读成个位数会立刻红。
+MIN_RULES = {"java_coding_standards.json": 135, "security_standards.json": 35}
+
+# 只在入库 JSON 里、源文本已搜不到的 11 条（见模块 docstring）。
+ORPHANED_JAVA_RULE_IDS = frozenset(
+    {
+        "J00001601",
+        "J00007601",
+        "J000128",
+        "J000129",
+        "J000130",
+        "J000131",
+        "J000132",
+        "J000133",
+        "J000134",
+        "J000135",
+        "J000136",
+    }
+)
+
+# 入库条数（java）。重跑解析得 132 ⇒ 这是"入库 ⊇ 重跑"而不是相等。
+COMMITTED_JAVA_RULE_COUNT = 143
+REPARSED_JAVA_RULE_COUNT = 132
+
+
+def _load_module(path: Path, name: str) -> Any:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec and spec.loader, f"无法加载 {path}"
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _git_ls_files(pattern: str) -> list[str]:
+    proc = subprocess.run(  # noqa: S603
+        ["git", "ls-files", pattern],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert proc.returncode == 0, f"git ls-files 失败：{proc.stderr}"
+    return [ln for ln in proc.stdout.splitlines() if ln.strip()]
+
+
+def _production_files() -> list[Path]:
+    return sorted(PRODUCTION_DIR.glob("*_standards.json"))
+
+
+@pytest.fixture(scope="module")
+def standards_files() -> dict[str, dict[str, Any]]:
+    files = _production_files()
+    assert files, f"找不到任何 production 规范文件：{PRODUCTION_DIR}"
+    return {p.name: json.loads(p.read_text(encoding="utf-8")) for p in files}
+
+
+class TestProductionDataContract:
+    """AC1：对**入库的那份** `data/standards/production/*.json` 做数据契约断言。"""
+
+    def test_production_files_exist(self) -> None:
+        """非空性守卫：枚举面被掏空时，后面所有断言都会"空集合恒真"地假绿。"""
+        files = _production_files()
+        assert len(files) >= 2, (
+            f"production 规范文件少于 2 份（实测 {[p.name for p in files]}）。"
+            "issue #37 的取证面是 java_coding + security 两份"
+        )
+
+    def test_top_level_shape(self, standards_files: dict[str, dict[str, Any]]) -> None:
+        for name, data in standards_files.items():
+            assert isinstance(data, dict), f"{name} 顶层不是对象"
+            for key in ("version", "category", "name", "rules"):
+                assert key in data, f"{name} 缺少顶层键 {key!r}"
+            assert data["category"], f"{name} 的 category 为空"
+            assert isinstance(data["rules"], list), f"{name} 的 rules 不是列表"
+            assert data["rules"], f"{name} 的 rules 为空——静默缩水的第一种形态"
+
+    def test_rule_count_meets_threshold(self, standards_files: dict[str, dict[str, Any]]) -> None:
+        """AC1④：条数不低于阈值（防解析退化式静默缩水）。"""
+        for name, data in standards_files.items():
+            if name not in MIN_RULES:
+                continue
+            count = len(data["rules"])
+            assert count >= MIN_RULES[name], (
+                f"{name} 只剩 {count} 条（下界 {MIN_RULES[name]}）——"
+                "这是解析退化/数据被截断的形态，不是正常演进"
+            )
+
+    def test_required_fields_present_and_non_empty(
+        self, standards_files: dict[str, dict[str, Any]]
+    ) -> None:
+        """AC1①：必备字段齐全且非空。
+
+        `examples` 是**允许为空列表**的（实测 183 条全是 `[]`）——它是可选例证，
+        不是规则本体。除此之外任何一个字段缺失/空串都判红。
+        """
+        offenders: list[str] = []
+        for name, data in standards_files.items():
+            for i, rule in enumerate(data["rules"]):
+                label = f"{name}[{i}] id={rule.get('id')!r}"
+                for field in REQUIRED_FIELDS:
+                    if field not in rule:
+                        offenders.append(f"{label} 缺字段 {field!r}")
+                        continue
+                    value = rule[field]
+                    if field == "examples":
+                        assert isinstance(value, list), f"{label} 的 examples 不是列表"
+                        continue
+                    if not isinstance(value, str) or not value.strip():
+                        offenders.append(f"{label} 的 {field!r} 为空/非字符串：{value!r}")
+        assert not offenders, "production 规范数据契约破损：\n" + "\n".join(offenders[:40])
+
+    def test_level_is_in_whitelist(self, standards_files: dict[str, dict[str, Any]]) -> None:
+        """AC1②：`level ∈ {强制, 推荐}`。
+
+        为什么这条必须有：`StandardsManager._load_category_file` 用
+        `rule_data.get("level", "推荐")` 兜底 ⇒ **字段名写错或值写错不会报错，
+        只会静默降级成"推荐"**，而"强制/推荐"在报告里是不同分量。
+        """
+        offenders: list[str] = []
+        for name, data in standards_files.items():
+            for rule in data["rules"]:
+                if rule.get("level") not in VALID_LEVELS:
+                    offenders.append(f"{name} id={rule.get('id')!r} level={rule.get('level')!r}")
+        assert not offenders, (
+            "以下规则的 level 不在白名单 "
+            f"{sorted(VALID_LEVELS)} 内（会被静默降级成'推荐'）：\n" + "\n".join(offenders[:40])
+        )
+
+    def test_ids_unique_and_match_code(self, standards_files: dict[str, dict[str, Any]]) -> None:
+        """AC1③：`id` 唯一且与 `code` 一致。"""
+        for name, data in standards_files.items():
+            ids = [r.get("id") for r in data["rules"]]
+            assert len(ids) == len(set(ids)), (
+                f"{name} 里有重复 id："
+                f"{sorted({i for i in ids if ids.count(i) > 1})[:10]}——"
+                "重复 id 会让 StandardRule 索引互相覆盖，规则静默丢失"
+            )
+            mismatched = [
+                (r.get("id"), r.get("code")) for r in data["rules"] if r.get("id") != r.get("code")
+            ]
+            assert not mismatched, f"{name} 里 id 与 code 不一致：{mismatched[:10]}"
+
+    def test_subcategory_and_category_non_empty(
+        self, standards_files: dict[str, dict[str, Any]]
+    ) -> None:
+        """AC1④（形状面）：分节信息不得为空——`StandardsMatcher` 的召回文档会用到它。"""
+        for name, data in standards_files.items():
+            bad_sub = [
+                r.get("id") for r in data["rules"] if not str(r.get("subcategory", "")).strip()
+            ]
+            assert not bad_sub, f"{name} 里 subcategory 为空的规则：{bad_sub[:10]}"
+
+
+class TestCommittedDataIsWhatTheChainActuallyLoads:
+    """AC4：**读入库那份**（而不是 fixture 复刻品）才能真正锁住这条链路。"""
+
+    def test_standards_manager_loads_committed_production_data(self) -> None:
+        """默认 `StandardsManager()` 必须真的读到 production 那 183 条。
+
+        这是 issue #37 判据的原话落地：读**入库那份**。修复前测试面全读
+        `tests/knowledge/conftest.py` 手写的 mock，这条链路对测试不可见。
+        """
+        from src.knowledge.manager import StandardsManager
+
+        manager = StandardsManager(data_dir=PRODUCTION_DIR)
+        assert manager.data_dir == PRODUCTION_DIR
+        assert manager.rule_count >= sum(MIN_RULES.values()) - 10, (
+            f"从 production 目录只装载了 {manager.rule_count} 条规则，"
+            f"远低于两份文件的下界之和 {sum(MIN_RULES.values())}——"
+            "说明装载链路没有真的读入库文件"
+        )
+        # 逐条与磁盘 JSON 对齐（不是与 fixture 对齐）
+        on_disk = {
+            r["id"]
+            for p in _production_files()
+            for r in json.loads(p.read_text(encoding="utf-8"))["rules"]
+        }
+        loaded = {r.id for r in manager.get_all_categories()[0].rules}
+        for category in manager.get_all_categories():
+            loaded |= {r.id for r in category.rules}
+        assert loaded == on_disk, (
+            "StandardsManager 实际装载的 id 集合与磁盘 JSON 不一致："
+            f"只装在管理器里={sorted(loaded - on_disk)[:5]}，只装在磁盘上={sorted(on_disk - loaded)[:5]}"
+        )
+
+    def test_default_data_dir_prefers_production(self) -> None:
+        """无参构造必须优先 production（否则上面那条测的就不是产线路径）。"""
+        from src.knowledge.manager import StandardsManager
+
+        manager = StandardsManager()
+        assert manager.data_dir.name == "production", (
+            f"默认规范目录落在 {manager.data_dir}，不是 production——产线与测试读的不是同一份数据"
+        )
+
+    def test_level_passthrough_is_faithful(self) -> None:
+        """`level` 必须**原样透传**：入库几个"强制"就装出几个，不许静默降级。"""
+        from src.knowledge.manager import StandardsManager
+
+        on_disk: dict[str, int] = {}
+        for p in _production_files():
+            data = json.loads(p.read_text(encoding="utf-8"))
+            for rule in data["rules"]:
+                on_disk[rule["level"]] = on_disk.get(rule["level"], 0) + 1
+        manager = StandardsManager(data_dir=PRODUCTION_DIR)
+        loaded = {str(level): len(manager.get_rules_by_level(str(level))) for level in on_disk}
+        assert loaded == on_disk, (
+            f"level 透传失真：磁盘 {on_disk} vs 装载 {loaded}——"
+            "`_load_category_file` 的 `get('level', '推荐')` 兜底会把字段写错的规则静默降级"
+        )
+
+
+class TestCommittedDataMatchesReparse:
+    """把"入库数据 vs 重跑解析"的分歧变成**可判假**的事实。
+
+    这是 issue #37 判据（"手工跑一次生成、结果入库的产物必须有测试读入库那份"）
+    的延伸：#37 只要求"有测试读入库那份"，本组进一步要求**入库那份与生成它的脚本
+    之间的关系是已知的**——否则下次谁重跑脚本，11 条规则会安静消失。
+    """
+
+    def test_committed_java_superset_of_reparse(self) -> None:
+        """**方向性**断言：入库 ⊇ 重跑。重跑**不得**产出入库没有的 id。
+
+        反向（入库有、重跑无）是**已知且已登记**的：那 11 条孤儿。
+        """
+        module = _load_module(PARSE_SCRIPT, "g6_parse_standards")
+        source_txt = REPO_ROOT / "docs" / "规范库内容.txt"
+        if not source_txt.exists():
+            pytest.skip("规范库源文本不在工作区，无法复跑解析")
+        lines = source_txt.read_text(encoding="utf-8").splitlines()
+        reparsed = {r["id"] for r in module.parse_java_standards(lines)["rules"]}
+        committed = {
+            r["id"]
+            for r in json.loads(
+                (PRODUCTION_DIR / "java_coding_standards.json").read_text(encoding="utf-8")
+            )["rules"]
+        }
+        new_ids = reparsed - committed
+        assert not new_ids, (
+            f"重跑解析产出了入库 JSON 里没有的 id：{sorted(new_ids)[:10]}——"
+            "说明入库数据已落后于源文本，且脚本会新增规则；"
+            "重跑前必须先裁定这些新规则的归属（本任务按 #37 边界不重跑、不改数据）"
+        )
+
+    def test_orphaned_rules_are_registered_not_silently_lost(self) -> None:
+        """那 11 条孤儿必须**逐个**登记，且确实在入库数据里。
+
+        这条是"防静默缩水"的承重测试：将来谁重跑 `parse_standards.py`，
+        它会立刻报出少了哪 11 条，而不是让规则数从 143 悄悄变成 132。
+        """
+        committed = json.loads(
+            (PRODUCTION_DIR / "java_coding_standards.json").read_text(encoding="utf-8")
+        )
+        committed_ids = {r["id"] for r in committed["rules"]}
+        lost = sorted(ORPHANED_JAVA_RULE_IDS - committed_ids)
+        assert not lost, (
+            f"登记为孤儿的规则已不在入库数据里：{lost}；"
+            "若是有意删除，请同步收窄本文件的 ORPHANED_JAVA_RULE_IDS 与条数下界"
+        )
+        assert len(ORPHANED_JAVA_RULE_IDS) == 11, (
+            "孤儿条数常量与实测（11 条）不符——请重新取证后同步本常量与模块 docstring"
+        )
+
+    def test_reparse_count_divergence_is_documented(self) -> None:
+        """入库 143 vs 重跑 132 的差值必须等于登记孤儿数（差值不许无声扩大）。"""
+        committed = json.loads(
+            (PRODUCTION_DIR / "java_coding_standards.json").read_text(encoding="utf-8")
+        )
+        assert len(committed["rules"]) == COMMITTED_JAVA_RULE_COUNT, (
+            f"入库 java 规则数从 {COMMITTED_JAVA_RULE_COUNT} 变成 {len(committed['rules'])}；"
+            "变多/变少都要重新取证并同步本常量与 ORPHANED_JAVA_RULE_IDS"
+        )
+        assert len(ORPHANED_JAVA_RULE_IDS) == (
+            COMMITTED_JAVA_RULE_COUNT - REPARSED_JAVA_RULE_COUNT
+        ), "「入库条数 - 重跑条数」与登记的孤儿数不等，说明分歧不止这 11 条"
+
+
+class TestTrackingSurfaceIsReflectedFaithfully:
+    """跟踪面：issue 原文的过期描述已在模块 docstring 更正，此处**如实锁现状**。"""
+
+    def test_java_json_is_tracked(self) -> None:
+        tracked = _git_ls_files("data/standards")
+        assert "data/standards/production/java_coding_standards.json" in tracked, (
+            f"java 规范 JSON 不在 git 索引里：{tracked}"
+        )
+
+    def test_security_json_tracking_state_is_recorded(self) -> None:
+        """security 那份的跟踪状态只**如实记录**，不 `git add`（属 #48 范围）。
+
+        断言方式与跟踪状态无关：若它在工作区存在，就必须满足与 java 同等的契约
+        （由上面 `TestProductionDataContract` 的 parametrize/遍历覆盖）；
+        此处只把"它当前是否被跟踪"变成一个**已知事实**，避免下次有人以为
+        `git ls-files` 的答案变了却没记录。
+        """
+        tracked = set(_git_ls_files("data/standards"))
+        path = "data/standards/production/security_standards.json"
+        exists = (REPO_ROOT / path).exists()
+        if exists and path not in tracked:
+            # 现状（#48）：文件在、未跟踪。任务明确不 `git add`。
+            assert (REPO_ROOT / path).read_text(encoding="utf-8").strip(), (
+                f"{path} 存在但为空——未跟踪可以，空文件不行"
+            )
+        elif exists:
+            assert path in tracked, f"{path} 存在且此前已跟踪，索引状态异常"
+
+
+class TestParseStandardsScriptSlices:
+    """AC2：`parse_standards.py` 的切片级单测（喂小段文本，锁切分结果）。"""
+
+    @pytest.fixture(scope="class")
+    def parser(self) -> Any:
+        return _load_module(PARSE_SCRIPT, "g6_parse_standards_units")
+
+    def test_rule_line_is_parsed_with_id_level_and_title(self, parser: Any) -> None:
+        lines = [
+            "2.4. 异常处理",
+            "2.4.1. 【J000001 】强制：捕获异常后必须处理",
+            "说明：不能空 catch。",
+        ]
+        data = parser.parse_java_standards(lines)
+        assert len(data["rules"]) == 1
+        rule = data["rules"][0]
+        assert rule["id"] == "J000001"
+        assert rule["level"] == "强制"
+        assert rule["code"] == rule["id"], "code 必须与 id 一致"
+        assert rule["title"] == "捕获异常后必须处理"
+        assert rule["subcategory"] == "异常处理", "2.4 应映射到'异常处理'"
+        assert rule["content"], "content 不得为空（回落为 title）"
+
+    def test_recommended_level_is_recognised(self, parser: Any) -> None:
+        lines = ["2.1. 集合处理", "2.1.1. 【J000010 】推荐：指定集合初始大小"]
+        rule = parser.parse_java_standards(lines)["rules"][0]
+        assert rule["level"] == "推荐"
+
+    def test_multiline_title_is_joined(self, parser: Any) -> None:
+        """跨行标题拼接（PDF 硬换行截断）——`_join_multiline_title` 的核心行为。"""
+        lines = [
+            "2.2. 并发处理",
+            "2.2.1. 【J000014 】强制：单例对象必须保证线程安全，",
+            "为单例复用提供保障",
+        ]
+        rule = parser.parse_java_standards(lines)["rules"][0]
+        assert "为单例复用提供保障" in rule["title"], (
+            f"跨行标题未拼接（PDF 硬换行截断）：{rule['title']!r}"
+        )
+
+    def test_continuation_starter_line_is_joined(self, parser: Any) -> None:
+        """续行起始字符（`为`/`了`/`的`…）触发的拼接分支。"""
+        lines = [
+            "2.3. 控制语句",
+            "2.3.1. 【J000020 】强制：必须作",
+            "为单例复用",
+        ]
+        rule = parser.parse_java_standards(lines)["rules"][0]
+        assert "为单例复用" in rule["title"], f"续行拼接失效：{rule['title']!r}"
+
+    def test_compatibility_character_tool_line_is_a_break(self, parser: Any) -> None:
+        """兼容字符 `检查⼯具`（U+2F00 区）必须被当成正文分界，不得拼进标题。
+
+        这是 issue #37 原文点名的形态：PDF 提取文本里 `工` 可能落在 CJK 兼容区，
+        若只匹配 `检查工具` 会漏。
+        """
+        lines = [
+            "2.4. 异常处理",
+            "2.4.1. 【J000002 】强制：禁止吞掉异常，",
+            "检查⼯具：SonarQube",
+        ]
+        rule = parser.parse_java_standards(lines)["rules"][0]
+        assert "检查" not in rule["title"], (
+            f"兼容字符 `检查⼯具` 未被识别为分界行，被拼进了标题：{rule['title']!r}"
+        )
+
+    def test_duplicate_rule_id_is_deduplicated(self, parser: Any) -> None:
+        lines = [
+            "2.1. 集合处理",
+            "2.1.1. 【J000010 】强制：第一条",
+            "2.1.11. 【J000010 】强制：同一条重复出现",
+        ]
+        rules = parser.parse_java_standards(lines)["rules"]
+        assert len(rules) == 1, f"重复 id 未被去重：{[r['id'] for r in rules]}"
+
+    def test_unknown_subsection_falls_back(self, parser: Any) -> None:
+        """未在 `SUBSECTION_MAP` 里的分节不得抛异常，且 subcategory 有确定值。"""
+        lines = ["2.9. 未知分节", "2.9.1. 【J000099 】强制：某条规则"]
+        rules = parser.parse_java_standards(lines)["rules"]
+        assert len(rules) == 1
+        assert rules[0]["subcategory"], "subcategory 不得为空字符串"
+
+    def test_empty_input_yields_empty_rules(self, parser: Any) -> None:
+        data = parser.parse_java_standards([])
+        assert data["rules"] == []
+        assert data["category"] == "java_coding"
+
+    def test_security_rule_numbering_is_sequential(self, parser: Any) -> None:
+        """安全篇的 `SEC-J%05d` 编号必须连续，且 level 恒为"强制"。"""
+        lines = [
+            "前言/目录（让 '5. 数据校验' 不落在下标 0，见下一条测试）",
+            "5. 数据校验",
+            "5.1. 校验跨信任边界传递的不可信数据",
+            "说明：所有外部输入都要校验。",
+            "5.2. 禁止直接使用不可信数据拼接 SQL",
+            "说明：使用参数化查询。",
+        ]
+        data = parser.parse_security_standards(lines)
+        assert len(data["rules"]) == 2, f"安全篇切片解析条数异常：{len(data['rules'])}"
+        assert [r["id"] for r in data["rules"]] == ["SEC-J00001", "SEC-J00002"]
+        assert all(r["level"] == "强制" for r in data["rules"])
+        assert all(r["category"] == "security" for r in data["rules"])
+
+    def test_security_marker_at_line_zero_is_lost(self, parser: Any) -> None:
+        """**已实测的解析器缺陷（登记，不在 #37 边界内修）**：
+
+        `parse_security_standards` 用 `start_idx = 0` 同时表示"初值"与"未找到"，
+        于是当 `"5. 数据校验"` **恰好落在下标 0** 时，它在随后的
+        `if start_idx == 0:` 回退分支里被当成"没找到"，
+        整段安全篇**静默解析成 0 条规则**（返回结构合法但 rules 为空）。
+
+        真实源文本里该标记在第 5219 行（`docs/规范库内容.txt`，实测），
+        所以**当前产线不受影响**——但这是一个"输入边界一变就静默丢整章"的形态，
+        与本仓反复踩的"空结果伪装成正常"同族。此处**如实钉住现状**：
+        改它就属数据/解析行为变更，需另立 issue，不在 #37（补锁面）的边界内。
+        """
+        lines = [
+            "5. 数据校验",
+            "5.1. 校验跨信任边界传递的不可信数据",
+            "说明：所有外部输入都要校验。",
+        ]
+        data = parser.parse_security_standards(lines)
+        assert data["rules"] == [], (
+            "该哨兵缺陷的表现已变化（不再静默丢整章）——"
+            "若已修复，请把本测试改成'下标 0 也能解析出规则'的正向断言，并同步模块 docstring"
+        )
+        assert data["category"] == "security", "返回值结构本身仍合法，正是它难以被发现的原因"
+
+    def test_real_source_places_security_marker_off_line_zero(self, parser: Any) -> None:
+        """上一条缺陷之所以**当前不生效**的承重事实：真实源文本的标记不在下标 0。
+
+        这条把"产线为何没炸"钉成可判假的事实——一旦源文本被裁剪/重排到让
+        `"5. 数据校验"` 顶到第 0 行，安全篇 40 条会**静默归零**，此测试会先红。
+        """
+        source = REPO_ROOT / "docs" / "规范库内容.txt"
+        if not source.exists():
+            pytest.skip("规范库源文本不在工作区")
+        lines = source.read_text(encoding="utf-8").splitlines()
+        hits = [i for i, ln in enumerate(lines) if ln.strip() == "5. 数据校验"]
+        assert hits, "源文本里找不到 '5. 数据校验' 标记——安全篇解析会整体回退"
+        assert hits[0] != 0, (
+            "'5. 数据校验' 落在下标 0 ⇒ 触发 `start_idx = 0` 哨兵缺陷，"
+            "安全篇 40 条会被静默解析成 0 条"
+        )
+
+    def test_security_without_section_marker_returns_empty(self, parser: Any) -> None:
+        """找不到 "5. 数据校验" 时必须返回**空 rules 的结构**而不是抛异常。"""
+        data = parser.parse_security_standards(["一些无关文本"])
+        assert data["rules"] == []
+        assert data["category"] == "security"
+
+    def test_main_writes_both_files_to_given_dir(self, parser: Any, tmp_path: Path) -> None:
+        """`main()` 的落盘行为：`--output-dir` 生效、两份文件都写出（AC2 的端到端面）。
+
+        用 `monkeypatch` 改 `sys.argv` 而不是起子进程——`main()` 只读 argparse
+        与两个输出路径，进程内调用即可覆盖，且不必依赖仓库外文件。
+        """
+        import sys as _sys
+
+        from pytest import MonkeyPatch
+
+        mp = MonkeyPatch()
+        try:
+            source = REPO_ROOT / "docs" / "规范库内容.txt"
+            if not source.exists():
+                pytest.skip("规范库源文本不在工作区")
+            mp.setattr(
+                _sys,
+                "argv",
+                ["parse_standards.py", "--input", str(source), "--output-dir", str(tmp_path)],
+            )
+            parser.main()
+        finally:
+            mp.undo()
+        java_out = tmp_path / "java_coding_standards.json"
+        sec_out = tmp_path / "security_standards.json"
+        assert java_out.exists(), "main() 未写出 java_coding_standards.json"
+        assert sec_out.exists(), "main() 未写出 security_standards.json"
+        java = json.loads(java_out.read_text(encoding="utf-8"))
+        assert len(java["rules"]) == REPARSED_JAVA_RULE_COUNT, (
+            f"main() 落盘的 java 条数（{len(java['rules'])}）与实测重跑值 "
+            f"（{REPARSED_JAVA_RULE_COUNT}）不符——解析行为已变，请重新取证"
+        )
+
+    def test_main_skip_security_keeps_java_only(self, parser: Any, tmp_path: Path) -> None:
+        import sys as _sys
+
+        from pytest import MonkeyPatch
+
+        source = REPO_ROOT / "docs" / "规范库内容.txt"
+        if not source.exists():
+            pytest.skip("规范库源文本不在工作区")
+        mp = MonkeyPatch()
+        try:
+            mp.setattr(
+                _sys,
+                "argv",
+                [
+                    "parse_standards.py",
+                    "--input",
+                    str(source),
+                    "--output-dir",
+                    str(tmp_path),
+                    "--skip-security",
+                ],
+            )
+            parser.main()
+        finally:
+            mp.undo()
+        assert (tmp_path / "java_coding_standards.json").exists()
+        assert not (tmp_path / "security_standards.json").exists(), (
+            "--skip-security 仍写出了安全篇（会覆盖现有数据）"
+        )
+
+    def test_main_missing_input_returns_without_writing(self, parser: Any, tmp_path: Path) -> None:
+        import sys as _sys
+
+        from pytest import MonkeyPatch
+
+        mp = MonkeyPatch()
+        try:
+            mp.setattr(
+                _sys,
+                "argv",
+                [
+                    "parse_standards.py",
+                    "--input",
+                    str(tmp_path / "nope.txt"),
+                    "--output-dir",
+                    str(tmp_path),
+                ],
+            )
+            parser.main()
+        finally:
+            mp.undo()
+        assert not list(tmp_path.glob("*_standards.json")), "输入缺失时仍写出了文件"

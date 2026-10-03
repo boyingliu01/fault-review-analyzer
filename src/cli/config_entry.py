@@ -7,6 +7,18 @@
 `ConfigValidationError(Exception)`，**不是** `ValueError` 的子类——那 9 个分支
 一条都没接到过，配置有问题时用户看到的是一整段 traceback。M5-3 把"缺凭据
 静默放行"改成 fail-closed 之后，这条会变成最常走到的错误路径，必须先渲染对。
+
+## 日志装配与 fail-closed 的先后关系（#35 已定案）
+
+本模块里 `manager.load(...)` 在 `setup_logging(...)` **之前**，且校验失败时
+`setup_logging` 根本不会执行。这个顺序**不能改**：装配必须看见 `--config/-c`
+指定的那份配置（#12 的有意选择），否则 `-c 别的配置` 跑分析时仍按默认级别输出。
+
+于是"校验期间若有人打日志，那条日志必然不受 `LOG_LEVEL`/`LOG_FORMAT` 约束"。
+#35 的处置是**让校验器自己闭嘴**（`ConfigValidator.validate_dict` 零日志）：
+配置错误一个字都没少，只是全部走 `ConfigValidationError.errors` → 本模块的
+逐行彩色渲染这条既有通路。判据见 `tests/config/test_validator_silence.py`。
+因此：**新增校验逻辑不要在校验器里打日志**——它在装配之前，形态不受控。
 """
 
 from pathlib import Path

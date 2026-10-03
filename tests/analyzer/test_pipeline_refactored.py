@@ -581,5 +581,9 @@ class TestCorrelationIdBinding:
 
         assert len(lines) == 1
         logged_cid, message = lines[0].split("|", 1)
-        assert message.strip() == "Analysis pipeline failed"
+        # 消息形态在 #31 后带上了脱敏定位摘要（`Analysis pipeline failed | site=文件:行号 函数()
+        # [异常类型]`）。字符串前缀相等而不是全等：摘要的**内容**由 traceback 决定（断言它
+        # 等于某个固定串会把测试绑死在那一帧的行号上），而"这行仍属于本次执行"由 cid 断言锁。
+        assert message.strip().startswith("Analysis pipeline failed")
+        assert "site=" in message
         assert logged_cid == seen[0] != "-"

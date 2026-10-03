@@ -7,21 +7,55 @@ from typing import Any
 import numpy as np
 from loguru import logger
 
+# 三个可选绘图/解释依赖**各自独立 try**（issue #44 AC4）。
+#
+# 病灶（实测）：原先 `matplotlib.pyplot` + `plotly.express` + `plotly.graph_objects`
+# 挤在**同一个 try** 里，任一 ImportError 就把三者一起置 None。而 `plotly` 是
+# **已声明**依赖、`matplotlib` 曾是**未声明**的 ⇒ 未声明的 matplotlib 缺失会
+# **拖死已声明的 plotly**：现场复现 `import plotly` 成功但 `px`/`go` 均为 None，
+# 且打印的 "Plotting libraries not installed" 在本机是**假话**（plotly 明明装着）。
+# 拆开后每种能力各自降级，告警也各自说清缺的是哪个 extra。
+#
+# ⚠️ 这三支都保持**模块顶层** try（而不是挪进函数）：它们是纯 import 探测，
+# 成本只有一次 import 尝试；且下游 `SHAPExplainer.__init__` 按模块级 `shap is None`
+# 判可用性，挪走会改掉这个契约。本仓"可选依赖不许顶层 import"那条纪律针对的是
+# **重依赖**（torch/hdbscan 族，见 tests/test_dependency_hygiene.py 的
+# FORBIDDEN_ON_SINGLE_TASK_PATH），plotly/matplotlib 不在其列。
 try:
     import shap
 except ImportError:
     shap = None
-    logger.warning("SHAP not installed. Some explainability features will be disabled.")
+    logger.warning(
+        "SHAP 不可用（缺 `<shap>`）——它由可选组 `[explain]` 提供。"
+        "需要根因归因能力时执行：pip install 'fault-review-analyzer[explain]'"
+    )
 
 try:
     import matplotlib.pyplot as plt
-    import plotly.express as px
-    import plotly.graph_objects as go
 except ImportError:
     plt = None
-    go = None
+    logger.warning(
+        "matplotlib 不可用（缺 `<matplotlib>`）——它由可选组 `[explain]` 提供。"
+        "需要 matplotlib 绘图分支时执行：pip install 'fault-review-analyzer[explain]'"
+    )
+
+try:
+    import plotly.express as px
+except ImportError:
     px = None
-    logger.warning("Plotting libraries not installed. Visualization features will be disabled.")
+    logger.warning(
+        "plotly.express 不可用（缺 `<plotly>`）——plotly 属核心安装面，"
+        "出现本警告说明安装不完整：pip install -e ."
+    )
+
+try:
+    import plotly.graph_objects as go
+except ImportError:
+    go = None
+    logger.warning(
+        "plotly.graph_objects 不可用（缺 `<plotly>`）——plotly 属核心安装面，"
+        "出现本警告说明安装不完整：pip install -e ."
+    )
 
 
 @dataclass
@@ -78,7 +112,11 @@ class SHAPExplainer:
         feature_names: list[str] | None = None,
     ):
         if shap is None:
-            raise ImportError("SHAP is not installed. Install with: pip install shap")
+            # #44 AC3：点名 extra，给出可直接执行的安装指令（而不是只写包名）。
+            raise ImportError(
+                "SHAP 不可用（缺 `<shap>`）——它由可选组 `[explain]` 提供。"
+                "需要根因归因能力时执行：pip install 'fault-review-analyzer[explain]'"
+            )
 
         self.model = model
         self.background_data = background_data
@@ -400,7 +438,12 @@ class ExplainabilityVisualizer:
             Plotly图表对象
         """
         if go is None:
-            logger.warning("Plotly not installed. Cannot create visualization.")
+            # #44 AC3：降级点必须点名缺失的包**与该装的 extra**，不接受静默/含糊 except。
+            # plotly 是核心安装面（在 `dependencies` 里），出现本告警说明安装本身不完整。
+            logger.warning(
+                "plotly.graph_objects 不可用（缺 `<plotly>`）——plotly 属核心安装面，"
+                "无法创建可视化。修复：pip install -e ."
+            )
             return None
 
         display_features = features[:top_n]

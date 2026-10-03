@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from loguru import logger
 
 from src.analyzer.pipeline import AnalysisPipeline, PipelineConfig, PipelineResult
-from src.api.dependencies import get_config_manager
+from src.api.dependencies import get_cloud_config_manager, get_config_manager
 from src.api.server_models import (
     BatchAnalyzeRequest,
     BatchAnalyzeResponse,
@@ -66,14 +66,18 @@ def convert_pipeline_result_to_response(
 )
 async def analyze_task(
     request: SingleAnalyzeRequest,
-    config_manager: ConfigManager = Depends(get_config_manager),
+    config_manager: ConfigManager = Depends(get_cloud_config_manager),
 ) -> Any:
     """
     分析单个任务
 
+    #27 端点分级：本端点真的会访问研发云（拉故障单）并可能触发 LLM，因此用
+    `get_cloud_config_manager`——配置不完整时返回 503 并写明缺哪个环境变量，
+    而不是等下游某处用到 `api.api_key` 时炸出个难懂的错误。
+
     Args:
         request: 分析请求
-        config_manager: 配置管理器
+        config_manager: 配置管理器（已 fail-closed 校验）
 
     Returns:
         SingleAnalyzeResponse: 分析结果
@@ -132,14 +136,16 @@ async def analyze_task(
 )
 async def analyze_batch(
     request: BatchAnalyzeRequest,
-    config_manager: ConfigManager = Depends(get_config_manager),
+    config_manager: ConfigManager = Depends(get_cloud_config_manager),
 ) -> Any:
     """
     批量分析任务
 
+    #27 端点分级：与 `/analyze` 同类（访问研发云 + LLM），同样 fail-closed。
+
     Args:
         request: 批量分析请求
-        config_manager: 配置管理器
+        config_manager: 配置管理器（已 fail-closed 校验）
 
     Returns:
         BatchAnalyzeResponse: 分析结果

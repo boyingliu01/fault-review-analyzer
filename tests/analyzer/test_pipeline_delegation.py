@@ -399,7 +399,7 @@ class TestPrepareTaskDataOrderContract:
             order.append("process")
             return processed
 
-        async def _enrich(_task_data: Any, preprocessed: Any) -> str:
+        async def _enrich(_task_data: Any, preprocessed: Any, _degradations: Any = None) -> str:
             order.append("enrich")
             assert preprocessed is processed, "图片证据必须注入刚产出的 ProcessedTask"
             return "截图里的报错文本"
@@ -534,7 +534,20 @@ class TestCodeAnalysisOrchestration:
 
     @pytest.mark.asyncio
     async def test_pure_deletion_diff_skips_violation_screening(self) -> None:
-        """删除行不是"本次引入的代码"：证据为空就不该送去初筛（11964851 误报根因）。"""
+        """删除行不是"本次引入的代码"：证据为空就不该送去初筛（11964851 误报根因）。
+
+        **两个门槛各自独立，别再把它们混为一谈**（#29 拆开）：
+
+        - 违规初筛：证据面是**新增行**（`collect_diff_content`）⇒ 纯删除仍不送初筛
+          （本测试的意图，判据是下面 `mock_detect.call_count == 0`）；
+        - LLM 语义分析：证据面是**原始 diff（含删除行）**⇒ 纯删除**必须**送
+          （`llm_analyze_code_diff` 的 prompt 明确要求区分"删除代码"与"移入条件分支"）。
+
+        历史说明：本测试原先还断言 `mock_llm.await_count == 0`，那是两个门槛曾共用
+        `all_diff_content` 的**偶然耦合**——它锁住的正是 #29 要修的那个缺陷本身，
+        而不是本测试声称的"初筛被跳过"。该断言已按 #29 修正（见
+        `output/issue-29-acceptance.md` 的记账段），意图判据不变。
+        """
         pipeline = _make_pipeline(use_llm=True)
         task = self._task('@@ -1,3 +1,2 @@\n- System.out.println("x");\n ctx')
         result = PipelineResult(task_id=12345)
@@ -544,11 +557,16 @@ class TestCodeAnalysisOrchestration:
             patch.object(pipeline, "_llm_analyze_code_diff", new_callable=AsyncMock) as mock_llm,
             patch.object(pipeline, "_detect_violations") as mock_detect,
         ):
+            mock_llm.return_value = "删除了 println"
             await pipeline._analyze_code_changes(task, result)
 
-        assert mock_llm.await_count == 0
         assert mock_detect.call_count == 0
         assert result.code_change_analysis is not None, "分析本身仍应产出，只是没有新增行证据"
+        # #29：纯删除 ⇒ LLM 语义分析**确被调用**（原始 diff 就是它要看的证据）
+        assert mock_llm.await_count == 1, (
+            "纯删除型变更必须进 LLM 语义分析：入参是含删除行的原始 diff，"
+            "prompt 就是按它设计的（#29）"
+        )
 
 
 class TestRequirementContextReachesProductionChain:

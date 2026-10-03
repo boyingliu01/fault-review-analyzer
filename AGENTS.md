@@ -46,10 +46,39 @@ output/               # 生成报告 (可安全清理)
     双写漂移，有契约测试 `TestRangeChecksDelegateToPydantic` 钉住）。
   - `fault-analyzer config set` **拒绝写入任何 `*_api_key`**：默认路径解析后它写的就是**仍在版本库内**的
     `config/config.yaml`（见下方 Security 段）。凭据只走 `.env` / 环境变量。
-  - 已知未覆盖：API 服务面 `src/api/dependencies.py:get_config_manager()` 不做校验（fail-closed 目前只
-    覆盖 CLI；外送公网那条硬不变量由 `src/analyzer/llm_provider.py` 在构造点拦住）→ issue #27；
-    `llm.provider` 是从不生效的装饰字段 → issue #28；`llm.temperature` 的"< 0.2"也只是文档约定。
-    三项的处置与理由见 `docs/研发云集成改造方案.md` §4-3 末尾。
+  - ✅ **API 服务面已接校验（#27 已落地，2026-10-03）**：按**端点分级**，不是 `lifespan` 一刀切
+    （`create_app()` 同时是 30+ 个 API 测试的直接入口，`with TestClient(app)` 会跑 lifespan）。
+    真访问研发云/触发 LLM 的（`POST /analyze`、`/analyze/batch`、`/clusters/analyze`、job worker
+    工厂）走 `src/api/dependencies.py::get_cloud_config_manager()` —— fail-closed，失败返回 **503**
+    并在 `detail.required_env` 写明缺哪个变量；只读缓存类（`/health`、`GET /clusters`、
+    `/clusters/{id}`、`/reports/{id}`、`/tasks/{id}/result`）保持 `validate=False`，无云凭据仍可用。
+    `create_app(validate_config=...)` 把"本进程要不要云凭据"变成**部署声明**：`main()` 传 `True`
+    （缺凭据拒绝启动），测试与只读部署默认 `False`。
+    ⚠️ `get_config_manager()` 返回**manager**（路由要调 `.get_config()`），不是 `load()` 的
+    `AppConfig`——写成 `return ConfigManager().load(...)` 会让所有只读端点挂在 AttributeError 上。
+    判据：`tests/api/test_config_gate.py`（含"缺凭据时只读端点仍可用"与"配好了必须放行"双向）。
+  - ✅ **`llm.provider` 已删（#28 落地，选 B 删字段）**：`create_llm_provider()` 从不读它、一律走
+    OpenAI 兼容客户端，端点只由 `llm.base_url` 决定——留着就是"能骗人的配置面"（配
+    `LLM_PROVIDER=definitely-not-a-real-provider` 照跑）。已同步删 `env_prefix_map` 的
+    `LLM_PROVIDER`、`config list` 展示行、`config/config.yaml`、`.env.example`、`README.md`、
+    `CLAUDE.md`、`config/config.yaml.example`。对照 `embedding.provider` 是**真分发**（按 provider
+    选客户端实现 + `models.EmbeddingConfig` 白名单），保留。
+  - ✅ **校验期日志形态已定案（#35 落地，选候 ③"校验器不打日志"）**：`config_entry` 里
+    `manager.load()` 在 `setup_logging()` **之前**且顺序不能改（#12：装配必须看见 `-c` 指定的那份
+    配置）。于是 `ConfigValidator` 零日志，错误只经 `ConfigValidationError.errors` 交给渲染层——
+    信息没少（逐项清单比 `failed with N errors` 计数更全），"形态不受 `LOG_FORMAT` 约束"的矛盾消失。
+    **新增校验逻辑不要在校验器里打日志**。判据：`tests/config/test_validator_silence.py`。
+  - ✅ **规则装载面已接线（#36 落地）**：唯一装载入口 `RulesEngine` 在构造时按 `AppConfig.rules`
+    决定"装不装内置 + 从哪些目录装外部"，两个旋钮都有"配置取值 ↔ 实际行为"闭环测试；
+    `RULES_CUSTOM_PATH` 已进 `env_prefix_map`（列表型，逗号/分号分隔）；内置规则**唯一事实源 =
+    `src/rules/engine.py::BUILTIN_RULES` 常量**（`src/rules/builtin/*.yaml` 与
+    `src/rules/custom/example_custom_rules.yaml` 三份零读者 YAML 已删，原 9 条 YAML 规则并入常量）。
+    **实测否决了"改读 YAML"**：`yaml.safe_dump(BUILTIN_RULES)` 当场抛
+    `RepresenterError: cannot represent an object re.IGNORECASE`，且 YAML 表达不了 `security-001`
+    的 `flags`/`options`（丢了会让误报率反弹）。判据：`tests/rules/test_reuse_config_loading.py`、
+    `tests/rules/test_builtin_rules_contract.py`。
+  - **仍未覆盖**：`llm.temperature` 的"< 0.2"只是文档约定（`models.LLMConfig` 只卡 `ge=0.0, le=1.0`）。
+    刻意不做：收紧上限会让既有生产配置直接起不来，属需单独裁定的策略变更。
 - Windows 注意: `scripts/sprint-gate.sh` 与 xp-gate 适配器按 `python` / `python3` 探测解释器，仅装 `py` 启动器（PATH 无 `python`）会触发 `Gate MS: working python/python3 not found in PATH` 并阻断；先激活虚拟环境或把 `.venv/Scripts` 加入 PATH。
 - 质量门禁: 本仓库使用 **xp-gate** hooks，随仓库开箱生效、**无需手动安装**。
   - 🔑 **提交前必须激活虚拟环境**（或把 `.venv/Scripts` 加入 PATH）。2026-09-30 实测：钩子可达后，

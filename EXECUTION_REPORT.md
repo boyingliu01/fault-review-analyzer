@@ -140,13 +140,14 @@
 
 ## 执行脚本
 
-为方便你后续使用，已生成以下脚本：
+> ⚠️ **本节已于 2026-10-02 按 #34 更正**：原先列的 3 个脚本里，`demo_phase1_mock.py`
+> 与 `demo_phase2_mock.py` **已删除**（根目录一次性演示脚本，零读者），`run_cli.py`
+> **已收编**为 `scripts/run_cli.py`（并修掉"`.env` 按 cwd 相对解析"的缺陷）。
+> 下表是更正后的现状；逐条处置见 `output/issue-34-acceptance.md`。
 
 | 脚本 | 用途 |
 |------|------|
-| `run_cli.py` | 带.env加载的CLI包装器 |
-| `demo_phase1_mock.py` | 阶段1演示（可查看代码逻辑） |
-| `demo_phase2_mock.py` | 阶段2演示（可查看代码逻辑） |
+| `scripts/run_cli.py` | 带 `.env` 加载（**按仓库根解析**）的 CLI 包装器 |
 
 ---
 
@@ -164,9 +165,7 @@ output/
 └── phase3/ (待生成 - 需要有效Token)
 
 演示脚本：
-├── demo_phase1_mock.py
-├── demo_phase2_mock.py
-└── run_cli.py
+└── scripts/run_cli.py
 ```
 
 ---

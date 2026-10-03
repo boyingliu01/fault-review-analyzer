@@ -23,7 +23,8 @@ _CONFIG_ENV_VARS = [
     "API_TIMEOUT",
     "API_RETRY",
     "DEVCLOUD_TOKEN",
-    "LLM_PROVIDER",
+    # 无 LLM_PROVIDER（#28）：LLMConfig.provider 已删，_apply_env_overrides 不再读它。
+    # 从本清单移除是必要的——留着会让人以为"这个 env 还有人读"。
     "LLM_MODEL",
     "LLM_API_KEY",
     "LLM_TEMPERATURE",

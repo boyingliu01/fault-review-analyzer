@@ -22,9 +22,38 @@ from typing import Any
 from loguru import logger
 
 from src.analysis.root_cause.models import RequirementContext
+from src.core.models import DegradationNote
 
 # 需求描述注入 prompt 的长度上限（避免超长需求文档挤占上下文）
 MAX_REQUIREMENT_DESC_CHARS = 6000
+
+
+def degrade_requirement_gaps(
+    ctx: RequirementContext,
+    degradations: list[DegradationNote],
+    step: str = "requirement_context.data_gaps",
+) -> None:
+    """把 `RequirementContext.data_gaps` 并入统一的降级登记（#32 AC②）。
+
+    为什么需要这一步：`data_gaps` 此前只进 `FaultAnalysisInput` 给 LLM 看，**不在
+    `PipelineResult` 的任何对外字段里**——于是"需求链证据没采到"这件事只存在于给模型的
+    prompt 里，读产物的人（尤其是被转发出去的产物）完全看不到。这里把同一批 gap
+    如实搬到对外产物面，`step` 用登记点标识前缀，便于按来源筛选。
+
+    文案边界：gap 文本由本模块生成（如"单据关系（relationship）拉取失败"），**不含
+    URL/SQL/异常消息本体**——`fetch_requirement_context` 的 except 分支只记类别不记
+    `str(e)`，这里只做搬运，不新增任何可能带敏感原文的内容。
+    """
+    for gap in getattr(ctx, "data_gaps", None) or []:
+        text = str(gap).strip()
+        if text:
+            degradations.append(
+                DegradationNote(
+                    step=step,
+                    reason=text,
+                    impact="需求-测试传导链证据缺失，该维度结论缺少输入依据",
+                )
+            )
 
 
 async def fetch_requirement_context(

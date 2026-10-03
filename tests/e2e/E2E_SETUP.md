@@ -245,5 +245,8 @@ jobs:
 
 - `tests/e2e/conftest.py` - E2E 测试配置和 fixtures
 - `tests/e2e/fixtures/test_data.py` - 测试数据 fixtures
-- `playwright.config.py` - Playwright 配置
+- ~~`playwright.config.py`~~ - **已于 2026-10-02 随 #34 删除**。它从未被 pytest 加载过
+  （名字像 pytest 插件，但既无 `pytest_plugins` 引用、也不是 `conftest.py`）：
+  下面的 `--browser` / `--headed` 来自 **`pytest-playwright` 插件**，不是它。
+  曾用它的人应直接用插件自带的选项与 fixture。
 - `pytest.ini` / `pyproject.toml` - pytest 配置

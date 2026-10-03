@@ -6,7 +6,8 @@ api:
   api_path_prefix: "/portal/ai-gateway/devspace/rpc/v3/work-item"
 
 llm:
-  provider: "volcengine"
+  # 无 provider 项（#28）：LLMConfig.provider 已删——create_llm_provider() 从不读它，
+  # 端点完全由下面的 base_url 决定。配 provider 只会让人以为换供应商只要改这一行。
   model: "doubao-seed-1-8-251228"
   api_key: ""  # Set via LLM_API_KEY env var
   base_url: "https://ark.cn-beijing.volces.com/api/v3"

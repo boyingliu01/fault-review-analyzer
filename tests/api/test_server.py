@@ -9,7 +9,19 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.api import server
+from src.api.dependencies import get_cloud_config_manager
 from src.api.server import create_app
+from src.config.manager import ConfigManager
+
+
+def _stub_cloud_config_manager() -> ConfigManager:
+    """`/analyze` 等"访问研发云"档端点的配置依赖替身（#27）。
+
+    本文件测的是服务装配（认证/CORS/lifespan/路由挂载），与"进程里有没有研发云
+    凭据"无关。不替换依赖的话，凡打到 `/analyze` 的用例都会先撞 503。
+    配置门的真实行为由 `tests/api/test_config_gate.py` 锁，不受此处影响。
+    """
+    return ConfigManager().load(validate=False)
 
 
 def load_start_api_server() -> ModuleType:
@@ -27,6 +39,7 @@ def load_start_api_server() -> ModuleType:
 def client_without_auth_require():
     """创建无认证的测试客户端"""
     app = create_app(valid_tokens=None, allow_unauthenticated=True)
+    app.dependency_overrides[get_cloud_config_manager] = _stub_cloud_config_manager
     return TestClient(app)
 
 
@@ -34,6 +47,7 @@ def client_without_auth_require():
 def client_with_auth():
     """创建有认证的测试客户端"""
     app = create_app(valid_tokens={"test-token-123"})
+    app.dependency_overrides[get_cloud_config_manager] = _stub_cloud_config_manager
     return TestClient(app)
 
 

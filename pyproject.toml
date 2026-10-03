@@ -1,6 +1,6 @@
 [project]
 name = "fault-review-analyzer"
-version = "0.4.1"
+version = "0.5.0"
 description = "AI驱动的故障复盘分析工具"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -110,6 +110,28 @@ e2e = [
     "pytest-playwright>=0.4.0",
     "playwright>=1.40.0",
 ]
+# issue #44：`src/` 里三个第三方 import 的**提供包**此前不在任何声明面内，
+# 靠 `[[tool.mypy.overrides]] ignore_missing_imports` 让 type job 闭嘴，
+# 于是"按声明装机的环境里恒不可用"这件事在 CI 上永远看不见：
+#   shap       -- src/analysis/explainability.py:11（SHAP 归因）
+#   matplotlib -- src/analysis/explainability.py:17（绘图分支）
+#   watchdog   -- src/rules/engine_enhanced.py:81,82（规则热重载）
+# 本机实测 shap=False / matplotlib=False / watchdog=True ⇒ 前两者**恒走降级**。
+#
+# 选**路线 1（声明为可选 extra）**而非路线 2（判定死能力并删除）的理由：
+# 三条 import 都有真实调用点与既有测试（explainability 的降级路径已被
+# tests/analysis/ 覆盖），删除会静默砍掉对外承诺的能力；声明成 extra 则
+# "装上就能用、不装就明确告诉你该装哪个"。
+#
+# ⚠️ 与之配对的是 `[[tool.mypy.overrides]]` 的三条 module 条目**必须继续保留**：
+# 它们的前提是"该包可以不存在"（可选 extra 语义），而不是"我们不想装它"。
+explain = [
+    "shap>=0.44.0",
+    "matplotlib>=3.7.0",
+]
+rules-watch = [
+    "watchdog>=3.0.0",
+]
 
 [project.scripts]
 fault-analyzer = "src.cli.main:app"
@@ -179,8 +201,15 @@ exclude_lines = [
 # "Required test coverage of X% reached"），因此 githooks/adapters/python.sh 与 CI
 # 一律**不再**重复传 --cov-fail-under，避免多处硬编码漂移（曾出现 pyproject=79.9
 # 与文档宣称 80% 不一致）。
-# 基线：2026-09-30 实测裸 `pytest --cov` = 88.99%（2258 passed / 93 deselected）。
-# 此前记录：2026-09-14 `pytest tests/ -m "not e2e" --cov=src` = 86.45%
+# 基线：2026-10-02 实测裸 `pytest --cov` = **88.07%**（2440 passed / 2 skipped /
+# 93 deselected，8863 stmts / 868 miss / 2506 branch / 334 partial）。该批次含
+# #33/#34/#39 的零读者资产清面（删 1010 行源码 + 606 行测试）与并行任务组的改动。
+# ⚠️ 删资产对覆盖率是**双向**的，不要假定期望方向：删掉的 `src/utils/metrics.py`
+# 由 30 条用例覆盖到 ~100%，它离场会把分子分母一起拉低；同批删掉的
+# `tests/test_data_flow_validation.py` 等只影响分子侧的分母不变部分。实测净效应
+# 是 88.99% → 88.07%（−0.92pp），主因是删除的模块本身覆盖率高于全仓均值。
+# 此前记录：2026-09-30 裸 `pytest --cov` = 88.99%（2258 passed / 93 deselected）；
+# 2026-09-14 `pytest tests/ -m "not e2e" --cov=src` = 86.45%
 # （8823 stmts / 993 miss / 2524 branch / 347 partial，1892 passed）。
 # 取 82 而非贴近 86：CI 上 e2e 因无 DEVCLOUD_TOKEN 全部 skip，86.45% 是下界而非
 # 上界，此处留出后续重构批次的波动余量；提高阈值时请同步改写此处基线。
@@ -226,24 +255,20 @@ exclude = [
     # `ruff check src/ tests/` 覆盖。显式逐文件排除（ruff 的 exclude glob
     # 无根目录锚定语义，"/*.py" 会误伤 src/tests，禁止使用）。
     # scripts/ 运维脚本（rerun_*.py 等）保持清洁并持续纳管。
-    "debug_recommendations.py",
-    "demo_phase1_mock.py",
-    "demo_phase2_mock.py",
-    "example_feedback.py",
-    "example_observability.py",
-    "fetch_batch_live.py",
-    "fetch_final.py",
-    "fetch_final_v2.py",
-    "fetch_fixed.py",
-    "fetch_more_tasks.py",
-    "fetch_with_requests.py",
-    "parse_swagger.py",
-    "phase2_real_analysis.py",
-    "playwright.config.py",
-    "run_cli.py",
-    "run_explainability_test.py",
-    "validate_and_fix.py",
-    "validate_api_fields.py",
+    #
+    # ✅ #34 已落地（2026-10-02）：本节原列 **18 个**根目录脚本，现为**空**。
+    # 逐条处置见 `output/issue-34-acceptance.md`；判据是两类动作，不是一刀切：
+    #   · 删除 16 个（`fetch_*` 6 个、`validate_*` 2 个、`parse_swagger.py`、
+    #     `phase2_real_analysis.py`、`run_explainability_test.py`、`demo_*` 2 个、
+    #     `playwright.config.py`、`example_observability.py`）——全部有 git 历史可回退。
+    #     其中 `playwright.config.py` 实测**从未被 pytest 加载**（名字像 pytest 插件，
+    #     却没有 `pytest_plugins` 引用、也不是 conftest.py：`--browser`/`--headed`
+    #     来自 pytest-playwright 插件），且带 2 处 F821（`pytest` 未 import）。
+    #   · 收编 1 个：`run_cli.py` → `scripts/run_cli.py`（补 `.env` 按仓库根解析+lint 清洁）。
+    # `debug_recommendations.py`/`example_feedback.py` 更早（#33/#39 同批）已删。
+    #
+    # ⚠️ **本清单只减不增**，由 `tests/test_ruff_exclude_lock.py` 的等值/上限断言钉住：
+    # 往这里加一行 = 让一个新文件退出 lint 门禁，必须先在评审里说明为什么它不能修。
     # scripts/ 下早期一次性分析/验证脚本（非运维脚本）
     "scripts/run_sample_analysis.py",
     "scripts/parse_standards.py",
@@ -312,6 +337,19 @@ explicit_package_bases = true
 exclude = '^(scripts/temp/|tests/|[^/]+\.py$)'
 warn_return_any = true
 warn_unused_configs = true
+# issue #42：让**失效的 `# type: ignore` 进 CI type 门禁**。
+#
+# 危害不是"漏报真实错误"（未使用的 ignore 不会让真实错误消失；漏报的是"该有 ignore
+# 却没有"，那种情况 mypy 本来就会报 error 并被抓到），而是**死豁免误导后来人**：
+# 读 `src/report/generator.py` 那几行的人会以为这里有类型问题，从而不敢动它。
+# 开工时实测 `mypy src/ --warn-unused-ignores` 报 8 errors / 3 files；本次实跑时
+# 已收敛为 7 errors / 2 files（并行批次各有推进），且**行号已漂移**——
+# issue #42 正文里引用的那组行号是当时的快照，不是现在的判据。
+# **判据一律以命令当场输出为准，不要在文档里钉住会漂移的计数。**
+#
+# ⚠️ 只开这一个开关：**不要**顺手加 `strict = true`——它会一次性放出一批新错误，
+# 与"清死豁免"混在一起就无法逐条判断改动是否必要。要上 strict 请另立 issue。
+warn_unused_ignores = true
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
 check_untyped_defs = true

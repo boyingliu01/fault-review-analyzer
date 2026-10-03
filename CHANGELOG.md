@@ -6,6 +6,82 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-10-03
+
+### 清理 open issue 面板 A 类债务（22 条，sprint-20261003-43）
+
+用户裁定只处置 **A 类**（可判假的债与缺陷，22 条）；B 类人工验收（#3–#6）、
+C 类外部阻塞（#1/#2/#26）、D 类产品决策（#17/#18/#48/#51）共 11 条**只给处置意见、不动代码**。
+按写面切成 6 个互不重叠的工作流，每条 issue 独立全量回归 + 独立验证者复核。
+
+- **fix(api)**: `_unwrap_envelope` —— HTTP 200 但业务 `code` 为失败时，原先被静默吞成**空
+  `TaskInfo`**（调用方看到"查不到"而不是"服务端拒绝"）。现按失败处理并抛异常，消息用服务端
+  `msg` 原文（那是给人看的可读信息，不是 #9 要掩蔽的意外细节）。(#50)
+- **fix(api)**: 假删除不再静默入库 —— `operType=modify` 而 `latestContent` 为空时，原先会把
+  空串当成"整文件删除"合成进 diff。现记 warning + 在产物上标 `diff_unreliable` 与原因；
+  新增 `diff_scope` 常态标注 diff 基线口径（分支聚合 vs 单提交）。(#52)
+- **fix(analyzer)**: 拆开两个 diff 门槛 —— 违规初筛保持 `if all_diff_content:`**不放宽**；
+  LLM 语义分析改为 `has_raw_diff()`，使**纯删除型变更**也能进语义分析（原先被整段跳过）。(#29)
+- **feat(core)**: `PipelineResult.degradations`（`DegradationNote`：step/reason/impact）——
+  四个降级点显式登记"这条结论缺了哪个环节的证据"，reason 不含 URL/SQL/异常消息本体；
+  缺省为 `[]` 而非 `None`，老缓存读出来不会炸。(#32) 唯一渲染载荷
+  `build_single_report_payload` 带上该字段，**四个导出格式同源**。(#49)
+- **fix(analyzer)**: 兜底路径保留"文件:行号+函数+异常类型"**脱敏摘要** + correlation_id，
+  且**未反转既有掩蔽不变式**（哨兵测试继续绿）。(#31)
+- **fix(api)**: API 面**按端点分级**接配置校验（不是 `lifespan` 一刀切）——真访问研发云/触发
+  LLM 的端点 fail-closed 返 **503** 并在 `detail.required_env` 写明缺哪个变量；只读端点无云凭据
+  仍可用。`create_app(validate_config=…)` 把"本进程要不要云凭据"变成**部署声明**。(#27)
+- **refactor(config)**: 删 `llm.provider` —— 它**从不影响行为**（端点只由 `base_url` 决定），
+  却能骗人（配一个不存在的 provider 照跑）。实测证据比 issue 更硬：`scripts/analyze_faults_v2.py`
+  曾按它分支，同一份配置在 CLI 与脚本上**指向不同端点**。(#28)
+- **fix(config)**: 校验器**零日志**，错误只经 `ConfigValidationError.errors` 交给渲染层 ——
+  消除"校验期日志形态不受 `LOG_FORMAT` 约束"的矛盾，信息没少（逐项清单比计数更全）。(#35)
+- **refactor(rules)**: 规则装载面接线 —— 内置规则**唯一事实源 = `BUILTIN_RULES` 常量**
+  （6→15 条），删除三份零读者 YAML。**实测否决了"改读 YAML"**：`yaml.safe_dump(BUILTIN_RULES)`
+  抛 `RepresenterError: cannot represent re.IGNORECASE`，且 YAML 表达不了 `security-001` 的
+  `flags`/`options`（丢了会让误报率反弹）；两份 YAML 与常量的 **id 零重叠**，改读等于静默换掉
+  整个规则集。(#36)
+- **refactor(deps)**: 删除 `src/utils/metrics.py`、`src/feedback/trigger.py` 及其测试/示例 ——
+  实现完整 + 测试齐全 + **生产零引用**（近两迭代无任何采集端）。`re-export 不算读者`，
+  这正是它们藏了三年的方式。(#33, #39)
+- **fix(ui)**: `ClusterScatter` **接线**而非删除（`src/ui/` 真实调用），并新增 **UI 层**接线断言 ——
+  只测组件本身是假绿。(#43)
+- **chore(scripts)**: 根目录 18 个脚本逐条处置（删 16 + 收编 1）；`[tool.ruff].exclude` 根目录
+  条目 **18→0**，并加"只减不增"的等值/上限锁。`playwright.config.py` 走删：它用了
+  `@pytest.fixture` 却没 import pytest，**从未被 pytest 加载**（`--browser` 实来自
+  pytest-playwright 插件），修 F821 只是给死文件做美容。新增可长期运行的判据
+  `scripts/scan_zero_reader_assets.py`。(#34)
+- **fix(gates)**: `.gitleaks.toml` 补 `openai-prefix-key` 规则（RE2-safe，无 lookahead）覆盖
+  **裸 key 形态**，**allowlist 未放宽**。机制更正：issue 说的"无关键字上下文即漏"不成立，
+  真判别子是**值熵 ≥ 3.5**。(#40)
+- **fix(gates)**: detect-secrets 基线生成与 `--check` **共用一条扫描路径** —— 根因不是
+  "walkthrough 重新生成了文件"，而是**重新跟踪了一个 gitignored 产物**（finding 哈希含行号 ⇒
+  每次重跟踪必报"新密钥"，**每笔提交都被拦**）。(#46)
+- **fix(ci)**: 删除失效的 codecov 步骤（无 token 对 private 仓库恒失败），覆盖率门禁仍在。(#47)
+- **fix(deps)**: 各可选依赖**独立降级**，告警点名缺失包与该装的 extra。(#44)
+- **fix(types)**: 清理 9 条失效 `type: ignore` 并打开 `warn_unused_ignores`；**刻意不引入
+  `strict`**（会让既有生产配置起不来），且保留 `generator.py` 的活体 ignore（禁掉会逼出真实
+  类型错误）。(#42)
+- **refactor(core)**: 异常类逐类裁定 —— 接线 3（`ClusteringError`/`EmbeddingError`/
+  `ReportGenerationError`）+ 删类 7，**12→5**；`_EXEMPT_NO_RAISE_SITE` 清空。判据以**行为锁**
+  为主（纯文本锁抓不到 `raise` 写在永不执行分支里）。删除安全性由 **AST 遍历 133 个受跟踪
+  文件**证明无残留引用。(#30)
+- **test(knowledge)**: 补 `data/standards/production/*.json` 的**数据契约测试** ——
+  此前 **183 条生产数据零测试加载**（fixture 全是 tmp_path 下自写的复刻品）；另补解析脚本
+  切片级单测与 `StandardsMatcher` 最小单测。(#37)
+- **fix(feedback)**: 复发检测**顺序不变性** —— 内容派生canonical 排序后才贪心成簇，模式名改为
+  排序后 `task_ids` 的稳定哈希（原为输入下标 + 每次 `uuid4()`）。**RED→GREEN 已交付**（修复前
+  5 failed）。⚠️ `pattern_id` 仍为 `uuid4()`，本批**只保证 `name` 可作去重键**。(#38)
+
+**门禁与回归**：全量（全员静止、Lead 亲跑）**2555 passed / 0 failed / 89.13% / exit 0**
+（基线 2299 passed / 88.99%）；`ruff` 全绿；`mypy src/` 134 files + `mypy scripts/` 45 files 无错。
+
+**诚实登记（未做/未验证，不夸大）**：`tests/e2e/**` **未跑**（需内网 + 真实 `DEVCLOUD_TOKEN`），
+而本批改了 `src/api/`，按 AGENTS.md 属"**发版前必须补跑 `-m e2e`**"的情形；
+两条门禁证据用审计型 `--skip-evidence`（Phase 2 `requirements-reviewed.json`、Phase 4
+`test-alignment-report.json` —— 两者都是**上一 sprint 的产物**，`head_commit` 不符且本 sprint
+无语义对应，**拒绝伪造**）；6 个与 #33/#39 同形的零读者存量**未处置**，已由等值断言锁住增长。
+
 - **fix(tests)**: `TestFilterwarningsAreParseableInEverySupportedEnv` 的 `tomllib` 读取改走
   **函数内** `pytest.importorskip`。前一笔把 `filterwarnings` 判据加进来时直接在函数里
   `import tomllib`，而它是 3.11+ 标准库 ⇒ CI 的 **test (3.10)** job 上该两条以

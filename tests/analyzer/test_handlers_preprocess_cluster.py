@@ -171,7 +171,24 @@ class TestClusterHandlerTexts:
         assert texts == ["[代码变更分析] 改了 a.py [故障描述] 故障正文"]
         assert has_code is True
         commit = analyzer.generate_analysis_text.call_args[0][0][0]
-        assert commit == {
+        # 本测试的意图是"分析文本被前置"（见函数名与上面两行断言）；下面只核对提交视图
+        # **透传的既有键**，用子集判据而不是全等：`to_analysis_commits` 的**精确键集**
+        # 由 `test_handlers_code_analysis.py::TestToAnalysisCommits::test_maps_every_key_exactly`
+        # 单点锁住；在这里再抄一遍全等式会让每次加字段变成两处维护，且失败信息指向本文件
+        # （一个与"加字段"无关的测试），把根因指错地方。#52 加 3 个键时正是这样红过一次。
+        assert {
+            key: commit[key]
+            for key in (
+                "commit_id",
+                "author",
+                "message",
+                "diff",
+                "files_changed",
+                "branch",
+                "repository",
+                "timestamp",
+            )
+        } == {
             "commit_id": "c1",
             "author": "dev",
             "message": "fix",

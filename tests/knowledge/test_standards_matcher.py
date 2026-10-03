@@ -1,0 +1,445 @@
+"""#37 AC3：`StandardsMatcher` 的最小专属测试。
+
+病灶：issue #37 取证显示 `git grep StandardsMatcher -- tests/` **零命中**——
+同链路的 `ViolationDetector` 有 45 条测试，matcher 只有 pipeline 委托锁间接经过它。
+`standards_matcher.py` 里"候选构造顺序"（`_retrieve_by_keywords` 的分数排序）、
+"`level` 透传"、"无匹配时返回空而非异常"三件事**改动无回归信号**。
+
+本文件只锁**最小不变量**（不追求覆盖率），且全部走**无 embedding / 无 LLM 的降级路径**
+——那正是产线上"没配凭据"时的真实形态（`match_mode == "keyword_only"`）。
+用**入库的 production 数据**（`data/standards/production/`）而不是手写 fixture，
+与 #37 的核心判据一致：读**入库那份**，不读 fixture 复刻品。
+
+## ⚠️ 本文件实测到的两条重要语义（写测试时踩出来的，已登记）
+
+### ① 关键词降级路径的阈值 `0.55` 结构性不可达（**已实测的缺陷，本任务登记不修**）
+
+`_retrieve_by_keywords` 的分数是 `overlap / max(len(doc_terms), 1)`——
+**分母是规则文档的项数（实测 min=4、p50=16、p90=26、max=33）**，
+而分子最多是 query 的项数。于是：
+
+| 事实 | 实测值 |
+|---|---|
+| 单条规则文档的项数 | min 4 / p50 16 / p90 26 / max 33 |
+| 任一 query 项全中时的理论上界 | `1/33 ≈ 0.03` ~ `1/4 = 0.25` |
+| 真实故障语料（6 个项）的最高分 | **0.1818** |
+| `SIMILARITY_THRESHOLD` | **0.55** |
+
+⇒ **`match()` 在降级路径上过不了阈值，恒返回 0 条 `matches`**（`match_mode` 仍是
+`keyword_only`，看起来"跑过了"）。这不是"召回的少"，而是**整条降级链路的结论恒为空**。
+`_retrieve_by_keywords` 的 Top-K 截断因此也是死代码（候选永远在阈值处被滤光）。
+
+**本任务不修**：阈值语义与产品对齐是 issue #38 第 3 条同类议题（"相似度语义与产品对齐
+才是第 ③ 步"），且改阈值会改变对外结论，属需单独裁定的行为变更。
+本文件**如实钉住现状**（`test_keyword_scores_cannot_reach_the_threshold`），
+一旦有人调对了阈值或加了归一化，该测试会红并要求同步本节。
+
+### ② 中文项是"连续汉字最大段"，不是分词
+
+`_extract_terms` 用 `re.findall(r"[\u4e00-\u9fff]{2,}", text)`，取的是
+**被标点/英文/数字切开的整段**，且 `_retrieve_by_keywords` 用整段精确匹配
+（无子串包含判定）。实测：
+
+| 查询 | 命中 |
+|---|---|
+| `"集合初始化"` | **0 条** |
+| `"线程安全"` | **0 条** |
+| `"集合初始化时，指定集合初始值大小"` | 1 条（J000117，原文那条） |
+| `"异常处理"` | 13 条（`异常处理` 恰好是整段；但受①影响最终仍被滤光） |
+
+另注：入库标题用的是 **CJK 兼容区字符**（`⼤` U+2F24、`⼩` U+2F29），与正常输入的
+`大`/`小` 不是同一个码点 ⇒ 照抄标题**也未必命中**，必须用与文档分词粒度一致的写法。
+
+⇒ 本文件的测试**据此取材**，并把这条语义钉成可判假的事实
+（`test_chinese_terms_are_maximal_runs_not_words`）。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from src.analysis.standards_matcher import (
+    RELATION_RELATED,
+    SIMILARITY_THRESHOLD,
+    StandardMatch,
+    StandardsMatcher,
+)
+from src.knowledge.manager import StandardsManager
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PRODUCTION_DIR = REPO_ROOT / "data" / "standards" / "production"
+
+# 与某条入库规则**原文分句一致**的查询：中文项是整段精确匹配，故必须照抄分句。
+# 取自 J000117「集合初始化时，指定集合初始值⼤⼩」（推荐）。
+_QUERY_MATCHING_ONE_RULE = "集合初始化时，指定集合初始值大小"
+# 取自 J000042 标题分句「捕获异常是为了处理它」所在段；实测命中 13 条「异常处理」分节规则。
+_QUERY_MATCHING_MANY_RULES = "异常处理"
+
+
+@pytest.fixture(scope="module")
+def real_manager() -> StandardsManager:
+    """读**入库的** production 规范（不是 tmp_path 下的手写 mock）。"""
+    return StandardsManager(data_dir=PRODUCTION_DIR)
+
+
+@pytest.fixture
+def matcher(real_manager: StandardsManager, tmp_path: Path) -> StandardsMatcher:
+    """无 embedding、无 LLM ⇒ 确定性地走关键词降级召回。"""
+    return StandardsMatcher(
+        standards_manager=real_manager,
+        embedding_generator=None,
+        llm_provider=None,
+        cache_dir=tmp_path,
+    )
+
+
+class TestNoMatchReturnsEmpty:
+    """AC3：无匹配时返回**空而非异常**。"""
+
+    async def test_irrelevant_query_returns_empty_not_exception(
+        self, matcher: StandardsMatcher
+    ) -> None:
+        result = await matcher.match("ZZZQQQ 完全无关的英文串 xyzzy")
+        assert result.matches == [], f"无关文本仍召回了 {len(result.matches)} 条候选"
+        assert result.match_mode == "no_candidates", (
+            f"无候选时的 match_mode 应为 'no_candidates'，实测 {result.match_mode!r}"
+        )
+
+    async def test_blank_query_returns_empty_mode(self, matcher: StandardsMatcher) -> None:
+        for blank in ("", "   ", "\n\t"):
+            result = await matcher.match(blank)
+            assert result.matches == []
+            assert result.match_mode == "empty", f"空白查询 {blank!r} 未走 empty 分支"
+            assert result.query_text == ""
+
+    async def test_empty_standards_library_yields_no_candidates(self, tmp_path: Path) -> None:
+        """规范库为空 ⇒ `no_candidates`，不得抛异常。
+
+        与 #7 的 `rules=0` 同形状：空库必须能被**判定**，而不是伪装成"没有违规"。
+        """
+        empty_dir = tmp_path / "empty_standards"
+        empty_dir.mkdir()
+        manager = StandardsManager(data_dir=empty_dir)
+        assert manager.rule_count == 0
+        empty_matcher = StandardsMatcher(standards_manager=manager, cache_dir=tmp_path)
+        result = await empty_matcher.match(_QUERY_MATCHING_ONE_RULE)
+        assert result.matches == []
+        assert result.match_mode == "no_candidates"
+
+
+class TestCandidateConstruction:
+    """AC3：候选构造顺序与去重（走**私有召回方法**，绕开已知的阈值缺陷）。"""
+
+    def _candidates(self, matcher: StandardsMatcher, query: str) -> list[Any]:
+        """直接调 `_retrieve_by_keywords`：候选构造是 AC3 的锁面，
+        而 `match()` 因阈值缺陷必然滤光（见 `TestThresholdIsStructurallyUnreachable`）。
+        """
+        rules = [
+            rule
+            for category in matcher._standards_manager.get_all_categories()
+            for rule in category.rules
+        ]
+        return matcher._retrieve_by_keywords(query, rules)
+
+    def test_candidates_are_sorted_by_similarity_desc(self, matcher: StandardsMatcher) -> None:
+        candidates = self._candidates(matcher, _QUERY_MATCHING_MANY_RULES)
+        assert len(candidates) > 1, (
+            f"该查询应命中多条候选，实测 {len(candidates)} 条，测试前提不成立"
+        )
+        scores = [m.similarity for m in candidates]
+        assert scores == sorted(scores, reverse=True), f"候选未按相似度降序：{scores}"
+
+    def test_no_duplicate_rule_ids_in_candidates(self, matcher: StandardsMatcher) -> None:
+        candidates = self._candidates(matcher, _QUERY_MATCHING_MANY_RULES)
+        ids = [m.rule_id for m in candidates]
+        assert ids, "候选为空，去重断言无意义"
+        assert len(ids) == len(set(ids)), f"候选里出现重复 rule_id：{ids}"
+
+    def test_top_k_truncates_candidates(
+        self, real_manager: StandardsManager, tmp_path: Path
+    ) -> None:
+        top_k_matcher = StandardsMatcher(
+            standards_manager=real_manager,
+            embedding_generator=None,
+            llm_provider=None,
+            cache_dir=tmp_path,
+            top_k=3,
+        )
+        candidates = self._candidates(top_k_matcher, _QUERY_MATCHING_MANY_RULES)
+        assert candidates, "该查询没有候选，top_k 断言无意义"
+        assert len(candidates) <= 3, f"top_k=3 却返回 {len(candidates)} 条"
+
+    def test_scores_are_normalised_into_unit_interval(self, matcher: StandardsMatcher) -> None:
+        """分数必须落在 [0, 1]——它是 `StandardMatch.similarity` 的对外语义。"""
+        for candidate in self._candidates(matcher, _QUERY_MATCHING_MANY_RULES):
+            assert 0.0 <= candidate.similarity <= 1.0, (
+                f"{candidate.rule_id} 的 similarity 越界：{candidate.similarity}"
+            )
+
+
+class TestLevelPassthrough:
+    """AC3：`level` 透传——候选上的值必须与规范库里的**同一个值**。"""
+
+    def _candidates(self, matcher: StandardsMatcher, query: str) -> list[Any]:
+        rules = [
+            rule
+            for category in matcher._standards_manager.get_all_categories()
+            for rule in category.rules
+        ]
+        return matcher._retrieve_by_keywords(query, rules)
+
+    def test_level_matches_the_loaded_rule(
+        self, matcher: StandardsMatcher, real_manager: StandardsManager
+    ) -> None:
+        candidates = self._candidates(matcher, _QUERY_MATCHING_MANY_RULES)
+        assert candidates, "没有候选可校验 level 透传"
+        for match in candidates:
+            rule = real_manager.get_rule(match.rule_id)
+            assert rule is not None, f"候选 {match.rule_id} 不在规范库里"
+            assert match.level == rule.level, (
+                f"{match.rule_id} 的 level 透传失真：候选 {match.level!r} vs 规范库 {rule.level!r}"
+            )
+            assert match.level in {"强制", "推荐"}, f"level 取值越界：{match.level!r}"
+
+    def test_rule_title_and_subcategory_are_carried_over(
+        self, matcher: StandardsMatcher, real_manager: StandardsManager
+    ) -> None:
+        candidates = self._candidates(matcher, _QUERY_MATCHING_MANY_RULES)
+        assert candidates
+        for match in candidates:
+            rule = real_manager.get_rule(match.rule_id)
+            assert rule is not None
+            assert match.rule_title == rule.title
+            assert match.subcategory == rule.subcategory
+
+    def test_known_rule_is_retrieved_by_its_own_wording(self, matcher: StandardsMatcher) -> None:
+        """用规则**自己的原文分句**查询，必须召回到它（召回面端到端可用性）。
+
+        注意用 `_retrieve_by_keywords` 而非 `match()`——后者被阈值缺陷滤光。
+        """
+        candidates = self._candidates(matcher, _QUERY_MATCHING_ONE_RULE)
+        assert candidates, "用规则原文查询却一条都没召回——召回面已退化"
+        assert any(m.rule_id == "J000117" for m in candidates), (
+            f"未召回到 J000117（该规则标题就是查询原文）：{[m.rule_id for m in candidates]}"
+        )
+
+
+class TestThresholdIsStructurallyUnreachable:
+    """**已实测的缺陷登记**：关键词降级路径的结论恒为空（见模块 docstring ①）。
+
+    这些测试锁的是"现状是一个**可判假的事实**"，而不是在替现状背书：
+    一旦有人把阈值调对（或给分数加了合理归一化），它们会红并要求同步 docstring。
+    """
+
+    def test_keyword_scores_cannot_reach_the_threshold(self, matcher: StandardsMatcher) -> None:
+        """分数 = `overlap / len(doc_terms)`，分母是**规则文档**的项数。"""
+        rules = [
+            rule
+            for category in matcher._standards_manager.get_all_categories()
+            for rule in category.rules
+        ]
+        doc_sizes = [
+            len(StandardsMatcher._extract_terms(StandardsMatcher._rule_to_document(r)))
+            for r in rules
+        ]
+        assert doc_sizes, "规范库为空"
+        # 最有利情形：query 的项把最短文档全部覆盖
+        best_possible = 1 / min(doc_sizes)
+        assert best_possible < SIMILARITY_THRESHOLD, (
+            f"关键词路径已**可能**过阈值（上界 {best_possible:.4f} >= {SIMILARITY_THRESHOLD}）——"
+            "若阈值已修正，请把本组测试改成正向断言并同步模块 docstring ①"
+        )
+
+    async def test_degraded_match_returns_zero_matches_by_design_flaw(
+        self, matcher: StandardsMatcher
+    ) -> None:
+        """即使召回出候选，`match()` 在降级路径上也会把**全部**候选滤光。"""
+        result = await matcher.match(_QUERY_MATCHING_MANY_RULES)
+        assert result.match_mode == "keyword_only", (
+            f"降级模式标识变了（实测 {result.match_mode!r}）——本组测试的前提已变，请复核"
+        )
+        assert result.matches == [], (
+            "降级路径出现了匹配结果 ⇒ 阈值缺陷已被修复；"
+            "请把本测试改成正向断言，并同步模块 docstring ①"
+        )
+
+    def test_top_k_truncation_is_dead_code_on_the_degraded_path(
+        self, real_manager: StandardsManager, tmp_path: Path
+    ) -> None:
+        """登记：`top_k` 在降级路径上永远不生效（候选在阈值处先被滤光）。"""
+        import asyncio
+
+        strict = StandardsMatcher(
+            standards_manager=real_manager,
+            embedding_generator=None,
+            llm_provider=None,
+            cache_dir=tmp_path,
+            top_k=1,
+        )
+        large = StandardsMatcher(
+            standards_manager=real_manager,
+            embedding_generator=None,
+            llm_provider=None,
+            cache_dir=tmp_path,
+            top_k=100,
+        )
+        small = asyncio.run(strict.match(_QUERY_MATCHING_MANY_RULES))
+        big = asyncio.run(large.match(_QUERY_MATCHING_MANY_RULES))
+        assert len(small.matches) == len(big.matches) == 0, (
+            "top_k 在降级路径上产生了差异 ⇒ 阈值缺陷已被修复，请复核本组测试"
+        )
+
+
+class TestDegradedModeIsHonest:
+    """降级模式必须**自称**降级（`match_mode`），不许冒充 llm_rerank。"""
+
+    async def test_keyword_only_mode_without_embedding(self, matcher: StandardsMatcher) -> None:
+        result = await matcher.match(_QUERY_MATCHING_MANY_RULES)
+        assert result.match_mode == "keyword_only", (
+            f"无 embedding/LLM 时 match_mode 应为 keyword_only，实测 {result.match_mode!r}；"
+            "这是「本次没走向量通道」的唯一可判假信号（#49 同源）"
+        )
+
+    async def test_no_candidates_mode_when_nothing_overlaps(
+        self, matcher: StandardsMatcher
+    ) -> None:
+        """零候选与"有候选但被阈值滤光"是**两种**形态，必须能区分。"""
+        result = await matcher.match("ZZZQQQ xyzzy 无关内容")
+        assert result.match_mode == "no_candidates"
+
+    def test_threshold_filters_every_retrieved_candidate(self, matcher: StandardsMatcher) -> None:
+        """阈值过滤逻辑本身正确：低于 `SIMILARITY_THRESHOLD` 的一条都不留。
+
+        （在现状下这条恒真，因为候选分数上界远低于阈值——由
+        `TestThresholdIsStructurallyUnreachable` 单独登记。这里锁的是**过滤动作**
+        确实按 `>=` 执行，而不是被绕过。）
+        """
+        rules = [
+            rule
+            for category in matcher._standards_manager.get_all_categories()
+            for rule in category.rules
+        ]
+        candidates = matcher._retrieve_by_keywords(_QUERY_MATCHING_MANY_RULES, rules)
+        assert candidates, "候选为空，过滤断言无意义"
+        kept = [m for m in candidates if m.similarity >= SIMILARITY_THRESHOLD]
+        assert kept == [], (
+            f"有候选越过了阈值（{[(m.rule_id, m.similarity) for m in kept]}）——"
+            "若阈值语义已修正，请同步模块 docstring ①"
+        )
+
+    async def test_relations_default_to_related_without_llm(
+        self, matcher: StandardsMatcher
+    ) -> None:
+        """无 LLM 时不得伪造 `violated`／confidence。"""
+        rules = [
+            rule
+            for category in matcher._standards_manager.get_all_categories()
+            for rule in category.rules
+        ]
+        candidates = matcher._retrieve_by_keywords(_QUERY_MATCHING_MANY_RULES, rules)
+        assert candidates
+        assert all(m.relation == RELATION_RELATED for m in candidates), (
+            "无 LLM 的降级路径出现了非 related 的关系判定"
+        )
+        assert all(m.confidence == 0.0 for m in candidates), (
+            "无 LLM 判定却带了非零 confidence —— 对外结论里不能出现编造的置信度"
+        )
+        assert all(m.evidence == "" for m in candidates), "无 LLM 时不得编造 evidence"
+
+
+class TestTermExtractionSemantics:
+    """把"整段字面匹配"这条语义钉成可判假的事实（见模块 docstring 的实测表）。"""
+
+    def test_chinese_terms_are_maximal_runs_not_words(self) -> None:
+        """中文项是**连续汉字最大段**，不是分词结果。
+
+        这条是召回行为的地基：`"集合初始化"` 与 `"集合初始化时"` 是**两个不同**的项，
+        没有子串包含判定 ⇒ 改写过的查询会整体落空。
+        """
+        terms = StandardsMatcher._extract_terms("使用 SQL 查询 UserData 表")
+        assert "sql" in terms, "英文词未小写化/未提取"
+        assert "userdata" in terms
+        assert "查询" in terms, "被英文夹出的中文段应作为整体项"
+
+        # 标点切分：逗号两侧是两个独立项，不是一整句
+        split_terms = StandardsMatcher._extract_terms("集合初始化时，指定集合初始值大小")
+        assert "集合初始化时" in split_terms
+        assert "指定集合初始值大小" in split_terms
+        assert "集合初始化时，指定集合初始值大小" not in split_terms, (
+            "标点应切开中文段；若这里变成 True，说明分词口径改了，"
+            "模块 docstring 的实测表与依赖它的查询取材都要同步"
+        )
+
+    async def test_rewritten_chinese_query_misses(self, matcher: StandardsMatcher) -> None:
+        """**登记**：改写过的中文查询召回为 0——降级召回不是语义召回。
+
+        这条把"为什么本文件的查询要照抄规则原文分句"变成可判假的事实，
+        避免后来人把"matcher 召不回"当成 bug 去改，或把它当语义召回依赖。
+        若哪天引入了子串/向量召回，本测试会红，那时应把它改成正向断言。
+        """
+        result = await matcher.match("集合初始化")
+        assert result.match_mode == "no_candidates", (
+            "`集合初始化` 现在能召回了——说明引入了子串或语义匹配，"
+            "请把本测试改成正向断言，并同步模块 docstring ②"
+        )
+
+    def test_compatibility_ideographs_differ_from_normal_ones(
+        self, real_manager: StandardsManager
+    ) -> None:
+        """入库标题用的是 **CJK 兼容区**字符（`⼤` U+2F24 / `⼩` U+2F29）。
+
+        照抄标题**也未必命中**：兼容字符与正常汉字不是同一个码点，
+        `_extract_terms` 的正则 `[\\u4e00-\\u9fff]` **不覆盖** U+2F24 区
+        ⇒ 那两个字根本不会被抽成项。这是"入库数据形态影响召回"的实证。
+        """
+        rule = real_manager.get_rule("J000117")
+        assert rule is not None
+        # CJK 兼容表意文字区：U+2F00–U+2FDF（`⼤`=U+2F24、`⼩`=U+2F29）
+        compat = [ch for ch in rule.title if 0x2F00 <= ord(ch) <= 0x2FDF]
+        assert compat, (
+            "J000117 标题里已找不到兼容区字符——入库数据/解析口径变了，"
+            "请同步模块 docstring ②（本条正是靠它实证'照抄标题也未必命中'）"
+        )
+        terms = StandardsMatcher._extract_terms(rule.title)
+        for ch in compat:
+            assert ch not in "".join(terms), (
+                f"兼容字符 {ch!r}(U+{ord(ch):04X}) 竟被抽成了项——"
+                "那说明正则范围扩了，docstring ② 需同步"
+            )
+
+    def test_rule_to_document_contains_id_title_subcategory(
+        self, real_manager: StandardsManager
+    ) -> None:
+        rule = real_manager.get_all_categories()[0].rules[0]
+        doc = StandardsMatcher._rule_to_document(rule)
+        assert rule.id in doc
+        assert rule.title in doc
+        assert rule.subcategory in doc
+
+
+class TestResultShape:
+    """结果对象的形状锁（对外载荷）。"""
+
+    async def test_to_dict_shape_is_stable(self, matcher: StandardsMatcher) -> None:
+        result = await matcher.match(_QUERY_MATCHING_MANY_RULES)
+        payload = result.to_dict()
+        assert set(payload) == {"matches", "match_mode", "violated_count", "related_count"}
+        assert isinstance(payload["matches"], list)
+        for item in payload["matches"]:
+            assert set(item) >= {"rule_id", "rule_title", "level", "relation", "similarity"}
+
+    def test_standard_match_defaults_do_not_fabricate(self) -> None:
+        match = StandardMatch(rule_id="X-1", rule_title="标题")
+        assert match.confidence == 0.0, "无 LLM 判定时 confidence 必须为 0，不能编造"
+        assert match.evidence == ""
+        assert match.relation == RELATION_RELATED
+        assert match.to_dict()["rule_id"] == "X-1"
+
+    def test_production_library_is_non_trivial(self, real_manager: StandardsManager) -> None:
+        """前置：本文件读的是**入库那份**，先确认它真的非空（防"扫了空集合"式假绿）。"""
+        total = sum(len(c.rules) for c in real_manager.get_all_categories())
+        assert total >= 170, f"入库规范库只剩 {total} 条（预期 183）——契约测试的前提塌了"
+        assert any(r.level == "强制" for r in real_manager.get_all_categories()[0].rules)

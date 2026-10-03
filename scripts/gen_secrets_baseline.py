@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -137,12 +138,104 @@ def scan_tree(root: Path, exe: str) -> dict[str, Any]:
     if proc.returncode != 0:
         sys.exit(f"❌ detect-secrets scan 失败 (exit {proc.returncode}):\n{proc.stderr}")
     result: dict[str, Any] = json.loads(proc.stdout)
-    return _normalize(result)
+    # 生成与核对共用同一过滤，避免"生成时丢、核对时不丢"的双写漂移。
+    # ⚠️ 交付树重生成（build_delivery_tree）也走本函数，故交付侧口径自动一致。
+    filtered, dropped = _drop_bare_hex_fingerprints(_normalize(result))
+    if dropped:
+        print(
+            f"   ℹ️  已忽略 {dropped} 处无凭据上下文的裸 hex 指纹（commit SHA / 内容哈希；"
+            "有 token/key/secret 上下文的真凭据不受影响）"
+        )
+    return filtered
 
 
 def _scan(exe: str) -> dict[str, Any]:
     """调用 detect-secrets scan 并返回解析后的基线字典。"""
     return scan_tree(REPO_ROOT, exe)
+
+
+# ---------------------------------------------------------------------------
+# commit SHA / 裸十六进制指纹的上下文过滤（#46 AC2 的结构性修复）
+#
+# 病灶：`HexHighEntropyString`（limit 3.0）**完全无上下文意识**——它只做
+# 「行内被引号括起、字符集 ⊆ hexdigits、香农熵 > 3.0」三件事
+# （见 `.venv/Lib/site-packages/detect_secrets/plugins/high_entropy_strings.py:157-197`）。
+# 40 位 commit SHA 的熵约 3.9，**恒过阈值**，与真凭据在插件眼里一模一样。
+# 实测（`scan_line` 三行对照）：
+#     "commit":    "<40位SHA>"      -> Hex High Entropy String
+#     "api_token": "<32位随机hex>"  -> Hex High Entropy String   ← 真凭据
+#     "random_hex":"<40位随机hex>"  -> Hex High Entropy String   ← 无关键字上下文
+# 即该插件**没有能力**区分这三者，故"判定"必须由本仓补上。
+#
+# 为什么这是**结构性**而非偶发：`.code-walkthrough-result.json` 是 sprint harness
+# 自己整体重写的过程产物，`commit` 字段每次 walkthrough 都变、行号也变，而基线按
+# `(filename, hashed_secret)` 比对 ⇒ **每次 walkthrough 之后提交都被恒判"基线外新发现"**，
+# 处置指引（重跑基线）只是把这一版收进去，下次再红。这与 #46 描述的
+# "误阻断 → 指引解不开 → 开发者只能 --no-verify" 是同一形态。
+#
+# 口径一致性：gitleaks 侧**早已**立过同一规矩——`.gitleaks.toml` 的 `internal-api-token`
+# 规则注释写着 "bare 32-hex matches commit SHA / content hashes and is intentionally
+# NOT covered"，把裸 hex 的判定**限定在有 token 关键字上下文时**。本条是把那条纪律
+# 补到 detect-secrets 一侧，两侧口径对齐。
+#
+# 判据（双向，见 tests/test_gate8_secret_gate.py::TestHexHighEntropyContextGate）：
+#   ① 无凭据关键字上下文的 `Hex High Entropy String` → 丢弃（commit SHA / 内容哈希）；
+#   ② 有 `token|key|secret|password|api_key|…` 上下文的 → **保留**（真凭据仍被抓）。
+# 只放行 ① 而不影响 ②，是本过滤器的全部语义。刻意**不**按文件名豁免：按文件名
+# 豁免会让"该文件里将来真出现凭据"也一起静默，属扩大豁免面。
+_SECRET_CONTEXT_RE = re.compile(
+    r"(?i)(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|private[_-]?key"
+    r"|auth[_-]?token|access[_-]?token|api[_-]?token|refresh[_-]?token|bearer"
+    r"|passw(?:or)?d|passwd|credential|client[_-]?secret|secret|token)"
+)
+
+# 该 finding 类型是"纯熵推断"，没有自己的确定性模式（区别于 AWS/GitHub/JWT 等
+# 带固定前缀的 detector，那些一律不受本过滤影响）。
+_ENTROPY_ONLY_TYPES = frozenset({"Hex High Entropy String"})
+
+
+def _is_bare_hex_fingerprint(filename: str, finding: dict[str, Any]) -> bool:
+    """判断该 finding 是否为「无凭据关键字的裸 hex」形态。
+
+    读的是**真实文件内容**的对应行，而不是 finding 自带的字段——finding 里只有
+    `hashed_secret`（不可逆），没有上下文线索。文件读不到时**保守返回 False**
+    （宁可留下一条 finding 让人复核，也不静默丢弃可能的真凭据）。
+    """
+    if str(finding.get("type")) not in _ENTROPY_ONLY_TYPES:
+        return False
+    line_no = finding.get("line_number")
+    if not isinstance(line_no, int) or line_no < 1:
+        return False
+    try:
+        # errors="replace"：目标文件可能是非 UTF-8 文本，读失败不应让整条门禁崩。
+        text = (REPO_ROOT / filename).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    lines = text.splitlines()
+    if line_no > len(lines):
+        return False
+    return not _SECRET_CONTEXT_RE.search(lines[line_no - 1])
+
+
+def _drop_bare_hex_fingerprints(baseline: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    """就地过滤掉「无凭据上下文」的裸 hex finding，返回 (baseline, 丢弃条数)。
+
+    生成与核对（`--check`）**共用**本函数，否则两边会各自漂移：
+    生成时丢弃、核对时不丢弃 ⇒ `--check` 立刻红，反之则门禁失效。
+    """
+    dropped = 0
+    results: dict[str, list[Any]] = {}
+    for filename, findings in baseline.get("results", {}).items():
+        kept = []
+        for finding in findings:
+            if isinstance(finding, dict) and _is_bare_hex_fingerprint(filename, finding):
+                dropped += 1
+                continue
+            kept.append(finding)
+        if kept:
+            results[filename] = kept
+    baseline["results"] = dict(sorted(results.items()))
+    return baseline, dropped
 
 
 def _normalize(baseline: dict[str, Any]) -> dict[str, Any]:
@@ -177,7 +270,9 @@ def _check(exe: str) -> int:
         print(f"❌ {BASELINE} 不存在，请先运行本脚本生成基线", file=sys.stderr)
         return 2
     committed = json.loads(BASELINE.read_text(encoding="utf-8"))
-    fresh = _normalize(_scan(exe))
+    # `_scan` 已经做过 `_normalize` + 裸 hex 过滤，此处不再重复 _normalize
+    # （旧写法 `_normalize(_scan(...))` 是幂等的，但重复调用会让"过滤只在一处"失效）。
+    fresh = _scan(exe)
     committed_version = str(committed.get("version", ""))
     fresh_version = str(fresh.get("version", ""))
     if committed_version != fresh_version:

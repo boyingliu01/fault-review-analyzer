@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from src.analyzer.review.material import build_violation_diff_content
+from src.core.models import DegradationNote
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -23,6 +24,10 @@ def to_analysis_commits(commits: list[CommitInfo]) -> list[dict[str, Any]]:
     这段 8 键映射曾同时写在 `pipeline._analyze_code_changes` 与聚类侧各一份
     （逐字重复），字段改名（``changes`` → ``files_changed``）与时间序列化都在两处
     各做一遍；聚类的"代码变更增强文本"与代码分析本就该看同一份提交视图。
+
+    `diff_scope` / `diff_unreliable` / `code_changes` 是 #52 加的：diff 的**来源口径**
+    与**可信度**必须跟着证据一起走到产物（`build_analysis` 的 `diff_provenance` 读它们），
+    否则 `diff_stats` 那个失真的删除行数会被当成事实。
     """
     return [
         {
@@ -34,6 +39,9 @@ def to_analysis_commits(commits: list[CommitInfo]) -> list[dict[str, Any]]:
             "branch": commit.branch,
             "repository": commit.repository,
             "timestamp": commit.time.isoformat() if commit.time else "",
+            "diff_scope": commit.diff_scope,
+            "diff_unreliable": commit.diff_unreliable,
+            "code_changes": [change.model_dump(mode="json") for change in commit.code_changes],
         }
         for commit in commits
     ]
@@ -91,6 +99,25 @@ class CodeAnalysisHandler:
         """全部 commit 的新增行内容（与初筛违规检测、复审违规域同一实现）。"""
         return build_violation_diff_content(task_data.model_dump(mode="json"))
 
+    @staticmethod
+    def has_raw_diff(commits_data: list[dict[str, Any]]) -> bool:
+        """是否有**任一 commit 带原始 diff**（#29 的 LLM 语义分析门槛）。
+
+        与 `collect_diff_content` 是**两个不同的门槛**，不要合并——两者需要的证据不同：
+
+        - `collect_diff_content` 只含新增行 → 违规初筛的证据面（"本次引入了什么代码"）；
+        - 本方法看原始 diff（含删除行）→ LLM 语义分析的证据面。
+
+        `llm_analyze_code_diff` 的 prompt 明确要求"区分'删除代码'和'将代码移入条件分支'
+        是完全不同的操作"，而 `extract_added_lines` 对纯删除 diff 返回 `""` ⇒ 过去
+        "删除引入的故障"（删掉判空 / 删掉事务注解）一次都没被 LLM 看过。入参本就是
+        原始 diff 列表，这里只判"有没有可看的东西"。
+        """
+        return any(
+            isinstance(commit.get("diff"), str) and commit["diff"].strip()
+            for commit in commits_data
+        )
+
     def build_analysis(
         self, commits_data: list[dict[str, Any]], llm_analysis: str
     ) -> dict[str, Any]:
@@ -98,6 +125,12 @@ class CodeAnalysisHandler:
 
         `analysis_text` 是人读摘要、`llm_analysis` 同时单列一份：报告侧两者都要用，
         把 LLM 文本只并进摘要会让机器可读输出丢掉它。
+
+        **diff 口径与可信度一并落进产物**（#52 AC2/AC3）：`diff_stats` 是"我算出来
+        删了多少行"，但读的人还需要知道"这份 diff 是哪来的、可不可信"——
+        否则 `total_removed=1573` 会被当成事实（实测 11802887 真实只删 1 行）。
+        口径与可信度由 `client.get_commits()` 判定（那边是唯一知道服务端返回形状的地方），
+        经 commit 视图的 `diff_scope` / `diff_unreliable` 透传到这里。
         """
         analyzer = (
             self._code_change_analyzer_factory() if self._code_change_analyzer_factory else None
@@ -117,6 +150,42 @@ class CodeAnalysisHandler:
             "detected_patterns": analysis_result["detected_patterns"],
             "analysis_text": analysis_text,
             "llm_analysis": llm_analysis,
+            **self.diff_provenance(commits_data),
+        }
+
+    @staticmethod
+    def diff_provenance(commits_data: list[dict[str, Any]]) -> dict[str, Any]:
+        """diff 的**来源口径 + 可信度**（#52 AC2/AC3 的数据侧）。
+
+        两个键都是有信息量的**正面陈述**，不是只在出错时才出现的标记：
+
+        - `diff_scope`：这份 diff 的基线是什么（`branch-aggregate <head8>..<last8>`
+          或 `unknown`）。留空会让读的人默认它是"修复提交的单次 diff"。
+        - `diff_unreliable` / `diff_unreliable_reason`：含 `operType=modify` 而
+          `latestContent` 为空的文件时置真，说明 `diff_stats` 里的删除行数**不是事实**
+          （实测 11802887：真实 3 插入 1 删除，产物 0 插入 1573 删除）。
+
+        没有 commit 时返回空 scope 与 False——"没代码变更"与"有变更但不可信"
+        必须分得开。
+        """
+        if not commits_data:
+            return {"diff_scope": "", "diff_unreliable": False, "diff_unreliable_reason": ""}
+
+        scopes = [c.get("diff_scope") or "" for c in commits_data]
+        first_scope = next((s for s in scopes if s), "")
+        unreliable_commits = [c for c in commits_data if c.get("diff_unreliable")]
+
+        reasons: list[str] = []
+        for commit in unreliable_commits:
+            for change in commit.get("code_changes") or []:
+                reason = (change or {}).get("diff_unreliable_reason") or ""
+                if reason and reason not in reasons:
+                    reasons.append(reason)
+
+        return {
+            "diff_scope": first_scope,
+            "diff_unreliable": bool(unreliable_commits),
+            "diff_unreliable_reason": "; ".join(reasons),
         }
 
     def detect_violations(self, diff_content: str, task_data: TaskInfo) -> list[dict]:
@@ -182,14 +251,23 @@ class CodeAnalysisHandler:
 
         return violations
 
-    async def llm_analyze_code_diff(self, commits: list[dict[str, Any]]) -> str:
+    async def llm_analyze_code_diff(
+        self,
+        commits: list[dict[str, Any]],
+        degradations: list[DegradationNote] | None = None,
+    ) -> str:
         """异步调用LLM分析代码变更diff。
 
         独立成方法（而非塞进 `CodeChangeAnalyzer.generate_analysis_text`）的原因是
         那边是同步方法，无法 await 异步 LLM 调用。
 
+        **门槛逻辑不在此处**（`provider is None` / 无 diff 就返回空串是既有语义，
+        属 #29 的写面）；本方法只补一件事：LLM 调用**异常**导致返回空串时登记降级
+        （#32）——否则产物里 `llm_analysis` 为空与"这单没有代码分析"完全同形。
+
         Args:
             commits: commit信息列表（含diff）
+            degradations: 降级登记回写通道（`PipelineResult.degradations`）。
 
         Returns:
             LLM分析结果摘要（最多500字符）
@@ -239,4 +317,14 @@ class CodeAnalysisHandler:
             return str(result)[:500]
         except Exception as e:  # noqa: BLE001 LLM 摘要只是加速人工阅读，失败返回空串由规则引擎结论兜底
             logger.warning(f"LLM代码分析失败: {e}")
+            if degradations is not None:
+                # reason 不写异常消息本体（#32 文案边界：e 可能带 URL/密钥/SQL 原文，
+                # 与 run_single 兜底同一掩蔽判据）——这里只声明"这一步没成功"。
+                degradations.append(
+                    DegradationNote(
+                        step="code_analysis.llm_diff_summary",
+                        reason="LLM 代码变更语义分析调用失败，本次无 LLM 摘要",
+                        impact="代码变更分析只剩规则/diff 统计部分，缺 LLM 语义结论",
+                    )
+                )
             return ""

@@ -160,6 +160,12 @@
   /* 边界声明要盖过 .meta 的浅灰小字：它是这份文件对读者唯一 self-describing 的
      "我只是参考输入"提示，被转发的 HTML 里没人会去翻手册。 */
   .disclaimer { color: #b31d1d; font-size: 0.95em; font-weight: 600; }
+  /* 证据缺口区块（#32）：结论是在缺证据的情况下得出的，这件事必须在结论**前面**被看到。
+     转发的 HTML 里没有手册、也没有 stderr——只有这一块能替本次运行说话。 */
+  .gap { background: #fffbea; border: 1px solid #f6c343; border-left: 5px solid #e0a800; padding: 12px 16px; margin: 10px 0; }
+  .gap h2 { border-bottom: none; margin-top: 0; color: #8a6100; }
+  .gap ul { margin: 8px 0 0 0; }
+  .gap li { margin-bottom: 6px; }
   </style>
   </head>
   <body>
@@ -410,6 +416,8 @@
         }),
       ]),
     }),
+    'degradations': list([
+    ]),
     'delphi_review': dict({
       'max_rounds': 2,
       'method': 'delphi_unanimous',
@@ -621,6 +629,7 @@
   ### 分析摘要
   
   本次变更移除了入参判空分支。
+  
   
   
   

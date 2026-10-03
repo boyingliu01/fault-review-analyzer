@@ -337,6 +337,125 @@ class TestSecretsPinMatchesBaseline:
         )
 
 
+class TestSecretToolConsistencySelfCheck:
+    """#46 AC3：`scripts/check_secret_tool_consistency.py` 必须真实判定三版本一致。
+
+    与上面的 `TestSecretsPinMatchesBaseline` **互补而非重复**：那条只比
+    "pyproject 锁 == 基线 version"，**不看本机实际装了什么**——而 #46 的病灶正是
+    "本机那份工具有 dist-info 缺失、与锁定版本不是同一构建"。
+
+    这里锁三件事：
+    ① 脚本此刻对本仓必须判绿（否则 AC3 是空话）；
+    ② 三条差异判据各自存在且**能判红**（用子进程 + 临时改写 pyproject/baseline 做反证，
+       证明"改任一个即红"——只验绿等于没验，本仓前科见 AGENTS.md）；
+    ③ 脚本不扫描文件（只读元数据），保证它能在开发循环里秒级跑。
+    """
+
+    SCRIPT = REPO_ROOT / "scripts" / "check_secret_tool_consistency.py"
+
+    def test_self_check_script_exists(self) -> None:
+        assert self.SCRIPT.is_file(), f"缺少 {self.SCRIPT}（#46 AC3 的承载体）"
+
+    def test_self_check_passes_on_clean_tree(self) -> None:
+        """干净树上必须 exit 0，且输出里三个版本都被打印出来。"""
+        result = subprocess.run(  # noqa: S603
+            [sys.executable, str(self.SCRIPT)],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        assert result.returncode == 0, (
+            f"三版本一致性自检在干净树上失败（#46 AC3 未达成）：\n{result.stdout}\n{result.stderr}"
+        )
+        assert "三者一致" in result.stdout, result.stdout
+
+    def test_counterproof_pin_mismatch_goes_red(self, tmp_path: Path) -> None:
+        """**反证①**：改 pyproject 的锁 → 必须判红（证明它真读锁定版本）。"""
+        self._assert_mutation_goes_red(
+            tmp_path,
+            pyproject_old='"detect-secrets==1.5.0"',
+            pyproject_new='"detect-secrets==1.5.99"',
+        )
+
+    def test_counterproof_baseline_mismatch_goes_red(self, tmp_path: Path) -> None:
+        """**反证②**：改基线的 version → 必须判红（证明它真读基线版本）。"""
+        baseline = json.loads((REPO_ROOT / ".secrets.baseline").read_text(encoding="utf-8"))
+        original = baseline["version"]
+        mutated = "1.5.99" if original != "1.5.99" else "1.5.98"
+        self._assert_mutation_goes_red(
+            tmp_path,
+            baseline_old=f'"version": "{original}"',
+            baseline_new=f'"version": "{mutated}"',
+        )
+
+    def _assert_mutation_goes_red(
+        self,
+        tmp_path: Path,
+        pyproject_old: str | None = None,
+        pyproject_new: str | None = None,
+        baseline_old: str | None = None,
+        baseline_new: str | None = None,
+    ) -> None:
+        """在临时副本树上做变异并断言判红（**不动真实仓库文件**）。
+
+        做法：把 pyproject / .secrets.baseline / 脚本三者拷进 tmp 目录，保持它们的
+        相对位置（脚本用 `Path(__file__).parent.parent` 找仓库根），再跑变异副本。
+        """
+        root = tmp_path / "repo"
+        (root / "scripts").mkdir(parents=True)
+        for name in ("pyproject.toml", ".secrets.baseline"):
+            (root / name).write_text(
+                (REPO_ROOT / name).read_text(encoding="utf-8"), encoding="utf-8"
+            )
+        (root / "scripts" / self.SCRIPT.name).write_text(
+            self.SCRIPT.read_text(encoding="utf-8"), encoding="utf-8"
+        )
+
+        mutated = False
+        if pyproject_old and pyproject_new:
+            path = root / "pyproject.toml"
+            text = path.read_text(encoding="utf-8")
+            assert pyproject_old in text, f"变异锚点缺失：{pyproject_old}"
+            path.write_text(text.replace(pyproject_old, pyproject_new), encoding="utf-8")
+            mutated = True
+        if baseline_old and baseline_new:
+            path = root / ".secrets.baseline"
+            text = path.read_text(encoding="utf-8")
+            assert baseline_old in text, f"变异锚点缺失：{baseline_old}"
+            path.write_text(text.replace(baseline_old, baseline_new), encoding="utf-8")
+            mutated = True
+        assert mutated, "本测试未施加任何变异——反证不成立"
+
+        result = subprocess.run(  # noqa: S603
+            [sys.executable, str(root / "scripts" / self.SCRIPT.name), "--quiet"],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        assert result.returncode != 0, (
+            f"改动了版本却仍判绿 ⇒ 自检是摆设（#46 AC3 的反证失败）：\n"
+            f"{result.stdout}\n{result.stderr}"
+        )
+        assert "不一致" in (result.stdout + result.stderr), (
+            "判红了但没给出'不一致'的判据文案，读者无从处置"
+        )
+
+    def test_self_check_does_not_scan_the_tree(self) -> None:
+        """文本锁：自检只读元数据（不得调用 detect-secrets scan），保证秒级。"""
+        source = self.SCRIPT.read_text(encoding="utf-8")
+        code_lines = [line for line in source.splitlines() if not line.lstrip().startswith("#")]
+        joined = "\n".join(code_lines)
+        assert "subprocess" not in joined, (
+            "自检引入了子进程调用；它应只读元数据（importlib.metadata + json），"
+            "全树扫描交给 gen_secrets_baseline.py --check"
+        )
+        assert "scan" not in joined.replace("check_secret_tool_consistency", ""), (
+            "自检里出现了 scan 调用——那会把 4-5 分钟的全树扫描带进开发循环"
+        )
+
+
 class TestDeclarationLayerMatchesRuntimeBoundary:
     """声明层必须与运行期边界一致——只改 import 不改 pyproject 等于没瘦身。
 
@@ -412,4 +531,332 @@ class TestDeclarationLayerMatchesRuntimeBoundary:
         assert scripts.get("fault-review-single") == "src.cli.review_entry:app", (
             f"fault-review-single 当前指向 {scripts.get('fault-review-single')!r}；"
             "skill 的使用说明与 SKILL.md 都按这个命令名写，改指向得同步文档"
+        )
+
+
+class TestCodecovStepIsNotAVacuousGate:
+    """#47：CI 里不许存在"无 token + 失败不阻塞"的覆盖率上传中间态。
+
+    实测缺陷：`codecov/codecov-action@v4`（`ci.yml:69`）没传 `token`。tokenless 上传
+    只对**公共仓库**开放，本仓 private ⇒ 这一步**从合并进来那天起就没成功过一次**，
+    且不可能成功。而 job 结论仍是 `success`，因为 `fail_ci_if_error: false` 把结构性
+    失败也吞掉了（实测日志：`Token required - not valid tokenless upload`）。
+
+    两种合法终态，**只有两种**：
+      A. 该步骤不存在（覆盖率判定全在 `Run tests` 里由 pytest-cov 本地完成）；
+      B. 该步骤存在，且**同时**带 `token: ${{ secrets.CODECOV_TOKEN }}` 与
+         `fail_ci_if_error: true`。
+    「存在 + 无 token」或「存在 + fail_ci_if_error: false」都判红——那正是把
+    "真去接 Codecov 时 token 配错"也一并吞成绿色的形态。
+
+    本机取 A（2026-10-03）：`gh` 未认证、`CODECOV_TOKEN` 不在环境中，
+    选 B 等于承诺一个**无法验证**的能力——本仓刚清理完一批"从没真正跑过"的门禁，
+    不该再添一个。
+    """
+
+    CI = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+
+    def _codecov_step_bodies(self) -> list[str]:
+        """把 ci.yml 里**实际调用** codecov action 的步骤块切出来。
+
+        ⚠️ 判据必须落在 `uses: codecov/...` 上，**不能**只是"块里出现了 codecov 字样"——
+        本文件删掉该步骤后，`Run tests` 的注释里仍会写着为什么删（#47 的可追溯性要求），
+        用字样匹配会把那条注释所在的整块当成"仍存在上传步骤"，测试永远红。
+        这正是本仓清理的同族病灶：判据比它要判的东西宽，就会得出与事实相反的结论。
+
+        切法：以 `- ` 步骤项起头，到下一个**同一缩进的** `- ` 项为止（YAML 里 job 名
+        顶格、步骤 4 空格、步骤内 `- uses:` 6 空格，层级不同）。
+        """
+        text = self.CI.read_text(encoding="utf-8")
+        blocks: list[str] = []
+        current: list[str] = []
+        current_indent: int | None = None
+        for line in text.splitlines():
+            stripped = line.lstrip()
+            indent = len(line) - len(stripped)
+            if stripped.startswith("- ") and (current_indent is None or indent == current_indent):
+                blocks.append("\n".join(current))
+                current = [line]
+                current_indent = indent
+            else:
+                current.append(line)
+        blocks.append("\n".join(current))
+        return [b for b in blocks if re.search(r"^\s*uses:\s*codecov/", b, re.MULTILINE)]
+
+    def test_no_vacuous_codecov_step(self) -> None:
+        offenders: list[str] = []
+        for block in self._codecov_step_bodies():
+            has_token = "secrets.CODECOV_TOKEN" in block
+            blocks_failures = "fail_ci_if_error: true" in block
+            if not (has_token and blocks_failures):
+                offenders.append(block.strip())
+        assert not offenders, (
+            "CI 里存在「无 token 或失败不阻塞」的 codecov 上传步骤（#47）：\n"
+            + "\n---\n".join(offenders)
+            + "\n合法终态只有两种：①该步骤不存在；②带 "
+            "`token: ${{ secrets.CODECOV_TOKEN }}` **且** `fail_ci_if_error: true`。"
+            "「无 token + 失败不阻塞」会让结构性失败永远变绿，"
+            "与「上传服务抖动不该阻塞门禁」的原意相反。"
+        )
+
+    def test_coverage_gate_still_has_teeth(self) -> None:
+        """#47 验收④：删掉上传步骤后，覆盖率门禁必须仍然在位。
+
+        阈值判定的唯一事实源是 pyproject 的 `fail_under`（pytest-cov 自动读取），
+        由 `Run tests` 该步本地完成 —— 断言那一步确实带 `--cov=src`。
+        """
+        text = self.CI.read_text(encoding="utf-8")
+        assert "--cov=src" in text, "ci.yml 里没有 --cov=src；覆盖率门禁被连带删掉了（#47 不允许）"
+        # `fail_under` 只允许出现在**注释**里（说明阈值来源）；出现可执行的赋值/参数
+        # 即为双写漂移（历史上 pyproject=79.9 而文档宣称 80% 就是这么来的）。
+        code_lines = [
+            line
+            for line in text.splitlines()
+            if not line.lstrip().startswith("#") and "fail_under" in line
+        ]
+        assert not code_lines, (
+            "ci.yml 的非注释行里出现了 fail_under —— 阈值只允许有一份事实源"
+            f"（pyproject）：{code_lines}"
+        )
+        pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        assert "fail_under" in pyproject, (
+            "覆盖率阈值从 pyproject 消失 —— pytest-cov 将不再有任何阈值"
+        )
+
+    def test_no_dangling_comment_promising_upload(self) -> None:
+        """#47 验收③：不留「只在矩阵的一个版本上传」这类许诺无实体的文案。"""
+        text = self.CI.read_text(encoding="utf-8")
+        assert "只在矩阵的一个版本上传" not in text, (
+            "ci.yml 仍留着说明「只在 3.12 上传」的注释，但该步骤已不存在 —— "
+            "注释在许诺一个不存在的能力，读者会以为平台侧有覆盖率历史曲线"
+        )
+
+    def test_counterproof_vacuous_step_would_be_caught(self, tmp_path: Path) -> None:
+        """**反证**：把"无 token + 失败不阻塞"的步骤塞回去，本锁必须判红。
+
+        没有这条，上面那条断言可能只是"文件里没有 codecov 字样"的同义反复——
+        而本仓的教训正是"门禁从没报过红，先证明它真会红"。
+        """
+        offenders = self._offenders_for(
+            self._with_step_appended(
+                "\n    - name: Upload coverage\n"
+                "      uses: codecov/codecov-action@v4\n"
+                "      with:\n"
+                "        files: ./coverage.xml\n"
+                "        fail_ci_if_error: false\n",
+                tmp_path,
+            )
+        )
+        assert offenders, (
+            "无 token + 失败不阻塞的上传步骤**没有被判红** ⇒ 本锁是摆设（#47 反证失败）"
+        )
+
+    def test_counterproof_token_but_failures_not_blocking_is_caught(self, tmp_path: Path) -> None:
+        """**反证②**：加了 token 但仍 `fail_ci_if_error: false` 也必须判红。
+
+        这正是 #47 影响②：真去接 Codecov 时 token 配错同样只打印错误然后变绿。
+        """
+        offenders = self._offenders_for(
+            self._with_step_appended(
+                "\n    - name: Upload coverage\n"
+                "      uses: codecov/codecov-action@v4\n"
+                "      with:\n"
+                "        token: ${{ secrets.CODECOV_TOKEN }}\n"
+                "        files: ./coverage.xml\n"
+                "        fail_ci_if_error: false\n",
+                tmp_path,
+            )
+        )
+        assert offenders, (
+            "带 token 但失败不阻塞的步骤没有被判红 ⇒ 无法阻止「配错 token 也变绿」（#47 影响②）"
+        )
+
+    def test_counterproof_proper_step_would_pass(self, tmp_path: Path) -> None:
+        """**正向对照**：带 token + `fail_ci_if_error: true` 的步骤必须**放行**。
+
+        证明本锁判的是"配置对不对"，不是"有没有 codecov 字样"（后者会把合法终态 B
+        也一起拦掉，等于强迫所有人都只能选 A）。
+        """
+        offenders = self._offenders_for(
+            self._with_step_appended(
+                "\n    - name: Upload coverage\n"
+                "      uses: codecov/codecov-action@v4\n"
+                "      with:\n"
+                "        token: ${{ secrets.CODECOV_TOKEN }}\n"
+                "        files: ./coverage.xml\n"
+                "        fail_ci_if_error: true\n",
+                tmp_path,
+            )
+        )
+        assert not offenders, (
+            "合法终态 B（带 token + fail_ci_if_error: true）被误拦 ⇒ 本锁判的是字样"
+            f"而不是配置：{offenders}"
+        )
+
+    _ANCHOR = '      run: pytest tests/ -m "not e2e" --cov=src --cov-report=xml --cov-report=term\n'
+
+    def _with_step_appended(self, step: str, tmp_path: Path) -> Path:
+        """把给定步骤块追加到 `Run tests` 之后，落到临时文件，返回其路径。"""
+        text = self.CI.read_text(encoding="utf-8")
+        assert self._ANCHOR in text, "变异锚点缺失：Run tests 步骤的命令行"
+        fake = tmp_path / "ci.yml"
+        fake.write_text(text.replace(self._ANCHOR, self._ANCHOR + step, 1), encoding="utf-8")
+        return fake
+
+    @staticmethod
+    def _offenders_for(ci_path: Path) -> list[str]:
+        """对给定 ci.yml 路径求"不合法 codecov 步骤"清单（与主断言同一判据）。"""
+        text = ci_path.read_text(encoding="utf-8")
+        blocks: list[str] = []
+        current: list[str] = []
+        current_indent: int | None = None
+        for line in text.splitlines():
+            stripped = line.lstrip()
+            indent = len(line) - len(stripped)
+            if stripped.startswith("- ") and (current_indent is None or indent == current_indent):
+                blocks.append("\n".join(current))
+                current = [line]
+                current_indent = indent
+            else:
+                current.append(line)
+        blocks.append("\n".join(current))
+        candidates = [b for b in blocks if re.search(r"^\s*uses:\s*codecov/", b, re.MULTILINE)]
+        return [
+            b
+            for b in candidates
+            if not ("secrets.CODECOV_TOKEN" in b and "fail_ci_if_error: true" in b)
+        ]
+
+
+class TestDeadTypeIgnoresAreGated:
+    """#42：失效的 `# type: ignore` 必须被 CI type 门禁挡住，而不是靠人工清理。
+
+    病灶：`src/report/generator.py` 与 `src/api/__init__.py` 里有一批
+    `# type: ignore[import-untyped]` / `[union-attr]` / `[assignment]`，其中
+    `openpyxl` 的几条在 `[[tool.mypy.overrides]]` 已 `ignore_missing_imports`
+    之后**完全冗余**。它们不会让真实错误漏报，但会让读代码的人以为这里有类型问题。
+
+    本类锁三件事：
+      ① `warn_unused_ignores = true` 在 pyproject 里（否则下一条无从谈起）；
+      ② 该开关**真的生效**——即 `mypy src/` 零 error（含 unused-ignore）；
+      ③ **反证**：人为塞一个失效 ignore 进去，mypy 必须报 `unused-ignore`（判据不空转）。
+    """
+
+    PYPROJECT = REPO_ROOT / "pyproject.toml"
+    SOURCE_FILES = ("src/report/generator.py", "src/api/__init__.py")
+
+    def test_warn_unused_ignores_is_enabled(self) -> None:
+        import tomllib
+
+        with self.PYPROJECT.open("rb") as fh:
+            data = tomllib.load(fh)
+        assert data["tool"]["mypy"].get("warn_unused_ignores") is True, (
+            "pyproject 里 `[tool.mypy] warn_unused_ignores` 不是 true —— "
+            "死豁免会重新开始堆积（#42）"
+        )
+
+    def test_no_strict_mode_snuck_in(self) -> None:
+        """#42 明确只开这一个开关：`strict = true` 会一次放出大批新错误。
+
+        与"清死豁免"混在一起就无法判断每条改动是否必要，故本批**禁止**它。
+        要上 strict 必须另立 issue 并单独出证据。
+        """
+        import tomllib
+
+        with self.PYPROJECT.open("rb") as fh:
+            data = tomllib.load(fh)
+        assert data["tool"]["mypy"].get("strict") is not True, (
+            "`strict = true` 被顺手加进来了 —— #42 的范围只是清死豁免并开 "
+            "`warn_unused_ignores`；上 strict 请另立 issue（会一次放出大批新错误）"
+        )
+
+    def test_mypy_src_reports_no_unused_ignore(self) -> None:
+        """② 开关真的生效：`mypy src/` 必须零 error。"""
+        proc = subprocess.run(  # noqa: S603
+            [sys.executable, "-m", "mypy", "src/"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        combined = proc.stdout + proc.stderr
+        unused = [ln for ln in combined.splitlines() if "unused-ignore" in ln]
+        assert not unused, (
+            "`mypy src/` 仍报未使用的 type: ignore（#42 未清干净）：\n  " + "\n  ".join(unused)
+        )
+        assert proc.returncode == 0, f"`mypy src/` 非零退出：\n{combined[-2000:]}"
+
+    def test_counterproof_a_dead_ignore_would_be_caught(self, tmp_path: Path) -> None:
+        """**反证**：塞一个失效 ignore，mypy 必须当场报 `unused-ignore`。
+
+        没有这条，"mypy src/ 零 error"可能只是因为开关没生效而看起来全绿
+        ——本仓清理的正是一批"从没报过红"的门禁。
+        """
+        probe = tmp_path / "probe_dead_ignore.py"
+        # `openpyxl` 已在 overrides 里 ignore_missing_imports ⇒ 这个 ignore 必然失效。
+        # 同时满足本仓 disallow_untyped_defs：给函数加全注解。
+        probe.write_text(
+            "import openpyxl  # type: ignore[import-untyped]\n"
+            "\n"
+            "\n"
+            "def _probe() -> None:\n"
+            "    return None\n",
+            encoding="utf-8",
+        )
+        proc = subprocess.run(  # noqa: S603
+            [
+                sys.executable,
+                "-m",
+                "mypy",
+                "--warn-unused-ignores",
+                "--no-error-summary",
+                str(probe),
+            ],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        combined = proc.stdout + proc.stderr
+        assert "unused-ignore" in combined, (
+            "人为塞入的失效 `# type: ignore[import-untyped]` **没有**被 mypy 报出来 ⇒ "
+            f"本门禁的判据是空转的（#42 反证失败）。mypy 输出：\n{combined[-1500:]}"
+        )
+
+    def test_source_files_have_no_dead_type_ignore(self) -> None:
+        """③ 文本锁：这两个文件里不该再有 `[import-untyped]` / `[union-attr]` 这类
+        **已证实失效**的豁免。
+
+        ⚠️ 不能笼统断言"零个 `# type: ignore`"——`src/report/generator.py:1230`
+        的 `# type: ignore[attr-defined]` 是**活的**（jinja2 的 `Template.source`
+        无类型标注，mypy 确实需要它；实测 `warn_unused_ignores` 不报它）。
+        把活豁免一起禁掉会逼出真实的类型错误，那不是 #42 的目标。
+
+        故按**错误码白名单**判：本批清掉的三个码不得回归。新增的其它码若确实是
+        活的，允许存在。
+        """
+        purged_codes = ("[import-untyped]", "[union-attr]", "[assignment]")
+        offenders: list[str] = []
+        for rel in self.SOURCE_FILES:
+            for lineno, line in enumerate(
+                (REPO_ROOT / rel).read_text(encoding="utf-8").splitlines(), 1
+            ):
+                if "type: ignore" in line and any(code in line for code in purged_codes):
+                    offenders.append(f"{rel}:{lineno}: {line.strip()}")
+        assert not offenders, "本批已清除的失效豁免又出现了（#42 回退）：\n  " + "\n  ".join(
+            offenders
+        )
+
+    def test_live_type_ignore_is_still_allowed(self) -> None:
+        """正向对照：**活的** ignore 不该被本门禁误伤。
+
+        `generator.py:1230` 的 `[attr-defined]` 是真实需要的。若把它也判红，
+        门禁就会逼开发者删掉一个必要豁免，从而暴露出真实类型错误 ——
+        那不是本批要判的东西。
+        """
+        text = (REPO_ROOT / "src/report/generator.py").read_text(encoding="utf-8")
+        assert "[attr-defined]" in text, (
+            "`generator.py` 里那条 **活的** `[attr-defined]` 豁免消失了 —— "
+            "请确认它是被有意删除（并已解决 jinja2 Template.source 的类型问题），"
+            "而不是被某个过宽的门禁误伤"
         )

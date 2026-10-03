@@ -38,7 +38,9 @@ class TestEmbeddingGeneratorBoundary:
 
     @pytest.mark.asyncio
     async def test_embed_text_api_error(self):
-        """测试 API 调用失败"""
+        """测试 API 调用失败（#30：类型化为 EmbeddingError，原异常留在 __cause__）"""
+        from src.core.exceptions import EmbeddingError
+
         generator = EmbeddingGenerator(provider="openai", api_key="test-key")
 
         with patch.object(generator, "_get_client") as mock_get_client:
@@ -46,8 +48,12 @@ class TestEmbeddingGeneratorBoundary:
             mock_client.embeddings.create.side_effect = Exception("API Error")
             mock_get_client.return_value = mock_client
 
-            with pytest.raises(Exception, match="API Error"):
+            with pytest.raises(EmbeddingError) as excinfo:
                 await generator.embed_text("测试文本")
+            # 抹成类型化异常是为了能按 error_code 聚合，但**排查信息不丢**
+            assert excinfo.value.error_code == "EMBED_000"
+            assert isinstance(excinfo.value.__cause__, Exception)
+            assert "API Error" in str(excinfo.value.__cause__)
 
     @pytest.mark.asyncio
     async def test_embed_text_very_long_text(self):
@@ -191,7 +197,9 @@ class TestEmbeddingGeneratorBoundary:
 
     @pytest.mark.asyncio
     async def test_volcengine_vision_error(self):
-        """测试火山引擎视觉模型错误"""
+        """测试火山引擎视觉模型错误（#30：类型化 + 原异常留在 __cause__）"""
+        from src.core.exceptions import EmbeddingError
+
         generator = EmbeddingGenerator(
             provider="volcengine",
             model="doubao-embedding-vision-251215",
@@ -207,12 +215,16 @@ class TestEmbeddingGeneratorBoundary:
             mock_client.post.return_value = mock_response
             mock_httpx.return_value.__aenter__.return_value = mock_client
 
-            with pytest.raises(Exception, match="HTTP 500"):
+            with pytest.raises(EmbeddingError) as excinfo:
                 await generator.embed_text("测试文本")
+            assert excinfo.value.error_code == "EMBED_000"
+            assert "HTTP 500" in str(excinfo.value.__cause__)
 
     @pytest.mark.asyncio
     async def test_volcengine_vision_invalid_response(self):
-        """测试火山引擎视觉模型无效响应"""
+        """测试火山引擎视觉模型无效响应（#30：KeyError 被包成 EmbeddingError）"""
+        from src.core.exceptions import EmbeddingError
+
         generator = EmbeddingGenerator(
             provider="volcengine",
             model="doubao-embedding-vision-251215",
@@ -228,8 +240,11 @@ class TestEmbeddingGeneratorBoundary:
             mock_client.post.return_value = mock_response
             mock_httpx.return_value.__aenter__.return_value = mock_client
 
-            with pytest.raises((KeyError, IndexError)):
+            with pytest.raises(EmbeddingError) as excinfo:
                 await generator.embed_text("测试文本")
+            # 上游返回畸形数据也走"向量通道失败"这一个出口，
+            # 但原始 KeyError 必须可在 __cause__ 里看到（否则无从定位是哪个字段缺了）
+            assert isinstance(excinfo.value.__cause__, (KeyError, IndexError))
 
     def test_different_providers_initialization(self):
         """测试不同 provider 的初始化"""

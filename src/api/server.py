@@ -123,11 +123,16 @@ def _default_review_pipeline_factory(options: dict[str, Any] | None = None) -> P
 
     delphi R1-A1：受理 options 的 8 开关映射到 PipelineConfig 同名字段
     （design §2.4"调用方可显式降配"契约）；未知键忽略，未提供键取完整复盘默认。
+
+    #27 端点分级：本工厂是 **job worker 的执行体**——它真的会拉研发云并跑 LLM，
+    所以取配置时走 `get_cloud_config_manager()`（fail-closed）。配置不完整时抛
+    `HTTPException(503)`；`JobRunner` 逐 job 捕获异常并落成 job 的失败原因，
+    因此不会拖垮 worker 循环。
     """
     from dataclasses import fields
 
     from src.analyzer.pipeline import AnalysisPipeline, PipelineConfig
-    from src.api.dependencies import get_config_manager
+    from src.api.dependencies import get_cloud_config_manager
 
     config_kwargs: dict[str, Any] = {}
     if options:
@@ -143,7 +148,7 @@ def _default_review_pipeline_factory(options: dict[str, Any] | None = None) -> P
         generate_report=True,
         **config_kwargs,
     )
-    return AnalysisPipeline(get_config_manager(), pipeline_config)
+    return AnalysisPipeline(get_cloud_config_manager(), pipeline_config)
 
 
 def parse_environment_list(name: str, default: tuple[str, ...] = ()) -> tuple[str, ...]:
@@ -176,6 +181,27 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """
     # 启动事件
     logger.info("Starting Fault Review Analyzer API Server...")
+
+    # #27：部署声明的 fail-closed 校验（`create_app(validate_config=True)`）。
+    # 只影响确实声明"本进程需要研发云凭据"的部署；默认 False 时这一整段跳过，
+    # 需要云凭据的端点各自在请求期返回 503（见 dependencies.get_cloud_config_manager）。
+    # 在启动期就把问题拦下来的价值：配置错的服务**起不来**，而不是起来了、
+    # 每个 /analyze 请求都失败——后者在容器编排里看起来是"健康但全错"。
+    if getattr(app.state, "validate_config_on_startup", False):
+        from src.config.manager import ConfigManager, ConfigValidationError
+
+        try:
+            ConfigManager().load()
+        except ConfigValidationError as error:
+            from src.api.dependencies import _required_env_from_errors
+
+            missing = _required_env_from_errors(error.errors)
+            detail = "；".join(error.errors) or str(error)
+            raise RuntimeError(
+                "拒绝启动：本进程声明需要研发云凭据（validate_config=True），"
+                f"但配置校验未通过。缺失的环境变量: {missing or '(见下列清单)'}。"
+                f"待修清单: {detail}"
+            ) from error
 
     # S8: job worker 启动——顺序固定：抢锁 → enable 判定 → 恢复（design §4.3/§10）
     store: JobStore | None = getattr(app.state, "job_store", None)
@@ -250,6 +276,7 @@ def create_app(
     callback_url_whitelist: Sequence[str] | None = None,
     job_worker_lock_path: Path | str | None = None,
     job_output_root: Path | str | None = None,
+    validate_config: bool = False,
 ) -> FastAPI:
     """
     创建 FastAPI 应用
@@ -271,6 +298,16 @@ def create_app(
         job_worker_lock_path: 文件锁租约路径（S8）；None = 与 jobs.db 同目录的
             jobs-worker.lock（生产 = data/jobs-worker.lock，design §10）
         job_output_root: 终态导出根目录（S8）；None = output/jobs（design §6）
+        validate_config: **部署声明**——本进程是否需要研发云凭据（#27）。True 时在
+            启动阶段（lifespan）fail-closed 校验 `api` 段，不合格直接拒绝启动并列出
+            待修清单；False（默认）不在启动期校验，需要云凭据的端点各自在请求期
+            fail-closed（503 + 缺失的环境变量名）。
+
+            默认 False 是刻意的：`create_app()` 同时是 30+ 个 API 测试的直接入口
+            （`with TestClient(app)` 会跑 lifespan），默认 True 会要求测试环境伪装
+            整套研发云凭据。`main()` 生产入口传 True，让"要不要云凭据"成为显式
+            声明而非隐式默认。只读部署（例如只提供 /clusters、/reports 的服务）
+            保持 False 即可正常启动。
 
     Returns:
         FastAPI: 配置好的 FastAPI 应用实例
@@ -338,6 +375,10 @@ def create_app(
     app.state.job_worker_lock_path = (
         Path(job_worker_lock_path) if job_worker_lock_path is not None else None
     )
+
+    # #27：把"本进程要不要云凭据"的部署声明透传给 lifespan（那里做启动期校验）。
+    # 存成 state 而不是闭包捕获，便于测试直接断言该声明的取值。
+    app.state.validate_config_on_startup = validate_config
 
     # 回调白名单（delphi R1-C3）：受理校验与 notifier 共用同一白名单来源
     app.state.callback_url_whitelist = (
@@ -485,6 +526,10 @@ def main() -> None:
         job_max_concurrency=int(os.getenv("API_JOB_MAX_CONCURRENCY", "10")),
         callback_url_whitelist=parse_environment_list("API_CALLBACK_WHITELIST"),
         job_output_root=os.getenv("API_JOB_OUTPUT_ROOT") or None,
+        # #27：生产入口显式声明"本进程需要研发云凭据"，于是缺 DEVCLOUD_TOKEN 时
+        # 服务**拒绝启动**（而不是起来了、每个 /analyze 都失败）。只读部署可以
+        # 自己调 create_app(validate_config=False) 起一个不要求云凭据的实例。
+        validate_config=True,
     )
 
     # 启动服务器

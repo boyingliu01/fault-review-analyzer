@@ -12,8 +12,16 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
+from src.api.dependencies import get_cloud_config_manager
 from src.api.models import TaskInfo
 from src.api.server import create_app
+from src.config.manager import ConfigManager
+
+
+def _stub_cloud_config_manager() -> ConfigManager:
+    """ "访问研发云"档端点的配置依赖替身（#27），理由见下方 `client` fixture。"""
+    return ConfigManager().load(validate=False)
+
 
 # --- G8: get_full_task fetches fault_analysis ---
 
@@ -92,6 +100,10 @@ class TestFaultAnalysisInFullTask:
 def client():
     """Create test client with a valid token."""
     app = create_app(valid_tokens={"test-token-123"})
+    # #27：`/clusters/analyze` 属"访问研发云"档（fail-closed）。本文件测的是路径前缀
+    # 与参数校验，不是配置门——替换依赖以免每个用例先撞 503。配置门的真实行为由
+    # tests/api/test_config_gate.py 锁。
+    app.dependency_overrides[get_cloud_config_manager] = _stub_cloud_config_manager
     return TestClient(app)
 
 

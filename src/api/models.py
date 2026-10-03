@@ -13,6 +13,16 @@ class CodeChange(BaseModel):
     change_type: str = Field(default="modify", description="变更类型: add/modify/delete")
     head_commit_id: str = Field(default="", description="修改前的CommitId")
     latest_commit_id: str = Field(default="", description="修改后的CommitId")
+    diff_unreliable: bool = Field(
+        default=False,
+        description=(
+            "本文件 diff 是否不可信（#52）：operType=modify 而 latestContent 为空时，"
+            "diffContent 已是'整文件删除'，属服务端缺数据而非真删了整文件"
+        ),
+    )
+    diff_unreliable_reason: str = Field(
+        default="", description="不可信原因（diff_unreliable 为真时填写）"
+    )
 
 
 class CommitInfo(BaseModel):
@@ -28,6 +38,17 @@ class CommitInfo(BaseModel):
     base_branch: str = Field(default="", description="来源分支名")
     head_commit_id: str = Field(default="", description="特性分支初始CommitId")
     code_changes: list[CodeChange] = Field(default_factory=list, description="文件级代码变更详情")
+    diff_scope: str = Field(
+        default="",
+        description=(
+            "diff 基线口径（#52）：`branch-aggregate <head8>..<last8>` 表示这是特性分支"
+            "创建点→最新点的**聚合** diff，不是修复提交的单次 diff"
+        ),
+    )
+    diff_unreliable: bool = Field(
+        default=False,
+        description="本次 diff 是否含不可信文件（#52，见 CodeChange.diff_unreliable）",
+    )
 
 
 class CodeReview(BaseModel):

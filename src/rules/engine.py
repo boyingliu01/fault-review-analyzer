@@ -1,166 +1,44 @@
 from __future__ import annotations
 
-import contextlib
 import json
 import re
-from enum import Enum
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
 from src.utils.diff_utils import is_test_file, iter_added_lines_by_file
 
-from .models import Rule, RuleCheckResult, RuleViolation
+from .models import Rule, RuleViolation
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
-# ============================================================================
-# Backward compatibility layer for tests
-# Tests expect a different API than the current implementation.
-# These wrappers adapt the old test API to the new implementation.
-# ============================================================================
+    from src.config.models import RulesConfig
 
 
-class RuleSeverity(str, Enum):
-    """Backward-compatible severity enum for tests."""
+def _load_rules_config() -> RulesConfig:
+    """取 `AppConfig.rules`——规则装载旋钮的**唯一**事实源（#36）。
 
-    INFO = "info"
-    WARNING = "warning"
-    ERROR = "error"
-    CRITICAL = "critical"
+    本函数是 `.rules.builtin_enabled` / `.rules.custom_paths` 的第一个（也是唯一
+    一个）读者。此前它们在 `src/` 内零读者：实测能把值读进 `AppConfig`
+    （`builtin_enabled=True custom_paths=['./data/rules/custom/']`），但没有任何代码
+    消费它们——"关掉内置规范""换自定义目录"两个旋钮改了什么都不生效。
 
-    def __lt__(self, other: Any) -> bool:
-        order = {"info": 0, "warning": 1, "error": 2, "critical": 3}
-        if isinstance(other, RuleSeverity):
-            return order[self.value] < order[other.value]
-        return NotImplemented
-
-
-class Violation:
-    """Backward-compatible Violation class for tests.
-
-    Wraps RuleViolation but accepts old-style constructor args.
+    走 `ConfigManager()` 而不是 `os.getenv`：环境变量覆盖（含新增的
+    `RULES_CUSTOM_PATH`）、仓库根 config.yaml 兜底、`.env` 解析三件事都归
+    `ConfigManager` 一处，旁路读 env 正是"M5-3 判过的假配置"。
     """
+    from src.config.manager import ConfigManager
 
-    def __init__(
-        self,
-        rule_id: str,
-        message: str,
-        location: str = "",
-        context: dict[str, Any] | None = None,
-    ) -> None:
-        self.rule_id = rule_id
-        self.message = message
-        self.location = location
-        self.context = context  # Keep None if None is passed
-
-    def to_dict(self) -> dict[str, Any]:
-        """Convert to dictionary."""
-        return {
-            "rule_id": self.rule_id,
-            "message": self.message,
-            "location": self.location,
-            "context": self.context,
-        }
-
-    def to_rule_violation(self) -> RuleViolation:
-        """Convert to the actual RuleViolation."""
-        return RuleViolation(
-            rule_id=self.rule_id,
-            rule_name=self.rule_id,
-            severity="error",
-            message=self.message,
-            location=self.location,
-        )
+    return ConfigManager().get_config().rules
 
 
-class RuleEngine:
-    """Backward-compatible RuleEngine that wraps RulesEngine.
+def _parse_custom_paths(raw: str) -> list[str]:
+    """把 `RULES_CUSTOM_PATH` 拆成路径列表（逗号或分号分隔，忽略空项）。
 
-    Provides the old API: rules list, config, register_rule/unregister_rule/get_rule/clear_rules/run_all.
+    单元素时容忍有/无尾分隔符——`RULES_CUSTOM_PATH=./data/rules/custom/` 这种
+    以 `/` 结尾的写法极常见，绝不能靠 `split(",")` 的巧合。
     """
-
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
-        self._engine = RulesEngine()
-        self.config: dict[str, Any] = config or {}
-        self.rules: list[Rule] = []
-
-    def register_rule(self, rule: Any) -> None:
-        """Register a rule."""
-        self.rules.append(rule)
-
-    def unregister_rule(self, rule_id: str) -> None:
-        """Remove a rule by ID. Does not raise if not found."""
-        self.rules = [r for r in self.rules if r.id != rule_id]
-
-    def get_rule(self, rule_id: str) -> Any | None:
-        """Get a rule by ID."""
-        for rule in self.rules:
-            if rule.id == rule_id:
-                return rule
-        return None
-
-    def clear_rules(self) -> None:
-        """Clear all registered rules."""
-        self.rules.clear()
-
-    def run_all(self, code: str, context: dict[str, Any] | None = None) -> Any:
-        """Run all registered rules and return results."""
-        violations: list[Any] = []
-        passed_rules = 0
-        failed_rules = 0
-        ctx = context or {}
-        for rule in self.rules:
-            try:
-                if rule.check_function:
-                    result = rule.check_function(code, ctx)
-                    violations.extend(result)
-                    if result:
-                        failed_rules += 1
-                    else:
-                        passed_rules += 1
-            except Exception:
-                failed_rules += 1
-        total_rules = len(self.rules)
-        success = failed_rules == 0
-        # Create a RuleCheckResult and dynamically add backward compat attrs
-        result = RuleCheckResult(
-            task_id=0,
-            violations=[
-                v.to_rule_violation() if hasattr(v, "to_rule_violation") else v for v in violations
-            ],
-            passed=success,
-            summary=f"{len(violations)} violation(s) found",
-        )
-        # Dynamic compat attributes
-        # type: ignore[attr-defined]
-        result.total_rules = total_rules  # type: ignore[attr-defined]
-        result.passed_rules = passed_rules  # type: ignore[attr-defined]
-        result.failed_rules = failed_rules  # type: ignore[attr-defined]
-        result.total_violations = len(violations)  # type: ignore[attr-defined]
-        result.success = success  # type: ignore[attr-defined]
-        return result
-
-
-class RuleResult:
-    """Backward-compatible rule result for tests."""
-
-    def __init__(
-        self,
-        rule_id: str | None = None,
-        passed: bool = True,
-        violations: list[Any] | None = None,
-        execution_time_ms: float = 0.0,
-        total_rules: int = 0,
-        total_violations: int = 0,
-    ) -> None:
-        self.rule_id = rule_id
-        self.passed = passed
-        self.violations = violations or []
-        self.execution_time_ms = execution_time_ms
-        self.total_rules = total_rules
-        self.total_violations = total_violations
+    return [item.strip() for item in re.split(r"[,;]", raw) if item.strip()]
 
 
 BUILTIN_RULES: list[dict] = [
@@ -238,15 +116,131 @@ BUILTIN_RULES: list[dict] = [
         "pattern": r"for\s+\w+\s+in\s+\w+:\s*\n\s*.*\.query\(",
         "message": "检测到循环内查询，可能存在N+1问题",
     },
+    # ------------------------------------------------------------------
+    # 以下 9 条原住在 `src/rules/builtin/{java,database}_rules.yaml`，但那份 YAML
+    # **从来没有读者**（`_load_builtin_rules()` 读的是本常量），同一职责有三份
+    # 事实源；而 YAML 表达不了 `flags` / `options`（security-001 的正则 flag 与
+    # 捕获组排除项），也不能被 `AdvancedRule._load_builtin_rules()` 消费。
+    # #36 的处置是"能配就必须被读，否则删"：把 YAML 里这份**唯一**的规则集
+    # 并进常量（唯一事实源），删掉那两份零读者 YAML，并由
+    # `tests/rules/test_builtin_rules_contract.py` 锁住"每条规则的 flags/options
+    # 不被丢字段"。
+    # ------------------------------------------------------------------
+    {
+        "id": "java-001",
+        "name": "空指针未防御",
+        "description": "方法返回值未判空直接调用，潜在 NullPointerException",
+        "category": "code",
+        "severity": "high",
+        "pattern": r"\w+\.\w+\(\)\.\w+",
+        "message": "链式调用未判空，可能引发 NullPointerException",
+    },
+    {
+        "id": "java-002",
+        "name": "吞异常",
+        "description": "catch 块中仅 e.printStackTrace() 或为空，异常被静默吞掉",
+        "category": "code",
+        "severity": "high",
+        "pattern": r"catch\s*\(.*\)\s*\{\s*(e\.printStackTrace\(\);?\s*)?\}",
+        "message": "异常被吞掉，应至少记录日志或重新抛出",
+    },
+    {
+        "id": "java-003",
+        "name": "资源未关闭",
+        "description": "InputStream/Connection 等资源未在 finally 或 try-with-resources 中关闭",
+        "category": "code",
+        "severity": "medium",
+        "pattern": r"new\s+(FileInputStream|FileOutputStream|Connection|Statement|ResultSet)\s*\(",
+        "message": "资源应通过 try-with-resources 管理以确保关闭",
+    },
+    {
+        "id": "java-004",
+        "name": "使用非线程安全集合",
+        "description": "多线程环境下使用 HashMap/ArrayList 等非线程安全集合",
+        "category": "concurrency",
+        "severity": "high",
+        "pattern": r"new\s+(HashMap|ArrayList|LinkedList)\s*<",
+        "message": "多线程场景下应使用 ConcurrentHashMap / CopyOnWriteArrayList",
+    },
+    {
+        "id": "java-005",
+        "name": "System.out.println 调试代码残留",
+        "description": "生产代码中残留 System.out.println 调试输出",
+        "category": "code",
+        "severity": "low",
+        "pattern": r"System\.out\.println\s*\(",
+        "message": "请移除 System.out.println，改用 SLF4J 日志框架",
+    },
+    {
+        "id": "db-001",
+        "name": "SQL 注入风险（字符串拼接）",
+        "description": "SQL 语句通过字符串拼接构造，存在 SQL 注入漏洞",
+        "category": "security",
+        "severity": "critical",
+        "pattern": r'(executeQuery|executeUpdate|execute)\s*\(\s*".*\+',
+        "message": "SQL 语句不应拼接外部输入，请使用 PreparedStatement 参数化查询",
+    },
+    {
+        "id": "db-002",
+        "name": "SELECT * 查询",
+        "description": "使用 SELECT * 会查询不必要的字段，影响性能",
+        "category": "performance",
+        "severity": "low",
+        "pattern": r"SELECT\s+\*\s+FROM",
+        "message": "避免 SELECT *，明确列出所需字段以提升查询性能",
+    },
+    {
+        "id": "db-003",
+        "name": "循环内数据库查询（N+1）",
+        "description": "在循环体内执行数据库查询，导致 N+1 问题",
+        "category": "performance",
+        "severity": "high",
+        "pattern": r"for\s+.*:\s*\n.*\.(query|find|select|fetch)\(",
+        "message": "循环内查询会引发 N+1 问题，应改用批量查询或 JOIN",
+    },
+    {
+        "id": "db-004",
+        "name": "索引列上使用函数",
+        "description": "WHERE 子句对索引列使用函数导致全表扫描",
+        "category": "performance",
+        "severity": "medium",
+        "pattern": r"WHERE\s+(DATE|YEAR|MONTH|UPPER|LOWER|SUBSTRING)\s*\(",
+        "message": "在索引列上使用函数会使索引失效，导致全表扫描",
+    },
 ]
 
 
 class RulesEngine:
-    """Rules engine for checking violations."""
+    """规则引擎：**唯一**的规则装载入口（#36）。
 
-    def __init__(self) -> None:
+    装载口径只有一套，且与 `AppConfig.rules` 一一对应：
+
+    - `builtin_enabled=False` ⇒ 真的不装任何内置规则（此前该旋钮零读者）；
+    - `custom_paths` ⇒ 逐个目录读取外部规则（此前 `load_custom_rules()` 需调用方
+      显式传目录，而产线从不调用它，于是"换自定义目录"改了什么都不生效）。
+
+    两个旋钮都由此闭环，并由 `tests/rules/test_reuse_config_loading.py` 用
+    "配置取值 ↔ 实际行为"的双向用例钉住。
+
+    不传 `rules_config` 时从 `ConfigManager()` 读 `AppConfig.rules`——这是
+    `AppConfig.rules` 唯一的真实读者。要**跳过**配置（测试里只想拿内置规则、
+    或调用方自带规则集）就显式传一个 `RulesConfig()` 默认实例。
+    """
+
+    def __init__(self, rules_config: Any | None = None) -> None:
         self._rules: dict[str, Rule] = {}
-        self._load_builtin_rules()
+        if rules_config is None:
+            rules_config = _load_rules_config()
+        self._rules_config = rules_config
+        if getattr(rules_config, "builtin_enabled", True):
+            self._load_builtin_rules()
+        for raw_path in getattr(rules_config, "custom_paths", None) or []:
+            self.load_custom_rules(Path(raw_path))
+
+    @property
+    def rules_config(self) -> Any:
+        """生效的规则装载配置（便于调用方/测试断言旋钮真被读了）。"""
+        return self._rules_config
 
     def _load_builtin_rules(self) -> None:
         """Load built-in rules."""
@@ -446,27 +440,3 @@ class RulesEngine:
         except re.error as e:
             logger.warning(f"规则 {rule.id} 正则执行失败: {e}")
         return evidences
-
-
-# ============================================================================
-# Monkey-patch Rule.execute for backward compat with old test API
-# ============================================================================
-
-
-def _rule_execute(self: Rule, code: str, context: dict[str, Any] | None = None) -> RuleResult:
-    """Execute a rule check. Backward compat for old test API."""
-    ctx = context or {}
-    violations: list[Any] = []
-    if self.check_function:
-        with contextlib.suppress(Exception):
-            violations = self.check_function(code, ctx)
-    passed = len(violations) == 0
-    return RuleResult(
-        rule_id=self.id,
-        passed=passed,
-        violations=violations,
-        execution_time_ms=1.0,
-    )
-
-
-Rule.execute = _rule_execute  # type: ignore[attr-defined]

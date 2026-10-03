@@ -54,6 +54,8 @@ SINGLE_PAYLOAD_KEYS = {
     "standard_matches",
     "conclusion_review",
     "delphi_review",
+    # #32/#49：证据缺口清单（本次是在缺哪类证据的情况下得出结论）——四种格式同源。
+    "degradations",
     "metadata",
 }
 

@@ -28,6 +28,7 @@ import typer
 
 from src.analyzer import AnalysisPipeline, PipelineConfig
 from src.cli.config_entry import load_config_or_exit
+from src.core.models import DegradationNote
 from src.knowledge.manager import StandardsManager
 from src.report.generator import REPORT_FILE_EXTENSIONS, REVIEW_DISCLAIMER, ReportFormat
 from src.utils.logger import use_correlation_id
@@ -152,6 +153,64 @@ def _preflight_or_exit(manager: ConfigManager, *, use_llm: bool, delphi: bool | 
         )
 
 
+def _skill_degradations(
+    manager: ConfigManager,
+    *,
+    use_llm: bool,
+    delphi: bool | None,
+) -> list[str]:
+    """把 skill 入口这一层的**执行事实**整理成降级文案（#49）。
+
+    为什么必须在入口算而不能只靠 pipeline：本入口的三处降级此前只说在**运行现场**
+    （stderr + 退出码），而 skill 的实际用法是把产物文件**转发出去**——手册不会跟着走、
+    stderr 更不会。读 JSON/HTML 的人因此看不出这份产物是在降级状态下生成的。
+
+    这里只陈述**执行事实**（本次走了哪条通道、跳过了哪一步），**不评价结论质量**：
+    不给降级打分、不引入"产物可信度"字段（根因结论刻意不携带模型自评置信度，
+    见 `skills/fault-review-single/使用说明.md` §6.2）。
+
+    三处对应 issue #49 实测的三条降级路径：
+
+    1. 无 embedding 凭据 → 规范召回退化为关键词（此前只有 `match_mode` 能被自己看出来）；
+    2. 无 LLM 凭据 / `--no-delphi-review` → 复审整步跳过（产物里是 `null`，与"复核过、
+       无候选"难以区分）；
+    3. 规范库为空 → **已被启动预检拦下**（退出码 2），这条是前两条的模板：不给"跑通但
+       少一章"的余地。
+    """
+    config = manager.get_config()
+    notes: list[str] = []
+
+    # 1. 规范召回的通道（向量 vs 关键词）
+    embedding = config.embedding
+    if not embedding.api_key and embedding.provider != "local":
+        notes.append(
+            "本次规范召回未走向量通道（无 embedding 凭据），退化为关键词重叠："
+            "standard_matches 仍会有值但更少更粗，match_mode 为 keyword_only。"
+        )
+
+    # 2. Delphi 复审是否真的跑了
+    review_enabled = bool(config.review.enabled or config.review.conclusion_review.enabled)
+    if delphi is False or not use_llm or not review_enabled:
+        reason = (
+            "显式 --no-delphi-review"
+            if delphi is False
+            else ("--no-llm" if not use_llm else "配置档里两处复审开关均未开启")
+        )
+        notes.append(
+            f"本次未执行 Delphi 多专家复审（{reason}）：产物中 conclusion_review / "
+            "delphi_review 为 null，含义是**一次复核都没发生**，不是复核通过。"
+        )
+
+    # 3. LLM 能力本身是否启用（影响标签/根因/代码语义分析三块）
+    if not use_llm:
+        notes.append(
+            "本次未启用 LLM（--no-llm）：labels / root_causes 为空，代码变更分析缺 "
+            "LLM 语义摘要，产物只含规则初筛与模板结论。"
+        )
+
+    return notes
+
+
 def _preflight_standards_or_exit() -> None:
     """规范库为空时启动就拒（同 `_preflight_or_exit` 的判据：不许交付安静得不完整的产物）。
 
@@ -227,6 +286,11 @@ def review(
         extra_report_formats=tuple(chosen[1:]),
     )
 
+    # #49：入口层的执行事实必须**进产物**。在跑之前就算好（它们由本次参数/配置决定，
+    # 不依赖运行结果），跑完与 pipeline 自己登记的降级合并后**重渲染一次**——渲染只
+    # 发生在 run_single 内部，不重渲染的话入口这几条就只活在 stderr 上。
+    entry_facts = _skill_degradations(manager, use_llm=use_llm, delphi=delphi_review)
+
     pipeline = AnalysisPipeline(manager, pipeline_config)
     typer.echo(f"正在复盘单号 {task_id}（LLM={'on' if use_llm else 'off'}）…")
 
@@ -240,6 +304,25 @@ def review(
     # 所以这个 id 就是本次执行全部日志行的 id，失败时能原样递到用户手上（见下）。
     with use_correlation_id() as correlation_id:
         result = asyncio.run(run())
+
+    # #49：入口层的执行事实与 pipeline 登记的降级合并，**重渲染一次**让它们进产物。
+    #
+    # 为什么必须重渲染：渲染只发生在 `run_single` 内部的 `_generate_result_report`，
+    # 那时入口还不知道"本次是 --no-llm / --no-delphi-review / 没配 embedding"这些由
+    # 参数与配置决定的事实。不重渲染的话这几条仍只活在 stderr 上——而 skill 的用法是
+    # 把文件转发出去，stderr 不会跟着走（这正是本 issue 的病灶）。
+    #
+    # 重渲染走同一条口（`rerender_result_report`），不在这里另拼入参：那份
+    # result→入参 映射只许有一份，抄一份就会漏字段（#26 预研事实 4）。
+    # 合并在失败分支**之前**做：失败时也把已登记的降级打给用户看（下面的 [提示] 行），
+    # 那些降级说明"在炸掉之前已经缺了什么"，对定位同样是有效信息。
+    entry_notes = [DegradationNote(step="skill", reason=fact, impact="") for fact in entry_facts]
+    result.degradations = entry_notes + list(result.degradations)
+
+    if result.degradations:
+        typer.echo(f"[提示] 本次有 {len(result.degradations)} 条证据缺口，已随产物落盘：")
+        for note in result.degradations:
+            typer.echo(f"  · [{note.step}] {note.reason}")
 
     if result.error:
         # 只透出 pipeline 判定可外泄的消息（它已对意外异常做过掩蔽，见 #9）。
@@ -259,6 +342,8 @@ def review(
             err=True,
         )
         raise typer.Exit(1)
+
+    pipeline.rerender_result_report(result.task_data or {}, result)
 
     # 主格式走 result.report，其余走 result.reports——两份出自同一次映射。
     rendered: dict[str, str] = {chosen[0].value: result.report, **result.reports}
