@@ -3,7 +3,7 @@
   "evidence_schema_version": 2,
   "id": "sprint-20261003-43",
   "task_description": "处理 33 条 open issue：A 类 22 条工程债/缺陷全量修复（全量回归），B/C/D 类 11 条出具处置意见不改代码",
-  "phase": 5,
+  "phase": 6,
   "status": "in_progress",
   "started_at": "2026-10-03T03:25:10.650Z",
   "phase_history": [
@@ -38,8 +38,18 @@
     {
       "phase": 5,
       "phase_name": "SHIP",
-      "status": "in_progress",
-      "started_at": "2026-10-03T05:40:07.090Z"
+      "status": "completed",
+      "started_at": "2026-10-03T05:40:07.090Z",
+      "completed_at": "2026-10-03T06:26:44.318Z",
+      "duration_seconds": 2797
+    },
+    {
+      "phase": 6,
+      "phase_name": "CLOSE",
+      "status": "completed",
+      "started_at": "2026-10-03T06:26:48.611Z",
+      "completed_at": "2026-10-03T06:28:50.107Z",
+      "duration_seconds": 121
     }
   ],
   "isolation": {
