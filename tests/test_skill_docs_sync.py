@@ -402,6 +402,9 @@ class TestOfflineSelfCheckSnippetIsExecutable:
 class TestDependencyFaceClaimsAreTrue:
     """§1 说"核心集不含这些包"，必须与 pyproject 的划分一致。"""
 
+    #: 类级 skip：本类每条判据都要读 `pyproject.toml`，而 `tomllib` 是 3.11+ 标准库
+    #: （本仓最低支持 3.10）。⚠️ 类级 `importorskip` 只能用于**整类都依赖它**的情形；
+    #: 若只有部分用例依赖，会把其余判据一起 skip 掉（那是假绿）。本类属前者。
     pytest.importorskip("tomllib", reason="读 pyproject 需要 3.11+ 的 tomllib")
 
     def test_heavy_stack_is_named_and_not_in_core(self) -> None:
