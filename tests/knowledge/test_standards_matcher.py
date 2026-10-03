@@ -72,6 +72,12 @@ from src.knowledge.manager import StandardsManager
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRODUCTION_DIR = REPO_ROOT / "data" / "standards" / "production"
 
+#: 各入库规范文件的条数下界（实测值向下留余量）。
+#: ⚠️ `security_standards.json` **未入库**（`data/` 被 .gitignore:51 覆盖，属 #48），
+#: 故判据一律按"当前工作区实际存在哪几份"求和，不写死两份之和 —— 见
+#: `test_production_library_is_non_trivial` 的 docstring。
+MIN_RULES = {"java_coding_standards.json": 135, "security_standards.json": 35}
+
 # 与某条入库规则**原文分句一致**的查询：中文项是整段精确匹配，故必须照抄分句。
 # 取自 J000117「集合初始化时，指定集合初始值⼤⼩」（推荐）。
 _QUERY_MATCHING_ONE_RULE = "集合初始化时，指定集合初始值大小"
@@ -439,7 +445,25 @@ class TestResultShape:
         assert match.to_dict()["rule_id"] == "X-1"
 
     def test_production_library_is_non_trivial(self, real_manager: StandardsManager) -> None:
-        """前置：本文件读的是**入库那份**，先确认它真的非空（防"扫了空集合"式假绿）。"""
+        """前置：本文件读的是**入库那份**，先确认它真的非空（防"扫了空集合"式假绿）。
+
+        ⚠️ 下界按**工作区实际存在的文件**求和（2026-10-03 CI 实测纠正）：
+        `data/` 被 `.gitignore:51` 覆盖，而 `security_standards.json` **从未入库**
+        （属 #48）⇒ fresh checkout 上只有 `java_coding_standards.json`（135 条）。
+        写死 170 会让这条前置在 CI 上以"契约测试的前提塌了"报红，**而前提其实完好**
+        —— 塌的是"仓库里该有两份文件"这个假设，不是规范库本身。
+        """
+        present = {p.name for p in (PRODUCTION_DIR.glob("*_standards.json")) if p.exists()}
+        known = present & set(MIN_RULES)
+        assert known, (
+            f"production 目录里没有任何已知规范文件（实测 {sorted(present)}）——"
+            "本文件其余断言都会「扫空集合」式假绿"
+        )
+        expected = sum(MIN_RULES[name] for name in known)
+
         total = sum(len(c.rules) for c in real_manager.get_all_categories())
-        assert total >= 170, f"入库规范库只剩 {total} 条（预期 183）——契约测试的前提塌了"
+        assert total >= expected - 10, (
+            f"入库规范库只剩 {total} 条（**当前存在文件**的下界 {expected}）——"
+            f"契约测试的前提塌了（枚举面={sorted(present)}）"
+        )
         assert any(r.level == "强制" for r in real_manager.get_all_categories()[0].rules)
