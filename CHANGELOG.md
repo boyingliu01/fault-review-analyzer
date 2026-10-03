@@ -6,6 +6,49 @@
 
 ## [Unreleased]
 
+### v0.5.0 发版后修 CI 三红：两条"只在本机绿、fresh checkout 红"的判据
+
+推送 v0.5.0 后 CI 全红（test 3.10/3.11/3.12 各 4 failed + Secret Scanning 1 failed），
+而**本地全量 2597 passed 一条都没抓到** —— 三处病灶都依赖"本机工作区有我文件、CI 没有"。
+
+- **fix(tests)**: 契约测试要求了一份**仓库里根本没有的文件**。`data/` 被 `.gitignore:51`
+  覆盖，`security_standards.json` **从未入库**（该文件自己的 docstring 就写着这件事，属 #48），
+  而下界被写死成两份之和（170/183）⇒ fresh checkout 只有 java 一份（135 条）恒红，
+  且报错措辞指向"装载链路没读库文件"——与真因毫无关系。
+  ⚠️ 更值得记的是**自相矛盾**：同一文件 docstring 已声明 security 那份"只断言
+  『若在工作区存在则必须满足契约』"，但实现是硬 `>= 2`。**注释是对的，断言是错的。**
+  现下界按"当前存在哪几份"求和 + 保留非空守卫；`test_production_files_exist` 按
+  已声明的口径分开判（入库那份用 `git ls-files` 判必须存在，未跟踪那份若存在必须被契约覆盖）。
+- **fix(ci)**: 交付政策清单的**陈旧记账**——`EXCLUDE_FILES` 里的
+  `.code-walkthrough-result.json` 被移出版本库后，该清单"条目必须在 git 索引里"的锁当场判红。
+  ⚠️ 这是**同一条教训在本仓第三次复发**（"按工作区残留判存在性 ⇒ 本机绿、CI 红"）。
+- **fix(ci)**: detect-secrets **基线比它守护的文件旧**。基线最后更新 2026-10-02，
+  被判红的测试文件由 2026-10-03 的 v0.5.0 提交新增。8 处 finding **逐条人工核对全是
+  测试占位符**（`"test-key-not-real"`、`api_key="key"`、`"password='SuperSecret123'"` …），
+  重生成后 79 findings / 46 files，非测试文件的 16 条全是环境变量**名字面量**
+  （`"LLM_API_KEY"`）与文档占位符。**独立交叉验证**：gitleaks 8.30.1 全历史
+  254 commits / 22.75 MB → no leaks found / exit 0。
+  ⚠️ 本条**更正了我自己的一个误判**：我此前把该红归因于 #46 的 detect-secrets 版本差异，
+  实测本机 `--check` 同样 exit 1 ⇒ 真因是基线陈旧，与版本无关。
+
+### 按 Delphi 两轮评审（两轮均 0/3 → 3/3）重构上述判据
+
+- **三位专家各自独立**指出 `MIN_RULES` 被抄成两份（我一边写"唯一事实源"一边抄了一份）
+  ⇒ 抽出 `tests/knowledge/standards_fixtures.py` 作唯一事实源，实测全目录只剩 1 处定义。
+- 非空守卫用 `assert`，**实测在 `python -O` 下被整条剥离**、下界退化成 0
+  ⇒ 改用 `pytest.fail`（实测 `-O` 下仍能 FIRED）。
+- 存在性判据"近乎同义反复"（与 `present` 同源 glob）⇒ 改为断言它进了取证的 fixture。
+- 台账改为**点名**入库那份，而非"随便有一份 tracked 就算过"。
+- 一条意见被**实测否证**（担心下界随环境变化 ⇒ 但三种替代方案都在某个方向静默）
+  ⇒ 不改代码，把权衡写进 docstring 诚实登记。
+
+**三种环境条件都验过**：两份都在 66 passed／藏掉未跟踪那份（= CI）66 passed／
+两份都藏掉 ⇒ 守卫报错（非静默绿）。**反向变异**：java 砍到 3 条 ⇒ 17 failed；
+security 砍到 2 条 ⇒ 2 failed。全量 **2597 passed / 0 failed / 89.17% / exit 0**。
+
+**可复现判据**：藏掉未跟踪文件后 `pytest tests/knowledge/` 必须仍全绿 ——
+任何依赖"工作区恰好有我 gitignored 文件"的测试都该用它自查。
+
 ## [0.5.0] - 2026-10-03
 
 ### 清理 open issue 面板 A 类债务（22 条，sprint-20261003-43）
