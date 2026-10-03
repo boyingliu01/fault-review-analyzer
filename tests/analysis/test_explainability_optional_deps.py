@@ -34,6 +34,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MODULE = REPO_ROOT / "src" / "analysis" / "explainability.py"
 
@@ -84,7 +86,9 @@ def _probe(blocked: list[str]) -> dict:
     assert proc.returncode == 0, f"探针失败：\n{proc.stdout}\n{proc.stderr}"
     line = next((ln for ln in proc.stdout.splitlines() if ln.startswith("JSON")), None)
     assert line, f"探针未产出结果：\n{proc.stdout}\n{proc.stderr}"
-    return json.loads(line[4:])
+    parsed = json.loads(line[4:])
+    assert isinstance(parsed, dict), f"探针输出不是对象：{parsed!r}"
+    return parsed
 
 
 class TestOptionalImportDecoupling:
@@ -210,7 +214,11 @@ class TestDeclaredExtrasMatchImports:
     """AC2：新增 extra 必须与 pyproject 声明面一致，且 mypy 豁免表不长于开工时。"""
 
     def test_explain_and_rules_watch_extras_declared(self) -> None:
-        import tomllib
+        # ⚠️ `tomllib` 是 3.11+ 标准库，本仓最低支持 3.10：直接 `import tomllib` 会让本用例
+        # 在 3.10 上以 `ModuleNotFoundError` **失败**（不是 skip）。必须走 `importorskip`。
+        tomllib = pytest.importorskip(
+            "tomllib", reason="tomllib 为 3.11+ 标准库，3.10 上跳过读 pyproject 的判据"
+        )
 
         with (REPO_ROOT / "pyproject.toml").open("rb") as fh:
             data = tomllib.load(fh)
@@ -232,7 +240,9 @@ class TestDeclaredExtrasMatchImports:
         "该包可以不存在"的可选语义，不是"我们不想装它"。本条只防"顺手又加一条
         把新的幽灵依赖塞进豁免表"。
         """
-        import tomllib
+        tomllib = pytest.importorskip(
+            "tomllib", reason="tomllib 为 3.11+ 标准库，3.10 上跳过读 pyproject 的判据"
+        )
 
         with (REPO_ROOT / "pyproject.toml").open("rb") as fh:
             data = tomllib.load(fh)

@@ -50,6 +50,33 @@ security 砍到 2 条 ⇒ 2 failed。全量 **2597 passed / 0 failed / 89.17% / 
 **可复现判据**：藏掉未跟踪文件后 `pytest tests/knowledge/` 必须仍全绿 ——
 任何依赖"工作区恰好有我 gitignored 文件"的测试都该用它自查。
 
+### 修 3.10 兼容回归：`tomllib` 缺陷的**全部**实例（5 文件 / 8 处）
+
+CI `test (3.10)` 报 `ModuleNotFoundError: No module named 'tomllib'`。`tomllib` 是
+**3.11+** 标准库而本仓最低支持 3.10，本仓此前已就此定案（`5d6a919`），但 v0.5.0 新增的
+测试文件又踩了同一个坑，且存在**三种形态**，后果各不同：
+
+| 形态 | 3.10 上的后果 |
+|---|---|
+| 模块头 `import tomllib` | 整文件**收集期报错**（pytest 报 collection error） |
+| 模块头 `pytest.importorskip("tomllib")` | 整文件**静默消失**（skip 算绿 ⇒ 锁在最需要它的版本上不存在） |
+| **函数内 `import tomllib`** | 文件照常收集，但**该条用例失败**（最隐蔽：同文件其它用例照常绿） |
+
+现全部改为**函数内** `pytest.importorskip`（唯一正确形态）。⚠️ 中途我只修了自己引入的
+2 个文件就推了，CI 复跑**仍红 4 条** —— 教训是"修完这个缺陷类"必须**先按形态全仓枚举**
+（`import tomllib` 全仓 8 处命中），而不是修完眼前几处就当作完事，否则白跑一整轮 CI。
+`test_skill_docs_sync.py` 的类级 `importorskip` 经实测确认成立（整类都依赖 `tomllib`），保留。
+
+**双向证据**（探针 `.delphi-work/probe_py310.py` 覆盖全部 5 文件）：修好后
+**41 passed / 20 skipped / 0 errors**；反向变异任一文件回函数内 `import tomllib` ⇒
+**1 failed**（与 CI 同形态）。
+
+⚠️ 探针本身第一版是**假的**，值得记：patch `builtins.__import__` 屏蔽 `tomllib` 报
+**16 passed**，看似"3.10 没问题"，实则什么都没测 —— `pytest.importorskip` 走
+`importlib.import_module` 即 `sys.meta_path`，**绕过 `__import__`**。改用 MetaPathFinder
+才生效；且必须避开 pytest 自己读 `pyproject.toml` 的时机（从进程启动就屏蔽会让 pytest 崩）。
+**"我复现了 CI 的失败"与"我的复现真的能失败"是两件事**，故每版探针都做反向变异自证。
+
 ## [0.5.0] - 2026-10-03
 
 ### 清理 open issue 面板 A 类债务（22 条，sprint-20261003-43）

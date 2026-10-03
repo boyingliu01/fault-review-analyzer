@@ -17,11 +17,12 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
 if TYPE_CHECKING:
+    from types import ModuleType
     from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -745,8 +746,21 @@ class TestDeadTypeIgnoresAreGated:
     PYPROJECT = REPO_ROOT / "pyproject.toml"
     SOURCE_FILES = ("src/report/generator.py", "src/api/__init__.py")
 
+    @staticmethod
+    def _tomllib() -> ModuleType:
+        """按**函数内** `importorskip` 取 `tomllib` —— 本仓已定案的 3.10 兼容写法。
+
+        `tomllib` 是 **3.11+** 标准库，本仓最低支持 3.10。直接 `import tomllib` 会让本类
+        两个用例在 3.10 上以 `ModuleNotFoundError` **失败**（CI test (3.10) 实测 4 failed
+        里这 2 条就是），而模块头 `importorskip` 会让整文件**静默消失**。故在函数内取。
+        """
+        module = pytest.importorskip(
+            "tomllib", reason="tomllib 为 3.11+ 标准库，3.10 上跳过读 pyproject 的判据"
+        )
+        return cast("ModuleType", module)
+
     def test_warn_unused_ignores_is_enabled(self) -> None:
-        import tomllib
+        tomllib = self._tomllib()
 
         with self.PYPROJECT.open("rb") as fh:
             data = tomllib.load(fh)
@@ -761,7 +775,7 @@ class TestDeadTypeIgnoresAreGated:
         与"清死豁免"混在一起就无法判断每条改动是否必要，故本批**禁止**它。
         要上 strict 必须另立 issue 并单独出证据。
         """
-        import tomllib
+        tomllib = self._tomllib()
 
         with self.PYPROJECT.open("rb") as fh:
             data = tomllib.load(fh)
