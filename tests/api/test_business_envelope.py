@@ -51,6 +51,17 @@ SUCCESS_ENVELOPE: dict[str, Any] = {
     "data": {"apiTask": {"taskId": 900001, "taskTitle": "合成标题"}},
 }
 
+# 真实研发云 `work-item/{taskNo}/detail` 的成功信封（2026-10-03 实测，3 个真实单号复现）：
+# code="9999" + msg="Operation success!" + data 有真实数据。
+# 曾因成功码集合里没有 "9999" 而把**真实成功**误判成业务失败（e2e 必现）。
+REAL_SUCCESS_ENVELOPE: dict[str, Any] = {
+    "code": "9999",
+    "msg": "Operation success!",
+    "message": "Operation success!",
+    "finalMessage": "Operation success!",
+    "data": {"apiTask": {"taskNo": "11748712", "taskId": 11748712, "taskTitle": "真实标题"}},
+}
+
 
 def _response(payload: Any, status_code: int = 200) -> MagicMock:
     return MagicMock(status_code=status_code, json=lambda: payload)
@@ -109,6 +120,21 @@ class TestEnvelopeIsRejectedAtRequestBoundary:
                 result = await client._request("POST", "/work-item/900001/detail", json={})
 
         assert result["data"]["apiTask"]["taskId"] == 900001
+
+    async def test_real_devcloud_success_code_9999_is_treated_as_success(
+        self, client: APIClient
+    ) -> None:
+        """真实研发云成功码 `9999` 必须放行（2026-10-03 实测，非合成）。
+
+        曾因成功码集合里只有 "0"/"200"/"0000"/"00000" 而把 code="9999" + msg="Operation success!"
+        的**真实成功**误判成业务失败，e2e 真端点必现（2 failed / 50 passed）。
+        """
+        with patch("httpx.AsyncClient.request", return_value=_response(REAL_SUCCESS_ENVELOPE)):
+            async with client:
+                result = await client._request("POST", "/work-item/11748712/detail", json={})
+
+        assert result["data"]["apiTask"]["taskNo"] == "11748712"
+        assert result["data"]["apiTask"]["taskId"] == 11748712
 
     async def test_non_dict_json_is_not_flattened_into_empty_dict(self, client: APIClient) -> None:
         """`return result if isinstance(result, dict) else {}` 会静默产出空 TaskInfo。
