@@ -4,7 +4,7 @@
   "id": "sprint-20261003-43",
   "task_description": "处理 33 条 open issue：A 类 22 条工程债/缺陷全量修复（全量回归），B/C/D 类 11 条出具处置意见不改代码",
   "phase": 6,
-  "status": "in_progress",
+  "status": "completed",
   "started_at": "2026-10-03T03:25:10.650Z",
   "phase_history": [
     {
@@ -26,8 +26,10 @@
     {
       "phase": 3,
       "phase_name": "BUILD",
-      "status": "in_progress",
-      "started_at": "2026-10-03T03:29:47.222Z"
+      "status": "completed",
+      "started_at": "2026-10-03T03:29:47.222Z",
+      "completed_at": "2026-10-03T06:29:33.813Z",
+      "duration_seconds": 10787
     },
     {
       "phase": 4,

@@ -1,0 +1,16 @@
+{
+  "sprint_id": "sprint-20261003-43",
+  "branch": "master",
+  "coverage": {
+    "completed": 6,
+    "total": 6,
+    "pct": 100
+  },
+  "missing_phases": [],
+  "incomplete_phases": [],
+  "warnings": [
+    "Phase 4 (VERIFY) completed but has no duration recorded"
+  ],
+  "errors": [],
+  "verdict": "PASS"
+}
