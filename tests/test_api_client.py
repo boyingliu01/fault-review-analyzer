@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -499,6 +500,137 @@ class TestAPIClientExtended:
             task = await api_client.get_full_task(12345)
 
             assert task.task_id == 12345
+
+    @pytest.mark.asyncio
+    async def test_get_full_task_commits_business_error_degrades_not_aborts(self, api_client):
+        """**回归（实测缺陷）**："单号还未关联代码分支"是业务码，不得掀翻整次 fetch。
+
+        真实形态：`get_commits` 对未关联代码分支的单号返回业务失败信封
+        `code=ZCM-AGILE-TASK-BRANCH-00004`，`_classify_business_failure` 未命中
+        not_found/auth 关键词 ⇒ 回落到裸 `APIError`，**不在** get_full_task 原先那个
+        `(NotFoundError, APIConnectionError, ServerError)` 降级元组里 ⇒ 任务主体数据已取到，
+        却因一个可选子资源缺失而整次 fetch 抛错退出（实测 11748712 / 11743724 均如此）。
+
+        修复前本测试必红（会 raise）；修复后 development 应为 None 且任务正常返回。
+        """
+        mock_task_response = {
+            "taskId": 11748712,
+            "taskTitle": "创建唯一索引和主键约束",
+            "comments": "Test",
+            "finishFlag": 0,
+            "taskPriId": 10,
+            "createdDate": "2024-01-15T10:00:00",
+        }
+
+        async def mock_request(method, url, **kwargs):
+            if "changes/content" in url or "commit-range" in url or "task-branch" in url:
+                # 真实研发云对未关联代码分支的返回形态
+                raise APIError("单号[11748712]还未关联代码分支！")
+            if "production" in url:
+                return {}
+            if "inter-analysis" in url:
+                return {}
+            return {"data": {"apiTask": mock_task_response}}
+
+        with patch.object(api_client, "_request", new_callable=AsyncMock) as mock_req:
+            mock_req.side_effect = mock_request
+
+            task = await api_client.get_full_task(11748712)
+
+        assert task.task_id == 11748712, "任务主体必须照常返回，不因代码分支缺失而丢"
+        assert task.development is None, "无代码变更时应降级为 None，而不是抛异常中断 fetch"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("exc", "why"),
+        [
+            pytest.param(
+                AuthenticationError("token expired"),
+                "令牌过期被吞成'没有代码变更' = 运维永远不知道该重新登录",
+                id="authentication",
+            ),
+            pytest.param(
+                RateLimitError("too many requests"),
+                "限流被吞会让整批数据静默缺代码变更",
+                id="rate_limit",
+            ),
+            pytest.param(
+                APIError("internal error while reading changes"),
+                "与本业务态无关的裸 APIError 不得顺手降级",
+                id="unrelated_api_error",
+            ),
+        ],
+    )
+    async def test_get_full_task_does_not_swallow_other_errors(self, api_client, exc, why):
+        """**反向锁**：只有"未关联代码分支"这一业务态可降级，其余必须照旧抛出。
+
+        `APIError` 是本模块异常体系的基类（NotFound/Auth/RateLimit/Server/Connection 全继承它），
+        所以"加一个 `except APIError` 就完事"会把一切失败伪装成"这个单没有代码变更"。
+        本测试就是拦这个写法的——包括拦我自己第一版的实现。
+        """
+        mock_task_response = {
+            "taskId": 12345,
+            "taskTitle": "T",
+            "comments": "c",
+            "finishFlag": 0,
+            "taskPriId": 10,
+            "createdDate": "2024-01-15T10:00:00",
+        }
+
+        async def mock_request(method, url, **kwargs):
+            if "task-branch" in url or "changes/content" in url or "commit-range" in url:
+                raise exc
+            if "production" in url or "inter-analysis" in url:
+                return {}
+            return {"data": {"apiTask": mock_task_response}}
+
+        with patch.object(api_client, "_request", new_callable=AsyncMock) as mock_req:
+            mock_req.side_effect = mock_request
+
+            with pytest.raises(type(exc), match=re.escape(str(exc))) as raised:
+                await api_client.get_full_task(12345)
+
+        assert type(raised.value) is type(exc), why
+
+    def test_is_no_linked_code_branch_matches_only_that_state(self) -> None:
+        """判据函数本身要可判假：认业务码、认文案，且**不得**认其它文本。"""
+        from src.api.client import _is_no_linked_code_branch
+
+        assert _is_no_linked_code_branch(APIError("单号[11748712]还未关联代码分支！"))
+        assert _is_no_linked_code_branch(APIError("code=ZCM-AGILE-TASK-BRANCH-00004"))
+        assert _is_no_linked_code_branch(APIError("zcm-agile-task-branch-00004"))  # 大小写不敏感
+        for no in (
+            "token expired",
+            "not found",
+            "单号不存在",
+            "internal error while reading changes",
+            "",
+        ):
+            assert not _is_no_linked_code_branch(APIError(no)), f"不该把 {no!r} 认成未关联代码分支"
+
+    def test_is_no_linked_code_branch_does_not_overmatch_substrings(self) -> None:
+        """**Delphi F1（High）**：裸子串会把提到该码字样的其它上下文误判成降级。
+
+        误判的后果比不修更糟——真失败被静默降级成"这个单没有代码变更"，无人知晓。
+        故只认完整码形态（前缀 + 数字后缀）。
+        """
+        from src.api.client import _is_no_linked_code_branch
+
+        # 正例：真实形态
+        assert _is_no_linked_code_branch(APIError("ZCM-AGILE-TASK-BRANCH-00004"))
+        assert _is_no_linked_code_branch(
+            APIError("API 业务失败信封: code=ZCM-AGILE-TASK-BRANCH-00004 msg=还未关联代码分支")
+        )
+
+        # 反例：只是**提到**了这个前缀，不是这个码本身
+        for no in (
+            "failed to load module zcm-agile-task-branch-utils",  # 同族标识符，无数字后缀
+            "see docs ZCM-AGILE-TASK-BRANCH for the list of codes",  # 文档引用
+            "ZCM-AGILE-TASK-BRANCH-LATEST is deprecated",  # 有后缀但不是数字
+        ):
+            assert not _is_no_linked_code_branch(APIError(no)), (
+                f"过度匹配：{no!r} 不是该业务码，却被当成'未关联代码分支'而静默降级"
+            )
 
     @pytest.mark.asyncio
     async def test_get_fault_analysis(self, api_client):

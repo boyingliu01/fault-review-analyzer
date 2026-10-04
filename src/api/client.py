@@ -133,6 +133,37 @@ def _classify_business_failure(code: str, message: str) -> type[APIError]:
     return APIError
 
 
+#: "未关联代码分支"的业务码形态（实测：ZCM-AGILE-TASK-BRANCH-00004）。
+#: 这是一个**数据状态**而不是错误——很多故障单本就没有独立代码分支。
+#:
+#: ⚠️ Delphi feasibility 第 1 轮 F1（High）：**不能用裸子串认前缀**。异常文本里可能带堆栈、
+#: URL 或别的上下文，只要碰巧含 "ZCM-AGILE-TASK-BRANCH" 就会被误判成"没有代码分支"而静默降级
+#: ——那是把真失败伪装成成功，比不修更糟。故锚定到**完整码形态**（前缀 + 数字后缀），
+#: 并要求它出现在码应有的位置（前面不是标识符字符）。
+_NO_LINKED_CODE_BRANCH_RE = re.compile(
+    r"(?<![A-Z0-9_])ZCM-AGILE-TASK-BRANCH-\d+(?![A-Z0-9_-])",
+)
+#: 兜底文案（接口偶发只回 msg 不回 code 时用）。CJK 无词边界，只能子串；
+#: 这是**已知的脆性**（Delphi F2）：文案改字即失效，但失效方向是**向上抛**（安全侧）。
+_NO_LINKED_CODE_BRANCH_MSG = "还未关联代码分支"
+
+
+def _is_no_linked_code_branch(exc: APIError) -> bool:
+    """该 `APIError` 是否就是"单号未关联代码分支"这一业务态。
+
+    ⚠️ 存在的理由：`APIError` 是本模块异常体系的**基类**，所以任何"顺手 `except APIError`
+    就降级"的写法都会把令牌过期、限流也吞成"没有代码变更"。必须按**具体业务码**认，
+    其余一律向上抛。（与 `_classify_business_failure` 同一套判据风格：ASCII 走词边界。）
+
+    识别力收窄是有意的：宁可漏掉一次降级机会（表现为该单报错、可复现可排查），
+    也不要误判成降级（表现为悄悄少一批代码变更、无人知晓）。
+    """
+    text = str(exc)
+    if _NO_LINKED_CODE_BRANCH_RE.search(text.upper()):
+        return True
+    return _NO_LINKED_CODE_BRANCH_MSG in text
+
+
 class APIClient:
     def __init__(
         self,
@@ -677,6 +708,17 @@ class APIClient:
         except (NotFoundError, APIConnectionError, ServerError):
             # 代码变更不可用时优雅降级（视为无代码变更）
             pass
+        except APIError as e:
+            # ⚠️ 这里**不能**无差别降级：`APIError` 是本模块异常体系的**基类**
+            # （NotFound/Authentication/RateLimit/Server/Connection 全都继承它，实测），
+            # 裸 `except APIError` 会把"令牌过期""被限流"也一并吞成"这个单没有代码变更"——
+            # 那正是本仓反复定性的最严重错误：**失败伪装成成功**。
+            # 因此只认"未关联代码分支"这一种**业务态**，其余照旧向上抛。
+            if not _is_no_linked_code_branch(e):
+                raise
+            # 任务主体数据此刻已经取到了（实测 get_task(11748712) 单独成功、仅 get_commits 抛），
+            # 而代码变更对本工具是"有则更好"的输入而非前置条件 ⇒ 按无代码变更继续。
+            logger.info(f"任务 {task_id} 未关联代码分支（{e}），按无代码变更继续")
 
         try:
             production = await self.get_production_info(task_id)

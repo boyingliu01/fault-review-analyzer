@@ -6,6 +6,45 @@
 
 ## [Unreleased]
 
+### fix: 未关联代码分支的单号会让整次 fetch 白做（可选子资源掀翻主流程）
+
+跑真实验收链路时实测发现：`fetch single 11748712` / `11743724` **直接报错退出**，而
+`11745664` 正常。三个单号的差别只是"有没有关联代码分支"。
+
+- 病灶：研发云对未关联代码分支的单号返回业务失败信封 `code=ZCM-AGILE-TASK-BRANCH-00004`
+  （msg「单号[…]还未关联代码分支！」）。`_classify_business_failure` 的 not_found/auth 关键词
+  都不命中 ⇒ 回落到裸 `APIError`，而 `get_full_task()` 给"代码变更"这个**可选子资源**准备的
+  降级元组是 `(NotFoundError, APIConnectionError, ServerError)`——**不含 `APIError`**。
+- 后果：任务主体数据此刻**已经取到了**（实测 `get_task(11748712)` 单独成功、仅 `get_commits`
+  抛错），却因一个可选输入缺失而整次 fetch 抛异常退出。样本里 3 个单号有 2 个中招——
+  "大部分故障单都取不到"这种误判就是这么来的。
+- 修法：只认"**未关联代码分支**"这一种业务态（新增 `_is_no_linked_code_branch()`，按业务码前缀
+  `ZCM-AGILE-TASK-BRANCH` / 文案「还未关联代码分支」识别），其余一律向上抛；命中则记 info 后按
+  "无代码变更"继续。报告面自然退化为"无 diff 版"（实测仍产出完整根因分析与建议，且会写
+  「修复前…证据不足，待确认」而不是编造代码证据）。
+  ⚠️ **第一版写成裸 `except APIError`，是错的并已自纠**：`APIError` 是本模块异常体系的**基类**
+  （NotFound/Authentication/RateLimit/Server/Connection 全都继承它，实测）⇒ 裸 catch 会把
+  "令牌过期""被限流"一并吞成"这个单没有代码变更"，运维永远不知道该重新登录——正是本仓反复
+  定性的"失败伪装成成功"。故改为按具体业务态识别。
+- 判据：`tests/test_api_client.py`
+  - `test_get_full_task_commits_business_error_degrades_not_aborts`（喂真实形态的业务码信封，
+    断言任务照常返回且 `development is None`；修复前必红）
+  - `test_get_full_task_does_not_swallow_other_errors[authentication/rate_limit/unrelated_api_error]`
+    **反向锁**：这三类必须照旧抛出。**变异验证**：把谓词删掉退回裸 `except APIError` ⇒ 三条立刻变红，
+    即这条锁真能拦住我自己第一版的写法（不是装饰性断言）。
+  - `test_is_no_linked_code_branch_matches_only_that_state`：判据函数自身可判假（认码、认文案、
+    大小写不敏感，且五个无关文本必须不认）。
+
+**按 Delphi 评审修订**（本批共识 **1/2 → 3/3**，2 轮）：
+- ✅ **F1（High）采纳**：谓词原用裸子串 `"ZCM-AGILE-TASK-BRANCH" in text.upper()`——异常文本里若
+  碰巧出现该字样（同族标识符、文档引用、堆栈路径），会被误判成"未关联代码分支"而**静默降级**，
+  比不修更糟。改为锚定完整码形态 `(?<![A-Z0-9_])ZCM-AGILE-TASK-BRANCH-\d+(?![A-Z0-9_-])`。
+  判据 `test_is_no_linked_code_branch_does_not_overmatch_substrings`；**变异验证**：退回裸子串 ⇒ 立刻 RED。
+- ⏸️ **F2（Medium）记录不改**：CJK 兜底文案「还未关联代码分支」仍是子串匹配，文案改字即失效。
+  但**失效方向是向上抛**（安全侧：该单报错、可复现可排查），比误判降级的代价低，故保留并显式注释。
+- ⚠️ 第 1 轮 architecture 专家因 `finish_reason=length` 输出被截断（记为 ERROR、不计票），
+  第 2 轮正常给出 APPROVED——计票只取有效票，未把截断当反对也未当赞成。
+
 ### feat/fix: #48 规范库随 wheel 分发 + #56 关键词降级不再谎称已匹配 + #62 温度越界警告（用户裁定三项）
 
 用户在"剩余需决策项"上一并裁定方案，本批落地三条：
