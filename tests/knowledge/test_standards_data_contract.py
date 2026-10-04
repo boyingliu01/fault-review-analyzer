@@ -537,29 +537,28 @@ class TestParseStandardsScriptSlices:
         assert all(r["category"] == "security" for r in data["rules"])
 
     def test_security_marker_at_line_zero_is_lost(self, parser: Any) -> None:
-        """**已实测的解析器缺陷（登记，不在 #37 边界内修）**：
+        """**已修复：哨兵不再用 `0` 兼作"未找到"（issue #55）**。
 
-        `parse_security_standards` 用 `start_idx = 0` 同时表示"初值"与"未找到"，
-        于是当 `"5. 数据校验"` **恰好落在下标 0** 时，它在随后的
-        `if start_idx == 0:` 回退分支里被当成"没找到"，
-        整段安全篇**静默解析成 0 条规则**（返回结构合法但 rules 为空）。
+        原缺陷：`parse_security_standards` 用 `start_idx = 0` 同时表示"初值"与"未找到"，
+        当 `"5. 数据校验"` 恰好落在下标 0 时，会被随后的 `if start_idx == 0:` 回退分支
+        当成"没找到"，整段安全篇**静默解析成 0 条规则**（返回结构合法但 rules 为空）。
 
-        真实源文本里该标记在第 5219 行（`docs/规范库内容.txt`，实测），
-        所以**当前产线不受影响**——但这是一个"输入边界一变就静默丢整章"的形态，
-        与本仓反复踩的"空结果伪装成正常"同族。此处**如实钉住现状**：
-        改它就属数据/解析行为变更，需另立 issue，不在 #37（补锁面）的边界内。
+        现哨兵改用定义域之外的值（`None`），下标 0 是合法命中。本条改为**正向断言**：
+        标记落在下标 0 也必须解析出规则（修复前必红）。反向：找不到标记仍返回空结构。
         """
         lines = [
             "5. 数据校验",
             "5.1. 校验跨信任边界传递的不可信数据",
             "说明：所有外部输入都要校验。",
+            "5.2. 禁止直接使用不可信数据拼接 SQL",
+            "说明：使用参数化查询。",
         ]
         data = parser.parse_security_standards(lines)
-        assert data["rules"] == [], (
-            "该哨兵缺陷的表现已变化（不再静默丢整章）——"
-            "若已修复，请把本测试改成'下标 0 也能解析出规则'的正向断言，并同步模块 docstring"
+        assert len(data["rules"]) == 2, (
+            "安全章节标记落在下标 0 时必须解析出规则（修复前这里会静默得到空列表）"
         )
-        assert data["category"] == "security", "返回值结构本身仍合法，正是它难以被发现的原因"
+        assert [r["id"] for r in data["rules"]] == ["SEC-J00001", "SEC-J00002"]
+        assert data["category"] == "security"
 
     def test_real_source_places_security_marker_off_line_zero(self, parser: Any) -> None:
         """上一条缺陷之所以**当前不生效**的承重事实：真实源文本的标记不在下标 0。

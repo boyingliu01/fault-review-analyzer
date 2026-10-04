@@ -2,16 +2,35 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+#: 一个真实存在的**空** gitconfig，供 `GIT_CONFIG_GLOBAL` 指向。
+#: ⚠️ Delphi architecture 第 1 轮指出用 `os.devnull` 可移植性存疑（Windows 下它是设备名
+#: `'nul'`，git 各版本对"把设备名当配置文件读"的处理不保证一致）。本机实测 git 2.54 能忽略它，
+#: 但"本机可用"≠"跨平台可用"；给一个真实的空文件没有版本歧义，代价只是一次临时写入。
+_EMPTY_GIT_CONFIG = Path(tempfile.gettempdir()) / "dsh-empty-gitconfig.ini"
+_EMPTY_GIT_CONFIG.write_text("", encoding="utf-8")
+
 
 def _clean_git_env() -> dict[str, str]:
     """剔除父进程 GIT_* 变量（pre-commit 等 git hook 环境会设置 GIT_DIR 等），
-    避免 tmp repo 的 git 子进程操作被重定向到外层仓库。"""
-    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    避免 tmp repo 的 git 子进程操作被重定向到外层仓库。
+
+    同时隔离 git 的**全局/系统配置**（`~/.gitconfig`、`/etc/gitconfig`）：
+    issue #54 的 flaky（随机换名失败）最可能来自这里 —— 主机若有全局 `core.hooksPath`
+    或其它配置，会注入到每个 tmp repo 的 git 子进程，且**随机器/配置而变**，
+    表现为"同一条命令这次绿那次红、失败名随机"。
+    设 `GIT_CONFIG_NOSYSTEM=1` + 把 `GIT_CONFIG_GLOBAL` 指到一个空文件，使 git 子进程
+    **不读主机全局配置**，测试自洽。
+    """
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = str(_EMPTY_GIT_CONFIG)
+    return env
 
 
 def _run_gate(
