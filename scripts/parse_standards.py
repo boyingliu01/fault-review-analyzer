@@ -174,21 +174,26 @@ def parse_security_standards(lines: list[str]) -> dict:
     rule_counter = 0
     seen_titles: set[str] = set()
 
-    # 安全篇正文从 "5. 数据校验" 开始（跳过前面的目录和FAQ部分）
-    start_idx = 0
+    # 安全篇正文从 "5. 数据校验" 开始（跳过前面的目录和FAQ部分）。
+    #
+    # ⚠️ 哨兵必须取定义域之外的值（`None`），不能用 `0`：
+    # `start_idx = 0` 曾同时充当"初值"与"未找到"，于是当标记**恰好落在下标 0** 时，
+    # 会被后续的 `if start_idx == 0:` 回退分支当成"没找到"，整段安全篇静默解析成 0 条
+    # （issue #55；与本仓反复踩的"空结果伪装成正常"同族）。
+    start_idx: int | None = None
     for i, l in enumerate(lines):
         if l.strip() == "5. 数据校验":
             start_idx = i
             break
 
-    if start_idx == 0:
+    if start_idx is None:
         # 回退：尝试找安全篇标题
         for i, l in enumerate(lines):
             if l.strip() == "Java编码规范 -安全篇":
                 start_idx = i
                 break
 
-    if start_idx == 0:
+    if start_idx is None:
         return {
             "version": "2.0", "category": "security",
             "name": "Java编码规范-安全篇", "rules": [],

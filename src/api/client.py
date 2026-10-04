@@ -85,6 +85,15 @@ _BUSINESS_FAILURE_CLASSIFIERS: tuple[tuple[tuple[str, ...], str], ...] = (
 #: 曾误以为成功码是 `"0"`（见 #50 的合成信封），导致真实成功被 `_unwrap_envelope` 误判成失败，
 #: e2e 真端点必现。`"0"` / `"200"` / `"0000"` / `"00000"` 保留以兼容其它端点与合成测试，
 #: 但**真成功的判据来自接口实测**，不是这份集合的"合理猜测"。
+#:
+#: 🔴 **这是一条已知的脆弱外部依赖**（Delphi feasibility 第 1 轮 F2 指出，登记而非掩盖）：
+#: 研发云的 OpenAPI 对 `code` 只声明 `type: string`、**没有任何枚举或成败语义**
+#: （实测 621 个 `ResponseMessage*` 信封 schema，零个定义 enum），所以本集合没有契约可依据，
+#: 只有观测。若对方把 `9999` 改成别的值，这里会再次静默失效——**症状与本条完全相同**
+#: （真实成功被判成业务失败）。
+#: ⇒ 复验判据不是读这段注释，而是跑一次真端点：
+#:   `python tests/e2e/run_e2e_tests.py --cli`（或 `pytest tests/e2e/cli -m e2e`）。
+#:   CI 五个 job 全是 `-m "not e2e"`，**CI 绿不代表这条仍然成立**（见 issue #59）。
 _ENVELOPE_SUCCESS_CODES = frozenset({"0", "200", "0000", "00000", "9999"})
 
 

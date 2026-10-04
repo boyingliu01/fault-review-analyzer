@@ -6,6 +6,37 @@
 
 ## [Unreleased]
 
+### fix: #55 解析器哨兵缺陷 + #54 sprint-gate 测试的共享状态隔离（两处"未知与成功同外观"）
+
+- **fix(scripts) #55**: `parse_security_standards` 用 `start_idx = 0` **同时**充当"初值"与
+  "未找到" ⇒ 安全章节标记**恰好落在下标 0** 时，被 `if start_idx == 0:` 回退分支当成没找到，
+  **整章静默解析成 0 条**（返回结构合法、不报错），与 #7/#45 同族。现哨兵改 `None`（定义域之外）。
+  当前产线不受影响（真实源文本该标记在第 5219 行），属"输入边界一变即静默丢整章"的地雷。
+  判据：`test_security_marker_at_line_zero_is_lost` 从"钉住现状"改为**正向断言**（修复前必红）。
+- **test #54**: `test_sprint_gate.py` 的真 flaky（随机换名失败）最可能通道是 git 子进程会读
+  **宿主全局配置** `~/.gitconfig`（随机器而变 ⇒ 症状正是"这次绿那次红"）。
+  `_clean_git_env()` 现设 `GIT_CONFIG_NOSYSTEM=1` + `GIT_CONFIG_GLOBAL=os.devnull` 做 hermetic 隔离。
+  ⚠️ **诚实登记**：本机连跑 5 次全绿、**未能复现原 flaky**，故本条是"**关闭最可能的共享状态
+  通道**"而非"已证实根因"；反向判据已实测成立——植入敌意全局配置（`core.hooksPath=/nonexistent/hooks`）
+  时，旧 env 读到它、新 env 读到空（`.delphi-work/probe_git_isolate.py`）。
+
+**按 Delphi 评审修订**（本批 **1/3 → 3/3**，2 轮）：
+
+- ✅ **采纳 A1**：`GIT_CONFIG_GLOBAL` 原指 `os.devnull` —— Windows 下它是设备名 `'nul'`，
+  git 各版本对"把设备名当配置文件读"的处理不保证一致。本机 git 2.54 实测可用，但
+  **"本机可用"≠"跨平台可用"** ⇒ 改指一个**真实存在的空文件**。
+- ✅ **采纳 F2**：把"这是一条脆弱的**外部**依赖"显式登记进代码注释 —— 研发云 OpenAPI 对 `code`
+  零语义（实测 621 个 `ResponseMessage*` 信封 schema，无一定义 enum），故该集合**无契约可依据、
+  只有观测**；对方若改掉 `9999`，会以**完全相同的症状**再次静默失效。复验判据写成命令
+  （跑真端点），并注明 **CI 绿不代表它仍成立**（CI 五个 job 全是 `-m "not e2e"`，见 #59）。
+- ❌ **否证 A3**（称回退分支缺 `break` ⇒ 多次命中时最后一次赢）：**实测第 194 行就有 `break`**，
+  两个循环都是首次命中即停。未改。
+- ❌ **否证 A2**（称缺"`ZCM-AGILE-TASK-00002` 仍须被拒"的反向测试）：`TASK_NOT_FOUND_ENVELOPE`
+  已被 3 条既有测试用于断言拒绝，另有 `TestFailureCodeBeatsPresenceOfData`。判据早已存在。
+- ⏸️ **F1 记录不改**：主张"标记存在但位置语义不对时仍可能抓到垃圾内容"。观察成立，但它要的是
+  **另一件事**（校验标记的结构有效性），既超出 #55 的哨兵缺陷范围，也无语料可判定何为"有效标记"；
+  现由 `test_real_source_places_security_marker_off_line_zero` 钉住承重事实。
+
 ### fix(api): 真实研发云成功码是 `9999`，不是猜的 `0` —— e2e 真端点必现
 
 e2e（真实 `DEVCLOUD_TOKEN` + 真端点）**2 failed / 50 passed**，真因是一条**锁面测试测不到、
