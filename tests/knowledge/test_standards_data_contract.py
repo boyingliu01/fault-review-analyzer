@@ -34,12 +34,13 @@
 钉住"不许静默缩水"，并把 11 条孤儿登记成常量——将来谁重跑解析，测试会当场报出
 少了哪些，而不是安静地少 11 条。
 
-## 跟踪面（issue 原文的事实更正）
+## 跟踪面（#48 方案 A 之后已更新）
 
 issue 原文说 `git ls-files data/standards` 只跟踪 `production/java_coding_standards.json`
-一个文件——**实测该描述仍然成立**（`security_standards.json` 未跟踪，属 #48）。
-故本文件对两份文件采用**不同的存在性判据**：java 那份断言必须在 git 索引里；
-security 那份只断言"若在工作区存在则必须满足契约"，**不 `git add`**（那是 #48 的范围）。
+一个文件——那是 **#48 修复前**的状态。**#48 选方案 A 后两份都入库并随 wheel 分发**，
+故现在两份都在索引里（由 `test_standards_packaging.py::TestStandardsAreTracked` 锁）。
+本文件仍对两份采用"存在则必须满足契约"的判据——该判据对"已跟踪且必须在场"同样成立，
+且对任何一份意外缺失都 fail-loud，比写死魔数下界更稳。
 """
 
 from __future__ import annotations
@@ -414,23 +415,23 @@ class TestTrackingSurfaceIsReflectedFaithfully:
         )
 
     def test_security_json_tracking_state_is_recorded(self) -> None:
-        """security 那份的跟踪状态只**如实记录**，不 `git add`（属 #48 范围）。
+        """#48 方案 A：security 那份现在**必须被跟踪**（随 wheel 分发的前提）。
 
-        断言方式与跟踪状态无关：若它在工作区存在，就必须满足与 java 同等的契约
-        （由上面 `TestProductionDataContract` 的 parametrize/遍历覆盖）；
-        此处只把"它当前是否被跟踪"变成一个**已知事实**，避免下次有人以为
-        `git ls-files` 的答案变了却没记录。
+        修复前它长期未跟踪，本测试只"如实记录状态"。#48 选方案 A 后它与 java 同等地位
+        ⇒ 收紧为正向断言：文件在则必须在索引里；缺了就是分发面破了。
+        （与 `test_standards_packaging.py::TestStandardsAreTracked` 双向呼应。）
         """
         tracked = set(_git_ls_files("data/standards"))
         path = "data/standards/production/security_standards.json"
         exists = (REPO_ROOT / path).exists()
-        if exists and path not in tracked:
-            # 现状（#48）：文件在、未跟踪。任务明确不 `git add`。
-            assert (REPO_ROOT / path).read_text(encoding="utf-8").strip(), (
-                f"{path} 存在但为空——未跟踪可以，空文件不行"
-            )
-        elif exists:
-            assert path in tracked, f"{path} 存在且此前已跟踪，索引状态异常"
+        if not exists:
+            # 工作区里连文件都没有 ⇒ 本测试无从核对跟踪状态；这是环境异常，
+            # 由 test_standards_packaging.py::TestStandardsAreTracked 判红（它不依赖文件存在）。
+            pytest.skip("工作区无此文件——缺失的判红在 packaging 测试，不在这里")
+        assert path in tracked, (
+            f"{path} 在工作区却不在 git 索引 ⇒ #48 方案 A 的 wheel 分发会缺这份规范"
+        )
+        assert (REPO_ROOT / path).read_text(encoding="utf-8").strip(), f"{path} 为空——静默缩水"
 
 
 class TestParseStandardsScriptSlices:

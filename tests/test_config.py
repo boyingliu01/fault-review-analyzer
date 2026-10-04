@@ -81,13 +81,16 @@ class TestConfigModels:
         assert not hasattr(LLMConfig(), "provider")
 
     def test_llm_config_custom(self):
+        # 温度取 0.1（< 建议上限 0.2）：本测试只验"自定义值被原样存储"，
+        # 用高温度会触发 #62 的越界警告、给这条无关测试加噪声。
+        # 越界警告本身由 tests/config/test_temperature_warning.py 专门锁。
         config = LLMConfig(
             model="qwen-max",
-            temperature=0.5,
+            temperature=0.1,
             max_tokens=8192,
         )
         assert config.model == "qwen-max"
-        assert config.temperature == 0.5
+        assert config.temperature == 0.1
         assert config.max_tokens == 8192
 
     def test_embedding_config_defaults(self):

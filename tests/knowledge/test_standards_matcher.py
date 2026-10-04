@@ -263,14 +263,20 @@ class TestThresholdIsStructurallyUnreachable:
     async def test_degraded_match_returns_zero_matches_by_design_flaw(
         self, matcher: StandardsMatcher
     ) -> None:
-        """即使召回出候选，`match()` 在降级路径上也会把**全部**候选滤光。"""
+        """即使召回出候选，`match()` 在关键词降级路径上也会把**全部**候选滤光（阈值不可达）。
+
+        ⚠️ **#56 已修（方案②）**：滤光后不再谎称 `keyword_only`，而是报显式降级态
+        `keyword_degraded_no_match`。"返回 0 条"这一现象**未变**（阈值仍是 0.55、仍不可达），
+        变的是**它如何自称**——从"看起来跑过了"变成"明确说没匹配到"。
+        """
         result = await matcher.match(_QUERY_MATCHING_MANY_RULES)
-        assert result.match_mode == "keyword_only", (
-            f"降级模式标识变了（实测 {result.match_mode!r}）——本组测试的前提已变，请复核"
+        assert result.match_mode == "keyword_degraded_no_match", (
+            f"关键词降级且无一条达阈值时应报 keyword_degraded_no_match，实测 {result.match_mode!r}"
+            "——若又退回谎称 keyword_only，说明 #56 的修复被回退了"
         )
         assert result.matches == [], (
-            "降级路径出现了匹配结果 ⇒ 阈值缺陷已被修复；"
-            "请把本测试改成正向断言，并同步模块 docstring ①"
+            "降级路径出现了匹配结果 ⇒ 阈值缺陷已被'降阈值'方式修复；"
+            "若如此请改回 keyword_only 并同步模块 docstring ①"
         )
 
     def test_top_k_truncation_is_dead_code_on_the_degraded_path(
@@ -304,18 +310,33 @@ class TestDegradedModeIsHonest:
     """降级模式必须**自称**降级（`match_mode`），不许冒充 llm_rerank。"""
 
     async def test_keyword_only_mode_without_embedding(self, matcher: StandardsMatcher) -> None:
+        """无 embedding/LLM 时**必须自称降级**，不许冒充 llm_rerank。
+
+        #56（方案②）后：关键词路径因阈值不可达而滤光全部候选 ⇒ 报 `keyword_degraded_no_match`
+        （比旧的 `keyword_only` 更诚实：既说明"走了关键词通道"，又说明"没匹配到"）。
+        仍是"本次没走向量通道"的可判假信号（#49 同源），且额外可区分"跑过但空"与"零候选"。
+        """
         result = await matcher.match(_QUERY_MATCHING_MANY_RULES)
-        assert result.match_mode == "keyword_only", (
-            f"无 embedding/LLM 时 match_mode 应为 keyword_only，实测 {result.match_mode!r}；"
-            "这是「本次没走向量通道」的唯一可判假信号（#49 同源）"
+        assert result.match_mode == "keyword_degraded_no_match", (
+            f"无 embedding/LLM 时应报 keyword_degraded_no_match，实测 {result.match_mode!r}；"
+            "这是「本次没走向量通道、且未匹配到规范」的可判假信号（#49/#56 同源）"
         )
 
     async def test_no_candidates_mode_when_nothing_overlaps(
         self, matcher: StandardsMatcher
     ) -> None:
-        """零候选与"有候选但被阈值滤光"是**两种**形态，必须能区分。"""
+        """零候选与"有候选但被阈值滤光"是**两种**形态，必须能区分。
+
+        #56 修复前两者都返回 `matches == []` 且 mode 无法区分降级原因；
+        修复后：零重叠 → `no_candidates`；有候选但全被不可达阈值滤光 → `keyword_degraded_no_match`。
+        """
         result = await matcher.match("ZZZQQQ xyzzy 无关内容")
         assert result.match_mode == "no_candidates"
+        degraded = await matcher.match(_QUERY_MATCHING_MANY_RULES)
+        assert degraded.match_mode == "keyword_degraded_no_match"
+        assert result.match_mode != degraded.match_mode, (
+            "「零候选」与「有候选但阈值滤光」必须可区分（#56 方案②的核心）"
+        )
 
     def test_threshold_filters_every_retrieved_candidate(self, matcher: StandardsMatcher) -> None:
         """阈值过滤逻辑本身正确：低于 `SIMILARITY_THRESHOLD` 的一条都不留。

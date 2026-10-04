@@ -131,8 +131,37 @@ class StandardsMatcher:
 
         # 降级：按相似度阈值判定
         matches = [m for m in candidates if m.similarity >= SIMILARITY_THRESHOLD]
-        mode = "similarity_only" if self._embedding_generator else "keyword_only"
-        return StandardsMatchResult(matches=matches, match_mode=mode, query_text=query_text)
+        if self._embedding_generator is not None:
+            return StandardsMatchResult(
+                matches=matches, match_mode="similarity_only", query_text=query_text
+            )
+
+        # ⚠️ **关键词路径不声称"已匹配"**（issue #56，用户裁定选方案②）
+        #
+        # `SIMILARITY_THRESHOLD = 0.55` 在关键词路径上**结构性不可达**：分数是
+        # `overlap / len(doc_terms)`，实测真实语料 `doc_terms` min=4/max=33/median=16，
+        # 连"塞满 30 个规范术语的理想查询"也只有 **0.0833**（距阈值 6.6 倍）。
+        # ⇒ 旧行为是**恒返回空 matches 却把模式报成 `keyword_only`**，调用方无法区分
+        #   "关键词跑过了但没匹配到"与"确实没有相关规范" —— 又一次"失败与成功外观一致"。
+        #
+        # 现改为显式的**降级态** `keyword_degraded_no_match`：明确告诉调用方
+        # "本结果来自字面重合度，不足以支撑'命中某规范'的结论"。
+        # 该分数的语义是字面重合度，与"与某规范相关"无对应关系，故**不作为对外结论**。
+        if not matches:
+            logger.warning(
+                f"关键词降级路径无任何候选达到阈值 {SIMILARITY_THRESHOLD}"
+                f"（实测该路径上限约 0.08，见 issue #56）；"
+                f"报 keyword_degraded_no_match 而非谎称已匹配"
+            )
+            return StandardsMatchResult(
+                matches=[],
+                match_mode="keyword_degraded_no_match",
+                query_text=query_text,
+            )
+
+        return StandardsMatchResult(
+            matches=matches, match_mode="keyword_only", query_text=query_text
+        )
 
     # ------------------------------------------------------------------
     # 召回

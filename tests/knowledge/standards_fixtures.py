@@ -35,14 +35,18 @@ PRODUCTION_DIR = REPO_ROOT / "data" / "standards" / "production"
 #: 取值 = 实测入库条数向下留余量，故正常演进不会误报，但读成个位数会立刻红。
 #:
 #: ⚠️ **这是条数的唯一事实源**，两个测试文件都应 import 本对象，不要再抄一份。
-#: ⚠️ `security_standards.json` 未入库（属 #48）⇒ 绝不能拿两份之和当无条件下界。
+#: ✅ **#48 方案 A 之后两份都随 wheel 分发并入库** ⇒ fresh checkout（CI）也拿得到两份，
+#:    求和恒为 175。保留"按存在文件求和"的写法是为了对**任何一份缺失**都仍 fail-loud，
+#:    而不是把下界写死成魔数。
 MIN_RULES: dict[str, int] = {
     "java_coding_standards.json": 135,
     "security_standards.json": 35,
 }
 
-#: 未跟踪的那份（被 `.gitignore:51` 的 `data/` 规则覆盖）——属 #48。
-#: 对它的存在性判据是"若在工作区存在则必须满足契约"，**不是**"必须存在"。
+#: #48 方案 A：这份曾长期未跟踪（属 #48），现已随规范库分发一并入库。
+#: 名字保留 `UNTRACKED_...` 是历史遗留，消费者仍按"若存在则必须合格"判它——该判据对
+#: "已跟踪且必须在场"同样成立，故无需改消费者。跟踪事实由
+#: `test_standards_packaging.py::TestStandardsAreTracked` 锁"必须在索引里"。
 UNTRACKED_PRODUCTION_FILE = "security_standards.json"
 
 #: **唯一入库**的那份。production 规范库的取证面靠它成立，故判据是"必须在 git 索引里"

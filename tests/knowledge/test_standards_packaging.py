@@ -1,0 +1,180 @@
+"""#48 方案 A：规范库随 wheel 分发，安装态不再依赖 `STANDARDS_DATA_DIR`。
+
+## 病灶（修复前）
+
+`pyproject` 的 `[tool.hatch.build.targets.wheel] packages = ["src"]` 意味着 **wheel 里没有
+`data/`**。pip 装完后 `_get_default_data_dir()` 按包位置推出的
+`<site-packages>/data/standards/production` 必然不存在 ⇒ 规范匹配整块**静默为空**
+（只有 manager.py 一行 WARNING）。外部团队 `pip install` 完拿不到规范库，却看不出坏了。
+
+## 本文件锁三件事
+
+1. **git 跟踪面**：两份 production `*_standards.json` 必须在索引里（否则 wheel 也无从打包）。
+   且 `.gitignore` 的放开必须**精准**——cache.db / mock 仍被忽略。
+2. **wheel 内容面**：构建出的 wheel 必须真的含这两份 JSON（force-include 生效）。
+3. **安装态解析面**：`_get_default_data_dir()` 在"仓库根 data/ 不可达"时必须回落到
+   **包内** `src/data/standards/production`（candidate #2），而不是返回一个不存在的目录。
+
+⚠️ 第 2 条会**真跑一次 `python -m build --wheel`**（约数秒）。若 CI 环境无 `build`，该用例 skip
+而非假绿——skip 是显式的"没验到"，比默默通过诚实。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PRODUCTION = REPO_ROOT / "data" / "standards" / "production"
+STANDARDS_JSONS = [
+    "data/standards/production/java_coding_standards.json",
+    "data/standards/production/security_standards.json",
+]
+
+
+def _git_ls_files(path: str) -> set[str]:
+    out = subprocess.run(
+        ["git", "ls-files", path],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return {line for line in out.stdout.splitlines() if line.strip()}
+
+
+class TestStandardsAreTracked:
+    """#48 前置：规范库先入库，wheel 才谈得上打包。"""
+
+    @pytest.mark.parametrize("rel", STANDARDS_JSONS)
+    def test_production_json_is_tracked(self, rel: str) -> None:
+        tracked = _git_ls_files("data/standards")
+        assert rel in tracked, f"{rel} 不在 git 索引 ⇒ wheel 无法打包它（#48 方案 A 的前提）"
+
+    def test_ignore_negation_is_precise(self) -> None:
+        """放开只针对 production/*.json；cache.db 与 mock 必须仍被忽略。"""
+
+        def ignored(rel: str) -> bool:
+            r = subprocess.run(
+                ["git", "check-ignore", "-q", rel],
+                cwd=REPO_ROOT,
+                capture_output=True,
+            )
+            return r.returncode == 0
+
+        assert ignored("data/cache.db"), "cache.db 应仍被忽略（放开了就是数据泄漏面）"
+        assert ignored("data/standards/mock/java_coding_standards.json"), (
+            "mock 规范应仍被忽略——只有 production 那两份要分发"
+        )
+
+
+class TestWheelBundlesStandards:
+    """wheel 内容面：force-include 真的把两份 JSON 打进 src/data/... 。"""
+
+    @pytest.fixture(scope="class")
+    def wheel_names(self) -> list[str]:
+        if importlib.util.find_spec("build") is None:
+            pytest.skip("python -m build 不在环境，跳过 wheel 内容验证（skip ≠ 已验）")
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            r = subprocess.run(
+                [sys.executable, "-m", "build", "--wheel", "--outdir", td],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+            )
+            # ⚠️ Delphi architecture 第 1 轮 A2：`build` 在场却构建失败**不能 skip**——
+            # 那正是打包回归本身（如 force-include 路径写错），skip 会把它伪装成"没验到"。
+            # 只有"工具缺失"才是合法的 skip。故这里直接判失败并附 stderr。
+            assert r.returncode == 0, f"wheel 构建失败（打包回归？）：{r.stderr[-800:]}"
+            whl = next(Path(td).glob("*.whl"))
+            return zipfile.ZipFile(whl).namelist()
+
+    @pytest.mark.parametrize("name", STANDARDS_JSONS)
+    def test_wheel_contains_bundled_copy(self, wheel_names: list[str], name: str) -> None:
+        # 源 data/standards/production/x.json → 打进 src/data/standards/production/x.json
+        bundled = "src/" + name
+        assert bundled in wheel_names, (
+            f"wheel 缺 {bundled} ⇒ pip 装完规范库为空（#48 病灶未修）。实测 wheel 内 standards 项："
+            f"{[n for n in wheel_names if 'standards' in n and n.endswith('.json')]}"
+        )
+
+
+class TestInstalledModePathResolution:
+    """安装态解析面：仓库根 data/ 不可达时**必须**回落到包内路径（#48 的核心分支）。"""
+
+    def _resolve_with_fake_layout(
+        self, monkeypatch, tmp_path: Path, *, repo_has_data: bool, pkg_has_data: bool
+    ) -> Path:
+        """把 manager 模块的"包位置"改指到临时目录，隔离地驱动两条候选分支。
+
+        ⚠️ Delphi feasibility F1：原测试在 editable 安装下恒命中 candidate #1，
+        **从不真正执行 candidate #2 分支**——它验的是环境状态而非回落机制。
+        这里用 monkeypatch 把 `manager.__file__` 换成一个假布局里的路径，让
+        `_get_default_data_dir()` 按我们设定的"仓库根有/无、包内有/无"四象限走位。
+        """
+        import src.knowledge.manager as manager_mod
+        from src.knowledge.manager import StandardsManager
+
+        monkeypatch.delenv("STANDARDS_DATA_DIR", raising=False)
+
+        # 假布局：<root>/data/standards/production = candidate #1；
+        #        <root>/src/data/standards/production = candidate #2（manager.py 在 <root>/src/knowledge）
+        root = tmp_path / "fakepkg"
+        here = root / "src" / "knowledge"
+        here.mkdir(parents=True)
+        repo_prod = root / "data" / "standards" / "production"
+        pkg_prod = root / "src" / "data" / "standards" / "production"
+        if repo_has_data:
+            repo_prod.mkdir(parents=True)
+            (repo_prod / "java_coding_standards.json").write_text('{"rules": []}', encoding="utf-8")
+        if pkg_has_data:
+            pkg_prod.mkdir(parents=True)
+            (pkg_prod / "java_coding_standards.json").write_text('{"rules": []}', encoding="utf-8")
+
+        fake_file = here / "manager.py"
+        fake_file.write_text("", encoding="utf-8")
+        monkeypatch.setattr(manager_mod, "__file__", str(fake_file))
+
+        m = StandardsManager.__new__(StandardsManager)
+        return m._get_default_data_dir()
+
+    def test_prefers_repo_root_when_present(self, tmp_path: Path, monkeypatch) -> None:
+        got = self._resolve_with_fake_layout(
+            monkeypatch, tmp_path, repo_has_data=True, pkg_has_data=True
+        )
+        # 两条候选都以 .../data/standards/production 收尾，唯一区别是包内那条在 data 前多一层 src。
+        parts = got.parts
+        i = parts.index("data")
+        assert parts[i:] == ("data", "standards", "production"), f"路径形态异常：{got}"
+        assert parts[i - 1] != "src", (
+            f"data 前出现了 src ⇒ 命中的是包内候选而非仓库根候选（应优先仓库根）：{got}"
+        )
+
+    def test_falls_back_to_package_when_repo_missing(self, tmp_path: Path, monkeypatch) -> None:
+        """仓库根没有规范库 ⇒ 必须走包内候选（这正是 pip 安装态的真实形态）。"""
+        got = self._resolve_with_fake_layout(
+            monkeypatch, tmp_path, repo_has_data=False, pkg_has_data=True
+        )
+        parts = got.parts
+        i = parts.index("data")
+        assert parts[i:] == ("data", "standards", "production"), f"路径形态异常：{got}"
+        assert parts[i - 1] == "src", f"data 前不是 src ⇒ 没走包内候选分支（#48 回落未生效）：{got}"
+        assert any(got.glob("*_standards.json")), "回落到的包内目录里没有规范 ⇒ #48 未真正修好"
+
+    def test_env_override_still_wins(self, tmp_path: Path, monkeypatch) -> None:
+        """`STANDARDS_DATA_DIR` 仍是最高优先级出口（运维换库用）。"""
+        from src.knowledge.manager import StandardsManager
+
+        target = tmp_path / "custom"
+        target.mkdir()
+        (target / "x_standards.json").write_text('{"rules": []}', encoding="utf-8")
+        monkeypatch.setenv("STANDARDS_DATA_DIR", str(target))
+        m = StandardsManager.__new__(StandardsManager)
+        assert m._get_default_data_dir() == target
