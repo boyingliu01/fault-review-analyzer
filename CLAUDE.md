@@ -157,7 +157,11 @@ Key config sections:
 
 ## Data Storage
 
-- **SQLite Cache**: `./data/cache.db` — API response cache (TTL: 24 hours)
+- **SQLite Cache**: `./data/cache/cache.db` — API response cache (TTL: 24 hours)。
+  ⚠️ 路径以 `config.cache.db_path` 为准（实测默认值是 `./data/cache/cache.db`，**不是**
+  `./data/cache.db`）。本行曾写后者，害得按文档查缓存的人对着一个 12 KB 的无关文件得出
+  "缓存是空的"的错误结论（实测：真库 60 MB / 11 条任务，那个字面路径下的库 0 条）。
+  核对一律用 `ConfigManager().load().cache.db_path`，不要信文档里的字面路径。
 - **Image Evidence**: `./output/cos_images/` — Downloaded fault screenshots + vision-LLM extracted evidence cache
 - **Rules**: `src/rules/builtin/` and `data/rules/custom/` — Built-in and custom rules
 - **Standards**: `data/standards/` — JSON-formatted development standards
