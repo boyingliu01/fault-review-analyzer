@@ -6,6 +6,38 @@
 
 ## [Unreleased]
 
+### feat/fix: #48 规范库随 wheel 分发 + #56 关键词降级不再谎称已匹配 + #62 温度越界警告（用户裁定三项）
+
+用户在"剩余需决策项"上一并裁定方案，本批落地三条：
+
+- **feat #48（方案 A）**：`packages = ["src"]` 曾意味着 **wheel 里没有 `data/`** ⇒ 外部团队
+  `pip install` 完按包位置推出的 `<site-packages>/data/standards` 必然不存在，规范匹配整块
+  **静默为空**（只一行 WARNING）。现把两份 production `*_standards.json` 用 hatchling
+  `force-include` 打进 `src/data/standards/production/`，`.gitignore` 逐层放开祖先目录让这两份
+  可入库（`cache.db` / `mock` 仍忽略），并把 `security_standards.json` 一并纳入跟踪。
+  `_get_default_data_dir()` 新增"包内路径"候选。**实测**：仓库外装的纯 wheel venv 里
+  `StandardsManager().rule_count == 183`、`data_dir` 落在 `site-packages/src/data/...`。
+  判据：`tests/knowledge/test_standards_packaging.py`（跟踪面精准性 + wheel 内容 + 安装态回落）。
+- **fix #56（方案②）**：`SIMILARITY_THRESHOLD=0.55` 在关键词路径结构性不可达（实测上限 0.0833），
+  旧行为是**恒返回空 matches 却报 `keyword_only`**，调用方无法区分"跑过但没匹配到"与"确实无相关规范"。
+  现滤光后报显式降级态 `keyword_degraded_no_match`；`review_entry.py` 的提示语从谎称"仍会有值"
+  改为明说"实际恒为空、不得据此断定不违反规范"。阈值本身未动（属产品语义，与 #38 合并裁定的选项保留）。
+  判据：`test_standards_matcher.py`（三处断言改正向 + "零候选 vs 降级滤光"必须可区分）。
+- **fix #62（方案 B）**：文档写"temperature 必须 < 0.2"而代码只卡 `[0,1]`——与已删的 `llm.provider`
+  （#28）同族的"能骗人的配置面"。保留 `[0,1]` **不阻断**既有部署，但 `LLMConfig`/`ReviewerConfig`
+  validator 对 `>= 0.2` 发 `UserWarning`（用 `warnings` 不用 loguru，遵守 #35）。AGENTS.md 措辞由
+  "必须"降为"建议"。判据：`tests/config/test_temperature_warning.py`（越界必警告 / 默认值必静默 /
+  `[0,1]` 外仍报错，双向）。
+
+**按 Delphi 评审收紧测试**（本批共识 **3/3，1 轮**）：
+- ✅ **F1**：`test_standards_packaging.py` 的回落测试在 editable 安装下恒命中 candidate #1、从不执行
+  candidate #2 ⇒ 用 monkeypatch 把 `manager.__file__` 指向假布局，按四象限隔离驱动两条分支，拆成
+  "仓库根优先" + "仓库根缺失时回落包内"两条，candidate #2 现被真实执行。
+- ✅ **A2**：wheel fixture 原对"`build` 在场却构建失败"打 skip（会伪装打包回归为"没验到"）⇒ 改为只有
+  工具缺失才 skip，构建失败一律判红并附 stderr。
+- ✅ **A3**：`test_security_json_tracking_state_is_recorded` 的 skip 文案与已收紧契约不符 ⇒ 指明
+  "缺失的判红在 packaging 测试"。
+
 ### fix: #55 解析器哨兵缺陷 + #54 sprint-gate 测试的共享状态隔离（两处"未知与成功同外观"）
 
 - **fix(scripts) #55**: `parse_security_standards` 用 `start_idx = 0` **同时**充当"初值"与

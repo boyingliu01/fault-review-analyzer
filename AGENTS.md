@@ -77,8 +77,12 @@ output/               # 生成报告 (可安全清理)
     `RepresenterError: cannot represent an object re.IGNORECASE`，且 YAML 表达不了 `security-001`
     的 `flags`/`options`（丢了会让误报率反弹）。判据：`tests/rules/test_reuse_config_loading.py`、
     `tests/rules/test_builtin_rules_contract.py`。
-  - **仍未覆盖**：`llm.temperature` 的"< 0.2"只是文档约定（`models.LLMConfig` 只卡 `ge=0.0, le=1.0`）。
-    刻意不做：收紧上限会让既有生产配置直接起不来，属需单独裁定的策略变更。
+  - ✅ **`llm.temperature < 0.2` 已按 #62 落地（方案 B，2026-10-04）**：文档曾写"必须 < 0.2"而代码只卡
+    `[0,1]`——与已删的 `llm.provider`（#28）同族的"能骗人的配置面"。现保留 `[0,1]` 硬区间**不阻断**既有部署，
+    但 `models.LLMConfig` / `ReviewerConfig` 的 validator 对 `>= RECOMMENDED_MAX_TEMPERATURE (0.2)` 发
+    `UserWarning`（用 `warnings` 不用 loguru，遵守 #35"校验器不打日志"）。判据：
+    `tests/config/test_temperature_warning.py`（双向：越界必警告、默认值/低值必静默、`[0,1]` 外仍报错）。
+    收紧为 `lt=0.2`（方案 A）会让显式配高温的在产部署直接起不来，属需另行裁定的策略变更，未选。
 - Windows 注意: `scripts/sprint-gate.sh` 与 xp-gate 适配器按 `python` / `python3` 探测解释器，仅装 `py` 启动器（PATH 无 `python`）会触发 `Gate MS: working python/python3 not found in PATH` 并阻断；先激活虚拟环境或把 `.venv/Scripts` 加入 PATH。
 - 质量门禁: 本仓库使用 **xp-gate** hooks，随仓库开箱生效、**无需手动安装**。
   - 🔑 **提交前必须激活虚拟环境**（或把 `.venv/Scripts` 加入 PATH）。2026-09-30 实测：钩子可达后，
@@ -473,7 +477,8 @@ docs(readme): update installation instructions
 - **LLM 出站 fail-closed**（`src/analyzer/llm_provider.py:19-23`）：`api_key` 非空而 `base_url` 为空时抛
   `ValueError` 拒绝启动，不再静默回落公网 `https://api.openai.com/v1`——内部生产故障载荷（真实客户名 /
   内部用户 ID / 源码 diff / 截图 OCR）绝不可无声外送。清空 `LLM_API_KEY` 即为显式禁用 LLM。
-  复盘分析类调用的 `LLM_TEMPERATURE` 必须 **< 0.2**（默认 0.1）。
+  复盘分析类调用的 `LLM_TEMPERATURE` **建议 < 0.2**（默认 0.1）。#62 起越界不再被代码硬拦，而是发
+  `UserWarning`（保留 `[0,1]` 不阻断既有部署）——详见上文"配置口径"的 #62 条。
 - 🔴 **构造 `httpx` 客户端时必须显式决定代理来源：`trust_env=False`，或显式传 `proxy=`/`mounts=`**
   （2026-10-01 实测立规；同类缺陷当时一次抓出 **3 处**实例）。`httpx.AsyncClient()` 默认 `trust_env=True`，
   会在 `__init__` 里读 `HTTP(S)_PROXY` / `NO_PROXY`；**`NO_PROXY` 里出现 `[::1]` 这类畸形 token 时，

@@ -33,20 +33,34 @@ class StandardsManager:
     def _get_default_data_dir(self) -> Path:
         """规范库目录。
 
-        `STANDARDS_DATA_DIR` 优先——它是**安装态唯一的出口**：`packages = ["src"]`
-        意味着 wheel 里没有 `data/`，pip 装完按包位置推出的
-        `<site-packages>/data/standards` 必然不存在，于是规范匹配整块静默为空（只有
-        一行 WARNING）。分发出去的入口不能给团队这种产物。
+        `STANDARDS_DATA_DIR` 优先——它是显式覆盖的出口（源码检出指向别处、或运维想换库时用）。
+
+        #48 方案 A 之后，规范库**随 wheel 分发**（见 pyproject 的 force-include），因此安装态
+        也能拿到非空规范库，不再依赖调用方记得设 `STANDARDS_DATA_DIR`。探测顺序：
+
+        1. 仓库根 `data/standards/production`（源码检出 / editable 安装的真实位置）；
+        2. 包内 `src/data/standards/production`（wheel 安装态，由 force-include 打进来）；
+        3. 回退到仓库根 `data/standards/mock`（开发用样例，非产线）。
+
+        ⚠️ 历史病灶（#48 修复前）：只有第 1 条 ⇒ pip 装完 `<site-packages>/data/standards`
+        不存在 ⇒ 规范匹配整块静默为空（只一行 WARNING）。第 2 条就是为堵这个洞。
         """
         override = os.environ.get("STANDARDS_DATA_DIR", "").strip()
         if override:
             return Path(override)
-        # 优先加载 production 目录（真实规范库），若不存在则回退到 mock 目录
-        base = Path(__file__).parent.parent.parent / "data" / "standards"
-        production_dir = base / "production"
-        if production_dir.exists() and any(production_dir.glob("*_standards.json")):
-            return production_dir
-        return base / "mock"
+
+        here = Path(__file__).parent  # src/knowledge
+        candidates = [
+            # 1) 源码检出 / editable：仓库根 data/standards/production
+            here.parent.parent / "data" / "standards" / "production",
+            # 2) wheel 安装态：force-include 打进 src/data/standards/production
+            here.parent / "data" / "standards" / "production",
+        ]
+        for production_dir in candidates:
+            if production_dir.exists() and any(production_dir.glob("*_standards.json")):
+                return production_dir
+        # 3) 回退 mock（仅源码检出有意义）
+        return here.parent.parent / "data" / "standards" / "mock"
 
     def _load_all(self) -> None:
         if not self._data_dir.exists():

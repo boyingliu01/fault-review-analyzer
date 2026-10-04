@@ -48,7 +48,16 @@ swagger.txt
 *.swo
 *~
 .DS_Store
-data/
+# ⚠️ #48 方案 A：规范库要随 wheel 分发，故必须入库。原来一条 `data/`（带斜杠）会整目录排除，
+# 而 git **不会进入被忽略的目录**去找回包含子文件 ⇒ 光加 `!data/.../x.json` 无效。
+# 正确写法是逐层"忽略目录内容但保留目录本身可下探"：先 `data/*` 再逐条放开祖先目录，
+# 最后放行 production 下的两份 *_standards.json。cache.db / mock / 其它数据仍被忽略。
+data/*
+!data/standards/
+data/standards/*
+!data/standards/production/
+data/standards/production/*
+!data/standards/production/*_standards.json
 *.db
 .env
 config.yaml

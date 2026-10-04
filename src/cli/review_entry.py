@@ -184,8 +184,10 @@ def _skill_degradations(
     embedding = config.embedding
     if not embedding.api_key and embedding.provider != "local":
         notes.append(
-            "本次规范召回未走向量通道（无 embedding 凭据），退化为关键词重叠："
-            "standard_matches 仍会有值但更少更粗，match_mode 为 keyword_only。"
+            "本次规范召回未走向量通道（无 embedding 凭据），退化为关键词重叠。"
+            "⚠️ 关键词路径的相似度阈值（0.55）结构性不可达（实测上限约 0.08，见 issue #56），"
+            "因此 standard_matches **实际恒为空**、match_mode 报 keyword_degraded_no_match——"
+            "**不要**据此得出'该故障不违反任何规范'的结论，只说明本次没能力判定。"
         )
 
     # 2. Delphi 复审是否真的跑了

@@ -1,4 +1,31 @@
+import warnings
+
 from pydantic import BaseModel, Field, field_validator
+
+#: 复盘分析类调用的推荐温度上限（**建议**，非硬约束）。
+#: AGENTS.md / CLAUDE.md 曾把它写成"必须 < 0.2"，但代码只卡 `[0,1]`——文档与代码不一致
+#: （与已删的 `llm.provider` #28 同族："能骗人的配置面"）。#62 选**方案 B**：
+#: 保留 `[0,1]` 区间不阻断既有部署，但在越界时发 WARNING 让不一致**可见**。
+#: 收紧为 `lt=0.2`（方案 A）会让显式配了高温的在产部署直接起不来，属需另行裁定的策略变更。
+RECOMMENDED_MAX_TEMPERATURE = 0.2
+
+
+def _warn_if_temperature_high(value: float, *, where: str) -> float:
+    """温度 ≥ 建议上限时发 `UserWarning`（不阻断），返回原值。
+
+    ⚠️ 用 `warnings.warn` 而非 loguru：#35 已定案"校验器不打日志"（`ConfigValidator` 零日志，
+    且 `manager.load()` 跑在 `setup_logging()` **之前**）。`warnings` 是与日志系统解耦的
+    标准通道，不受 `LOG_FORMAT` 约束，测试可用 `pytest.warns` 断言。
+    """
+    if value >= RECOMMENDED_MAX_TEMPERATURE:
+        warnings.warn(
+            f"{where}.temperature={value} 达到/超过复盘分析类调用的建议上限 "
+            f"{RECOMMENDED_MAX_TEMPERATURE}（AGENTS.md/CLAUDE.md 口径）。高温度会让根因结论把"
+            "「修复动作」脑补成「设计缺陷」（实测 11757372）。本次不阻断（#62 方案 B），"
+            f"但请确认这是有意为之；要强制拒绝请走方案 A（收紧为 lt={RECOMMENDED_MAX_TEMPERATURE}）。",
+            stacklevel=3,
+        )
+    return value
 
 
 class APIConfig(BaseModel):
@@ -51,13 +78,16 @@ class LLMConfig(BaseModel):
     # 默认 0.1：AGENTS.md / .env.example / config.yaml / llm_provider.py 四处口径
     # 一致，只有这里曾写 0.2——不配 llm 段时静默用高一度（0.7 曾导致 11757372
     # 把修复动作脑补成设计缺陷）。
-    # ⚠️ 已知未强制项：文档要求"复盘分析类调用 temperature 必须 < 0.2"，但
-    # 当前仅 ge/le 卡到 [0,1]，显式配 0.7 不会被拦。收紧为 lt=0.2 属新增政策
-    # （会让既有的高温实验配置失败），不在 M5-3 范围内，
-    # 见 docs/研发云集成改造方案.md §4-3 的"本条未覆盖"清单。
+    # ⚠️ #62 方案 B：区间保持 [0,1] **不阻断**既有部署，但 ≥ 建议上限 0.2 时发 WARNING
+    # （见 `_warn_if_temperature_high`），消除"文档说必须 <0.2、代码不管"的说谎。
     temperature: float = Field(default=0.1, ge=0.0, le=1.0, description="温度参数")
     max_tokens: int = Field(default=4096, ge=1, le=128000, description="最大token数")
     base_url: str = Field(default="", description="API基础URL(可选)")
+
+    @field_validator("temperature")
+    @classmethod
+    def _check_temperature(cls, v: float) -> float:
+        return _warn_if_temperature_high(v, where="llm")
 
 
 class EmbeddingConfig(BaseModel):
@@ -186,6 +216,12 @@ class ReviewerConfig(BaseModel):
     base_url: str = Field(default="", description="覆盖LLM base_url（空=继承主配置）")
     api_key: str = Field(default="", description="覆盖API密钥（空=继承主配置）")
     temperature: float = Field(default=0.1, ge=0.0, le=1.0, description="评审温度")
+
+    @field_validator("temperature")
+    @classmethod
+    def _check_temperature(cls, v: float) -> float:
+        # 评审专家也是复盘分析类调用，同 #62 方案 B：越界发警告不阻断。
+        return _warn_if_temperature_high(v, where="review.experts[]")
 
 
 class ConclusionReviewConfig(BaseModel):

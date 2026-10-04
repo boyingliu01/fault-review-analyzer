@@ -1,0 +1,409 @@
+{
+  "version": "2.0",
+  "category": "security",
+  "name": "Java编码规范-安全篇（浩鲸科技）",
+  "description": "针对Java编程中的输入校验、异常处理、IO操作、序列化、平台安全与运行安全等安全问题的编码规范",
+  "source": "浩鲸在线规范库",
+  "rules": [
+    {
+      "id": "SEC-J00001",
+      "category": "security",
+      "subcategory": "数据校验",
+      "title": "校验跨信任边界传递的不可信数据",
+      "content": "1. 2. 3. 5.1. 校验跨信任边界传递的不可信数据",
+      "level": "强制",
+      "code": "SEC-J00001",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00002",
+      "category": "security",
+      "subcategory": "数据校验",
+      "title": "禁⽌直接使⽤不可信数据来拼接 SQL语句",
+      "content": "SQL注⼊是指原始 SQL查询被动态更改成⼀个与程序预期完全不同的查询。执⾏这样⼀个更改后的查 询可能导致信息泄露或者数据被篡改。防⽌ SQL注⼊的⽅式主要可以分为两类： 使⽤参数化查询",
+      "level": "强制",
+      "code": "SEC-J00002",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00003",
+      "category": "security",
+      "subcategory": "数据校验",
+      "title": "禁⽌直接使⽤不可信数据来拼接 XML",
+      "content": "使⽤不可信数据来构造 XML会导致 XML注⼊漏洞。⼀个⽤户，如果他被允许输⼊结构化的 XML⽚段， 则他可以在 XML的数据域中注⼊ XML标签来改写⽬标 XML⽂档的结构与内容。 XML解析器会对注⼊的标签进 ⾏识别和解释。",
+      "level": "强制",
+      "code": "SEC-J00003",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00004",
+      "category": "security",
+      "subcategory": "数据校验",
+      "title": "禁⽌直接使⽤不可信数据来记录⽇志",
+      "content": "如果在记录的⽇志中包含未经校验的不可信数据，则可能导致⽇志注⼊漏洞。恶意⽤户会插⼊伪造的 ⽇志数据，从⽽让系统管理员误以为这些⽇志数据是由系统记录的。例如，⼀个⽤户可能通过输⼊⼀个回⻋符 和⼀个换⾏符（ CRLF ）序列来将⼀条合法⽇志拆分成两条⽇志，其中每⼀条都可能会令⼈误解。将未经净化",
+      "level": "强制",
+      "code": "SEC-J00004",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00005",
+      "category": "security",
+      "subcategory": "数据校验",
+      "title": "从格式化字符串中排除⽤户输⼊",
+      "content": "当任何转换参数不能匹配相应的格式符时，标准类库实现会抛出⼀个相应的异常。这种⽅式降低了代 码被恶意利⽤的可能性。尽管如此，如果代码中使⽤了来源不可信的字符串作为格式化字符串的⼀部分，那么 仍然将可能被攻击者利⽤，来造成系统信息泄露或者拒绝服务。",
+      "level": "强制",
+      "code": "SEC-J00005",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00006",
+      "category": "security",
+      "subcategory": "数据校验",
+      "title": "禁⽌向 Runtime.exec() ⽅法传递不可信、未净化的数据",
+      "content": "在执⾏任意系统命令或者外部程序时使⽤了未经校验的不可信输⼊，就会导致产⽣命令和参数注⼊漏 洞。对于命令注⼊漏洞，命令将会以与 Java应⽤程序相同的特权级别执⾏，它向攻击者提供了类似系统 shell 的功能。在 Java中，Runtime.exec() 经常被⽤来调⽤⼀个新的进程，但是这个调⽤并不会通过命令⾏ Shell来执",
+      "level": "强制",
+      "code": "SEC-J00006",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00007",
+      "category": "security",
+      "subcategory": "数据校验",
+      "title": "验证路径之前应该先将其标准化",
+      "content": "绝对路径名或者相对路径名中可能会包含⽂件链接，⽐如符号（软）链接（ symbolic [soft] links ）、 硬链接（ hard links ）、快捷⽅式（ shortcuts ）、影⼦⽂件（ shadows ）、别名（ aliases ）与连接⽂件 （junctions ）。这些⽂件链接在⽂件验证操作进⾏之前必须被完全解析。路径名中可能会包含特殊的⽂件名，",
+      "level": "强制",
+      "code": "SEC-J00007",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00008",
+      "category": "security",
+      "subcategory": "数据校验",
+      "title": "安全地从 ZipInputStream 提取⽂件",
+      "content": "从java.util.zip.ZipInputStream 中解压⽂件时需要⼩⼼谨慎。有两个特别的问题需要避免：⼀个是提取 出的⽂件标准路径落在解压的⽬标⽬录之外，另⼀个是提取出的⽂件消耗过多的系统资源。对于前⼀种情况， 攻击者可以从 zip⽂件中往⽤户可访问的任何⽬录写⼊任意的数据。对于后⼀种情况，当资源使⽤远远⼤于输",
+      "level": "强制",
+      "code": "SEC-J00008",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00009",
+      "category": "security",
+      "subcategory": "异常行为",
+      "title": "不要抑制或者忽略已检查异常",
+      "content": "编码⼈员常常会通过⼀个空的或者⽆意义的 catch块来抑制捕获的已检查异常。每⼀个 catch块都应该 确保程序只会在继续有效的情况下才会继续运⾏下去。因此， catch块必须要么从异常情况进⾏恢复，要么重 新抛出适合当前 catch块上下⽂的另⼀个异常以允许最邻近的外层 try-catch 语句块来进⾏恢复⼯作。异常会打",
+      "level": "强制",
+      "code": "SEC-J00009",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00010",
+      "category": "security",
+      "subcategory": "异常行为",
+      "title": "禁⽌在异常中泄露敏感信息",
+      "content": "敏感数据的范围应该基于应⽤场景以及产品威胁分析的结果来确定。典型的敏感数据包括⼝令、银⾏ 账号、个⼈信息、通讯记录、密钥等。如果在传递异常的时候未对其中的敏感信息进⾏过滤常常会导致信息泄 露，⽽这可能帮助攻击者尝试发起进⼀步的攻击。攻击者可以通过构造恶意的输⼊参数来发掘应⽤的内部结构",
+      "level": "强制",
+      "code": "SEC-J00010",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00011",
+      "category": "security",
+      "subcategory": "异常行为",
+      "title": "⽅法发⽣异常时要恢复到之前的对象状态",
+      "content": "当发⽣异常的时候，对象⼀般需要 ——如果是关键的安全对象则必须 ——维持其状态的⼀致性。常⽤ 的可⽤来维持对象状态⼀致性的⼿段包括： 输⼊校验（如校验⽅法的调⽤参数）",
+      "level": "强制",
+      "code": "SEC-J00011",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00012",
+      "category": "security",
+      "subcategory": "I/O操作",
+      "title": "临时⽂件使⽤完毕应及时删除",
+      "content": "程序员经常会在全局可写的⽬录中创建临时⽂件。例如， POSIX 系统下的 /tmp与/var/tmp ⽬录， Windows 系统下的 C:\\TEMP ⽬录。这类⽬录中的⽂件可能会被定期清理，例如，每天晚上或者重启时。然 ⽽，如果⽂件未被安全地创建或者⽤完后还是可访问的，具备本地⽂件系统访问权限的攻击者便可以利⽤共享",
+      "level": "强制",
+      "code": "SEC-J00012",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00013",
+      "category": "security",
+      "subcategory": "I/O操作",
+      "title": "不要将 Buffer 对象封装的数据暴露给不可信代码",
+      "content": "java.nio 包中的 Buffer 类，如 IntBuffer, CharBuffer ，以及 ByteBuffer 定义了⼀系列的⽅法，如 wrap() 、 slice() 、duplicate() 、slice() ，这些⽅法会创建⼀个新的 buffer 对象，但是修改这个新 buffer 对象会导致原始的封 装数据也被修改，反之亦然。例如， wrap() ⽅法将原始类型数组包装成⼀个 buffer 对象并返回。虽然这些⽅法",
+      "level": "强制",
+      "code": "SEC-J00013",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00014",
+      "category": "security",
+      "subcategory": "I/O操作",
+      "title": "在多⽤户系统中创建⽂件时指定合适的访问许可",
+      "content": "多⽤户系统中的⽂件通常归属于⼀个特定的⽤户。⽂件的主⼈能够指定系统中哪些其他⽤户能够访问 该⽂件的内容。这些⽂件系统使⽤权限和许可模型来保护⽂件访问。当⼀个⽂件被创建时，⽂件访问许可规定 了哪些⽤户可以访问或者操作这个⽂件。当⼀个程序在创建⽂件时没有对⽂件的访问许可做⾜够的限制，攻击",
+      "level": "强制",
+      "code": "SEC-J00014",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00015",
+      "category": "security",
+      "subcategory": "I/O操作",
+      "title": "避免让外部进程阻塞在输⼊输出流上",
+      "content": "java.lang.Runtime 类的exec() ⽅法与相关联的 ProcessBuilder.start() ⽅法可以被⽤来调⽤外部程序进 程。这些外部程序运⾏时由 java.lang.Process 对象描述。这个对象包含⼀个输⼊流，输出流，以及⼀个错误 流。因为这个进程对象可被 Java程序⽤来与外部程序通信，外部进程的输⼊流是⼀个 OutputStream 对象，可",
+      "level": "强制",
+      "code": "SEC-J00015",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00016",
+      "category": "security",
+      "subcategory": "I/O操作",
+      "title": "避免在共享⽬录操作⽂件",
+      "content": "多⽤户系统允许多个具有不同权限的⽤户共享⼀个⽂件系统。攻击者可以利⽤许多⽂件系统的特性和 功能，包括⽂件链接、设备⽂件和共享⽂件访问，对⽂件进⾏越权访问，特别是在多个⽤户可以创建、移动、 删除⽂件的共享⽬录中操作⽂件时。当程序以较⾼权限运⾏时，可能被攻击者利⽤来提升⾃⼰的权限。为了防",
+      "level": "强制",
+      "code": "SEC-J00016",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00017",
+      "category": "security",
+      "subcategory": "序列化和反序列化",
+      "title": "将敏感对象发送出信任区域前进⾏签名并加密",
+      "content": "敏感数据传输过程中要防⽌窃取和恶意篡改。使⽤安全的加密算法加密传输对象可以保护数据。这就 是所谓的对对象进⾏密封。⽽对密封的对象进⾏数字签名则可以防⽌对象被⾮法篡改，保持其完整性。在以下 场景中，需要对对象密封和数字签名来保证数据安全：",
+      "level": "强制",
+      "code": "SEC-J00017",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00018",
+      "category": "security",
+      "subcategory": "序列化和反序列化",
+      "title": "禁⽌序列化未加密的敏感数据",
+      "content": "虽然序列化可以将对象的状态保存为⼀个字节序列，之后通过反序列化该字节序列⼜能重新构造出原 来的对象，但是它并没有提供⼀种机制来保证序列化数据的安全性。可访问序列化数据的攻击者可以借此获取 敏感信息并确定对象的实现细节。攻击者也可恶意修改其中的数据，试图在其被反序列化之后对系统造成危",
+      "level": "强制",
+      "code": "SEC-J00018",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00019",
+      "category": "security",
+      "subcategory": "序列化和反序列化",
+      "title": "防⽌序列化和反序列化被利⽤来绕过安全管理",
+      "content": "序列化和反序列化可能被利⽤来绕过安全管理器的检查。⼀个可序列化类的构造器中出于防⽌不可信 代码修改类的内部状态等原因可能需要引⼊安全管理器的检查。这种安全管理器的检查必须应⽤到所有能够构 建类实例的地⽅。例如，如果某个类依据安全检查的结果来判定调⽤者是否能够读取其敏感内部状态，那么这",
+      "level": "强制",
+      "code": "SEC-J00019",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00020",
+      "category": "security",
+      "subcategory": "平台安全",
+      "title": "使⽤安全管理器来保护敏感操作",
+      "content": "当应⽤需要加载⾮信任代码时，必须安装安全管理器，且敏感操作必须经过安全管理器检查，从⽽防 ⽌它们被⾮信任代码调⽤。某些常⻅敏感操作的 Java API ，例如访问本地⽂件、向外部主机开放套接字连接或 者创建⼀个类加载器，已经包括了安全管理器检查来实施 JDK中的某些预定义策略。仅需要安装安全管理器即",
+      "level": "强制",
+      "code": "SEC-J00020",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00021",
+      "category": "security",
+      "subcategory": "平台安全",
+      "title": "防⽌特权区域内出现⾮法的数据",
+      "content": "java.security.AccessController 类是Java安全机制的⼀部分，负责实施可应⽤的安全策略。该类静态的 doPrivileged() ⽅法以不严格的安全策略执⾏⼀个代码块。 doPrivileged() ⽅法将会阻⽌权限检查在⽅法调⽤栈 上进⼀步往下进⾏。因此，任何包含 doPrivileged() 代码块的⽅法或者类都有责任确保敏感操作访问的安全",
+      "level": "强制",
+      "code": "SEC-J00021",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00022",
+      "category": "security",
+      "subcategory": "平台安全",
+      "title": "禁⽌基于不信任的数据源做安全检查",
+      "content": "基于不受信任数据源的安全检查可以被攻击者所绕过。在使⽤⾮受信数据源时，必须确保被检查的输 ⼊和实际被处理的输⼊相同。如果输⼊在检查和使⽤之间发⽣了变化，便会发⽣ “time-of-check, time-of-use” （TOCTOU ）漏洞。唯⼀正确的对策是保持数据不可变从⽽确保安全检查以及特权操作时使⽤的是同样的数",
+      "level": "强制",
+      "code": "SEC-J00022",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00023",
+      "category": "security",
+      "subcategory": "平台安全",
+      "title": "禁⽌特权块向⾮信任域泄漏敏感信息",
+      "content": "java.security.AccessController 类是Java安全机制的⼀部分，负责实施可应⽤的安全策略。该类静态的 doPrivileged() ⽅法以不严格的安全策略执⾏⼀个代码块。 doPrivileged() ⽅法将会阻⽌权限检查在⽅法调⽤栈 上进⼀步往下进⾏。因此，任何包含 doPrivileged() 代码块的⽅法或者类都有责任确保敏感操作访问的安全",
+      "level": "强制",
+      "code": "SEC-J00023",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00024",
+      "category": "security",
+      "subcategory": "平台安全",
+      "title": "编写⾃定义类加载器时应调⽤超类的 getPermission() 函数",
+      "content": "在⾃定义类加载器必须覆盖 getPermissions() 函数时，在具体实现时，在为代码源分配任意权限前，需 要调⽤超类的 getPermissions() 函数，以顾及与遵循系统的默认安全策略。忽略了超类 getPermissions() ⽅法的 ⾃定义类加载器可能会加载权限提升了的⾮受信类。⾃定义类加载器时不要直接继承抽象的 ClassLoader 类。",
+      "level": "强制",
+      "code": "SEC-J00024",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00025",
+      "category": "security",
+      "subcategory": "平台安全",
+      "title": "避免完全依赖 URLClassLoader 和java.util.jar 提供的默认⾃动签名认",
+      "content": "证机制 基于Java的技术通常使⽤ Java Archive （JAR）特性为独⽴于平台的部署打包⽂件。例如，对于 Enterprise JavaBeans （EJB）、MIDlets （J2ME ）和Weblogic Server J2EE 等应⽤， JAR⽂件是⾸选的分发",
+      "level": "强制",
+      "code": "SEC-J00025",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00026",
+      "category": "security",
+      "subcategory": "运行环境",
+      "title": "禁⽌给仅执⾏⾮特权操作的代码签名",
+      "content": "在Java中代码签名可以让代码获得更⾼的权限。许多安全策略允许被签名的代码执⾏更⾼权限的操 作。代码签名被设计为⽤来对代码的来源做认证以及验证代码的完整性。它依赖于⼀个认证机构（ CA）来确 认签名者的身份。⽤户普遍的将数字签名与代码的安全执⾏相关联，相信签名的代码不会带来危害。若签名的",
+      "level": "强制",
+      "code": "SEC-J00026",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00027",
+      "category": "security",
+      "subcategory": "运行环境",
+      "title": "不要使⽤危险的许可与⽬标组合",
+      "content": "有些许可和⽬标的组合会导致权限过⼤，⽽这些权限本不应该被赋予。另外有些权限必须只赋予给特 定的代码。 不要将 AllPermission 许可赋予给不信任的代码。",
+      "level": "强制",
+      "code": "SEC-J00027",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00028",
+      "category": "security",
+      "subcategory": "运行环境",
+      "title": "不要禁⽤字节码验证",
+      "content": "Java字节码验证器是 JVM的⼀个内部组件，负责检测不合规的 Java字节码。包括确保 class⽂件的格式 正确性、没有出现⾮法的类型转换、不会出现调⽤栈下溢，以及确保每个⽅法最终都会将其往调⽤栈中推⼊的 东⻄删除。⽤户通常觉得从可信的源获取的 Java class ⽂件是合规的，所以执⾏起来也是安全的，误以为字节",
+      "level": "强制",
+      "code": "SEC-J00028",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00029",
+      "category": "security",
+      "subcategory": "运行环境",
+      "title": "禁⽌部署的应⽤可被远程监控",
+      "content": "Java提供了多种 API让外部程序来监控运⾏中的 Java程序。这些 API也允许不同主机上的程序远程监控 Java程序。这样的特征⽅便对程序进⾏调试或者对其性能进⾏调优。但是，如果⼀个 Java程序被部署在⽣产 环境中同时允许远程监控，攻击者很容易连接到 JVM来监视这个 Java程序的⾏为和数据，包括所有潜在的敏",
+      "level": "强制",
+      "code": "SEC-J00029",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00030",
+      "category": "security",
+      "subcategory": "运行环境",
+      "title": "将所有安全敏感代码都放在⼀个 jar包中，签名再加密",
+      "content": "若所有安全敏感代码（例如进⾏权限控制或者⽤户名密码校验的代码）没有放到同⼀个受信任的 JAR 包中，攻击者可以先加载恶意代码（使⽤相同的类名），然后操纵受信任的敏感代码执⾏恶意代码，导致受信 任代码的执⾏逻辑被劫持。",
+      "level": "强制",
+      "code": "SEC-J00030",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00031",
+      "category": "security",
+      "subcategory": "运行环境",
+      "title": "不要信任环境变量的值",
+      "content": "为了最⼤化可移植性，当同样的值已经在系统属性中可⽤时，就不要引⽤环境变量。例如，对于操作 系统的⽤户名，可以通过系统属性 user.name 获取。可移植性问题只是为什么不应该依赖环境变量的原因之 ⼀。攻击者可以通过某种机制（⽐如使⽤ java.lang.ProcessBuilder ）来控制进⼊到某个程序中的所有环境变量",
+      "level": "强制",
+      "code": "SEC-J00031",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00032",
+      "category": "security",
+      "subcategory": "运行环境",
+      "title": "⽣产代码不能包含任何调试⼊⼝点",
+      "content": "⼀种常⻅的做法就是由于调试或者测试⽬的在代码中添加特定的后⻔代码，这些代码并没有打算与应 ⽤⼀起交付或者部署。当这类的调试代码不⼩⼼被留在了应⽤中，这个应⽤对某些⽆意的交互就是开放的。这 些后⻔⼊⼝点可以导致安全⻛险，因为在设计和测试的时候并没有考虑到⽽且处于应⽤预期的运⾏情况之外。",
+      "level": "强制",
+      "code": "SEC-J00032",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00033",
+      "category": "security",
+      "subcategory": "其他安全规则",
+      "title": "禁⽌在⽇志中保存⼝令、密钥和其他敏感数据",
+      "content": "禁⽌在⽇志中保存⼝令、密钥和其他敏感数据",
+      "level": "强制",
+      "code": "SEC-J00033",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00034",
+      "category": "security",
+      "subcategory": "其他安全规则",
+      "title": "禁⽌使⽤私有或者弱加密算法",
+      "content": "禁⽌使⽤私有算法或者弱加密算法（⽐如 DES，SHA1 等）。应该使⽤经过验证的、安全的、公开的加 密算法。 加密算法分为对称加密算法和⾮对称加密算法。推荐使⽤的对称加密算法有：",
+      "level": "强制",
+      "code": "SEC-J00034",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00035",
+      "category": "security",
+      "subcategory": "其他安全规则",
+      "title": "基于哈希算法的⼝令安全存储必须加⼊盐值（ salt）",
+      "content": "实践中，⼀个⼝令可以编码为⼀个哈希值，且⽆法从哈希值逆向计算出原始的⼝令。⼝令是否相等可 以通过⽐较它们的哈希值是否相等来判断。如果⼀个⼝令的哈希值储存在⼀个数据库中，由于哈希算法的不可 逆性，攻击者就应该不可能还原出⼝令。如果说可以恢复⼝令，那么唯⼀的⽅式就是暴⼒破解攻击，⽐如计算",
+      "level": "强制",
+      "code": "SEC-J00035",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00036",
+      "category": "security",
+      "subcategory": "其他安全规则",
+      "title": "禁⽌将敏感信息硬编码在程序中",
+      "content": "如果将敏感信息（包括⼝令和加密密钥）硬编码在程序中，可能会将敏感信息暴露给攻击者。任何能 够访问到 class⽂件的⼈都可以反编译 class⽂件并发现这些敏感信息。因此，不能将信息硬编码在程序中。同 时，硬编码敏感信息会增加代码管理和维护的难度。例如，在⼀个已经部署的程序中修改⼀个硬编码的⼝令需",
+      "level": "强制",
+      "code": "SEC-J00036",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00037",
+      "category": "security",
+      "subcategory": "其他安全规则",
+      "title": "使⽤强随机数 说明: 伪随机数⽣成器（ PRNG ）使⽤确定性数学算法来产⽣具有良好统计属性的数字序列。但是这种数字序",
+      "content": "伪随机数⽣成器（ PRNG ）使⽤确定性数学算法来产⽣具有良好统计属性的数字序列。但是这种数字序 列并不具有真正的随机特性。伪随机数⽣成器通常以⼀个算术种⼦值为起始。算法使⽤该种⼦值⽣成⼀个输出 以及⼀个新的种⼦，这个种⼦⼜被⽤来⽣成下⼀个随机值，以此类推。",
+      "level": "强制",
+      "code": "SEC-J00037",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00038",
+      "category": "security",
+      "subcategory": "其他安全规则",
+      "title": "防⽌将系统内部使⽤的锁对象暴露给不可信代码",
+      "content": "有两种⽅法来对共享变量的访问做同步：同步⽅法和同步块。声明为同步的⽅法以及在 this引⽤上的同 步块都使⽤对象⾃身的锁（隐式锁）。攻击者可以通过获取⼀个可访问类对象的隐式锁并⽆限期持有来该锁来 触发条件竞争与死锁，进⽽引起拒绝服务（ DoS）。",
+      "level": "强制",
+      "code": "SEC-J00038",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00039",
+      "category": "security",
+      "subcategory": "其他安全规则",
+      "title": "使⽤SSLSocket 代替Socket 来进⾏安全数据交互",
+      "content": "当在不安全的传输通道中传输敏感数据时，程序必须使⽤ javax.net.ssl.SSLSocket 类，⽽不能是 java. net.Socket 类。SSLSocket 类提供了诸如 SSL/TLS 等安全协议来保证通道不受监听和恶意篡改的影响。 Socket 不提供但是 SSLSocket 提供的主要保护包括：",
+      "level": "强制",
+      "code": "SEC-J00039",
+      "examples": []
+    },
+    {
+      "id": "SEC-J00040",
+      "category": "security",
+      "subcategory": "其他安全规则",
+      "title": "封装本地⽅法调⽤",
+      "content": "本地⽅法在 Java中定义声明，并使⽤ C或者C++语⾔实现。由于代码不再遵循 Java的策略，本地⽅法 虽然增加了可扩展性，但是却牺牲了灵活性和可移植性。本地⽅法经常被⽤来执⾏平台特定的操作，与遗留的 库代码对接，以及改善程序性能。为本地⽅法调⽤定义⼀个封装⽅法由助于安装适当的安全管理器检查，校验",
+      "level": "强制",
+      "code": "SEC-J00040",
+      "examples": []
+    }
+  ]
+}
