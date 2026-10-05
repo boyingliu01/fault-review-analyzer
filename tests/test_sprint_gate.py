@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -15,21 +16,90 @@ import pytest
 _EMPTY_GIT_CONFIG = Path(tempfile.gettempdir()) / "dsh-empty-gitconfig.ini"
 _EMPTY_GIT_CONFIG.write_text("", encoding="utf-8")
 
+#: Windows 的"应用执行别名"目录：`python.exe` / `python3.exe` 在这里是**指向 Microsoft Store
+#: 的存根**，未装 Store 版 Python 时它的退出码非 0，但**是否被探到取决于 PATH 顺序**，
+#: 于是同一条 `"$candidate" --version` 探测这次成功、下次失败。#54 的"随机换名"就来自这里
+#: （以及宿主 PATH 里 venv 在不在）——不是测试框架抖动。
+_WINDOWS_APPS_HINT = "WindowsApps"
+
+
+def _interpreter_dir() -> str:
+    """当前测试解释器所在目录（`sys.executable` 的父目录）。
+
+    用它当门禁脚本探测 Python 的**首选**目录：测试进程自己知道用的是哪个解释器，
+    不需要宿主 PATH 里恰好有 `python`。
+    """
+    return str(Path(sys.executable).resolve().parent)
+
+
+def _isolate_path(path_value: str | None) -> str:
+    """重排 PATH：解释器目录置顶，Windows Store 存根目录剔除。
+
+    置顶而不是追加：追加时 `python3` 仍可能先命中 WindowsApps 的存根（探测顺序取决于宿主）。
+    """
+    parts = [p for p in (path_value or "").split(os.pathsep) if p]
+    kept = [p for p in parts if _WINDOWS_APPS_HINT not in p and Path(p) != Path(_interpreter_dir())]
+    return os.pathsep.join([_interpreter_dir(), *kept])
+
 
 def _clean_git_env() -> dict[str, str]:
-    """剔除父进程 GIT_* 变量（pre-commit 等 git hook 环境会设置 GIT_DIR 等），
-    避免 tmp repo 的 git 子进程操作被重定向到外层仓库。
+    """构造与宿主无关的子进程环境。
 
-    同时隔离 git 的**全局/系统配置**（`~/.gitconfig`、`/etc/gitconfig`）：
-    issue #54 的 flaky（随机换名失败）最可能来自这里 —— 主机若有全局 `core.hooksPath`
-    或其它配置，会注入到每个 tmp repo 的 git 子进程，且**随机器/配置而变**，
-    表现为"同一条命令这次绿那次红、失败名随机"。
-    设 `GIT_CONFIG_NOSYSTEM=1` + 把 `GIT_CONFIG_GLOBAL` 指到一个空文件，使 git 子进程
-    **不读主机全局配置**，测试自洽。
+    隔离三件事，缺一即测试结果随**启动方式**变化（#54 之所以看起来"随机"）：
+
+    1. **父进程 `GIT_*`**（pre-commit 等 hook 环境会设 `GIT_DIR`/`GIT_INDEX_FILE`…）：
+       不剔除则 tmp repo 的 git 子进程会被重定向到外层仓库。
+    2. **git 的全局/系统配置**（`~/.gitconfig`、`/etc/gitconfig`）：主机若有全局
+       `core.hooksPath` 等配置会注入每个 tmp repo，且随机器/配置而变。
+       设 `GIT_CONFIG_NOSYSTEM=1` + `GIT_CONFIG_GLOBAL` 指向空文件。
+    3. **PATH 上的解释器**：`githooks/sprint-gate.sh` 开局要探测可用的 `python3`/`python`，
+       探测不到就 `❌ Gate MS: working python/python3 not found in PATH.` 并 `exit 1`。
+       这条判据实测是本批 3 条红（所有断言 `returncode == 0` 的用例）的**真因**：
+       未激活 venv 启动 pytest 时宿主 PATH 里没有 `python`，WindowsApps 的 Store 存根
+       是否可探到又取决于 PATH 顺序 ⇒ 同一棵树这次绿那次红。
+       现把测试解释器目录置顶、剔除 WindowsApps，使解释器**必然**可探到且是真实可用的那个。
     """
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_CONFIG_GLOBAL"] = str(_EMPTY_GIT_CONFIG)
+    env["PATH"] = _isolate_path(env.get("PATH"))
+    return env
+
+
+def _env_without_any_python() -> dict[str, str] | None:
+    """反向判据用的环境：保留 git 与 bash，但 PATH 上**任何**可执行的 python 都不留。
+
+    判据是"该目录里有没有 `python.exe`/`python3.exe`"，不是目录名——写死目录名就变成
+    一条只在本机成立的假设（本仓反复踩过的"本机绿、别处红"）。
+    返回 `None` 表示这台机器组不出这样的环境（例如 git 与 python 装在同一个目录），
+    调用方据此 skip，而不是给出一条假绿断言。
+    """
+    env = _clean_git_env()
+    git_path = shutil.which("git")
+    bash_path = shutil.which("bash")
+    if git_path is None:
+        return None
+    kept: list[str] = []
+    for part in (git_path, bash_path) if bash_path else (git_path,):
+        parent = str(Path(part).resolve().parent)
+        if parent not in kept:
+            kept.append(parent)
+    stripped = {str(Path(p).resolve()) for p in kept}
+    for entry in (env.get("PATH") or "").split(os.pathsep):
+        if not entry:
+            continue
+        resolved = Path(entry)
+        if not resolved.is_dir():
+            continue
+        if (resolved / "python.exe").exists() or (resolved / "python3.exe").exists():
+            continue
+        if str(resolved) in stripped:
+            continue
+        if str(resolved) != _interpreter_dir():
+            kept.append(str(resolved))
+    env["PATH"] = os.pathsep.join(kept)
+    if shutil.which("python", path=env["PATH"]) or shutil.which("python3", path=env["PATH"]):
+        return None
     return env
 
 
@@ -38,13 +108,20 @@ def _run_gate(
     merged: Any,
     branch: str = "master",
     include_merged: bool = True,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    """在临时 git 仓库里跑一次 `sprint-gate.sh --pre-push`。
+
+    `env` 缺省走 `_clean_git_env()`（自洽环境）；只有反向判据那条测试才显式传，
+    用来锁"门禁在缺解释器时必须点名报错"，而不是让它随宿主变化。
+    """
     git_bash = Path(os.environ.get("PROGRAMFILES", "")) / "Git" / "bin" / "bash.exe"
     bash = str(git_bash) if git_bash.exists() else shutil.which("bash")
     if bash is None:
         pytest.skip("bash is required for sprint gate tests")
 
-    env = _clean_git_env()
+    if env is None:
+        env = _clean_git_env()
 
     repo = tmp_path / "repo"
     state_dir = repo / ".sprint-state"
@@ -128,3 +205,71 @@ def test_legacy_state_without_merged_passes_on_matching_branch(tmp_path: Path) -
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "PASS" in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# #54 的收口判据：随机性来自宿主 PATH，不是框架抖动
+# ---------------------------------------------------------------------------
+
+
+def test_interpreter_dir_leads_path_and_store_stub_is_dropped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_isolate_path` 必须把测试解释器目录置顶，并剔除 Windows Store 存根目录。
+
+    置顶（不是追加）是这条判据的重点：追加时 `python3` 仍可能先命中 WindowsApps 的存根，
+    探测结果就还随宿主 PATH 顺序变。
+    """
+    host_path = os.pathsep.join(
+        [r"C:\Users\x\AppData\Local\Microsoft\WindowsApps", "C:\\some\\dir"]
+    )
+    monkeypatch.setenv("PATH", host_path)
+
+    result_path = _isolate_path(os.environ["PATH"])
+    parts = result_path.split(os.pathsep)
+
+    assert parts[0] == _interpreter_dir(), f"解释器目录未置顶：{parts[:3]}"
+    assert not any(_WINDOWS_APPS_HINT in p for p in parts), f"Store 存根目录没被剔除：{parts}"
+    assert "C:\\some\\dir" in parts, "无关宿主目录不应被顺手删掉"
+
+
+def test_path_isolation_is_the_same_no_matter_how_the_host_looks() -> None:
+    """宿主 PATH 三种形态（有 venv / 只有 Store 存根 / 什么都没有）下，
+    `_clean_git_env()` 给出的 PATH 必须**首项同为解释器目录且都不含存根目录**。
+
+    这就是"同一条命令这次绿那次红"的机理面：判定不依赖宿主有什么。
+    """
+    variants = [
+        os.pathsep.join([_interpreter_dir(), r"C:\Users\x\AppData\Local\Microsoft\WindowsApps"]),
+        r"C:\Users\x\AppData\Local\Microsoft\WindowsApps",
+        "",
+    ]
+    for host_path in variants:
+        env = _clean_git_env()
+        env["PATH"] = _isolate_path(host_path)
+        parts = env["PATH"].split(os.pathsep)
+        assert parts[0] == _interpreter_dir(), f"宿主变体 {host_path!r} 下未置顶"
+        assert not any(_WINDOWS_APPS_HINT in p for p in parts)
+        assert (Path(_interpreter_dir()) / "python.exe").exists() or sys.platform != "win32", (
+            "置顶目录里必须有可执行的 python，否则置顶只是自我安慰"
+        )
+
+
+def test_gate_blocks_by_naming_missing_python(tmp_path: Path) -> None:
+    """反向判据（#54 AC3）：故意注入"PATH 上没有 python"这一污染，
+    **确定地**变红且点名原因。
+
+    为什么需要这条：本文件原来的三条红看起来像"随机换名的 flaky"，实为宿主 PATH 缺
+    解释器 ⇒ 门禁脚本开局 `exit 1`。把"缺解释器"变成一条**必红且有可读原因**的断言，
+    下次再出现这类红就能一眼分辨是环境问题，而不是怀疑测试抖动。
+    """
+    env = _env_without_any_python()
+    if env is None:
+        pytest.skip("这台机器组不出'PATH 上无任何 python'的环境（git 与 python 同目录）")
+
+    result = _run_gate(tmp_path, True, env=env)
+
+    assert result.returncode != 0, "缺解释器时门禁必须拦，不能静默放行"
+    assert "python" in (result.stdout + result.stderr).lower(), (
+        f"拦截必须点名原因，实测输出：{result.stdout + result.stderr!r}"
+    )
