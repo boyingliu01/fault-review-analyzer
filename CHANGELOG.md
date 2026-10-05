@@ -6,6 +6,52 @@
 
 ## [Unreleased]
 
+### fix(standards,#63): 规范库出处变成可判假的清单——条数下界不再是"盖住缩水的余量"
+
+入库的 `data/standards/production/java_coding_standards.json` 有 **143** 条，而用
+`scripts/parse_standards.py` 从**唯一登记的输入** `docs/规范库内容.txt` 重跑只得 **132** 条。
+此前对这个事实的防护只有"条数下界 135"—— 余量正是病灶本身：**143→132 这种缩水落在 135 以上，
+下界看不见，也没人说清那 11 条从哪来**（规范库是安全规则的下界，出处不可审计 = 下界不可审计）。
+
+源 PDF（212 页）**未入库**且文本层严重交错（`4.1.1. J000128""` 这类，只有 id 可辨认），
+"全自动重抽"做不到 ⇒ 走 AC4：把出处变成**入库的、可判假的清单**。
+
+- `scripts/gen_standards_provenance.py`：逐条 provenance（可复现 / 字段漂移分 `whitespace`↔`text` /
+  仅入库 / 可由登记输入推出但库里没有）。"仅入库"的每一条**强制要求一条登记理由**，缺理由即
+  **拒绝写清单**（fail-closed：宁可拦人，不放一条说不清来源的规则进库）。三种模式：
+  `--check`（清单==现实）、`--stability`（AC1 的"重跑两次 byte 一致"，真跑 `parse_standards.py`
+  的 CLI 两遍以覆盖 `main()` 的序列化口径，不只是覆盖函数）、`--write`。脚本落在 `scripts/`
+  且**不进 ruff exclude**（AC2）。
+- 清单产物 `data/standards/production/standards_provenance.json` 入库。文件名**故意不匹配**
+  `*_standards.json` —— 那个 glob 既是 `StandardsManager` 的运行时装载面也是测试取证面，
+  匹配上就等于把一份审计产物当规则库装载。
+- **实测事实（进清单，不进散文）**：11 条仅入库里 8 条的 id 只在未入库 PDF 的文本层可辨认、
+  3 条（`J000129`/`J000131`/`J000134`）在登记输入和两份本机 PDF 里都找不到 ⇒ 来源**未定位**；
+  132 条交集里 **116** 条字段漂移（`content` 112 / `title` 62，其中 **79** 条去掉全部空白仍不等，
+  不是"多半只是空格"）；**8** 条入库规则的标题/正文带 PDF 页脚串（"版权所有"/"科技股份有限公司"，
+  登记输入 0 命中）⇒ 入库那份出自更早的"直接吃 PDF 文本层"的管道，**不是**当前脚本的产物。
+  security 那一份则相反：40 条全部可由登记输入复现且**零字段漂移**。
+- 清单里**不许出现宿主状态**：曾记 `present_on_this_machine`（本机有没有那两份 PDF），它会让
+  fresh checkout 上 `--check` 必然不等 ⇒ 把真门禁做成依赖开发机的假门禁
+  （同 `NO_PROXY`、`core.hooksPath` 的教训）。现只记 `git_tracked`。
+- 测试：`MIN_RULES` 135/35 → **实测 143/40**；`test_standards_data_contract.py` 里三个抄写常量
+  （孤儿 id 集、143、132）改为"从清单取 + 当场重算核对"—— 三个数都由同一份文件抄写时，
+  那个等式恒真、等于没判。`_git_ls_files` 的取证 pattern 收到 `*_standards.json`（新的审计
+  产物不该进契约面）。
+- 顺带把 `scripts/parse_standards.py` 移出 ruff exclude：它是这套安全规则下界的**唯一生成链路**，
+  被排除等于"产出它的代码从不被静态检查"。移出后修 5 条 `E741`/`F841`，重跑产物 sha256 **逐字节不变**。
+
+判据：`tests/knowledge/test_standards_provenance.py`（16 条，三组 —— ①清单与现实逐字节相等 /
+条数账实相符 / 登记输入哈希与 `git_tracked` 相符 / 不含宿主状态字段；②`--stability` 与
+in-process 双次序列化；③临时树里的红路径：孤儿没理由拒写、补理由即绿、库里无声删一条即红、
+清单陈旧即红、缺登记输入判红而非 traceback、缺入库文件判红）。
+**变异验证**：给入库清单尾部加一个换行 ⇒ 恰好 1 条测试红（陈旧能报，且不误伤别处）。
+
+默认集合全量（2026-10-06，`pytest -q --cov=src`）：**2721 passed / 2 skipped /
+93 deselected / 89.20%**。这批里唯一一条红本身就是"移出 exclude"的连带：
+`tests/test_ruff_exclude_lock.py` 的等值断言要求删条目时把上限常量一起调小
+（61 → 60），否则"只减不增"留出的余量会被慢慢吃掉。
+
 ### fix(scripts,gates,#58): `sync_xp_gate --check` 新增第四判——钩子体的 mypy 扫描面不得按变更文件跑
 
 同一缺陷在 npm 包里有**两份实现，2026-10-01 只修了一份**：`githooks/adapters/python.sh` 早已
