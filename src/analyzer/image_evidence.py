@@ -25,6 +25,8 @@ from typing import Any
 
 from loguru import logger
 
+from src.utils.atomic_io import atomic_write_json
+
 COS_ENDPOINT = "https://dev.iwhalecloud.com"
 # 匹配占位符(${tenantCosEndpoint})或已解析(dev.iwhalecloud.com)的 cos-devspace 图片引用
 # 捕获 (uuid, filename)，支持 task/default_add/... 或 task/<id>/... 路径
@@ -255,9 +257,10 @@ class ImageEvidenceExtractor:
         return "\n".join(parts)
 
     def _save_evidence(self, urid: int, payload: dict[str, Any]) -> None:
-        fp = self._evidence_cache_path(urid)
-        fp.parent.mkdir(parents=True, exist_ok=True)
-        fp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        # 走原子写：这里是**视觉模型读图结果**的缓存，裸 write_text 被中断会留下半截
+        # JSON，下次加载时 json.loads 失败 ⇒ 静默重跑一次付费读图（与 atomic_io 的
+        # 立模块动机同源，见 src/utils/atomic_io.py docstring）。
+        atomic_write_json(self._evidence_cache_path(urid), payload, indent=2)
 
     # ------------------------------------------------------------------
     # 主入口

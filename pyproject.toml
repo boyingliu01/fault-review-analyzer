@@ -110,25 +110,18 @@ e2e = [
     "pytest-playwright>=0.4.0",
     "playwright>=1.40.0",
 ]
-# issue #44：`src/` 里三个第三方 import 的**提供包**此前不在任何声明面内，
-# 靠 `[[tool.mypy.overrides]] ignore_missing_imports` 让 type job 闭嘴，
-# 于是"按声明装机的环境里恒不可用"这件事在 CI 上永远看不见：
-#   shap       -- src/analysis/explainability.py:11（SHAP 归因）
-#   matplotlib -- src/analysis/explainability.py:17（绘图分支）
-#   watchdog   -- src/rules/engine_enhanced.py:81,82（规则热重载）
-# 本机实测 shap=False / matplotlib=False / watchdog=True ⇒ 前两者**恒走降级**。
-#
-# 选**路线 1（声明为可选 extra）**而非路线 2（判定死能力并删除）的理由：
-# 三条 import 都有真实调用点与既有测试（explainability 的降级路径已被
-# tests/analysis/ 覆盖），删除会静默砍掉对外承诺的能力；声明成 extra 则
-# "装上就能用、不装就明确告诉你该装哪个"。
-#
-# ⚠️ 与之配对的是 `[[tool.mypy.overrides]]` 的三条 module 条目**必须继续保留**：
-# 它们的前提是"该包可以不存在"（可选 extra 语义），而不是"我们不想装它"。
-explain = [
-    "shap>=0.44.0",
-    "matplotlib>=3.7.0",
-]
+# issue #44  originally 登记了三条"src/ 在用但没声明"的第三方 import，并选路线 1
+# （声明为可选 extra）而不是路线 2（判定死能力并删除）。**2026-10-06 #60 复核后改判**：
+#   shap / matplotlib -- 唯一调用点 src/analysis/explainability.py 实测在 src/ 内零读者、
+#                        无任何 CLI/API 入口可达，本机与 CI 也都没装（恒走降级）⇒ 该模块
+#                        已删，`[explain]` extra 与配套的 2 条 mypy override 同批删除。
+#                        留下它们等于"为一个不存在的调用点声明依赖"——正是 #44 要治的病。
+#   watchdog           -- src/rules/engine_enhanced.py:81,82（规则热重载）**有真实调用点**
+#                        ⇒ 保留 `[rules-watch]` 与其 mypy override。
+# 判据命令：`python scripts/scan_zero_reader_assets.py`（A 类零读者模块）与
+# `tests/test_scripts_type_scope.py::test_src_has_no_undeclared_third_party_import`
+# （声明面 vs 实际 import 面，删除后仍应判绿——src/ 已不再 import shap/matplotlib）。
+# 若将来重建可解释性能力，先写清"哪个入口调用它"，再按 #44 路线 1 补回 extra。
 rules-watch = [
     "watchdog>=3.0.0",
 ]
@@ -377,9 +370,6 @@ module = [
     "pandas",
     "numpy",
     "streamlit.*",
-    "shap",
-    "matplotlib",
-    "matplotlib.*",
     "watchdog.*",
     "openpyxl.*",
 ]

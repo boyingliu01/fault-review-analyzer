@@ -69,6 +69,21 @@ class TestAtomicWriteJson:
         raw = target.read_text(encoding="utf-8")
         assert '\n    "a": 1' in raw
 
+    def test_indent_none_writes_single_line(self, tmp_path: Path) -> None:
+        """`indent=None` ⇒ 紧凑单行（#60 为 embedding 缓存开的口子）。
+
+        为什么值得写进签名而不只让调用方自己 `json.dumps`：向量缓存每条规则上千个
+        浮点，`indent=2` 会把文件放大数倍；而"紧凑"与"原子"必须是同一件事，
+        否则调用方会为了体积退回裸 `write_text`。
+        """
+        target = tmp_path / "embeddings.json"
+
+        atomic_write_json(target, {"J1": {"embedding": [0.1, 0.2, 0.3]}}, indent=None)
+
+        raw = target.read_text(encoding="utf-8")
+        assert "\n" not in raw
+        assert json.loads(raw) == {"J1": {"embedding": [0.1, 0.2, 0.3]}}
+
 
 class TestAtomicWriteJsonBackup:
     def test_backup_captures_original_before_overwrite(self, tmp_path: Path) -> None:

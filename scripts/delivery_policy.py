@@ -500,7 +500,6 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         "scripts/gen_secrets_baseline.py",  # abefebe/d2e0ed9：新增 --check 门禁（取 oracle 旧版=门禁退回摆设）
         "scripts/rerun_improvements.py",  # d6313a3：改走 regenerate_improvements 单一口径
         "scripts/test_api_server.py",  # abefebe：冒烟去脆（不再枚举硬编码路由表）
-        "src/analysis/clustering.py",  # 4c37c30/fa2656c：聚类族下沉 optional，缺件给指引
         "src/analyzer/handlers/__init__.py",  # d6313a3/c8d2ed8/ab504dc：#13 收口②③④
         "src/analyzer/handlers/analyze.py",  # 7be7e7d/bbcf2ff：#9 异常交代 + #13 收口①
         "src/analyzer/handlers/fetch.py",  # bbcf2ff：#13 收口①（步骤实现只留一份）
@@ -595,6 +594,23 @@ MAINLINE_DELETED: frozenset[str] = frozenset(
         "src/feedback/trigger.py",  # #39 删（RetrainingTrigger 零读者，无重训触发入口）
         "tests/utils/test_metrics.py",  # #33 与实现同批删除
         "tests/feedback/test_retraining_trigger.py",  # #39 与实现同批删除
+        # 2026-10-06 零读者模块清面（#60）：6 条账全部销掉，5 个模块删除、1 个
+        # （src/utils/atomic_io.py）**接线保留**，故不在此列。原登记在 INTENTIONAL_DIFF
+        # 的 `src/analysis/clustering.py` 随删除迁入本面——留在 INTENTIONAL_DIFF 就是
+        # "清单条目消失而未清理"，A1 会当场判红（2026-09-29 #41 起双向）。
+        # ⚠️ 逐条对应测试同批删除（#33/#39 同口径），否则 fresh checkout 上
+        # `pytest tests/` 会因 import 不存在的模块而集合期崩。
+        "src/analysis/clustering.py",  # #60 删（与 src/clustering/analyzer.py 重复实现，src/ 零读者）
+        "src/analysis/explainability.py",  # #60 删（SHAP 归因无入口可达，shap/matplotlib 从未安装）
+        "src/visualization/charts.py",  # #60 删（9 符号零读者；报告侧另有在用的 chart 数据面）
+        "src/security/input_validator.py",  # #60 删（规则未对研发云真实格式核实，无调用方）
+        "src/security/token_manager.py",  # #60 删（需要本仓从不记录的 token 创建时间）
+        "tests/analysis/test_clustering.py",  # #60 与实现同批删除
+        "tests/analysis/test_explainability.py",  # #60 同上
+        "tests/analysis/test_explainability_optional_deps.py",  # #60 同上
+        "tests/visualization/test_charts.py",  # #60 同上
+        "tests/security/test_input_validator.py",  # #60 同上
+        "tests/security/test_token_manager.py",  # #60 同上
         # #34：18 个根目录一次性脚本的逐条处置（判据见 output/issue-34-acceptance.md）。
         # 16 个删除，1 个（run_cli.py）收编进 scripts/run_cli.py（新路径在 MUST_INCLUDE）。
         "debug_recommendations.py",

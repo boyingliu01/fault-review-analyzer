@@ -488,3 +488,50 @@ class TestResultShape:
             f"契约测试的前提塌了（枚举面={present}）"
         )
         assert any(r.level == "强制" for r in real_manager.get_all_categories()[0].rules)
+
+
+class TestEmbeddingCacheIsAtomicWrite:
+    """#60：规范 embedding 缓存必须走 `atomic_write_json`（且写得紧凑）。
+
+    这份缓存的内容是**每条规则一次 embedding 调用**的产物；裸 `write_text` 被中断会
+    留下半截 JSON，`_load_embedding_cache` 的 `except` 只能整块放弃并静默重算全部
+    143 条——失败外观与"第一次运行"完全一致，所以只能由测试来判。
+    """
+
+    def test_save_writes_valid_compact_json(self, matcher: StandardsMatcher) -> None:
+        import json
+
+        matcher._rule_embeddings = {"J000001": ("h1", [0.1, 0.2]), "J000002": ("h2", [0.3, 0.4])}
+        matcher._save_embedding_cache()
+
+        text = matcher._emb_cache_file.read_text(encoding="utf-8")
+        assert json.loads(text) == {
+            "J000001": {"hash": "h1", "embedding": [0.1, 0.2]},
+            "J000002": {"hash": "h2", "embedding": [0.3, 0.4]},
+        }
+        # indent=None 是刻意的：向量数组用 indent=2 会把缓存文件放大数倍（每条规则上千个浮点）
+        assert "\n" not in text, "embedding 缓存不该带缩进"
+
+    def test_interrupted_write_keeps_the_old_cache_intact(
+        self, matcher: StandardsMatcher, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """写坏一次之后，下一次仍必须能读到**旧内容**（而不是异常、也不是空缓存）。"""
+        import json
+        import pathlib
+
+        matcher._rule_embeddings = {"J000001": ("h1", [0.1, 0.2])}
+        matcher._save_embedding_cache()
+        old = json.loads(matcher._emb_cache_file.read_text(encoding="utf-8"))
+
+        def half_then_boom(self: pathlib.Path, content: str, *a: object, **k: object) -> None:
+            with open(self, "w", encoding="utf-8") as fh:
+                fh.write(content[: max(len(content) // 2, 1)])
+            raise OSError("simulated interrupt")
+
+        monkeypatch.setattr(pathlib.Path, "write_text", half_then_boom)
+        matcher._rule_embeddings = {"J000002": ("h2", [0.9, 0.8, 0.7, 0.6, 0.5] * 40)}
+        matcher._save_embedding_cache()  # 内部 except 只降级告警，不该把异常抛给调用方
+
+        assert json.loads(matcher._emb_cache_file.read_text(encoding="utf-8")) == old, (
+            "缓存被写坏 ⇒ 下次启动静默重算全部规则向量；这条落盘路径不是原子替换"
+        )

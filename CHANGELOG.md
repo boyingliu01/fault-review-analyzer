@@ -6,6 +6,61 @@
 
 ## [Unreleased]
 
+### chore(dead-code,#60): 零读者存量账 6 → 0——1 个接线、5 个删除，上限同时降到 0
+
+`scripts/scan_zero_reader_assets.py` 的 `KNOWN_DEAD_MODULES` 里挂着 6 条"实现完整 + 测试齐全 +
+`src/` 生产零引用"的模块，每条都靠 `__init__.py` 的 re-export 看起来像能力（#33 的同款藏法）。
+本批逐条处置，判据是**当场复跑的 `git grep` 与调用点实测**，不是回忆：
+
+- `src/utils/atomic_io.py` → **接线，没删**。它一直有 **13 处** `scripts/*.py` 真实调用，只是扫描器
+  按口径只认 `src/` 读者，于是被记成"生产零引用"。现补进两处 src 调用点，选的都是
+  **"重算要付钱"的缓存**：`src/analyzer/image_evidence.py::_save_evidence`（视觉模型读图结果）与
+  `src/analysis/standards_matcher.py::_save_embedding_cache`（已付费 embedding 结果）——裸
+  `write_text` 被中断留下的半截 JSON 会让下一次加载静默失败并**重跑全部付费调用**，正是这个模块
+  的立模块动机。同时给 `atomic_write_json` 加 `indent=None`（紧凑单行）：embedding 缓存的体积由
+  数字数组决定，`indent=2` 会把文件放大数倍——"体积"与"原子"必须是同一件事。
+- `src/analysis/clustering.py` → **删除**。与在产的 `src/clustering/analyzer.py` 是同族重复实现
+  （都产 `ClusterResult`），全仓读者只有 re-export。聚类能力唯一事实源现在是 `src.clustering`。
+- `src/analysis/explainability.py` → **删除**。616 行 SHAP/plotly 归因，`src/` 内零读者且
+  **没有任何 CLI/API 入口可达**；`shap`/`matplotlib` 本机与 CI 均未安装 ⇒ 恒走降级分支。
+  同批删掉只服务于它的 `[explain]` extra 与两条 mypy override。**这是对 #44 路线 1 的改判**：
+  当时选"保留 extra"的前提是"有真实调用点"，实测该前提不成立（判据命令见下）。
+- `src/visualization/charts.py` → **删除**。9 个符号零读者；同目录 `cluster_scatter.py` 有 UI 读者、
+  报告侧另有自己在用的 chart 数据面（`src/report/generator.py`）——两者恰好说明这条不是被漏接，是没人要。
+- `src/security/input_validator.py` → **删除**。`7-10 位数字`/`10-200 字符`两条规则从未对着研发云
+  真实格式核实过，硬接进配置校验只会造出新的误拒面。
+- `src/security/token_manager.py` → **删除**。它需要"token 创建时间"，而本仓 token 只走
+  `.env`/环境变量、从不记录落盘时间 ⇒ 没有真实调用方可接。
+
+随删的 6 个测试文件与两处 re-export 一并清理（`src/analysis/__init__.py`、`src/security/__init__.py`
+的 docstring 记下"为什么删"，避免下次有人照旧文档重建）。
+
+账目与判据：
+
+- `_MAX_KNOWN_DEAD_MODULES` 6 → **0**。以后新长大的零读者模块**只能当场处置**，不许往账上加数字。
+- `tests/test_dependency_hygiene.py` 的"单任务链路不许拖进聚类依赖栈"探针重写：原先钉的是
+  "`src/analysis/clustering.py` 不许 import hdbscan"，那个文件已删 ⇒ 判据会变空转。现改成
+  **行为判据**（`import src.clustering` 之后 `sys.modules` 里不许出现 `hdbscan`，另加一条
+  "真跑 `ClusterAnalyzer` 之后必须在"的反向锁），对未来的改动仍然判假。
+- `tests/analysis/test_watchdog_extra_hint.py` 删掉 `TestG5GapRegistryIsNowBidirectional`：
+  那条元锁去读 `tests/analysis/test_explainability_optional_deps.py`（本批已删）而 FileNotFoundError。
+  **删的是宿主，不是判据**——同文件内的四条方向锁继续守同一契约，已在 docstring 里记明这次改判。
+- 交付政策同步：`src/analysis/clustering.py` 从 `INTENTIONAL_DIFF` 移到 `MAINLINE_DELETED`
+  （A1 双向，留在原处会因"条目回等失败"判红），5 个 src 模块 + 6 个测试文件逐条登记理由。
+- 新增三处原子写测试（`tests/utils/test_atomic_io.py`、`tests/analyzer/test_image_evidence.py`、
+  `tests/knowledge/test_standards_matcher.py`）：用注入"写一半再抛"的方式证明目标文件**仍是旧内容**。
+  已用反证核对过——把同一注入打在裸 `write_text` 的目标上，旧内容确实被覆盖 ⇒ 这批测试不是恒真。
+  ⚠️ 其中一条草稿写成 `assert ... or True`（恒真），已删。
+
+判据命令：`python scripts/scan_zero_reader_assets.py`（打印 `存量账：0 / 上限 0` 并 exit 0）。
+
+全量回归：`2642 passed, 2 skipped, 93 deselected`，覆盖率 **89.83%**（阈值 82）。
+
+🔎 同批实测发现一条**扫描器盲区**（本批未处理，值得单独立项）：`src/security/prompt_guard.py`
+是事实上的第 7 个零读者模块（5 个公开符号、17 个测试、只有 `src/security/__init__.py` re-export），
+但它没进账——扫描器按 AST 名字 token 匹配读者，而 `validate`/`guard` 是全仓高频通用名，
+于是被"假读者"判活。**零读者判据的可信度受名字常见度限制**这一点目前没有任何锁。
+
 ### fix(standards,#63): 规范库出处变成可判假的清单——条数下界不再是"盖住缩水的余量"
 
 入库的 `data/standards/production/java_coding_standards.json` 有 **143** 条，而用

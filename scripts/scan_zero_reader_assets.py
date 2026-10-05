@@ -76,37 +76,45 @@ REPO_ROOT: Final = Path(__file__).resolve().parents[1]
 # ---------------------------------------------------------------------------
 # 逃生门：**只准变短**。每条必须写清"读者在哪里、为什么不看 src/ 调用点"。
 #
-# ⚠️ 当前**不是空表**，这是实测结论而不是偷懒。见 `KNOWN_DEAD_MODULES`。
+# 实测：本表当前**为空**，而且应当保持为空——一条 ALLOWLIST 条目等于把"零读者"
+# 变成永久豁免，而 A 类模块只有两个合法归宿（删除 / 接线），见下面的处置记录。
 # ---------------------------------------------------------------------------
 ALLOWLIST: Final[dict[str, str]] = {}
 
 # ---------------------------------------------------------------------------
 # 存量清单（A 类）：**baseline，只准变短**。
 #
-# 这 6 个模块在 2026-10-02 的扫描里确认是**真·零读者**（`git grep <module> -- src`
-# 除 `__init__.py` 的 re-export 外 0 命中），形状与 #33/#39/#43 完全一致：
-# 实现完整 + 测试齐全 + 生产零引用。其中 4 个正是 #33 的同款藏法——由 `__init__.py`
-# re-export，于是"导出符号"看起来像能力。
+# **2026-10-06 清空**（issue #60）。这里曾有 6 条，逐条归宿如下（判据 = 当场复跑的
+# `git grep <module> -- src` 与调用点实测，不是回忆）：
 #
-# **为什么在这里登记而不是当场删掉**：它们不在 task-4（G4）的写面内
-# （`src/analysis/`、`src/security/`、`src/utils/atomic_io.py`、`src/visualization/charts.py`
-# 分属其它任务组），跨写面删除会与并行 teammate 冲突。本条目的价值是**把清单变成
-# 可判假的账**：新增条目 = 红（必须当场处理），删除条目后要同步删这里一行
-# （`tests/test_zero_reader_assets.py` 锁住"条目仍真实存在"与"只减不增"）。
+#   · `src/utils/atomic_io.py` → **接线**，没有删。它其实一直有 13 处 `scripts/*.py`
+#     真实调用（`atomic_write_json(...)`），只是扫描器按口径只认 `src/` 读者，于是
+#     被记成"生产零引用"。现补进两处 src 调用点：`src/analyzer/image_evidence.py`
+#     的图片证据缓存与 `src/analysis/standards_matcher.py` 的 embedding 缓存——
+#     两者都是"已付费结果"，半截 JSON 会让下一次静默重算。
+#   · `src/analysis/clustering.py` → **删除**。与在产的 `src/clustering/analyzer.py`
+#     是同族重复实现（都产 `ClusterResult`），全仓读者只有 `src/analysis/__init__.py`
+#     的 re-export。聚类能力唯一事实源现在是 `src.clustering`。
+#   · `src/analysis/explainability.py` → **删除**。616 行 SHAP/plotly 归因，`src/` 内
+#     零读者且**没有任何 CLI/API 入口可达**；`shap`/`matplotlib` 本机与 CI 均未安装
+#     ⇒ 恒走降级分支。同批删掉只服务于它的 `[explain]` extra 与两条 mypy override
+#     （留着就是"为一个不存在的调用点声明依赖"，#44 的路线 1 前提在此已不成立）。
+#   · `src/visualization/charts.py` → **删除**。9 个符号零读者；报告侧另有自己在用的
+#     chart 数据面（`src/report/generator.py`），同目录的 `cluster_scatter.py` 有 UI
+#     读者——两者恰好说明"这条不是被漏接，是没人要"。
+#   · `src/security/input_validator.py` → **删除**。`7-10 位数字`/`10-200 字符`两条规则
+#     从未对着研发云真实格式核实过，硬接进配置校验只会造出新的误拒面。
+#   · `src/security/token_manager.py` → **删除**。它要"token 创建时间"，而本仓的 token
+#     只走 `.env`/环境变量、从不记录落盘时间 ⇒ 没有真实调用方可接。
 #
-# 每条右边的数字是扫描当场的判定依据，删条目前先复跑一次确认。
+# ⚠️ 本表清空后 `_MAX_KNOWN_DEAD_MODULES = 0`：以后新长大的零读者模块**只能当场处置**，
+# 没有"登记一下先放着"这条路了。`tests/test_zero_reader_assets.py` 的等值断言会当场
+# 抓住"加了条目却没加额度"与"处置了却没销账"两个方向。
 # ---------------------------------------------------------------------------
-KNOWN_DEAD_MODULES: Final[dict[str, str]] = {
-    "src/analysis/clustering.py": "5 个公开符号零引用；`git grep analysis.clustering -- src` 0 命中",
-    "src/analysis/explainability.py": "13 个公开符号零引用；全仓 src/ 0 命中",
-    "src/security/input_validator.py": "3 个公开符号零引用；仅 `src/security/__init__.py` re-export",
-    "src/security/token_manager.py": "6 个公开符号零引用；仅 `src/security/__init__.py` re-export",
-    "src/utils/atomic_io.py": "1 个公开符号零引用；仅 `src/utils/__init__.py` re-export（同 #33 藏法）",
-    "src/visualization/charts.py": "9 个公开符号零引用；全仓 src/ 0 命中",
-}
+KNOWN_DEAD_MODULES: Final[dict[str, str]] = {}
 
-# 存量上限：**只减不增**。新增长出来的零读者模块必须当场处置，不许加数字。
-_MAX_KNOWN_DEAD_MODULES: Final = 6
+# 存量上限：**只减不增**。#60 处置完毕后为 0——新增零读者模块必须当场删或接线。
+_MAX_KNOWN_DEAD_MODULES: Final = 0
 
 # 根目录脚本的两个合法归宿（见 #34 AC）：被 scripts/ 或 src/ import，或纳入 lint 面。
 # 下面这张表是**已裁定保留且已纳入 lint** 的根目录脚本，每条写明为什么留。

@@ -24,7 +24,7 @@ def atomic_write_json(
     obj: Any,
     *,
     backup_dir: Path | str | None = None,
-    indent: int = 2,
+    indent: int | None = 2,
 ) -> Path:
     """原子写 JSON：临时文件 + ``os.replace`` 原子替换，可选写前备份。
 
@@ -38,7 +38,8 @@ def atomic_write_json(
         path: 目标文件路径（父目录不存在时自动创建）。
         obj: 可 JSON 序列化对象（``ensure_ascii=False`` 保留中文）。
         backup_dir: 备份目录；None 表示不备份。
-        indent: JSON 缩进（默认 2，与既有 progress 文件格式一致）。
+        indent: JSON 缩进（默认 2，与既有 progress 文件格式一致）；``None`` = 紧凑单行，
+            给"体积由数字数组决定"的机器缓存用（embeddings 用 indent=2 会把文件放大数倍）。
 
     Returns:
         目标文件 ``Path``。
