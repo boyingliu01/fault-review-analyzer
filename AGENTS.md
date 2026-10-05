@@ -131,14 +131,32 @@ output/               # 生成报告 (可安全清理)
     **覆盖进全局层**（`~/.config/xp-gate/{adapters,hooks}/…`，原件备份在
     `~/.config/xp-gate/backup/pre-sync-20260930/`）。两条硬教训：
     ① **`xp-gate` 升级/`setup-global` 会把这两份覆盖回去**。**跨机复验判据 = `python scripts/sync_xp_gate.py --check`**
-      （只读，exit 1 即不一致；它同时判三件事：全局副本内容漂移、钩子目录不可达、以及钩子体里
-      `COVERAGE_PERCENT=$(… | grep -o '[0-9]*%)` 那条旧病灶被 npm 写回来）。修复动作是同脚本的
+      （只读，exit 1 即不一致）。它判**四**件事：全局副本内容漂移、钩子目录不可达、钩子体里
+      `COVERAGE_PERCENT=$(… | grep -o '[0-9]*%)` 那条旧病灶被 npm 写回来、以及钩子体的 mypy
+      扫描面退回"按变更文件逐个跑"（issue #58，见下条）。修复动作是同脚本的
       `--sync`（覆盖前逐份进 `~/.config/xp-gate/backup/auto-<UTC>/`，**不改 git config**）。
       人类可读的特征行仍然成立：跑钩子应看到 `→ Gate 8: Secret scanning (gitleaks + detect-secrets)...`
       且覆盖率不再打印 `Required test coverage of 80%`；但**不要**再靠肉眼看它——`tests/test_gate8_secret_gate.py`
       只锁**仓库**那份，锁不到全局层，`xp-gate doctor` 也只报"gitleaks available"、不报旗标。
     ② 覆盖时**不要**连 `adapter-common.sh` 一起拷——全局那份（Sep 22）比仓库那份（Sep 14）新，
       仓库的 `python.sh`/`gate-8.sh` 靠 `source … || true` 兜底，函数仍从全局 adapter-common 取得。
+  - 🔴 **#58：实际执行的全局钩子会按"变更的每个 `.py`"跑 mypy，`tests/` 因此在面内**（2026-10-06 提交
+    #64 时当场撞红）。`~/.config/xp-gate/hooks/pre-commit` 的 mypy 分支写作
+    `PY_MYPY_FILES=$(echo "$CHANGED_FILES" | grep "\.py$")` → `mypy --ignore-missing-imports $PY_MYPY_FILES`，
+    而仓库声明的类型门禁口径只有 `mypy src/` + `mypy scripts/`（`[tool.mypy] exclude` 注释原文
+    「CI 从不跑 `mypy tests/`」）。⇒ **改 `tests/**` 的提交会被 `tests/` 里 HEAD 上既有的 error 拦住**
+    （实测 5 条 `unused-ignore`，同一时刻声明口径两侧各自 exit 0）。
+    同一缺陷在 npm 包里有两份实现，2026-10-01 只修了**适配器**那份（`githooks/adapters/python.sh`，
+    由 `tests/test_gate_mypy_scope.py` 锁着）⇒ 那条锁看不见钩子体里的并列分支，这就是它能存活的原因。
+    仓库侧已把"看不见"变成可判假：`--check` 的第四判 + `TestHookBodyMypyScope`（夹具文本构造，
+    **不读宿主那份钩子**，否则又是一条依赖环境的假门禁）。
+    **本机临时办法**（不改全局层，按用户口径）：提交前先 `mypy <本次改到的每个 tests/*.py>`，
+    把真出现的 dead ignore 就地清掉（本批就是删了 5 条 `# type: ignore[assignment]`）。
+    **真正的修复在上游**：该分支应复用适配器函数；`hooks/pre-commit` 被 `xp-gate.json` 的 manifest
+    以 sha256 登记，手改会破坏完整性校验且 `setup-global`/升级会覆盖回来。
+    ⚠️ 同批还暴露一条**同类假红**：Gate 1 的 debug 语句检测是对变更文件做原文 grep
+    （`breakpoint()\|pdb\.set_trace()\|import pdb`），于是**测试夹具里的字符串**也会让它 BLOCKED
+    （实测：一条"合法形态不得判红"的夹具含 `grep -n 'breakpoint()'` 被拦）。写这类夹具时避开那些字面串。
   - ✅ **`core.hooksPath` 死路径已修**（原 ⛔ 条，2026-09-29 实测，issue #53）：`.git/config` 的**本地**
     值曾是 E→D 迁移留下的 `E:/Study/LLM/Bug聚类分析/.git/hooks`（E 盘已并入 D），git 在目录不存在时
     不报错、只是**静默找不到钩子**（`git hook run pre-commit` 报 `cannot find a hook named pre-commit`），
