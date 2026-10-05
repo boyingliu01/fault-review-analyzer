@@ -1098,8 +1098,8 @@ class ReportGenerator:
             # #30 接线点：原先抛裸 ValueError，调用方无法与"数据非法"区分；
             # 且缺件提示应点名包与安装动作（同 `optional_deps` 的口径）。
             raise ReportGenerationError(
-                "Excel 导出需要 openpyxl。执行：pip install 'fault-review-analyzer[excel]' "
-                "或 pip install openpyxl",
+                "Excel 导出需要 openpyxl（它是本项目的核心依赖，出现 ImportError 说明安装不完整）。"
+                "执行：pip install openpyxl 或重新 pip install -e .",
                 error_code="REPORT_002",
                 context={"format": "excel", "missing_module": "openpyxl"},
             ) from e

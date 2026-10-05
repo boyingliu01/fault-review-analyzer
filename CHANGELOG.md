@@ -6,6 +6,31 @@
 
 ## [Unreleased]
 
+### fix(report,deps): Excel 缺件提示指向了一个**从未声明过**的 `[excel]` extra
+
+#60 核对文档事实时顺手实测了 `src/report/generator.py` 的 Excel 导出面，发现两件事：
+
+- **提示不可执行**：`_export_excel` 的 ImportError 分支让用户
+  `pip install 'fault-review-analyzer[excel]'`，而 `pyproject.toml` 的 extras 只有
+  `clustering / dev / e2e / rules-watch`——**`[excel]` 从不存在**，且 openpyxl 一直是
+  **核心依赖**（`pyproject.toml:65`）。照敲只会得到 `does not provide the extra 'excel'`：
+  包没装上，用户也不知道该装什么。更隐蔽的是那条分支带 `# pragma: no cover`（缺件场景），
+  **没有任何测试会因为名字拼错而变红** ⇒ 这类字符串以前无人核对。
+  现改为点名真动作（`pip install openpyxl` / 重装本项目），并说明"能走到这里说明安装不完整"。
+- **同类形态一次性上锁**：`tests/test_dependency_hygiene.py::TestExtraNamesInHintsAreDeclared`
+  扫 `src/` 里"给用户看的 extra 名"，两种形态都覆盖——字面量 `fault-review-analyzer[<name>]`
+  与**动态拼装**的 `extra=` 实参/带注解默认值（`optional_deps` 用 f-string 插值，只扫字面量
+  会漏掉它）。非空性守卫在前：全仓 0 命中即判红，防止退化成恒绿空扫描。另加一条**方向性自证**
+  （夹具文本证明 `[excel]` 这类编造名字确实会被抓）与一条正向锁（Excel 提示不得再出现 `[excel]`、
+  必须点名 `pip install openpyxl`）。
+- 同批清掉 `pyproject.toml` 里一处会随删除腐烂的注释：`[clustering]` 的理由原写
+  "`src/analysis/clustering.py` 与 `src/clustering/analyzer.py` 直接 import sklearn"，前者已在
+  #60 删除 ⇒ 改为只点名在产的调用点，并注明历史。
+
+实测：`tests/test_dependency_hygiene.py` 36 passed；`tests/test_exception_wiring.py` +
+`tests/feedback/test_gap_fixes_g10_g13.py` + `tests/report` 124 passed；
+`mypy src/report/generator.py tests/test_dependency_hygiene.py` 干净；ruff 干净。
+
 ### chore(dead-code,#60): 零读者存量账 6 → 0——1 个接线、5 个删除，上限同时降到 0
 
 `scripts/scan_zero_reader_assets.py` 的 `KNOWN_DEAD_MODULES` 里挂着 6 条"实现完整 + 测试齐全 +

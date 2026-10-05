@@ -231,6 +231,58 @@ class TestNoDeadDeclaredDependencies:
         )
 
 
+class TestExtraNamesInHintsAreDeclared:
+    """提示给用户执行的 extra 名，必须是 pyproject 真声明过的那个。
+
+    为什么单独锁：这类字符串的全部价值是"照着敲就能跑"。实测 `src/report/generator.py`
+    的 Excel 缺件提示曾写 `pip install 'fault-review-analyzer[excel]'`，而仓库**从未声明过**
+    `[excel]`（openpyxl 一直是核心依赖）⇒ 用户敲下去只得到
+    `does not provide the extra 'excel'`，包没装上、也不知道该装什么。更糟的是那条分支带
+    `# pragma: no cover`（依赖缺失场景），没有任何测试会因为它拼错名字而变红。
+
+    覆盖面包含**动态拼出来**的那条：`optional_deps` 用 f-string 插 `{extra}`，字面量扫不到，
+    所以另扫 `extra=` 的实参与带注解默认值。
+    """
+
+    _HINT = re.compile(r"fault-review-analyzer\[([A-Za-z0-9][A-Za-z0-9._-]*)\]")
+    _EXTRA_KWARG = re.compile(r'\bextra\s*(?::[\w\[\] ]+)?=\s*"([A-Za-z0-9][A-Za-z0-9._-]*)"')
+
+    def test_src_names_only_declared_extras(self) -> None:
+        declared = set(_load_pyproject()["project"]["optional-dependencies"])
+        found: set[tuple[str, str]] = set()
+        for path in REPO_ROOT.glob("src/**/*.py"):
+            text = path.read_text(encoding="utf-8")
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            for pattern in (self._HINT, self._EXTRA_KWARG):
+                found.update((rel, match.group(1)) for match in pattern.finditer(text))
+
+        assert found, (
+            "前提失效：src/ 里已不出现任何 extra 名字，本测试与上面两条正则可一并删除"
+            "（注意别只删断言留下空扫描——那是恒绿）"
+        )
+        undeclared = sorted(item for item in found if item[1] not in declared)
+        assert not undeclared, (
+            f"提示里出现的 extra 没在 pyproject 声明，用户照敲必然失败: {undeclared}；"
+            f"已声明的 extras = {sorted(declared)}"
+        )
+
+    def test_hint_pattern_actually_catches_invented_extra(self) -> None:
+        """方向性自证：`_HINT` 确实能抓出编造的名字，而不是恒 0 命中的摆设。
+
+        上面的字面量扫描在当前树上 0 命中（`[excel]` 已改成点名核心依赖），所以这里用
+        夹具文本单独证明这条判据**会**变红——同 `TestHookBodyMypyScope` 的做法。
+        """
+        fixture = "pip install 'fault-review-analyzer[excel]' 或 pip install openpyxl"
+        assert self._HINT.findall(fixture) == ["excel"]
+        assert "excel" not in set(_load_pyproject()["project"]["optional-dependencies"])
+
+    def test_excel_hint_gives_a_runnable_action(self) -> None:
+        """Excel 缺件提示必须给出真实可执行动作（openpyxl 是核心依赖，不是 extra）。"""
+        text = (REPO_ROOT / "src" / "report" / "generator.py").read_text(encoding="utf-8")
+        assert "[excel]" not in text, "提示不得指向未声明的 [excel] extra"
+        assert "pip install openpyxl" in text, "缺件提示要点名该装的包"
+
+
 class TestStarletteUpperBound:
     """starlette / httpx 必须钉住 <1.0 上界——只写下界等于把 major 升级交给运气。
 
