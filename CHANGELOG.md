@@ -6,6 +6,47 @@
 
 ## [Unreleased]
 
+### fix(scripts,gates,#58): `sync_xp_gate --check` 新增第四判——钩子体的 mypy 扫描面不得按变更文件跑
+
+同一缺陷在 npm 包里有**两份实现，2026-10-01 只修了一份**：`githooks/adapters/python.sh` 早已
+逐字对齐 CI 口径（`mypy src/` + `mypy scripts/`，由 `tests/test_gate_mypy_scope.py` 锁住），
+而 `hooks/pre-commit` 里那条**并列分支**仍把"本次变更的每个 `.py`"喂给 mypy
+（`PY_MYPY_FILES=$(echo "$CHANGED_FILES" | grep "\.py$")` → `mypy --ignore-missing-imports $PY_MYPY_FILES`），
+扫描面因此含 `tests/` —— 而 `tests/` 从未被仓库声明进类型门禁面
+（`pyproject [tool.mypy] exclude` 注释原文「CI 从不跑 `mypy tests/`」）。
+
+**当场代价（2026-10-06，提交 #64 时实测）**：`❌ BLOCKED - MYPI TYPE ERRORS detected`，
+5 条全是 `tests/` 里在 HEAD 上逐字存在的 `unused-ignore`（临时 worktree 复核确认非本批引入），
+同一时刻 `mypy src/` 与 `mypy scripts/` 各自 exit 0 ⇒ 任何改到 `tests/**` 的提交都会被
+一条 CI 从不执行的判据拦住。
+
+按既定处置口径（**只改仓库面、不动全局层**）落仓库侧可判假的这一半：
+
+- `scripts/sync_xp_gate.py::_mypy_scope_problems` 接进 `hook_body_problems()`，`--check` 现在
+  同时判四件事（副本内容漂移 / 钩子目录不可达 / 覆盖率分支双向断言 / **mypy 扫描面**）。
+  两种红：①mypy 消费"来自变更清单的变量"；②`mypy .`（本文件开头那条老缺陷的钩子体形态）。
+  判据取**清单来路 + 变量命名形态**两个独立信号，而不是 npm 0.19.3 的确切字节 ——
+  后者是单版本 canary，上游改个名就永久假绿。
+- 不判红清单（第三向的意义所在）：委托给适配器的钩子、直接跑声明口径的钩子、
+  没有 mypy 分支的钩子、只探测 `command -v mypy` 的钩子、参数走变量但目标仍是 `src/` 的钩子、
+  变更清单只喂 `grep` 不喂 mypy 的钩子、只在注释里提到病灶写法的钩子。
+  把合法委托也判红的检查，人的标准处置是给它加 `|| true` ⇒ 变成摆设。
+
+判据：`tests/test_gate_mypy_scope.py::TestHookBodyMypyScope`（11 条：3 种红形态 + 7 种合法形态
+反向 + 跨行赋值那条专门挣"命名信号"）+ `tests/scripts/test_sync_xp_gate.py::TestHookBodyMypyScopeEndToEnd`
+（2 条端到端：`--check` 的退出码与输出）。全部用夹具文本构造，**不读宿主那份钩子**
+（对着宿主文件写"它现在必须红"会造出依赖环境的假门禁，同 `NO_PROXY` 教训）。
+变异验证：判据不接线 ⇒ 4 红；去掉"清单来路"信号 ⇒ 改名用例红；去掉"命名形态"信号 ⇒ 跨行用例红；
+去掉 `mypy .` 断言 ⇒ 裸点用例红。本机实测 `--check` 现在对真实全局钩子报出这条新红（第 4 条）。
+
+默认集合全量（2026-10-06，`pytest -q --cov=src`）：**2705 passed / 2 skipped / 89.20%**。
+
+**遗留（上游侧，本批未做）**：钩子体那份真正的修复是让 mypy 分支复用适配器函数，
+而 `hooks/pre-commit` 被 `xp-gate.json` 的 manifest 以 sha256 登记，手改会破坏完整性校验、
+`setup-global`/升级还会覆盖回来 ⇒ 应提给 `@boyingliu01/xp-gate`。AC3（"产品决定把 `tests/`
+纳入 mypy 面"）未选：那需要一次性清完测试域既有 error 并同步 CI type job，三处口径一致才算，
+只让钩子更严正是本项要防的。
+
 ### fix(scripts,gates,#57): Phase 4 对齐证据不再接受"历史文件"——新增可判假的核对脚本并接进 Gate MS
 
 上游 `xp-gate check-alignment` 在**没写出报告时也 `exit 0`**（`bin/xp-gate.js` 把

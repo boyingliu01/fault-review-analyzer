@@ -252,6 +252,48 @@ def test_hook_without_python_coverage_branch_is_not_required_to_have_marker(
     assert result.returncode == 0, result.stdout
 
 
+class TestHookBodyMypyScopeEndToEnd:
+    """#58 端到端：钩子体的 mypy 分支越界时 `--check` 必须 exit 1 并点名。
+
+    单元测试见 `tests/test_gate_mypy_scope.py::TestHookBodyMypyScope`（判据本身）；
+    这里锁的是"判据接进了 `--check` 的返回码与输出"，否则判据写对了也永远不会被人看到。
+    """
+
+    # @test #58
+    def test_per_file_mypy_branch_is_red(self, fake_repo: Path, fake_home: Path) -> None:
+        _consistent_home(fake_repo, fake_home)
+        body = fake_repo / ".git" / "hooks" / "pre-commit"
+        body.write_text(
+            "#!/usr/bin/env bash\n"
+            'PY_MYPY_FILES=$(echo "$CHANGED_FILES" | grep "\\.py$" || true)\n'
+            "mypy --ignore-missing-imports $PY_MYPY_FILES 2>&1 | head -20 | tail -10\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+
+        result = _run("--check", "--repo-root", str(fake_repo), "--home-config", str(fake_home))
+
+        assert result.returncode == 1, result.stdout
+        assert "钩子体" in result.stdout
+        assert "#58" in result.stdout
+
+    # @test #58
+    def test_hook_delegating_to_adapter_is_green(self, fake_repo: Path, fake_home: Path) -> None:
+        """委托给适配器是上游该走的修法；判据若把它也判红，等于制造一条人人会绕过的检查。"""
+        _consistent_home(fake_repo, fake_home)
+        body = fake_repo / ".git" / "hooks" / "pre-commit"
+        body.write_text(
+            "#!/usr/bin/env bash\n"
+            'ADAPTER_FILE=$(resolve_adapter_path "$CURRENT_LANG")\n'
+            'source "$ADAPTER_FILE"\nrun_static_analysis || return 1\nexit 0\n',
+            encoding="utf-8",
+        )
+
+        result = _run("--check", "--repo-root", str(fake_repo), "--home-config", str(fake_home))
+
+        assert result.returncode == 0, result.stdout
+
+
 class TestEnumerationIsNotAnAllowlist:
     """Delphi R2 B-1：登记表之外的副本、以及"目录在文件不在"的部分同步，都不得逃逸。"""
 

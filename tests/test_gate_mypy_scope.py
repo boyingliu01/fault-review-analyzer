@@ -18,10 +18,16 @@
 
 另锁一条与 Step 2 相关的**静默失效面**：`[tool.mypy] exclude` 的写法必须根锚定，
 否则会把 `src/` 一起排除掉（详见 `TestMypyExcludeDoesNotGutSrc`）。
+
+⚠️ 2026-10-06 补**第三向**（issue #58）：上面这些只锁**适配器**那一份，而 npm 包的
+`hooks/pre-commit` 里还有一条**并列**的 mypy 分支（按变更文件逐个跑，含 `tests/`）。
+同一缺陷在同一个包里有两份实现、只修了一份 ⇒ 本文件的锁看不见它。
+`TestHookBodyMypyScope` 锁的就是"看不见"这件事本身。
 """
 
 from __future__ import annotations
 
+import importlib.util
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -67,6 +73,21 @@ def _extract_function_body(script: str, name: str) -> str:
 @pytest.fixture(scope="module")
 def adapter_script() -> str:
     return ADAPTER.read_text(encoding="utf-8")
+
+
+def _sync_xp_gate() -> ModuleType:
+    """按文件路径加载 `scripts/sync_xp_gate.py`（scripts/ 不是可 import 的包名）。
+
+    用它是为了让**钩子体那一份**判据也被同一文件锁住：适配器口径由本文件的文本断言直接锁，
+    而 npm 包里的钩子体在仓库没有副本，只能锁"我们据以判它的那段判据"。
+    """
+    spec = importlib.util.spec_from_file_location(
+        "sync_xp_gate_under_test", REPO_ROOT / "scripts" / "sync_xp_gate.py"
+    )
+    assert spec is not None and spec.loader is not None, "scripts/sync_xp_gate.py 加载失败"
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 @pytest.fixture(scope="module")
@@ -129,6 +150,136 @@ class TestAdapterMatchesCiScope:
             f"mypy 扫描面应恰为 src/ 与 scripts/（实测 {targets}）。"
             "把任一目录移出口径等于让该目录退出类型门禁"
         )
+
+
+class TestHookBodyMypyScope:
+    """第三向（issue #58，2026-10-06 加）：**钩子体**里那份并列实现也必须被锁住。
+
+    本文件上面几类只锁 `githooks/adapters/python.sh` 那份 —— 而这正是缺陷能存活的原因：
+    npm 包 `@boyingliu01/xp-gate` 的 `hooks/pre-commit` 里有**第二条** mypy 分支，
+    它把"本次变更的每个 `.py`"喂给 mypy（`PY_MYPY_FILES=$(echo "$CHANGED_FILES" | grep "\\.py$")`
+    → `mypy --ignore-missing-imports $PY_MYPY_FILES`），扫描面因此含 `tests/`，
+    而 `tests/` 从未被仓库声明进类型门禁面。
+
+    实测后果（2026-10-06，提交 #64 时当场撞上）：`❌ BLOCKED - MYPI TYPE ERRORS detected`，
+    5 条全是 `tests/` 里在 HEAD 上逐字存在的 `unused-ignore`（临时 worktree 复核过），
+    同一时刻 `mypy src/` 与 `mypy scripts/` 各自 exit 0。
+    即**任何改到 `tests/**` 的提交都会被一条 CI 从不执行的判据拦住**。
+
+    ⚠️ 这里锁的是 `scripts/sync_xp_gate.py` 里的**判据**，不是本机那个真实钩子：
+    判红/判绿的用例全部用夹具文本构造，换机、装不装 xp-gate 都同样成立
+    （对着宿主文件写"它现在必须是红"会造出一条依赖宿主环境的假门禁，同 `NO_PROXY` 教训）。
+    真实全局钩子的当场核对命令是 `python scripts/sync_xp_gate.py --check`。
+    """
+
+    @staticmethod
+    def _problems(tmp_path: Path, body: str) -> list[str]:
+        hooks_dir = tmp_path / "hooks"
+        hooks_dir.mkdir(parents=True, exist_ok=True)
+        (hooks_dir / "pre-commit").write_text(body, encoding="utf-8")
+        # 逐项 `str()` 而不是直接 return：动态加载的模块没有类型面，
+        # 原样返回会撞上 `no-any-return`，而补 `# type: ignore` 迟早变成 unused-ignore
+        # （正是 #58 当场拦下的那类债）。
+        return [str(problem) for problem in _sync_xp_gate().hook_body_problems(hooks_dir)]
+
+    def test_per_file_mypy_shape_is_flagged(self, tmp_path: Path) -> None:
+        """npm 0.19.3 的确切病灶写法必须判红。"""
+        problems = self._problems(
+            tmp_path,
+            "#!/usr/bin/env bash\n"
+            'PY_MYPY_FILES=$(echo "$CHANGED_FILES" | grep "\\.py$" || true)\n'
+            "mypy --ignore-missing-imports $PY_MYPY_FILES 2>&1 | head -20 | tail -10\n"
+            "exit 0\n",
+        )
+        assert any("#58" in p for p in problems), problems
+
+    def test_renamed_variable_from_git_diff_is_also_flagged(self, tmp_path: Path) -> None:
+        """上游改名（变量名 / 清单来路换成 `git diff`）不得让判据静默失配。
+
+        这条是本类与"单版本 canary"的分界：只按 npm 字节匹配的话，改个名就永久假绿
+        （`_KNOWN_BAD_COVERAGE_RE` 的注释里记的正是这个风险）。
+        """
+        problems = self._problems(
+            tmp_path,
+            "#!/usr/bin/env bash\n"
+            "py_targets=$(git diff --name-only HEAD | grep '\\.py$')\n"
+            'mypy --ignore-missing-imports "${py_targets}"\n'
+            "exit 0\n",
+        )
+        assert any("#58" in p for p in problems), problems
+
+    def test_multiline_assignment_is_caught_by_the_variable_name(self, tmp_path: Path) -> None:
+        """赋值跨行时"清单来路"正则看不见单行，此时必须由**变量命名形态**兜住。
+
+        为什么单独一条：判据有两个独立信号（清单来路 / 变量命名），只写一条用例的话另一个
+        就是没人挣过的死分支 —— 变异实测：删掉命名信号后其余用例**全绿**。
+        """
+        problems = self._problems(
+            tmp_path,
+            "#!/usr/bin/env bash\n"
+            "PY_MYPY_FILES=$(\n"
+            "  git diff --cached --name-only | grep '\\.py$'\n"
+            ")\n"
+            "mypy --ignore-missing-imports $PY_MYPY_FILES\n"
+            "exit 0\n",
+        )
+        assert any("#58" in p for p in problems), problems
+
+    def test_bare_dot_scope_is_flagged(self, tmp_path: Path) -> None:
+        """同族第二形态：`mypy .` 的扫描面从未被仓库声明过（本文件开头那条缺陷）。"""
+        problems = self._problems(tmp_path, "#!/usr/bin/env bash\nmypy . 2>&1 | head -20\nexit 0\n")
+        assert any("#58" in p for p in problems), problems
+
+    @pytest.mark.parametrize(
+        ("label", "body"),
+        [
+            (
+                "委托给适配器（钩子体里压根没有 mypy 调用）",
+                "#!/usr/bin/env bash\n"
+                'ADAPTER_FILE=$(resolve_adapter_path "$CURRENT_LANG")\n'
+                'source "$ADAPTER_FILE"\nrun_static_analysis | head -30\nexit 0\n',
+            ),
+            (
+                "直接跑仓库声明口径",
+                "#!/usr/bin/env bash\nmypy src/ || return 1\nmypy scripts/\nexit 0\n",
+            ),
+            (
+                "没有 mypy 分支",
+                "#!/usr/bin/env bash\ncommand -v ruff &> /dev/null && ruff check src/ tests/\n"
+                "exit 0\n",
+            ),
+            (
+                "只探测 mypy 是否可用 + 打日志",
+                "#!/usr/bin/env bash\nif command -v mypy &> /dev/null; then\n"
+                '  echo "Running mypy type checking (optional)..."\nfi\nexit 0\n',
+            ),
+            (
+                "参数走变量、目标仍是声明口径",
+                "#!/usr/bin/env bash\nmypy --ignore-missing-imports $MYPY_FLAGS src/\nexit 0\n",
+            ),
+            (
+                "变更清单变量只喂给 grep，不喂给 mypy",
+                '#!/usr/bin/env bash\nPY_DEBUG_FILES=$(echo "$CHANGED_FILES" | grep "\\.py$")\n'
+                "grep -n 'pdb-trace-mark' $PY_DEBUG_FILES\nexit 0\n",
+            ),
+            (
+                "只在注释里提到病灶写法",
+                "#!/usr/bin/env bash\n"
+                "# mypy --ignore-missing-imports $PY_MYPY_FILES was the bug\n"
+                "mypy src/ || return 1\nmypy scripts/\nexit 0\n",
+            ),
+        ],
+    )
+    def test_legitimate_hook_shapes_are_not_flagged(
+        self, tmp_path: Path, label: str, body: str
+    ) -> None:
+        """反方向：合法形态一律不得红。
+
+        判据若把"委托给适配器"也判红，人的标准处置是给检查加 `|| true` ——
+        那正是本仓在清理的"摆设检查生成机制"（见 `find_drift` 的 B-4 注释）。
+        """
+        problems = self._problems(tmp_path, body)
+        assert not [p for p in problems if "mypy" in p], f"{label} 被误判：{problems}"
 
 
 class TestFailClosedSemanticsPreserved:

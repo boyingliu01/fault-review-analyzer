@@ -61,6 +61,36 @@ _FAILCLOSED_MARKER_RE = re.compile(r"BLOCKED\s*-\s*Could not determine Python co
 _PYTHON_COVERAGE_BRANCH_RE = re.compile(r"""["']python["']\s*\)""")
 _PY_COV_INVOCATION_RE = re.compile(r"coverage\s+report\b")
 
+# 病灶（issue #58，2026-10-06 加）：钩子体的 mypy 分支把**本次变更的每个 `.py` 文件**逐个喂给
+# mypy，而仓库声明的类型门禁口径只有 `mypy src/` + `mypy scripts/`（`.github/workflows/ci.yml`
+# 的 type job 与 `githooks/adapters/python.sh::run_static_analysis` 逐字同口径）。
+# 后果不是"多扫了几个文件"，而是**改 tests/ 就提交不了**：`tests/` 从未被声明进 mypy 面
+# （`pyproject.toml` 的 `[tool.mypy] exclude` 注释原文「CI 从不跑 `mypy tests/`」），
+# 且该目录本身有既有 error（实测 unused-ignore 等）。2026-10-06 提交 #64 时实测被
+# `❌ BLOCKED - MYPI TYPE ERRORS detected` 拦住，5 条全是 `tests/` 里在 HEAD 上逐字存在的
+# unused-ignore —— 同一时刻 `mypy src/` 与 `mypy scripts/` 各自 exit 0。
+# 适配器那份早在 2026-10-01 就按 CI 口径修好了（`tests/test_gate_mypy_scope.py` 锁着），
+# **npm 包里并列存在的第二份实现没被同步** ⇒ 本条判据补的是钩子体这一面。
+# 判据取"文件清单来路"这个事实，而不是 npm 0.19.3 的确切字节：
+#   ① 变量赋值来自变更清单（`CHANGED_FILES` / `STAGED_FILES` / `git diff` / `git ls-files`）且取 `.py`；
+#   ② 该变量被 mypy 消费；或变量名自身就是"给 mypy 的文件清单"这一形态（上游改名也能命中）。
+_CHANGED_FILES_ASSIGN_RE = re.compile(
+    r"(?P<var>[A-Za-z_]\w*)=\$\(.*?"
+    r"(?:\bCHANGED_FILES\b|\bSTAGED_FILES\b|git[ -]diff|git ls-files)"
+    r".*?\.py",
+    re.IGNORECASE,
+)
+# 一个 mypy 调用：小写 `mypy` 作为独立词（`$PY_MYPY_FILES` 里的 `MYPY` 不会误判成调用），
+# args 捕获到行尾；真正的病灶判据只看 args 里出现了什么。
+_MYPY_COMMAND_RE = re.compile(r"(?<![A-Za-z0-9_.$-])mypy\s+(?P<args>[^\n]*)")
+_VARIABLE_USE_RE = re.compile(r"\$\{?(?P<name>[A-Za-z_]\w*)")
+# "这变量是给 mypy 的文件清单"这一命名形态（覆盖 `PY_MYPY_FILES` 改名成 `MYPY_TARGETS` 等）。
+_PER_FILE_LIST_NAME_RE = re.compile(
+    r"[a-z0-9_]*mypy[a-z0-9_]*(?:files|paths|targets|target|srcs)[a-z0-9_]*"
+)
+# `mypy .`（裸点）——#58 的同族另一形态：`.` 的扫描面从未被仓库声明过。
+_MYPY_BARE_DOT_RE = re.compile(r"(?:^|\s)(?:-\S+\s+)*\.(?=\s|$|[;&|])")
+
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -138,6 +168,51 @@ def effective_hooks_dir(repo_root: Path) -> tuple[Path, list[str]]:
     return hooks, problems
 
 
+def _mypy_scope_problems(body: Path, live_lines: list[str]) -> list[str]:
+    """钩子体的 mypy 扫描面必须等于仓库声明口径（`mypy src/` + `mypy scripts/`）。
+
+    两种病灶形态都要红（issue #58）：①把"本次变更的 .py 清单"喂给 mypy（`tests/` 因此在面内，
+    改测试就提交不了）；②`mypy .`（扫描面从未被声明过，实测恒红）。
+    合法形态一律不得红：委托给适配器（钩子里压根没有 mypy 调用）、直接跑声明口径、
+    以及没有 mypy 分支的极简钩子 —— 后两条是"第三向"锁的意义所在：
+    判据若把合法委托也判红，人就会给它加 `|| true`，那正是本仓在清理的摆设检查生成机制。
+    """
+    dynamic_vars: set[str] = set()
+    for line in live_lines:
+        for match in _CHANGED_FILES_ASSIGN_RE.finditer(line):
+            dynamic_vars.add(match.group("var").lower())
+
+    messages: list[str] = []
+    for line in live_lines:
+        call = _MYPY_COMMAND_RE.search(line)
+        if call is None:
+            continue
+        args = call.group("args")
+        for use in _VARIABLE_USE_RE.finditer(args):
+            name = use.group("name").lower()
+            if name in dynamic_vars or _PER_FILE_LIST_NAME_RE.fullmatch(name):
+                messages.append(
+                    f"钩子体的 mypy 分支退回按变更文件逐个跑（{body}）：{line.strip()[:120]} "
+                    "——仓库声明的类型门禁口径只有 `mypy src/` + `mypy scripts/`"
+                    "（CI type job 与 githooks/adapters/python.sh::run_static_analysis 同口径），"
+                    "而 tests/ 从未在内（[tool.mypy] exclude 注释：「CI 从不跑 mypy tests/」）"
+                    "⇒ 任何改到 tests/** 的提交都会被一条 CI 从不执行的判据拦住（issue #58）。"
+                    "本脚本不改全局层：该分支应在上游 @boyingliu01/xp-gate 里复用适配器函数，"
+                    "本地复核判据 = 干净树上 `mypy src/` 与 `mypy scripts/` 各自 exit 0，"
+                    "而 `mypy <某个 tests/ 文件>` 红不代表门禁红。"
+                )
+                break
+        if _MYPY_BARE_DOT_RE.search(args):
+            messages.append(
+                f"钩子体出现 `mypy .`（{body}）：{line.strip()[:120]} "
+                "——`.` 会递归扫到 [tool.ruff] exclude 已声明为历史产物的根目录脚本与 tests/，"
+                "实测 87 条 error 而 `mypy src/`/`mypy scripts/` 各自 exit 0 "
+                "⇒ 钩子恒红且与本仓任何真实缺陷无关（issue #58 同族，"
+                "适配器那份由 tests/test_gate_mypy_scope.py 锁住）。"
+            )
+    return messages
+
+
 def hook_body_problems(hooks_dir: Path) -> list[str]:
     """钩子体不可读时返回空（无法判定 ≠ 有问题）；能读到时做**双向**断言。
 
@@ -150,16 +225,14 @@ def hook_body_problems(hooks_dir: Path) -> list[str]:
         return []
     messages: list[str] = []
     text = body.read_text(encoding="utf-8", errors="replace")
-    for line in text.splitlines():
-        if line.lstrip().startswith("#"):
-            continue
+    # 注释里提到病灶字符串是允许的（本仓的说明文字就是这么写的），故只看未注释的行。
+    live_lines = [ln for ln in text.splitlines() if not ln.lstrip().startswith("#")]
+    for line in live_lines:
         if _KNOWN_BAD_COVERAGE_RE.search(line):
             messages.append(
                 f"钩子体的覆盖率解析退回已知病灶（{body}）：{line.strip()[:120]} "
                 "——`--format=total` 输出裸数字，该 grep 永不匹配（issue #45 的 coverage N/A 假绿）"
             )
-    # 注释里提到该字符串是允许的（本仓的说明文字就是这么写的），故只看未注释的行。
-    live_lines = [ln for ln in text.splitlines() if not ln.lstrip().startswith("#")]
     # ⚠️ 只有当钩子体**确实含 Python 覆盖率分支**时才要求 fail-closed 标记。
     # 否则会误伤两类合法形态：①该语言无关的极简/桩钩子；②上游把整个 Python 覆盖率
     # 分支删掉。判据取"有没有在核 Python 覆盖率"这个事实，而不是"有没有我们这句文案"。
@@ -178,6 +251,7 @@ def hook_body_problems(hooks_dir: Path) -> list[str]:
             "'⚠️ 警告后判绿' ⇒ 复验判据：删掉 .coverage 后门禁必须非零退出。"
             "修复动作：人工把该分支改回 fail-closed，或运行 python scripts/sync_xp_gate.py --sync。"
         )
+    messages.extend(_mypy_scope_problems(body, live_lines))
     return messages
 
 
