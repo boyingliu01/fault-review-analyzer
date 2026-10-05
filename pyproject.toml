@@ -70,8 +70,9 @@ dependencies = [
 clustering = [
     "sentence-transformers>=2.2.0",
     "hdbscan>=0.8.0",
-    # src/analysis/clustering.py 与 src/clustering/analyzer.py 直接 import sklearn，
-    # 此前仅靠 hdbscan/sentence-transformers 的传递依赖侥幸可用，必须显式声明。
+    # src/clustering/analyzer.py 直接 import sklearn（另一处调用点 `src/analysis/clustering.py`
+    # 已随 #60 作为零读者删除），此前仅靠 hdbscan/sentence-transformers 的传递依赖侥幸可用，
+    # 必须显式声明。
     "scikit-learn>=1.3.0",
     "umap-learn>=0.5.0",
 ]
