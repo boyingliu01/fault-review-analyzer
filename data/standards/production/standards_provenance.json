@@ -1,0 +1,561 @@
+{
+  "drift_field_kinds": [
+    "category",
+    "subcategory",
+    "title",
+    "content",
+    "level"
+  ],
+  "drift_kind_meaning": {
+    "text": "去掉空白也不相等：真的不一致，需人工核对",
+    "whitespace": "去掉全部空白后相等（PDF 硬换行/空格差异）"
+  },
+  "files": {
+    "java_coding_standards.json": {
+      "drift": {
+        "J000000": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000001": {
+          "content": "whitespace"
+        },
+        "J000002": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000003": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000004": {
+          "content": "text"
+        },
+        "J000005": {
+          "content": "whitespace",
+          "title": "whitespace"
+        },
+        "J000006": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000007": {
+          "content": "whitespace",
+          "title": "whitespace"
+        },
+        "J000008": {
+          "content": "text"
+        },
+        "J000009": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000010": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000011": {
+          "content": "text"
+        },
+        "J000012": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000013": {
+          "content": "whitespace",
+          "title": "whitespace"
+        },
+        "J000015": {
+          "content": "whitespace"
+        },
+        "J000016": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000017": {
+          "content": "text"
+        },
+        "J000018": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000019": {
+          "content": "text"
+        },
+        "J000020": {
+          "content": "text"
+        },
+        "J000021": {
+          "content": "text"
+        },
+        "J000022": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000023": {
+          "content": "whitespace",
+          "title": "text"
+        },
+        "J000024": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000025": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000026": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000027": {
+          "content": "text"
+        },
+        "J000028": {
+          "content": "whitespace"
+        },
+        "J000029": {
+          "content": "text"
+        },
+        "J000030": {
+          "content": "whitespace"
+        },
+        "J000031": {
+          "content": "whitespace",
+          "title": "whitespace"
+        },
+        "J000032": {
+          "title": "whitespace"
+        },
+        "J000033": {
+          "content": "whitespace",
+          "title": "whitespace"
+        },
+        "J000035": {
+          "content": "text"
+        },
+        "J000039": {
+          "content": "whitespace"
+        },
+        "J000040": {
+          "content": "text"
+        },
+        "J000041": {
+          "content": "text"
+        },
+        "J000042": {
+          "content": "text"
+        },
+        "J000043": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000045": {
+          "title": "whitespace"
+        },
+        "J000047": {
+          "content": "text"
+        },
+        "J000048": {
+          "content": "whitespace"
+        },
+        "J000049": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000050": {
+          "title": "whitespace"
+        },
+        "J000051": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000052": {
+          "content": "text"
+        },
+        "J000053": {
+          "content": "text"
+        },
+        "J000054": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000055": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000059": {
+          "content": "whitespace"
+        },
+        "J000061": {
+          "content": "whitespace"
+        },
+        "J000062": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000063": {
+          "content": "whitespace"
+        },
+        "J000064": {
+          "content": "text"
+        },
+        "J000065": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000066": {
+          "content": "whitespace"
+        },
+        "J000068": {
+          "content": "text"
+        },
+        "J000069": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000070": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000071": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000072": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000073": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000074": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000075": {
+          "content": "whitespace",
+          "title": "whitespace"
+        },
+        "J000076": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000077": {
+          "content": "whitespace"
+        },
+        "J000078": {
+          "content": "whitespace",
+          "title": "whitespace"
+        },
+        "J000079": {
+          "content": "text"
+        },
+        "J000080": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000081": {
+          "content": "whitespace",
+          "title": "whitespace"
+        },
+        "J000082": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000083": {
+          "content": "text"
+        },
+        "J000084": {
+          "content": "whitespace",
+          "title": "whitespace"
+        },
+        "J000085": {
+          "content": "text"
+        },
+        "J000086": {
+          "content": "whitespace"
+        },
+        "J000087": {
+          "content": "whitespace"
+        },
+        "J000088": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000089": {
+          "content": "text"
+        },
+        "J000090": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000091": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000092": {
+          "content": "whitespace"
+        },
+        "J000093": {
+          "title": "whitespace"
+        },
+        "J000094": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000095": {
+          "content": "text"
+        },
+        "J000096": {
+          "content": "text"
+        },
+        "J000098": {
+          "content": "whitespace",
+          "title": "text"
+        },
+        "J000099": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000100": {
+          "content": "whitespace",
+          "title": "text"
+        },
+        "J000101": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000102": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000103": {
+          "content": "text"
+        },
+        "J000106": {
+          "content": "whitespace"
+        },
+        "J000107": {
+          "content": "whitespace"
+        },
+        "J000108": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000109": {
+          "content": "text"
+        },
+        "J000110": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000111": {
+          "content": "text"
+        },
+        "J000112": {
+          "content": "text"
+        },
+        "J000113": {
+          "content": "text"
+        },
+        "J000114": {
+          "content": "whitespace"
+        },
+        "J000115": {
+          "content": "whitespace",
+          "title": "text"
+        },
+        "J000116": {
+          "content": "text"
+        },
+        "J000117": {
+          "content": "text"
+        },
+        "J000118": {
+          "content": "whitespace"
+        },
+        "J000119": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000120": {
+          "content": "text",
+          "title": "text"
+        },
+        "J000121": {
+          "content": "whitespace",
+          "title": "whitespace"
+        },
+        "J000122": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000123": {
+          "content": "text"
+        },
+        "J000124": {
+          "content": "text"
+        },
+        "J000125": {
+          "content": "whitespace"
+        },
+        "J000126": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J000127": {
+          "content": "text",
+          "title": "whitespace"
+        },
+        "J001061": {
+          "content": "text"
+        },
+        "J001127": {
+          "content": "text",
+          "title": "text"
+        },
+        "J200114": {
+          "content": "text"
+        }
+      },
+      "footer_noise": {
+        "markers": [
+          "版权所有",
+          "科技股份有限公司"
+        ],
+        "present_in_registered_input": false,
+        "shipped_ids": [
+          "J000000",
+          "J000012",
+          "J000020",
+          "J000053",
+          "J000068",
+          "J000074",
+          "J000102",
+          "J000117"
+        ]
+      },
+      "identical_ids": [
+        "J000014",
+        "J000034",
+        "J000036",
+        "J000037",
+        "J000038",
+        "J000044",
+        "J000046",
+        "J000056",
+        "J000057",
+        "J000058",
+        "J000060",
+        "J000067",
+        "J000097",
+        "J000104",
+        "J000105",
+        "J100114"
+      ],
+      "missing_reasons": [],
+      "reparse_count": 132,
+      "reparse_only": [],
+      "shipped_count": 143,
+      "shipped_only": {
+        "J00001601": "不在登记输入 docs/规范库内容.txt 中（重跑恒得不含它）；id 字面串出现在 docs/浩鲸在线规范库-Java编码规范.pdf 的文本层，但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
+        "J00007601": "不在登记输入 docs/规范库内容.txt 中（重跑恒得不含它）；id 字面串出现在 docs/浩鲸在线规范库-Java编码规范.pdf 的文本层，但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
+        "J000128": "不在登记输入 docs/规范库内容.txt 中（重跑恒得不含它）；id 字面串出现在 docs/浩鲸在线规范库-Java编码规范.pdf 的文本层，但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
+        "J000129": "不在登记输入 docs/规范库内容.txt 中（重跑恒得不含它）；登记输入与两份本机 PDF 的提取文本里都找不到该 id（2026-10-06 pdftotext 实测）⇒ 来源**未定位**，本条不是已核实规则",
+        "J000130": "不在登记输入 docs/规范库内容.txt 中（重跑恒得不含它）；id 字面串出现在 docs/浩鲸在线规范库-Java编码规范.pdf 的文本层，但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
+        "J000131": "不在登记输入 docs/规范库内容.txt 中（重跑恒得不含它）；登记输入与两份本机 PDF 的提取文本里都找不到该 id（2026-10-06 pdftotext 实测）⇒ 来源**未定位**，本条不是已核实规则",
+        "J000132": "不在登记输入 docs/规范库内容.txt 中（重跑恒得不含它）；id 字面串出现在 docs/浩鲸在线规范库-Java编码规范.pdf 的文本层，但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
+        "J000133": "不在登记输入 docs/规范库内容.txt 中（重跑恒得不含它）；id 字面串出现在 docs/浩鲸在线规范库-Java编码规范.pdf 的文本层，但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
+        "J000134": "不在登记输入 docs/规范库内容.txt 中（重跑恒得不含它）；登记输入与两份本机 PDF 的提取文本里都找不到该 id（2026-10-06 pdftotext 实测）⇒ 来源**未定位**，本条不是已核实规则",
+        "J000135": "不在登记输入 docs/规范库内容.txt 中（重跑恒得不含它）；id 字面串出现在 docs/浩鲸在线规范库-Java编码规范.pdf 的文本层，但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
+        "J000136": "不在登记输入 docs/规范库内容.txt 中（重跑恒得不含它）；id 字面串出现在 docs/浩鲸在线规范库-Java编码规范.pdf 的文本层，但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）"
+      }
+    },
+    "security_standards.json": {
+      "drift": {},
+      "footer_noise": {
+        "markers": [
+          "版权所有",
+          "科技股份有限公司"
+        ],
+        "present_in_registered_input": false,
+        "shipped_ids": []
+      },
+      "identical_ids": [
+        "SEC-J00001",
+        "SEC-J00002",
+        "SEC-J00003",
+        "SEC-J00004",
+        "SEC-J00005",
+        "SEC-J00006",
+        "SEC-J00007",
+        "SEC-J00008",
+        "SEC-J00009",
+        "SEC-J00010",
+        "SEC-J00011",
+        "SEC-J00012",
+        "SEC-J00013",
+        "SEC-J00014",
+        "SEC-J00015",
+        "SEC-J00016",
+        "SEC-J00017",
+        "SEC-J00018",
+        "SEC-J00019",
+        "SEC-J00020",
+        "SEC-J00021",
+        "SEC-J00022",
+        "SEC-J00023",
+        "SEC-J00024",
+        "SEC-J00025",
+        "SEC-J00026",
+        "SEC-J00027",
+        "SEC-J00028",
+        "SEC-J00029",
+        "SEC-J00030",
+        "SEC-J00031",
+        "SEC-J00032",
+        "SEC-J00033",
+        "SEC-J00034",
+        "SEC-J00035",
+        "SEC-J00036",
+        "SEC-J00037",
+        "SEC-J00038",
+        "SEC-J00039",
+        "SEC-J00040"
+      ],
+      "missing_reasons": [],
+      "reparse_count": 40,
+      "reparse_only": [],
+      "shipped_count": 40,
+      "shipped_only": {}
+    }
+  },
+  "footer_noise_meaning": "shipped_ids 的标题/正文含 PDF 页脚串，而登记输入里搜不到这些串⇒ 入库那份出自更早的『直接吃 PDF 文本层』的管道，不是当前 parse_standards.py 的产物",
+  "generator": "scripts/gen_standards_provenance.py",
+  "limits": [
+    "provenance 只由 registered_inputs 推出；unregistered_inputs 里的 PDF 未入库，换机无法复核，故其命中标注为『仅 id 可辨认』而非『内容已核实』。",
+    "本清单不证明 143 条**完整**覆盖源文档（源 PDF 未入库、文本层交错），只证明每条入库规则的出处状态都可判假。"
+  ],
+  "registered_inputs": [
+    {
+      "git_tracked": true,
+      "path": "docs/规范库内容.txt",
+      "sha256": "28a58f7eb8406813492e676043427cdab3eddb3675ce54afdc1b2af5dac02e1b"
+    }
+  ],
+  "schema": "standards-provenance-v1",
+  "unregistered_inputs": [
+    {
+      "git_tracked": false,
+      "note": "生成本清单的开发机上曾有这两份 PDF（2026-10-06 取证），但都不在 git 索引里⇒ 换机/fresh checkout 无法复核其内容",
+      "path": "docs/浩鲸在线规范库.pdf"
+    },
+    {
+      "git_tracked": false,
+      "note": "生成本清单的开发机上曾有这两份 PDF（2026-10-06 取证），但都不在 git 索引里⇒ 换机/fresh checkout 无法复核其内容",
+      "path": "docs/浩鲸在线规范库-Java编码规范.pdf"
+    }
+  ]
+}

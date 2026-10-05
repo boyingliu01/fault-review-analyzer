@@ -18,8 +18,27 @@ OUTPUT_DIR = PROJECT_ROOT / "data" / "standards" / "production"
 
 # 标题续行起始字符（PDF硬换行截断的强信号，如"必须作"+"为单例复用"）
 _CONT_STARTERS = (
-    "为", "了", "的", "和", "或", "与", "及", "并", "在", "于",
-    "对", "将", "被", "且", "，", "、", "。", "；", "：", ")", "）",
+    "为",
+    "了",
+    "的",
+    "和",
+    "或",
+    "与",
+    "及",
+    "并",
+    "在",
+    "于",
+    "对",
+    "将",
+    "被",
+    "且",
+    "，",
+    "、",
+    "。",
+    "；",
+    "：",
+    ")",
+    "）",
 )
 
 
@@ -27,7 +46,9 @@ def _is_break_line(line: str) -> bool:
     """判断是否为规则正文的分界行（不应拼入标题）。"""
     if not line:
         return True
-    if line.startswith(("===", "正例", "反例", "说明", "检查工具", "检查⼯具", "故障警示", "浩鲸云")):
+    if line.startswith(
+        ("===", "正例", "反例", "说明", "检查工具", "检查⼯具", "故障警示", "浩鲸云")
+    ):
         return True
     if re.search(r"【\s*J\d+\s*】", line):
         return True
@@ -57,6 +78,7 @@ def _join_multiline_title(lines: list[str], start: int, title: str) -> tuple[str
         title += nxt_clean if title.endswith(("，", "、")) else " " + nxt_clean
         consumed += 1
     return title.strip(), consumed
+
 
 # 子章节映射: section_number -> (subcategory_name, subcategory_id)
 SUBSECTION_MAP: dict[str, tuple[str, str]] = {
@@ -137,16 +159,18 @@ def parse_java_standards(lines: list[str]) -> dict:
         content = " ".join(content_lines[:3])  # 取前3行作为规则内容
         content = re.sub(r"\s+", " ", content).strip()
 
-        rules.append({
-            "id": rule_id,
-            "category": "Java编码规范",
-            "subcategory": current_subcategory or "其他",
-            "title": title,
-            "content": content if content else title,
-            "level": level,
-            "code": rule_id,
-            "examples": [],
-        })
+        rules.append(
+            {
+                "id": rule_id,
+                "category": "Java编码规范",
+                "subcategory": current_subcategory or "其他",
+                "title": title,
+                "content": content if content else title,
+                "level": level,
+                "code": rule_id,
+                "examples": [],
+            }
+        )
 
     return {
         "version": "2.0",
@@ -181,32 +205,30 @@ def parse_security_standards(lines: list[str]) -> dict:
     # 会被后续的 `if start_idx == 0:` 回退分支当成"没找到"，整段安全篇静默解析成 0 条
     # （issue #55；与本仓反复踩的"空结果伪装成正常"同族）。
     start_idx: int | None = None
-    for i, l in enumerate(lines):
-        if l.strip() == "5. 数据校验":
+    for i, line in enumerate(lines):
+        if line.strip() == "5. 数据校验":
             start_idx = i
             break
 
     if start_idx is None:
         # 回退：尝试找安全篇标题
-        for i, l in enumerate(lines):
-            if l.strip() == "Java编码规范 -安全篇":
+        for i, line in enumerate(lines):
+            if line.strip() == "Java编码规范 -安全篇":
                 start_idx = i
                 break
 
     if start_idx is None:
         return {
-            "version": "2.0", "category": "security",
-            "name": "Java编码规范-安全篇", "rules": [],
+            "version": "2.0",
+            "category": "security",
+            "name": "Java编码规范-安全篇",
+            "rules": [],
         }
 
     # 匹配规则标题: "5.1. xxx" 或 "10.3. #xxx"
-    rule_pattern = re.compile(
-        r"^(\d+)\.(\d+)\.\s*(#?)(.+)"
-    )
+    rule_pattern = re.compile(r"^(\d+)\.(\d+)\.\s*(#?)(.+)")
     # 匹配大章节标题: "6. 异常行为" 或 "10. 运行环境"
-    section_pattern = re.compile(
-        r"^(\d+)\.\s+(\S.+)"
-    )
+    section_pattern = re.compile(r"^(\d+)\.\s+(\S.+)")
     # 用于跳过的非规则行
     skip_patterns = [
         re.compile(r"^说明[：:]"),
@@ -228,7 +250,6 @@ def parse_security_standards(lines: list[str]) -> dict:
         sec_match = section_pattern.match(stripped)
         if sec_match and "." not in sec_match.group(2)[:3]:
             sec_num = sec_match.group(1)
-            sec_title = sec_match.group(2).strip()
             if sec_num in SECURITY_SECTION_MAP:
                 current_section_name, current_section_id = SECURITY_SECTION_MAP[sec_num]
             elif int(sec_num) <= 4:
@@ -242,8 +263,8 @@ def parse_security_standards(lines: list[str]) -> dict:
             continue
 
         major_num = rule_match.group(1)
-        minor_num = rule_match.group(2)
-        has_hash = rule_match.group(3) == "#"
+        # group(2)=子号、group(3)=`#` 标记：入库 JSON 的 schema 里没有它们的位置，
+        # 故只取 group(4) 作标题（原先各留一个未使用变量，ruff F841）。
         title_raw = rule_match.group(4).strip()
 
         # 只处理安全篇的章节 (5-11)
@@ -312,16 +333,18 @@ def parse_security_standards(lines: list[str]) -> dict:
         else:
             subcategory = current_section_name or "其他"
 
-        rules.append({
-            "id": rule_id,
-            "category": "security",
-            "subcategory": subcategory,
-            "title": title,
-            "content": content if content else title,
-            "level": "强制",
-            "code": rule_id,
-            "examples": [],
-        })
+        rules.append(
+            {
+                "id": rule_id,
+                "category": "security",
+                "subcategory": subcategory,
+                "title": title,
+                "content": content if content else title,
+                "level": "强制",
+                "code": rule_id,
+                "examples": [],
+            }
+        )
 
     return {
         "version": "2.0",

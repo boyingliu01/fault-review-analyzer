@@ -61,7 +61,11 @@ def _tomllib() -> ModuleType:
 # 当前值 = 实测条数（见文件末尾的 TestExcludeLockIsCurrentlySatisfied）。
 # 删条目的正确动作：把这里改小。加条目的正确动作：先改这条注释说明理由，再改数字
 # ——但绝大多数情况下**应该去修那个文件**，而不是把它排除掉。
-_MAX_EXCLUDE_ENTRIES = 61
+# 2026-10-06（#63）：61 → 60，移出的是 `scripts/parse_standards.py` —— 它是
+# `data/standards/production/*.json`（安全规则的下界）的唯一生成链路，被排除就等于
+# "产出这套下界的代码从不被静态检查"。移出后修掉 5 条 E741/F841，重跑产物 sha256 不变
+# （⇒ 排除它从来不是"因为它修不动"，只是没人看过它）。
+_MAX_EXCLUDE_ENTRIES = 60
 
 # 扩展名/目录型规则（非逐文件），其存在性不按文件断言
 _WILDCARD_MARKERS = ("*",)

@@ -58,6 +58,11 @@ data/standards/*
 !data/standards/production/
 data/standards/production/*
 !data/standards/production/*_standards.json
+# #63：规范库的**出处清单**也必须入库 —— 它是"哪些规则能由登记输入复现"的唯一可审计事实源，
+# 且 `--check` 在 fresh checkout/CI 上也要能跑（清单只记仓库事实、不记宿主状态，故换机等值）。
+# 文件名**故意不匹配** `*_standards.json`：`StandardsManager` 与测试取证面都按那个 glob 枚举，
+# 匹配上就等于把一份审计产物当成规则库装载。
+!data/standards/production/standards_provenance.json
 *.db
 .env
 config.yaml

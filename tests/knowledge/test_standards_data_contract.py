@@ -28,11 +28,17 @@
 - 成因是**源文本 2026-03-06 提交（`41e8659`）晚于生成它的脚本与 JSON
   （均为 2026-07-26 的 `cd0148b`）**，且此后源文本又演进过。⇒ 入库数据是**旧快照**。
 
-**处置边界**：本任务**不重跑解析、不改入库数据**（重跑会静默删掉 11 条已入库规则，
+**处置边界**：本任务**不重跑解析、不改入库数据**（重跑会静默删掉那 11 条已入库规则，
 那是数据决策不是测试决策）。本文件的作用是把这个分歧**变成可判假的事实**：
-`test_committed_data_matches_a_reparse` 用**方向性**断言（入库 ⊇ 重跑 的 id 集合）
-钉住"不许静默缩水"，并把 11 条孤儿登记成常量——将来谁重跑解析，测试会当场报出
-少了哪些，而不是安静地少 11 条。
+`test_committed_java_superset_of_reparse` 用**方向性**断言（入库 ⊇ 重跑 的 id 集合）
+钉住"不许静默缩水"。
+
+**#63（2026-10-06）之后分歧的账本搬了家**：那 11 条**逐条理由**、入库/重跑条数、
+字段漂移分类，都在 `data/standards/production/standards_provenance.json` 里（由
+`scripts/gen_standards_provenance.py` 生成）。本文件因此**不再自带** `ORPHANED_JAVA_RULE_IDS`
+一类常量，而是从清单取、并**当场重算核对**（`TestCommittedDataMatchesReparse`）——
+清单自己说"143 条里有 11 条复现不出"不够，得有测试去复算它说没说实话。
+清单这一面的锁在 `test_standards_provenance.py`。
 
 ## 跟踪面（#48 方案 A 之后已更新）
 
@@ -61,6 +67,7 @@ from tests.knowledge.standards_fixtures import (
     TRACKED_PRODUCTION_FILE,
     UNTRACKED_PRODUCTION_FILE,
     expected_min_rules,
+    provenance_entry,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -85,26 +92,22 @@ VALID_LEVELS = {"强制", "推荐"}
 # 各自指出过）。此处只做 re-export，方便本文件内既有引用与判据可读。
 MIN_RULES = _MIN_RULES
 
-# 只在入库 JSON 里、源文本已搜不到的 11 条（见模块 docstring）。
-ORPHANED_JAVA_RULE_IDS = frozenset(
-    {
-        "J00001601",
-        "J00007601",
-        "J000128",
-        "J000129",
-        "J000130",
-        "J000131",
-        "J000132",
-        "J000133",
-        "J000134",
-        "J000135",
-        "J000136",
-    }
-)
+# #63（2026-10-06）：那 11 条孤儿、入库条数与重跑条数**不再由本文件抄写**，
+# 一律取自出处清单 `data/standards/production/standards_provenance.json`
+# （由 `scripts/gen_standards_provenance.py` 生成）。原先这里是三个硬编码常量，
+# 与清单说的是同一件事却说两遍 ⇒ 清单更新而本文件不动时，本文件的断言会**继续通过**
+# 并替陈旧数字作证（本仓在 `fail_under`/`MIN_RULES` 上反复踩过同形坑）。
+JAVA_RULES_FILE = "java_coding_standards.json"
+GENERATOR_HINT = "scripts/gen_standards_provenance.py"
 
-# 入库条数（java）。重跑解析得 132 ⇒ 这是"入库 ⊇ 重跑"而不是相等。
-COMMITTED_JAVA_RULE_COUNT = 143
-REPARSED_JAVA_RULE_COUNT = 132
+
+def _java_provenance() -> dict[str, Any]:
+    return provenance_entry(JAVA_RULES_FILE)
+
+
+def orphaned_java_rule_ids() -> frozenset[str]:
+    """入库有、登记输入复现不出的那批 id（= 清单的 `shipped_only` 键）。"""
+    return frozenset(_java_provenance()["shipped_only"])
 
 
 def _load_module(path: Path, name: str) -> Any:
@@ -166,7 +169,12 @@ class TestProductionDataContract:
         #    java 那份被删、只剩别的 tracked 文件时这条仍会通过，而证据面其实已塌。
         #    判据用 `git ls-files` 而不是 `Path.exists()` —— 工作区残留能让
         #    "本机绿、fresh checkout 红"（本仓已在 EXCLUDE_FILES 上踩过一次）。
-        tracked_names = {Path(p).name for p in _git_ls_files("data/standards/production/*.json")}
+        #    ⚠️ 枚举面按 `*_standards.json`，不是 `*.json`：#63 起 production 目录里
+        #    还有一份**审计产物** `standards_provenance.json`，它不是规则库、也不该被
+        #    契约断言覆盖（`StandardsManager` 与 `production_files()` 同样按该 glob 枚举）。
+        tracked_names = {
+            Path(p).name for p in _git_ls_files("data/standards/production/*_standards.json")
+        }
         assert TRACKED_PRODUCTION_FILE in tracked_names, (
             f"{TRACKED_PRODUCTION_FILE} 不在 git 索引里（实测索引面={sorted(tracked_names)}）。"
             "它是 production 规范库里**唯一入库**的那份，缺了它本文件的取证面就不成立"
@@ -345,26 +353,40 @@ class TestCommittedDataMatchesReparse:
 
     这是 issue #37 判据（"手工跑一次生成、结果入库的产物必须有测试读入库那份"）
     的延伸：#37 只要求"有测试读入库那份"，本组进一步要求**入库那份与生成它的脚本
-    之间的关系是已知的**——否则下次谁重跑脚本，11 条规则会安静消失。
+    之间的关系是已知的**——否则下次谁重跑脚本，那批孤儿规则会安静消失。
+
+    #63 之后"已知"两字有了落点：分歧的**逐条理由**在出处清单里（`shipped_only`），
+    本组负责**当场重算并核对**清单说的是不是真的——只信清单就成了"自证清白"。
     """
+
+    @staticmethod
+    def _reparse_java_ids() -> set[str] | None:
+        """真跑一次解析（不写盘），拿登记输入能复现出的 id 集合。
+
+        返回 None 表示"源文本不在"——由调用方 skip，而不是默默拿空集合断言
+        （空集合会让"入库 ⊇ 重跑"恒真，正是本仓最忌的假绿）。
+        """
+        source_txt = REPO_ROOT / "docs" / "规范库内容.txt"
+        if not source_txt.exists():
+            return None
+        module = _load_module(PARSE_SCRIPT, "g6_parse_standards")
+        lines = source_txt.read_text(encoding="utf-8").splitlines()
+        return {str(r["id"]) for r in module.parse_java_standards(lines)["rules"]}
+
+    @staticmethod
+    def _committed_java_ids() -> set[str]:
+        data = json.loads((PRODUCTION_DIR / JAVA_RULES_FILE).read_text(encoding="utf-8"))
+        return {str(r["id"]) for r in data["rules"]}
 
     def test_committed_java_superset_of_reparse(self) -> None:
         """**方向性**断言：入库 ⊇ 重跑。重跑**不得**产出入库没有的 id。
 
-        反向（入库有、重跑无）是**已知且已登记**的：那 11 条孤儿。
+        反向（入库有、重跑无）是**已知且已登记**的：见 `shipped_only`。
         """
-        module = _load_module(PARSE_SCRIPT, "g6_parse_standards")
-        source_txt = REPO_ROOT / "docs" / "规范库内容.txt"
-        if not source_txt.exists():
+        reparsed = self._reparse_java_ids()
+        if reparsed is None:
             pytest.skip("规范库源文本不在工作区，无法复跑解析")
-        lines = source_txt.read_text(encoding="utf-8").splitlines()
-        reparsed = {r["id"] for r in module.parse_java_standards(lines)["rules"]}
-        committed = {
-            r["id"]
-            for r in json.loads(
-                (PRODUCTION_DIR / "java_coding_standards.json").read_text(encoding="utf-8")
-            )["rules"]
-        }
+        committed = self._committed_java_ids()
         new_ids = reparsed - committed
         assert not new_ids, (
             f"重跑解析产出了入库 JSON 里没有的 id：{sorted(new_ids)[:10]}——"
@@ -373,36 +395,58 @@ class TestCommittedDataMatchesReparse:
         )
 
     def test_orphaned_rules_are_registered_not_silently_lost(self) -> None:
-        """那 11 条孤儿必须**逐个**登记，且确实在入库数据里。
+        """那批孤儿必须①逐个有理由、②理由与**当场重算的差集**相符、③确实还在库里。
 
         这条是"防静默缩水"的承重测试：将来谁重跑 `parse_standards.py`，
-        它会立刻报出少了哪 11 条，而不是让规则数从 143 悄悄变成 132。
+        它会立刻报出少了哪些，而不是让规则数从 143 悄悄变成 132。
+        ①② 分不开的话，"登记 11 条"这句话本身可以是陈旧的。
         """
-        committed = json.loads(
-            (PRODUCTION_DIR / "java_coding_standards.json").read_text(encoding="utf-8")
+        entry = _java_provenance()
+        registered = orphaned_java_rule_ids()
+        empty_reason = sorted(
+            rid for rid, why in entry["shipped_only"].items() if not str(why).strip()
         )
-        committed_ids = {r["id"] for r in committed["rules"]}
-        lost = sorted(ORPHANED_JAVA_RULE_IDS - committed_ids)
-        assert not lost, (
-            f"登记为孤儿的规则已不在入库数据里：{lost}；"
-            "若是有意删除，请同步收窄本文件的 ORPHANED_JAVA_RULE_IDS 与条数下界"
-        )
-        assert len(ORPHANED_JAVA_RULE_IDS) == 11, (
-            "孤儿条数常量与实测（11 条）不符——请重新取证后同步本常量与模块 docstring"
+        assert not empty_reason, (
+            f"出处清单里这些入库独有规则没有理由：{empty_reason}——"
+            f"复核来源并写进 {GENERATOR_HINT} 的 UNACCOUNTED_RULES（复核不了就写『来源未定位』）"
         )
 
-    def test_reparse_count_divergence_is_documented(self) -> None:
-        """入库 143 vs 重跑 132 的差值必须等于登记孤儿数（差值不许无声扩大）。"""
-        committed = json.loads(
-            (PRODUCTION_DIR / "java_coding_standards.json").read_text(encoding="utf-8")
+        reparsed = self._reparse_java_ids()
+        if reparsed is None:
+            pytest.skip("规范库源文本不在工作区，无法复跑解析")
+        committed = self._committed_java_ids()
+        recomputed = frozenset(committed - reparsed)
+        assert registered == recomputed, (
+            f"清单登记的入库独有规则与当场重算不符：清单多={sorted(registered - recomputed)[:5]} "
+            f"重算多={sorted(recomputed - registered)[:5]}——重跑 python {GENERATOR_HINT} --write"
         )
-        assert len(committed["rules"]) == COMMITTED_JAVA_RULE_COUNT, (
-            f"入库 java 规则数从 {COMMITTED_JAVA_RULE_COUNT} 变成 {len(committed['rules'])}；"
-            "变多/变少都要重新取证并同步本常量与 ORPHANED_JAVA_RULE_IDS"
+        lost = sorted(registered - committed)
+        assert not lost, (
+            f"登记为孤儿的规则已不在入库数据里：{lost}；"
+            "若是有意删除，请同步重生成出处清单与 MIN_RULES"
         )
-        assert len(ORPHANED_JAVA_RULE_IDS) == (
-            COMMITTED_JAVA_RULE_COUNT - REPARSED_JAVA_RULE_COUNT
-        ), "「入库条数 - 重跑条数」与登记的孤儿数不等，说明分歧不止这 11 条"
+
+    def test_manifest_counts_match_reality(self) -> None:
+        """清单的 `shipped_count`/`reparse_count` 必须等于**当场重算**，且差值恰为孤儿数。
+
+        原写法是 `len(孤儿常量) == 入库常量 - 重跑常量`：三个数都由本文件自己抄写，
+        等式恒真、等于没判（#63 AC3 要的是"实测稳定值"，不是自证的算术）。
+        """
+        entry = _java_provenance()
+        committed = self._committed_java_ids()
+        assert entry["shipped_count"] == len(committed), (
+            f"清单记 shipped={entry['shipped_count']}，磁盘上实际 {len(committed)} 条 ⇒ 清单陈旧"
+        )
+        reparsed = self._reparse_java_ids()
+        if reparsed is None:
+            pytest.skip("规范库源文本不在工作区，无法复跑解析")
+        assert entry["reparse_count"] == len(reparsed), (
+            f"清单记 reparse={entry['reparse_count']}，当场重跑得 {len(reparsed)} 条"
+            "⇒ 解析脚本或源文本变过，重跑 python " + GENERATOR_HINT + " --write"
+        )
+        assert len(orphaned_java_rule_ids()) == len(committed) - len(reparsed), (
+            "「入库条数 - 重跑条数」与登记的孤儿数不等，说明分歧不止登记的那批"
+        )
 
 
 class TestTrackingSurfaceIsReflectedFaithfully:
@@ -612,9 +656,14 @@ class TestParseStandardsScriptSlices:
         assert java_out.exists(), "main() 未写出 java_coding_standards.json"
         assert sec_out.exists(), "main() 未写出 security_standards.json"
         java = json.loads(java_out.read_text(encoding="utf-8"))
-        assert len(java["rules"]) == REPARSED_JAVA_RULE_COUNT, (
-            f"main() 落盘的 java 条数（{len(java['rules'])}）与实测重跑值 "
-            f"（{REPARSED_JAVA_RULE_COUNT}）不符——解析行为已变，请重新取证"
+        # 与**同一次进程内解析**比，而不是和一个抄在文件里的数字比：抄的数字（曾是 132）
+        # 只会随着解析器演进变成一句过期的断言，而"CLI 落盘 == 函数产出"才是这条要锁的口径。
+        in_process = parser.parse_java_standards(
+            (REPO_ROOT / "docs" / "规范库内容.txt").read_text(encoding="utf-8").splitlines()
+        )
+        assert len(java["rules"]) == len(in_process["rules"]), (
+            f"main() 落盘 {len(java['rules'])} 条，进程内解析得 {len(in_process['rules'])} 条"
+            "——落盘口径与函数产出不一致（清单登记的 reparse_count 另有测试核对）"
         )
 
     def test_main_skip_security_keeps_java_only(self, parser: Any, tmp_path: Path) -> None:

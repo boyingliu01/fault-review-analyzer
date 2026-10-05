@@ -1,0 +1,429 @@
+#!/usr/bin/env python3
+"""生成/核对规范库的**出处清单** `data/standards/production/standards_provenance.json`（issue #63）。
+
+## 要解决的是哪一个"不可复现"
+
+入库的 `java_coding_standards.json` 有 **143** 条，而用 `scripts/parse_standards.py` 从
+**唯一登记的输入** `docs/规范库内容.txt` 重跑只能得到 **132** 条。此前仓库里对这个事实的
+防护只有"条数下界 135"（`tests/knowledge/standards_fixtures.py`），它有两个洞：
+
+1. **下界盖不住成员**：135 只防"缩水成个位数"，143 与 132 之间的 11 条差、以及逐条内容差异，
+   它一条都看不见；
+2. **没人说清那 11 条是从哪来的**：于是"规范库是安全规则的下界"这句话无法审计。
+
+本脚本把这两件事变成机器可判假的事实：逐条给出 provenance（可复现 / 字段漂移 / 仅在入库文件里 /
+可由登记输入推出但入库没有），并为"仅在入库文件里"的每一条**强制要求一条登记理由**
+——理由缺失即 `exit 1`，宁可让人停下登记，也不放一条说不清来源的规则进库。
+
+## 口径（2026-10-06 实测，写死在下面的登记表里）
+
+- 11 条差集中，8 条的 **id 字面串**出现在 `docs/浩鲸在线规范库-Java编码规范.pdf` 的文本层里；
+  但该 PDF 的提取文本**严重交错**（`4.1.1. J000128""` 这类），只有 id 可辨认，
+  标题与正文无法逐字核对 ⇒ 只能说"id 对得上"，不能说"内容已核实"。
+  更关键的是**该 PDF 未入库**（`git ls-files` 无），换一台机器就无从复核。
+- 其余 3 条（`J000129`/`J000131`/`J000134`）在登记输入和两份本机 PDF 的提取文本里**都找不到**。
+- 132 条交集里 **116** 条至少一个字段与重跑结果不一致（`content` 112 条、`title` 62 条）。
+  本脚本逐条标注 `whitespace`（去掉全部空白就相等）与 `text`（去空白也不等），
+  不再靠肉眼估"多半只是空格"——实测 `content` 差异里 **79 条是 text**，不是空格能解释的。
+- **差异的成因有指纹**：8 条入库规则的标题/正文里带着 PDF 页脚串
+  （"版权所有"/"科技股份有限公司"），而 `docs/规范库内容.txt` 里搜不到这两个串（实测 0 次）
+  ⇒ 入库那份出自更早的"直接吃 PDF 文本层"的管道，**不是**当前 `parse_standards.py` 的产物。
+
+## 用法
+
+    python scripts/gen_standards_provenance.py --write     # 生成清单（登记表不全时拒绝写）
+    python scripts/gen_standards_provenance.py --check     # 只读核对：清单与现实/与登记表一致即 exit 0
+    python scripts/gen_standards_provenance.py --stability # 只读：解析与清单各跑两次必须逐字节相同（AC1）
+
+## 清单里不许出现"本机事实"
+
+Delphi 式自审（2026-10-06）：清单曾记录 `present_on_this_machine`（两份 PDF 在本机是否存在）。
+它是**宿主状态**，不是仓库事实 ⇒ 入库那份清单在我机器上生成、在 fresh checkout 上必然不等
+⇒ `--check` 会变成一条"依赖开发机恰好装着 PDF"的恒红/恒绿假门禁（本仓在 `NO_PROXY`、
+`core.hooksPath` 上踩过同形坑）。现只记 `git_tracked`，"本机曾有"改为常量说明。
+
+清单里**不写时间戳**：同一棵树重复生成必须逐字节相同，否则它自己就是一条会漂移的事实源。
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+SCHEMA = "standards-provenance-v1"
+GENERATOR = "scripts/gen_standards_provenance.py"
+
+#: 登记输入：**能重跑**的只有这些。清单里逐条 provenance 的判据全部由它们推出。
+REGISTERED_INPUTS: tuple[str, ...] = ("docs/规范库内容.txt",)
+#: 本机存在但**未入库**的来源：写在这里是为了让"为什么复核不了"也是清单里的一条事实。
+UNREGISTERED_INPUTS: tuple[str, ...] = (
+    "docs/浩鲸在线规范库.pdf",
+    "docs/浩鲸在线规范库-Java编码规范.pdf",
+)
+#: 关于上面两份 PDF 的**常量**说明（不是当场探测，因此换机也逐字节相同）。
+UNREGISTERED_NOTE = (
+    "生成本清单的开发机上曾有这两份 PDF（2026-10-06 取证），但都不在 git 索引里"
+    "⇒ 换机/fresh checkout 无法复核其内容"
+)
+
+STANDARDS_DIR = ROOT / "data" / "standards" / "production"
+MANIFEST_RELPATH = "standards_provenance.json"
+PARSE_SCRIPT = ROOT / "scripts" / "parse_standards.py"
+
+#: 逐条比对的字段（`id` 本身是键，`examples` 两侧都是空列表故不比）。
+DRIFT_FIELDS: tuple[str, ...] = ("category", "subcategory", "title", "content", "level")
+
+#: 页脚噪声标记：入库文本里出现它们 = 那条规则是从 **PDF 文本层**取的
+#: （`docs/规范库内容.txt` 里没有这些串，实测 0 次）。这是"入库那份不是当前管道产物"的指纹。
+FOOTER_MARKERS: tuple[str, ...] = ("版权所有", "科技股份有限公司")
+
+_ID_HIT_JAVA_PDF = "id 字面串出现在 docs/浩鲸在线规范库-Java编码规范.pdf 的文本层"
+_ID_MISS_ANY = "登记输入与两份本机 PDF 的提取文本里都找不到该 id"
+_NOT_IN_REGISTERED = "不在登记输入 docs/规范库内容.txt 中（重跑恒得不含它）"
+
+#: **人工登记表**：入库有、但登记输入复现不出来的每一条，都必须在这里有一条理由。
+#: 没登记就 `--write` 会被拒绝（fail-closed）——这正是 AC4 要的"哪些进了、哪些没进"的可审计面。
+#: ⚠️ 表里只允许写**当场复核得出的事实**；复核不了的（如未入库 PDF 的正文）一律写明复核不了。
+UNACCOUNTED_RULES: dict[str, dict[str, str]] = {
+    "java_coding_standards.json": {
+        "J00001601": f"{_NOT_IN_REGISTERED}；{_ID_HIT_JAVA_PDF}，"
+        "但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
+        "J00007601": f"{_NOT_IN_REGISTERED}；{_ID_HIT_JAVA_PDF}，"
+        "但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
+        "J000128": f"{_NOT_IN_REGISTERED}；{_ID_HIT_JAVA_PDF}，"
+        "但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
+        "J000129": f"{_NOT_IN_REGISTERED}；{_ID_MISS_ANY}（2026-10-06 pdftotext 实测）"
+        "⇒ 来源**未定位**，本条不是已核实规则",
+        "J000130": f"{_NOT_IN_REGISTERED}；{_ID_HIT_JAVA_PDF}，"
+        "但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
+        "J000131": f"{_NOT_IN_REGISTERED}；{_ID_MISS_ANY}（2026-10-06 pdftotext 实测）"
+        "⇒ 来源**未定位**，本条不是已核实规则",
+        "J000132": f"{_NOT_IN_REGISTERED}；{_ID_HIT_JAVA_PDF}，"
+        "但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
+        "J000133": f"{_NOT_IN_REGISTERED}；{_ID_HIT_JAVA_PDF}，"
+        "但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
+        "J000134": f"{_NOT_IN_REGISTERED}；{_ID_MISS_ANY}（2026-10-06 pdftotext 实测）"
+        "⇒ 来源**未定位**，本条不是已核实规则",
+        "J000135": f"{_NOT_IN_REGISTERED}；{_ID_HIT_JAVA_PDF}，"
+        "但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
+        "J000136": f"{_NOT_IN_REGISTERED}；{_ID_HIT_JAVA_PDF}，"
+        "但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
+    },
+    "security_standards.json": {},
+}
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _git_tracked(rel: str, root: Path) -> bool:
+    proc = subprocess.run(
+        ["git", "ls-files", "--error-unmatch", "--", rel],
+        cwd=str(root),
+        capture_output=True,
+        text=True,
+    )
+    return proc.returncode == 0
+
+
+def _load_parse_script() -> Any:
+    spec = importlib.util.spec_from_file_location("parse_standards_for_provenance", PARSE_SCRIPT)
+    assert spec is not None and spec.loader is not None, f"无法加载 {PARSE_SCRIPT}"
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _collapsed(text: str) -> str:
+    """去掉**全部**空白后的形态（用来把"只是 PDF 换行/空格"与"真的不一致"分开）。"""
+    return re.sub(r"\s+", "", text or "")
+
+
+def _rule_drift(shipped: dict[str, Any], reparsed: dict[str, Any]) -> dict[str, str]:
+    drift: dict[str, str] = {}
+    for field in DRIFT_FIELDS:
+        a, b = shipped.get(field), reparsed.get(field)
+        if a == b:
+            continue
+        drift[field] = "whitespace" if _collapsed(str(a)) == _collapsed(str(b)) else "text"
+    return drift
+
+
+def _rules_by_id(path: Path) -> dict[str, dict[str, Any]]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return {str(rule["id"]): rule for rule in data.get("rules", [])}
+
+
+def _footer_noise_ids(rules: dict[str, dict[str, Any]]) -> set[str]:
+    """入库文本里带页脚串的规则 id（说明那份是从 PDF 文本层取的）。"""
+    hit: set[str] = set()
+    for rid, rule in rules.items():
+        blob = f"{rule.get('title', '')}\n{rule.get('content', '')}"
+        if any(marker in blob for marker in FOOTER_MARKERS):
+            hit.add(rid)
+    return hit
+
+
+def build_manifest(
+    root: Path, standards_dir: Path, registered_inputs: tuple[str, ...]
+) -> dict[str, Any]:
+    parse = _load_parse_script()
+    source = root / registered_inputs[0]
+    if not source.is_file():
+        msg = f"登记输入缺失：{source}"
+        raise FileNotFoundError(msg)
+    source_text = source.read_text(encoding="utf-8")
+    lines = source_text.splitlines()
+
+    reproducible: dict[str, dict[str, dict[str, Any]]] = {
+        "java_coding_standards.json": {
+            str(r["id"]): r for r in parse.parse_java_standards(lines)["rules"]
+        },
+        "security_standards.json": {
+            str(r["id"]): r for r in parse.parse_security_standards(lines)["rules"]
+        },
+    }
+
+    files: dict[str, Any] = {}
+    for name, repro in sorted(reproducible.items()):
+        shipped_path = standards_dir / name
+        if not shipped_path.is_file():
+            msg = f"入库规范缺失：{shipped_path}"
+            raise FileNotFoundError(msg)
+        shipped = _rules_by_id(shipped_path)
+        registry = UNACCOUNTED_RULES.get(name, {})
+        identical: list[str] = []
+        drift: dict[str, dict[str, str]] = {}
+        shipped_only: dict[str, str] = {}
+        missing_reasons: list[str] = []
+        for rid, rule in shipped.items():
+            if rid not in repro:
+                reason = registry.get(rid)
+                if reason:
+                    shipped_only[rid] = reason
+                else:
+                    missing_reasons.append(rid)
+                continue
+            field_drift = _rule_drift(rule, repro[rid])
+            if field_drift:
+                drift[rid] = field_drift
+            else:
+                identical.append(rid)
+        files[name] = {
+            "shipped_count": len(shipped),
+            "reparse_count": len(repro),
+            "identical_ids": sorted(identical),
+            "drift": {k: drift[k] for k in sorted(drift)},
+            "shipped_only": {k: shipped_only[k] for k in sorted(shipped_only)},
+            # 能从登记输入推出、入库却没有 ⇒ 规则被无声丢掉，比"多了"更危险。
+            "reparse_only": sorted(set(repro) - set(shipped)),
+            "missing_reasons": sorted(missing_reasons),
+            "footer_noise": {
+                "markers": list(FOOTER_MARKERS),
+                "shipped_ids": sorted(_footer_noise_ids(shipped)),
+                "present_in_registered_input": any(
+                    marker in source_text for marker in FOOTER_MARKERS
+                ),
+            },
+        }
+
+    return {
+        "schema": SCHEMA,
+        "generator": GENERATOR,
+        "registered_inputs": [
+            {
+                "path": rel,
+                "sha256": _sha256(root / rel),
+                "git_tracked": _git_tracked(rel, root),
+            }
+            for rel in registered_inputs
+        ],
+        "unregistered_inputs": [
+            {
+                "note": UNREGISTERED_NOTE,
+                "path": rel,
+                "git_tracked": _git_tracked(rel, root),
+            }
+            for rel in UNREGISTERED_INPUTS
+        ],
+        "drift_field_kinds": list(DRIFT_FIELDS),
+        "drift_kind_meaning": {
+            "whitespace": "去掉全部空白后相等（PDF 硬换行/空格差异）",
+            "text": "去掉空白也不相等：真的不一致，需人工核对",
+        },
+        "footer_noise_meaning": (
+            "shipped_ids 的标题/正文含 PDF 页脚串，而登记输入里搜不到这些串"
+            "⇒ 入库那份出自更早的『直接吃 PDF 文本层』的管道，不是当前 parse_standards.py 的产物"
+        ),
+        "limits": [
+            "provenance 只由 registered_inputs 推出；unregistered_inputs 里的 PDF 未入库，"
+            "换机无法复核，故其命中标注为『仅 id 可辨认』而非『内容已核实』。",
+            "本清单不证明 143 条**完整**覆盖源文档（源 PDF 未入库、文本层交错），"
+            "只证明每条入库规则的出处状态都可判假。",
+        ],
+        "files": files,
+    }
+
+
+def serialize(manifest: dict[str, Any]) -> str:
+    """确定性序列化：无时间戳、键排序，同一棵树重复生成必须逐字节相同。"""
+    return json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+
+
+def collect_problems(manifest: dict[str, Any]) -> list[str]:
+    problems: list[str] = []
+    for name, entry in sorted(manifest["files"].items()):
+        for rid in entry["missing_reasons"]:
+            problems.append(
+                f"{name}: 规则 {rid} 在入库文件里、却不在登记输入的重跑结果里，"
+                f"且 {GENERATOR} 的 UNACCOUNTED_RULES 没有它的理由 ⇒ "
+                "先复核来源并登记理由（复核不了就写『来源未定位』），再 --write"
+            )
+        for rid in entry["reparse_only"]:
+            problems.append(
+                f"{name}: 规则 {rid} 能由登记输入复现，入库文件里却没有 ⇒ 规则被无声丢掉"
+            )
+    return problems
+
+
+def run_stability(repo_root: Path, standards_dir: Path) -> int:
+    """AC1 的可重跑判据：**同一输入跑两次必须逐字节相同**。
+
+    分两层各跑两次（都在临时目录里，绝不写 production）：
+    ① 真跑 `parse_standards.py` 的 CLI 两遍 —— 覆盖 `main()` 的序列化口径，
+       而不只是覆盖解析函数；
+    ② 本脚本的 `build_manifest() + serialize()` 两遍 —— 清单自己若带时间戳或依赖
+       宿主状态，它就是一条会漂移的事实源。
+    任一层两次结果不同即 exit 1 并点名差在哪个文件。
+    """
+    source = repo_root / REGISTERED_INPUTS[0]
+    if not source.is_file():
+        print(f"❌ 登记输入缺失：{source}")
+        return 1
+
+    digests: list[dict[str, str]] = []
+    for _ in range(2):
+        with tempfile.TemporaryDirectory(prefix="standards-stability-") as td:
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(PARSE_SCRIPT),
+                    "--input",
+                    str(source),
+                    "--output-dir",
+                    td,
+                ],
+                capture_output=True,
+                text=True,
+            )
+            if proc.returncode != 0:
+                print(f"❌ 解析脚本退出码 {proc.returncode}：{proc.stderr[-500:]}")
+                return 1
+            produced = sorted(Path(td).glob("*.json"))
+            if not produced:
+                print(
+                    f"❌ 解析脚本 exit 0 却没写出任何 JSON（空产物伪装成成功）：{proc.stdout[-300:]}"
+                )
+                return 1
+            digests.append({p.name: _sha256(p) for p in produced})
+
+    if digests[0] != digests[1]:
+        differ = sorted(k for k in digests[0] if digests[0][k] != digests[1].get(k))
+        print(f"❌ 同一输入重跑两次产物不同：{differ}")
+        return 1
+
+    try:
+        manifests = [
+            serialize(build_manifest(repo_root, standards_dir, REGISTERED_INPUTS)) for _ in range(2)
+        ]
+    except FileNotFoundError as exc:
+        print(f"❌ {exc}")
+        return 1
+    if manifests[0] != manifests[1]:
+        print("❌ 出处清单重跑两次不一致 ⇒ 清单里混进了非确定性内容（时间戳/宿主状态）")
+        return 1
+
+    print(
+        f"✅ 重跑两次逐字节相同：解析产物 {len(digests[0])} 份 "
+        f"({', '.join(sorted(digests[0]))}) + 清单 {len(manifests[0])} 字节"
+    )
+    print(
+        "   注：这只证明**确定性**，不证明入库的 143 条能由登记输入复现——"
+        "后者看 --check 的 shipped/reparse 两栏"
+    )
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="生成/核对规范库出处清单（issue #63）")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true", help="只读核对，不一致即 exit 1")
+    mode.add_argument("--write", action="store_true", help="生成清单（登记表不全时拒绝写）")
+    mode.add_argument(
+        "--stability",
+        action="store_true",
+        help="只读：解析与清单各跑两次，必须逐字节相同（AC1）",
+    )
+    parser.add_argument("--repo-root", type=Path, default=ROOT)
+    parser.add_argument("--standards-dir", type=Path, default=STANDARDS_DIR)
+    parser.add_argument("--manifest", type=Path, default=STANDARDS_DIR / MANIFEST_RELPATH)
+    args = parser.parse_args(argv)
+
+    if args.stability:
+        return run_stability(args.repo_root, args.standards_dir)
+
+    try:
+        manifest = build_manifest(args.repo_root, args.standards_dir, REGISTERED_INPUTS)
+    except FileNotFoundError as exc:
+        # 缺输入/缺入库规范是"复核做不了"，不是 traceback：判红并点名缺什么。
+        print(f"❌ {exc}")
+        return 1
+    problems = collect_problems(manifest)
+    payload = serialize(manifest)
+    counts = {
+        name: (e["shipped_count"], e["reparse_count"], len(e["drift"]), len(e["shipped_only"]))
+        for name, e in manifest["files"].items()
+    }
+    for name, (shipped, reparsed, drifted, only) in counts.items():
+        print(
+            f"{name}: 入库 {shipped} / 登记输入可复现 {reparsed} / 字段漂移 {drifted} / 仅入库 {only}"
+        )
+
+    if problems:
+        print("❌ 出处清单不合格：")
+        for line in problems:
+            print(f"   - {line}")
+        return 1
+
+    if args.check:
+        if not args.manifest.is_file():
+            print(f"❌ 清单缺失：{args.manifest}（跑 --write 生成并入库）")
+            return 1
+        committed = args.manifest.read_text(encoding="utf-8")
+        if committed != payload:
+            print(f"❌ 清单与现状不一致：{args.manifest}")
+            print(
+                "   入库规范、登记输入或登记表任一处变过 ⇒ 重跑 "
+                f"python {GENERATOR} --write 并把结果一并提交"
+            )
+            return 1
+        print(f"✅ 出处清单与现实一致（{args.manifest}）")
+        return 0
+
+    args.manifest.write_text(payload, encoding="utf-8")
+    print(f"✅ 已写出 {args.manifest}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
