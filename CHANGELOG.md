@@ -6,6 +6,31 @@
 
 ## [Unreleased]
 
+### test(gates): #54 的"随机 flaky"真因是宿主 PATH，`tests/test_sprint_gate.py` 现在自洽
+
+基线实测（本批开工第一次全量）：`2630 passed / 3 failed`，三条红**全部**在
+`tests/test_sprint_gate.py`，且**单独连跑 20 次每次同样这三条红**——与 issue #54 记的
+"4 跑 3 绿 1 红、失败名随机"不是同一形态，于是把机理查穿了：
+
+- 判据来源：`githooks/sprint-gate.sh:21-31` 开局探测可用的 `python3`/`python`，
+  探不到就 `❌ Gate MS: working python/python3 not found in PATH.` 并 `exit 1`。
+- 测试用 `os.environ` 起子进程 ⇒ 结论取决于**这次怎么启动 pytest**：未激活 venv 时
+  三条断言 `returncode == 0` 的用例必红（本批即此形态，失败集合因此是确定的）。
+- 第二条宿主因素：Windows「应用执行别名」目录里的 `python.exe`/`python3.exe` 是
+  **指向 Store 的存根**，`--version` 能否探到它取决于 PATH 顺序 ⇒ 换一种启动方式就换
+  一批失败用例，看起来才像"名字随机的 flaky"。
+- 处置（**只改测试面，不动门禁行为**）：`_clean_git_env()` 在原有 `GIT_*` / 全局 gitconfig
+  隔离之外新增 **PATH 隔离**——把测试解释器目录**置顶**（追加无效：`python3` 仍会先命中
+  Store 存根），并按"该目录里有没有 `python.exe`/`python3.exe`"剔除存根目录，
+  **不写死目录名**（写死就变成一条只在本机成立的假设）。
+- 反向判据 `test_gate_blocks_by_naming_missing_python`（#54 AC3）：注入"PATH 上无任何
+  python"的污染 ⇒ 必须**确定地**红且输出点名原因；组不出该环境则 `skip`，不给假绿。
+  这条的价值在于：下次再看到这类红，能一眼分辨"宿主没解释器"与"测试真抖动"。
+- 另加两条纯函数锁（置顶、剔存根、不误删无关目录），以及"宿主 PATH 三种形态下环境构造
+  结果同构"的变体锁。
+- **验收**：同一文件连跑 **20 次全绿**（16 passed × 20），另跑一次把 `WindowsApps`
+  置于 PATH 首位的变体同样全绿。
+
 ### docs: CLAUDE.md 的缓存路径是错的，按文档查缓存会得出"缓存是空的"
 
 跑真实验收链路时踩到：CLAUDE.md「Data Storage」写 `./data/cache.db`，而代码默认值
