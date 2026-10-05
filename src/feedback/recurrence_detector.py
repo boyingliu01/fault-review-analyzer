@@ -14,7 +14,7 @@ from typing import Any
 
 from loguru import logger
 
-from src.feedback.models import RecurrencePattern
+from src.feedback.models import RecurrencePattern, pattern_fingerprint
 
 _DEFAULT_SIMILARITY_THRESHOLD = 0.7
 
@@ -291,8 +291,9 @@ class RecurrenceDetector:
 
         # issue #38 第 2 条：成员必须**排序**，且 name 由**内容**派生。
         # 原实现 `name=f"复发模式 #{indices[0]+1}"` 把输入下标写进名字——
-        # 顺序一变名字就变，面板/告警无从按 name 去重；
-        # `pattern_id` 又是每次 uuid4()，同样不能作跟踪键。
+        # 顺序一变名字就变，面板/告警无从按 name 去重。
+        # issue #61：`pattern_id` 同源（此前每次 uuid4()，同样不能作跟踪键），
+        # 两者都由 `pattern_fingerprint(stable_ids)` 派生，成员集合就是同一性。
         stable_ids = sorted(str(tid) for tid in member_ids)
 
         return RecurrencePattern(
@@ -312,19 +313,15 @@ class RecurrenceDetector:
     def _pattern_name(stable_ids: list[str]) -> str:
         """内容派生的稳定模式名（issue #38 第 2 条）。
 
-        取**排序后 task_ids** 的 SHA-256 前 12 位十六进制作为指纹，
-        形如 `复发模式 #a1b2c3d4e5f6`。
+        形如 `复发模式 #a1b2c3d4e5f6`，后缀是 `pattern_fingerprint` 的指纹，与
+        `pattern_id` **同一个值**（issue #61：一个模式只该有一个身份来源）。
 
         为什么是哈希而不是"用第一个 task_id"：成员集合才是这个模式的**同一性**；
         用任意单成员当代表会让"成员增加一个"看起来像"换了个模式"，
         而去重键要的正是"同一族 → 同一 name"。
         指纹只依赖集合内容（已排序），故与输入顺序无关，可跨请求作去重键。
         """
-        import hashlib
-
-        payload = "\x1f".join(stable_ids).encode("utf-8")
-        digest = hashlib.sha256(payload).hexdigest()[:12]
-        return f"复发模式 #{digest}"
+        return f"复发模式 #{pattern_fingerprint(stable_ids)}"
 
     @staticmethod
     def _aggregate_keywords(tasks: list[dict[str, Any]]) -> list[str]:
