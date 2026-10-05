@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 import pytest
 from fastapi.testclient import TestClient
 
-from src.api.dependencies import get_config_manager
+from src.api.dependencies import get_cloud_config_manager, get_config_manager
 from src.api.server import create_app
 from src.cache.manager import CacheManager
 from src.config.manager import ConfigManager
@@ -132,7 +132,13 @@ def client(test_env: tuple[Path, Path]) -> TestClient:
         cm.load()
         return cm
 
+    # ⚠️ **两个都要覆盖**：#27 把端点分成两档依赖，`POST /analyze` 与
+    # `/analyze/batch` 现在吃的是 `get_cloud_config_manager`，只覆盖
+    # `get_config_manager` 等于**没覆盖**——实测本文件 5 条工作流用例因此
+    # 打到真实研发云（假单号 70001 当然不存在 → status=failed / report 空），
+    # 而不是走 `test_env` 里预填的缓存。预填缓存是这组用例的全部隔离手段。
     app.dependency_overrides[get_config_manager] = override_config_manager
+    app.dependency_overrides[get_cloud_config_manager] = override_config_manager
     return TestClient(app)
 
 

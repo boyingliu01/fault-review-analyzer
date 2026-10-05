@@ -12,6 +12,14 @@ from typer.testing import CliRunner
 from src.cache.manager import CacheManager
 from src.cli.main import app
 
+# 本文件的每一条用例都以"**配置来自显式 --config，或来自默认空配置**"为前提，
+# 与研发云是否可达无关（真取数在 tests/e2e/cli/test_fetch.py）。
+# e2e 用例已从根 conftest 的环境清理中豁免（#59），所以这份隔离必须**自己声明**：
+# 少了它，`*_without_credentials_prints_checklist` 会在有真令牌的机器上打出真实请求
+# （"缺凭据"这个前提直接消失），`config set api.timeout 0` 也会被 `.env` 里的
+# `API_TIMEOUT=30` 顶掉而不再报错——两条方向不同的判据同时变成摆设。
+pytestmark = pytest.mark.usefixtures("clean_config_env")
+
 
 @pytest.fixture
 def runner():
