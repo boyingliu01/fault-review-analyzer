@@ -6,6 +6,38 @@
 
 ## [Unreleased]
 
+### fix(tests,#59): e2e 面此前**结构上跑不到**——根 conftest 把云凭据从每条用例抹掉
+
+真实验收（内网 + 有效 `DEVCLOUD_TOKEN`）跑 `run_e2e_tests.py --cli`，9 failed 全部是
+`503 CloudConfigInvalid`、`required_env=[API_BASE_URL, DEVCLOUD_TOKEN]`。查穿的根因不是
+门禁写错，而是 `tests/conftest.py` 的 autouse `_isolate_config_env` 对**每一个**测试
+（含 e2e）删掉全部配置环境变量，而 `tests/e2e/conftest.py` 只看 `os.getenv` 决定跳过
+⇒ #27 的 fail-closed 云门禁在 e2e 里永远看到"没配凭据"。整条 API e2e 面因此**必然全红**，
+与网络、令牌有效性无关——也就是"改了 `src/api/` 必须联网验收"这条规定实际上无法执行。
+
+- `tests/conftest.py`：autouse 清理对带 `e2e` 标记的用例**豁免**（e2e 的定义就是打真环境）；
+  另新增可显式索取的 `clean_config_env` fixture（环境变量清单仍只有 `_CONFIG_ENV_VARS` 一份）。
+- 反向锁 `tests/test_e2e_env_exemption.py`（嵌套真跑 pytest，不用桩）：带标记必须看得到凭据、
+  **摘掉标记必须看不到**。只锁前一边等于把"单元测试与宿主环境无关"这条更重要的隔离扔掉。
+- 豁免之后暴露出**三处本来靠"全局抹掉"蒙对的用例**（这才是这次的真收获）：
+  - `tests/e2e/api/test_user_workflows.py` 的 fixture 只覆盖了 `get_config_manager`，
+    而 #27 之后 `/analyze`、`/analyze/batch` 吃的是 `get_cloud_config_manager`
+    ⇒ 覆盖**等于没覆盖**，5 条工作流用例静默打到真实研发云（假单号 70001 必然不存在）。
+    这是 #27 落地时没被任何离线判据发现的接缝破坏，现已两档都覆盖。
+  - `tests/e2e/cli/test_cli_workflow.py` 两条 `*_without_credentials_prints_checklist`
+    的**前提**是"缺凭据"，此前由宿主抹掉环境代为成立 ⇒ 改为显式 `clean_config_env`。
+  - `config set api.timeout 0` 的越界拒绝被 `.env` 的 `API_TIMEOUT=30` 顶掉（env 覆盖赢过
+    文件值），同因同治。
+- **把这类接缝破坏变成可判假**：`tests/api/test_config_gate.py::TestOverrideSurfaceTracksTiering`
+  锁"配置依赖清单 ↔ 消费者覆盖面"两侧同步（依赖清单从 `src/api/dependencies.py` 当场枚举，
+  不写死）。已验证它**不是摆设**：把 fixture 退回"只覆盖一档"的历史形状，判据立刻报出
+  缺 `get_cloud_config_manager`——这正是 #27 落地时任何离线判据都看不见的那一刀。
+- **实测结果**：`--cli` **74 passed / 0 failed**（含真端点 `test_token_verification`、
+  `test_fetch_real_task`、`test_full_pipeline_smoke`）；`--pipeline` **58 passed / 0 failed**；
+  全量回归 **2638 passed / 2 skipped / 89.17%**。
+- 业务信封判定在真端点上复验通过：失败形态 `code=ZCM-AGILE-TASK-00002` + `data=null`
+  → 正确分类为 `NotFoundError`（`_unwrap_envelope:387` 现场日志），成功形态仍是 `code=9999`。
+
 ### test(gates): #54 的"随机 flaky"真因是宿主 PATH，`tests/test_sprint_gate.py` 现在自洽
 
 基线实测（本批开工第一次全量）：`2630 passed / 3 failed`，三条红**全部**在

@@ -28,9 +28,12 @@ False 真的不校验——只测一侧会让"永远校验"或"永远不校验"�
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import re
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from src.api.dependencies import (
@@ -44,6 +47,21 @@ from src.config.manager import ConfigManager, ConfigValidationError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+
+def _detail_envelope(error: HTTPException) -> dict[str, Any]:
+    """把 503 的 `detail` 收成 dict，并**当场断言它真是 dict**。
+
+    `HTTPException.detail` 的注解是 `str | None`，而本仓 #27 有意往里塞结构化信封
+    （`error` / `message` / `required_env`）——直接下标既过不了 mypy，也放过了
+    "detail 退化成一句话"这种真实回归（那正是调用方再也分不开'服务没配好'与
+    '这次分析失败'的形状）。所以收窄与断言是同一件事。
+    """
+    assert isinstance(error.detail, dict), (
+        f"503 的 detail 必须是结构化信封，实际是 {type(error.detail).__name__}: {error.detail!r}"
+    )
+    return error.detail
+
 
 #: 会让 `api` 段校验失败的环境（清空 base_url / api_key / path_prefix 的来源）。
 _CREDENTIALLESS = ("DEVCLOUD_TOKEN", "API_BASE_URL")
@@ -126,13 +144,11 @@ class TestDependencyTiering:
 
     def test_cloud_dependency_rejects_missing_credentials(self, no_cloud_credentials):
         """`get_cloud_config_manager()` 在缺凭据时必须抛 503（不是 500）。"""
-        from fastapi import HTTPException
-
         with pytest.raises(HTTPException) as exc:
             get_cloud_config_manager()
 
         assert exc.value.status_code == 503
-        detail = exc.value.detail
+        detail = _detail_envelope(exc.value)
         assert detail["error"] == CLOUD_CONFIG_ERROR
         # AC③：写明缺哪个变量——不能只给一句"配置错误"
         assert "DEVCLOUD_TOKEN" in detail["required_env"]
@@ -342,7 +358,6 @@ class TestValidatorExceptionShape:
 
         否则 `LLM_TEMPERATURE=not-a-number` 这类会让端点炸出 500 泛化错误。
         """
-        from fastapi import HTTPException
 
         def _boom(self, validate: bool = True):
             raise ValueError("temperature must be within [0, 1]")
@@ -353,10 +368,56 @@ class TestValidatorExceptionShape:
             get_cloud_config_manager()
 
         assert exc.value.status_code == 503
-        assert exc.value.detail["error"] == CLOUD_CONFIG_ERROR
+        assert _detail_envelope(exc.value)["error"] == CLOUD_CONFIG_ERROR
 
     def test_config_validation_error_carries_errors_list(self, no_cloud_credentials):
         """直接确认底层抛的是 `ConfigValidationError`（而非被 pydantic 提前拦掉）。"""
         with pytest.raises(ConfigValidationError) as exc:
             ConfigManager().load()
         assert exc.value.errors
+
+
+class TestOverrideSurfaceTracksTiering:
+    """#27 拆出第二档依赖后，**消费者侧的覆盖面必须跟着走**（#59 真跑 e2e 暴露）。
+
+    病灶实测：`tests/e2e/api/test_user_workflows.py` 的 fixture 只覆盖
+    `get_config_manager`，而 `/analyze` 早已改吃 `get_cloud_config_manager`
+    ⇒ 那组用例预填的假缓存根本没被用上，请求打到了真实研发云（假单号必然不存在，
+    于是 5 条用例红）。离线判据看不见它，因为只有真端点才会把"覆盖失效"暴露成
+    `单号不存在`。本类把这件事变成结构上可判假：
+    **配置依赖的清单**与**消费者覆盖的清单**任何一方增长而未同步，即红。
+    """
+
+    REPO_ROOT = Path(__file__).resolve().parents[2]
+
+    @staticmethod
+    def _config_dependencies() -> set[str]:
+        """`src/api/dependencies.py` 里所有"返回 ConfigManager"的依赖函数名。"""
+        import src.api.dependencies as deps
+
+        return {
+            name
+            for name, obj in vars(deps).items()
+            if callable(obj)
+            and getattr(obj, "__module__", "") == deps.__name__
+            and getattr(obj, "__annotations__", {}).get("return")
+            in ("ConfigManager", ConfigManager)
+        }
+
+    def test_tier_list_is_the_known_two(self):
+        """新增第三档（例如"只读但要 LLM 凭据"）必须同时更新消费者覆盖面。"""
+        assert self._config_dependencies() == {"get_config_manager", "get_cloud_config_manager"}
+
+    @pytest.mark.parametrize(
+        "consumer",
+        ["tests/e2e/api/test_user_workflows.py"],
+    )
+    def test_every_config_dependency_is_overridden_by_consumer(self, consumer: str):
+        text = (self.REPO_ROOT / consumer).read_text(encoding="utf-8")
+        overridden = set(re.findall(r"dependency_overrides\[(\w+)\]", text))
+        missing = self._config_dependencies() - overridden
+        assert not missing, (
+            f"{consumer} 没有覆盖 {sorted(missing)}："
+            "被路由实际使用的配置依赖未覆盖 ⇒ 用例静默读到真实配置（真外呼），"
+            "而不是测试预填的隔离环境"
+        )

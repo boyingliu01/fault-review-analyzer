@@ -53,8 +53,30 @@ _CONFIG_ENV_VARS = [
 
 
 @pytest.fixture(autouse=True)
-def _isolate_config_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Clear all config-related env vars before each test to prevent .env leakage."""
+def _isolate_config_env(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Clear all config-related env vars before each test to prevent .env leakage.
+
+    e2e 用例是**有意**的例外：#27 让 `POST /analyze` 这类端点走 fail-closed
+    云门禁，而这条 autouse 会把 `DEVCLOUD_TOKEN`/`API_BASE_URL` 从**每一个**测试
+    的环境里删掉 ⇒ 真实 e2e 面结构上必然拿到 503，整条链路与"内网通不通、
+    令牌有效无效"无关（2026-10-05 实测：9 failed 全是这个形状）。
+    """
+    if request.node.get_closest_marker("e2e"):
+        return
+    for var in _CONFIG_ENV_VARS:
+        monkeypatch.delenv(var, raising=False)
+
+
+@pytest.fixture
+def clean_config_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """显式索取"宿主配置环境不得干扰本测试"的用例用它（清单只有一个事实源）。
+
+    存在的理由：e2e 用例已从上面那条 autouse 清理中豁免（#59），于是"环境里没有
+    凭据 / 没有 `API_TIMEOUT`"这类**前提**必须自己声明，否则会静默变成
+    "看这台机器恰好配了什么"——实测两条 `*_without_credentials_prints_checklist`
+    在有真令牌的机器上直接打出了真实请求，`config set api.timeout 0` 也被
+    `.env` 的 `API_TIMEOUT=30` 顶掉而不再报错。
+    """
     for var in _CONFIG_ENV_VARS:
         monkeypatch.delenv(var, raising=False)
 
