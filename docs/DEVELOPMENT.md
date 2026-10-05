@@ -98,7 +98,6 @@ fault-review-analyzer/
 │   │   ├── models.py          # 配置数据模型
 │   │   └── validator.py       # 配置验证器
 │   ├── visualization/          # 可视化
-│   │   ├── charts.py          # 图表生成
 │   │   └── cluster_scatter.py # 聚类散点图
 │   ├── utils/                  # 工具和辅助函数
 │   │   ├── helpers.py         # 通用工具函数
