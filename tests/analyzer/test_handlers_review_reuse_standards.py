@@ -302,8 +302,10 @@ class TestReuseHandlerDecision:
 # ---------------------------------------------------------------------------
 
 
-def _match_result(*matches: Any) -> SimpleNamespace:
-    return SimpleNamespace(matches=list(matches), violated=[m for m in matches if m.violated])
+def _match_result(*matches: Any, match_mode: str = "llm_rerank") -> SimpleNamespace:
+    return SimpleNamespace(
+        matches=list(matches), violated=[m for m in matches if m.violated], match_mode=match_mode
+    )
 
 
 class TestStandardsQuery:
@@ -346,7 +348,8 @@ class TestStandardsMatch:
 
         task = TaskInfo(task_id=1, title="", description="", create_time=datetime(2026, 8, 23))
         handler = StandardsHandler(matcher_factory=_forbidden)
-        assert await handler.match(task) == []
+        # #64：空查询也是一种**成因**，必须报出来（`empty`），不能只回一个空列表
+        assert await handler.match(task) == ([], "empty")
 
     @pytest.mark.asyncio
     async def test_matches_are_serialised_for_result(self) -> None:
@@ -356,13 +359,38 @@ class TestStandardsMatch:
         matcher = MagicMock(match=AsyncMock(return_value=_match_result(m1)))
         handler = StandardsHandler(matcher_factory=lambda: matcher)
 
-        matches = await handler.match(_task_info(), root_causes=[dict(CONCLUSION)])
+        matches, mode = await handler.match(_task_info(), root_causes=[dict(CONCLUSION)])
 
         assert matches == [{"rule_id": "J000025"}]
+        assert mode == "llm_rerank"
         assert matcher.match.await_args.args[0].startswith("订单导出超时")
 
     @pytest.mark.asyncio
     async def test_no_match_returns_empty_list(self) -> None:
         matcher = MagicMock(match=AsyncMock(return_value=_match_result()))
         handler = StandardsHandler(matcher_factory=lambda: matcher)
-        assert await handler.match(_task_info(), root_causes=[dict(CONCLUSION)]) == []
+        assert await handler.match(_task_info(), root_causes=[dict(CONCLUSION)]) == (
+            [],
+            "llm_rerank",
+        )
+
+    @pytest.mark.asyncio
+    async def test_degraded_mode_survives_even_with_no_matches(self) -> None:
+        """#64 的核心：条款为空时**成因仍必须带出去**，否则渲染层无从解释这一节为何空。"""
+        matcher = MagicMock(
+            match=AsyncMock(return_value=_match_result(match_mode="keyword_degraded_no_match"))
+        )
+        handler = StandardsHandler(matcher_factory=lambda: matcher)
+
+        matches, mode = await handler.match(_task_info(), root_causes=[dict(CONCLUSION)])
+
+        assert matches == []
+        assert mode == "keyword_degraded_no_match"
+
+    @pytest.mark.asyncio
+    async def test_missing_mode_on_matcher_is_unknown_not_llm_rerank(self) -> None:
+        """桩/旧 matcher 不带 `match_mode` 时读成空串（未知态），不许默认成"已精排"。"""
+        matcher = MagicMock(match=AsyncMock(return_value=SimpleNamespace(matches=[], violated=[])))
+        handler = StandardsHandler(matcher_factory=lambda: matcher)
+
+        assert await handler.match(_task_info(), root_causes=[dict(CONCLUSION)]) == ([], "")

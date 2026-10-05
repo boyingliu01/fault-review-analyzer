@@ -121,10 +121,13 @@ h3 { color: #4a5568; }
 </div>
 {% endif %}
 
-{% if standard_matches %}
+{% if standards_section_visible %}
 <div class="section">
 <h2>规范匹配</h2>
 <p>故障分析结论与研发规范库的语义匹配结果：</p>
+{% if standards_match_note %}
+<p class="violation">{{ standards_match_note }}</p>
+{% endif %}
 {% for match in standard_matches %}
 <div class="match">
 <p><strong>{{ match.rule_id }} {{ match.rule_title }}</strong> [{{ '违反' if match.relation == 'violated' else '相关' }}] ({{ match.level }}) - 置信度: {{ "%.0f%%"|format(match.confidence * 100) }} - 相似度: {{ "%.2f"|format(match.similarity) }}</p>
@@ -133,6 +136,9 @@ h3 { color: #4a5568; }
 {% endif %}
 </div>
 {% endfor %}
+{% if not standard_matches %}
+<p class="meta">本次无匹配条款</p>
+{% endif %}
 </div>
 {% endif %}
 
@@ -148,9 +154,10 @@ h3 { color: #4a5568; }
 {% if root_causes %}
 <div class="section">
 <h2>根因分析</h2>
-{% for cause in root_causes %}
+{% for group in root_cause_groups %}
+<h3>{{ group.cause_type }}</h3>
+{% for cause in group.causes %}
 <div class="root-cause">
-<h3>{{ cause.cause_type }}</h3>
 <p>{{ cause.description }}</p>
 {% if cause.evidence %}
 <p><strong>证据:</strong></p>
@@ -164,6 +171,7 @@ h3 { color: #4a5568; }
 <p class="meta">结论域复审: {{ '复审确认' if cause.conclusion_verdict == 'confirmed' else ('专家分歧，待人工裁决' if cause.conclusion_verdict == 'diverged' else '复审撤销') }}{% if cause.conclusion_reason %} — {{ cause.conclusion_reason | truncate(200) }}{% endif %}</p>
 {% endif %}
 </div>
+{% endfor %}
 {% endfor %}
 </div>
 {% endif %}

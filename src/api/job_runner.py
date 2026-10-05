@@ -53,6 +53,8 @@ _CONCLUSION_FIELDS: tuple[str, ...] = (
     "deep_root_causes",
     "violations",
     "standard_matches",
+    # #64：空条款的**成因**必须跟着结论走，否则异步任务产物渲染时这一节整块消失
+    "standards_match_mode",
     "improvements",
     "code_change_analysis",
     "delphi_review",

@@ -263,12 +263,14 @@
   <h2>规范匹配</h2>
   <p>故障分析结论与研发规范库的语义匹配结果：</p>
   
+  
   <div class="match">
   <p><strong>J000102 外部入参必须校验</strong> [违反] (强制) - 置信度: 91% - 相似度: 0.87</p>
   
   <p class="meta">证据: 规范原文要求对所有外部入参做非空校验</p>
   
   </div>
+  
   
   </div>
   
@@ -288,8 +290,9 @@
   <div class="section">
   <h2>根因分析</h2>
   
-  <div class="root-cause">
   <h3>代码缺陷</h3>
+  
+  <div class="root-cause">
   <p>未对返回结果进行空值检查</p>
   
   <p><strong>证据:</strong></p>
@@ -306,8 +309,10 @@
   
   </div>
   
-  <div class="root-cause">
+  
   <h3>流程缺陷</h3>
+  
+  <div class="root-cause">
   <p>代码评审未覆盖空值路径</p>
   
   <p><strong>证据:</strong></p>
@@ -319,6 +324,7 @@
   
   
   </div>
+  
   
   </div>
   
@@ -469,6 +475,35 @@
       'disclaimer': '本文件由故障复盘分析程序自动生成，是复盘会前的参考输入而非复盘结论；每条判定都附证据，是否采纳由人工复盘会议决定。根因结论不给出模型自评置信度。',
       'generated_at': 'FROZEN-GENERATED-AT',
     }),
+    'root_cause_groups': list([
+      dict({
+        'cause_type': '代码缺陷',
+        'causes': list([
+          dict({
+            'cause_type': '代码缺陷',
+            'conclusion_reason': '三位专家均以 diff 原文为反证锚点确认',
+            'conclusion_verdict': 'confirmed',
+            'description': '未对返回结果进行空值检查',
+            'evidence': list([
+              '第 42 行直接调用 getName() 未判空',
+              '上游接口文档标注可空',
+            ]),
+          }),
+        ]),
+      }),
+      dict({
+        'cause_type': '流程缺陷',
+        'causes': list([
+          dict({
+            'cause_type': '流程缺陷',
+            'description': '代码评审未覆盖空值路径',
+            'evidence': list([
+              '评审记录中无该文件的空值讨论',
+            ]),
+          }),
+        ]),
+      }),
+    ]),
     'root_causes': list([
       dict({
         'cause_type': '代码缺陷',
@@ -525,6 +560,9 @@
         'similarity': 0.8734,
       }),
     ]),
+    'standards_match_mode': None,
+    'standards_match_note': '',
+    'standards_section_visible': True,
     'suggestions': list([
       '加强空值检查编码规范',
       '补充边界条件测试用例',
@@ -664,6 +702,7 @@
   
   
   
+  
   ## 分类标签
   
   
@@ -683,6 +722,7 @@
   
   ### 代码缺陷
   
+  
   未对返回结果进行空值检查
   
   **证据**:
@@ -696,13 +736,16 @@
   
   
   
+  
   ### 流程缺陷
+  
   
   代码评审未覆盖空值路径
   
   **证据**:
   
   - 评审记录中无该文件的空值讨论
+  
   
   
   

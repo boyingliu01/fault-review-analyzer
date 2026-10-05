@@ -6,6 +6,45 @@
 
 ## [Unreleased]
 
+### fix(report,#64): 单故障报告两处"缺失与空外观一致"——同名根因标题重复 + 规范匹配为空时整节消失
+
+真实链路实测（任务 `11748712`，2026-10-05）暴露渲染层两处：
+
+- **A**：`{% for cause in root_causes %}### {{ cause.cause_type }}` 每条根因各起一个标题，
+  同一类别两根因 ⇒ 两个一模一样的 `###`（Markdown/HTML 的目录与侧边导航按标题生成，同名锚点
+  互相覆盖；读者会误读成两类根因）。现按 `cause_type` 分组渲染，同类别一个标题。
+  **分组放在 Python 侧**（`group_root_causes`）：实测否决了模板里直接 `| groupby('cause_type')`
+  ——jinja 的 `groupby` 内部先 `sorted()`，`测试遗漏`(U+6D4B) 会排到 `设计遗漏`(U+8BBE) 前面，
+  把模型给出的排序悄悄换成 Unicode 码点序。
+- **B**：`{% if standard_matches %}` 让空结果**整节消失**，于是"向量召回确实无相关规范""结论
+  不足以构成查询""关键词降级恒空"（#56）三种状态在报告里长得一模一样。#56 已在数据层用
+  `match_mode` 分开，渲染层却把它抹平。现在 `match_mode` 一路带到载荷，只要匹配跑过该节必须在，
+  并按成因说明"这个空是怎么来的"。
+
+实现面：`StandardsHandler.match()` 返回 `(条款, match_mode)`（此前只回条款，模式在 handler
+里被丢掉）；`PipelineResult.standards_match_mode` → `rerender_result_report` →
+`_generate_report` → `ReportHandler.generate_report` → `build_single_report_payload`
+→ 两份模板 + 两份内联兜底常量；`_ANALYSIS_FIELDS`（缓存重渲染）与 `_CONCLUSION_FIELDS`
+（异步作业结论）各补一个键，否则真实产物仍拿不到成因。
+
+措辞单点：新增 `src/report/standards_wording.py`。四份渲染面只渲染 `standards_match_note`
+变量，不各抄一份文案（同 #34/#49 的单一事实源口径）；`report` 侧不 import 匹配器，避免把
+numpy/embedding 绑进离线的 `report generate`，模式清单改由**文本锁**核对（漏登记即红）。
+
+判据（`tests/report/test_single_report_quality.py` 等，全部双向）：
+- 同类别两根因 ⇒ 标题恰好 1 个、两条描述都在、首次出现顺序不变（含分组函数的直接断言）；
+- `keyword_degraded_no_match` 与 `no_candidates` 的空**读起来必须不同**；两者与"整节消失"也不同；
+- `match_mode=None`（开关关闭 / 老缓存）仍不渲染该节 —— 不许凭空造一条"没匹配到"的假结论；
+- 向后兼容面：只给条款不给成因的老调用点（老缓存）仍必须渲染出条款，不因新判据被吞；
+- 变异验证：删掉 `pipeline.py` 的传参行、删掉 `_ANALYSIS_FIELDS` 的键，两条锁分别变红。
+
+真实产物复验（`analyze single 11748712 --no-llm`，2026-10-06）：报告出现"## 规范匹配"节，
+说明为"本次仅有向量相似度召回、未经 LLM 精排 … 本次召回的候选没有达到相似度阈值（0.55），
+故本节无条款——这是判定结果，不是没能力判定。"
+
+默认集合全量（2026-10-06，`pytest -q --cov=src`）：**2666 passed / 2 skipped / 89.19%**。
+
+
 ### fix(tests,#59): e2e 面此前**结构上跑不到**——根 conftest 把云凭据从每条用例抹掉
 
 真实验收（内网 + 有效 `DEVCLOUD_TOKEN`）跑 `run_e2e_tests.py --cli`，9 failed 全部是

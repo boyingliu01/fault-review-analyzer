@@ -69,6 +69,7 @@ class ReportHandler:
         delphi_review: dict[str, Any] | None = None,
         improvements: list[dict[str, Any]] | None = None,
         degradations: list[Any] | None = None,
+        standards_match_mode: str | None = None,
         format: ReportFormat = ReportFormat.MARKDOWN,
     ) -> str:
         """Generate a report for a task.
@@ -93,6 +94,10 @@ class ReportHandler:
             degradations: 本次执行的降级登记（`DegradationNote`）(optional)。本层只做
                 透传，不加任何措辞：产物里的文案就是登记点写的文案（#32——降级由登记点
                 显式声明，不在渲染层二次解释，也不许在这里"看情况补一句"）。
+            standards_match_mode: 规范匹配的**成因**（`StandardsMatchResult.match_mode`，
+                #64）。本层只做透传；措辞由 `src/report/standards_wording.py` 单点提供。
+            standards_match_mode: 规范匹配的**成因**（`StandardsMatchResult.match_mode`）
+                (optional)。#64：本层同样只做透传，不解释措辞（解释在 `standards_wording`）。
             format: 输出格式，默认 markdown。
 
         Returns:
@@ -122,4 +127,5 @@ class ReportHandler:
             delphi_review=delphi_review,
             improvements=improvements,
             degradations=degradations,
+            standards_match_mode=standards_match_mode,
         )

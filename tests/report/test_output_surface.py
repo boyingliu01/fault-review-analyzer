@@ -47,11 +47,17 @@ SINGLE_PAYLOAD_KEYS = {
     "segments",
     "labels",
     "root_causes",
+    # #64 现象 A：类别分组形状（模板按它渲染，标题集合因此无重复）
+    "root_cause_groups",
     "suggestions",
     "improvements",
     "violations",
     "code_change_analysis",
     "standard_matches",
+    # #64 现象 B：空条款的成因与说明（模式为 None 时整节不渲染）
+    "standards_match_mode",
+    "standards_section_visible",
+    "standards_match_note",
     "conclusion_review",
     "delphi_review",
     # #32/#49：证据缺口清单（本次是在缺哪类证据的情况下得出结论）——四种格式同源。
@@ -235,7 +241,7 @@ class TestRootCauseEvidenceShape:
     def test_violation_evidence_is_left_untouched(self) -> None:
         """越界即双份口径：违规证据的形状由 violation_detector 决定，模板已兼容两种。"""
         violations = [{"rule_id": "R-001", "evidence": "a\nb"}]
-        payload = build_single_report_payload(_task_data(), violations=violations)  # type: ignore[arg-type]
+        payload = build_single_report_payload(_task_data(), violations=violations)
         assert payload["violations"][0]["evidence"] == "a\nb"
 
 
@@ -291,6 +297,22 @@ class TestSingleHtmlAndMarkdownSurface:
         assert "关联规范: R-001" in md
         assert "## 违规复审审计（Delphi）" in md
         assert "误报规则" in md
+
+
+class TestCacheRenderFieldList:
+    """缓存 → 渲染的字段清单必须覆盖载荷入参（漏一个键不报错，只让章节静默消失）。"""
+
+    def test_cache_field_list_covers_every_payload_input(self) -> None:
+        import inspect
+
+        from src.cli.commands.report import _ANALYSIS_FIELDS
+
+        payload_params = set(inspect.signature(build_single_report_payload).parameters)
+        # task_data/generated_at 由调用点给；suggestions 与 degradations 不经缓存
+        # （前者由 ReportHandler 现推，后者是本次执行事实，缓存里没有）。
+        not_cacheable = {"task_data", "generated_at", "suggestions", "degradations"}
+        missing = (payload_params - not_cacheable) - set(_ANALYSIS_FIELDS)
+        assert not missing, f"缓存重渲染会丢掉这些字段: {sorted(missing)}"
 
 
 class TestTemplateSourceContract:

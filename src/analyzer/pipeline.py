@@ -93,6 +93,9 @@ class PipelineResult:
     violations: list[dict] | None = None
     code_change_analysis: dict[str, Any] | None = None  # 代码变更分析结果
     standard_matches: list[dict] | None = None  # 规范匹配结果（violated/related）
+    # #64：匹配**成因**（StandardsMatchResult.match_mode）。None=本步未执行；非 None=已执行，
+    # 此时报告必须渲染"规范匹配"节，哪怕条款为空——空条款有四种不同含义。
+    standards_match_mode: str | None = None
     improvements: list[dict] | None = None  # 改进建议与行动项
     delphi_review: dict[str, Any] | None = None  # 违规 Delphi 复审记录（共识裁决审计）
     conclusion_review: dict[str, Any] | None = None  # 结论域 Delphi 复审记录（复盘结论裁决审计）
@@ -654,6 +657,7 @@ class AnalysisPipeline:
                 delphi_review=result.delphi_review,
                 improvements=result.improvements,
                 degradations=result.degradations,
+                standards_match_mode=result.standards_match_mode,
                 format=fmt,
             )
 
@@ -732,18 +736,21 @@ class AnalysisPipeline:
     async def _match_standards(self, task_data: TaskInfo, result: PipelineResult) -> None:
         """将分析结论与研发规范库做语义匹配（实现住在 StandardsHandler）。
 
-        本方法只保留两处编排判断：开关关掉整步跳过、命中结果写回哪个字段
-        （无命中时不覆写，保留复用/上游已有的匹配记录）。
+        本方法保留三处编排判断：开关关掉整步跳过、命中结果写回哪个字段
+        （无命中时不覆写，保留复用/上游已有的匹配记录）、以及**成因写回**。
+        最后一条是 #64 的关键：`match_standards` 关闭时 `standards_match_mode`
+        必须留在 `None`（报告据此不渲染该节）；跑过就必须非 `None`，即使没命中。
         """
         if not self._pipeline_config.match_standards:
             return
 
-        matches = await self._get_standards_handler().match(
+        matches, mode = await self._get_standards_handler().match(
             task_data,
             labels=result.labels,
             root_causes=result.root_causes,
             code_change_analysis=result.code_change_analysis,
         )
+        result.standards_match_mode = mode
         if matches:
             result.standard_matches = matches
 
@@ -1076,6 +1083,7 @@ class AnalysisPipeline:
         delphi_review: dict[str, Any] | None = None,
         improvements: list[dict[str, Any]] | None = None,
         degradations: list[Any] | None = None,
+        standards_match_mode: str | None = None,
         format: ReportFormat | None = None,
     ) -> str:
         """Generate report for task.
@@ -1098,5 +1106,6 @@ class AnalysisPipeline:
             delphi_review=delphi_review,
             improvements=improvements,
             degradations=degradations,
+            standards_match_mode=standards_match_mode,
             format=format or self._pipeline_config.report_format,
         )

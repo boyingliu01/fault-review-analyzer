@@ -64,8 +64,13 @@ class StandardsHandler:
         labels: list[dict[str, Any]] | None = None,
         root_causes: list[dict[str, Any]] | None = None,
         code_change_analysis: dict[str, Any] | None = None,
-    ) -> list[dict[str, Any]]:
-        """召回 + 精排，返回可写入 `standard_matches` 的条款列表（无命中为空）。"""
+    ) -> tuple[list[dict[str, Any]], str]:
+        """召回 + 精排，返回 `(可写入 standard_matches 的条款列表, match_mode)`。
+
+        `match_mode`（#64 现象 B）必须一起返回：空结果的四种成因（无候选 / 空查询 /
+        关键词降级 / 精排后判定无关）在**条款列表这一面上外观完全相同**，只有模式能
+        把它们分开。缺了它，报告就只能把"没能力判定"渲染成"没有相关规范"。
+        """
         query_text = self.build_query(
             task_data,
             labels=labels,
@@ -73,13 +78,16 @@ class StandardsHandler:
             code_change_analysis=code_change_analysis,
         )
         if not query_text:
-            return []
+            return [], "empty"
 
         match_result = await self._matcher_factory().match(query_text)
+        # 桩对象可能不带 match_mode；空串是**有意的未知态**，渲染面会把它显式打出来，
+        # 不默认成 llm_rerank（那等于谎称"已精排"）。
+        mode = str(getattr(match_result, "match_mode", "") or "")
         if not match_result.matches:
-            return []
+            return [], mode
 
         violated = [m.rule_id for m in match_result.violated]
         if violated:
             logger.info("规范匹配命中违规条款: {}", violated)
-        return [m.to_dict() for m in match_result.matches]
+        return [m.to_dict() for m in match_result.matches], mode
