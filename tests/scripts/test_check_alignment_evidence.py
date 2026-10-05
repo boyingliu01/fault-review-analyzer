@@ -1,0 +1,203 @@
+"""#57：Phase 4 对齐证据的新鲜度核对必须**可判假**。
+
+上游（`@boyingliu-xp-gate`）的病灶是 `xp-gate check-alignment` 在**没写出报告时仍 exit 0**
+（`execSync` 吞异常），于是"要求产出但没产出"与"通过"同外观；而 Phase 4 转 completed
+必需这份报告 ⇒ 门禁读到的是**上一轮的旧文件**。本仓库自己就有一条活证据：
+`.sprint-state/sprint-state.json` 记 sprint-20261003-43 的 Phase 4 = completed，磁盘上的
+报告却是 2026-09-04、`head_commit=145fbf0…`（该 sprint 之前的提交）。
+
+npm 侧根因只能上游修（见 issue #57 的 AC1-3）。这里锁的是仓库侧那一半：
+`scripts/check_alignment_evidence.py` 把"缺文件 / 非 JSON / head_commit 未知 / 证据不属于
+当前这条线 / spec 换过 / 结论未通过"全部判红——未知状态一律当红（#45 AC2 同口径）。
+
+`test_commits_after_the_evidence_do_not_make_it_red` 是**反向**判据：它钉住"用祖先关系
+而不是 `head_commit == HEAD`"这个决定。严格相等会让 Phase 4 之后的正常提交（补文档、
+加测试）全部推不上去——那会把一条真门禁做成一条恒红门禁。
+
+环境隔离沿用 #54 的教训：宿主全局 git config 不得影响夹具（`GIT_CONFIG_GLOBAL` 指向
+临时空文件），否则换一台机器就是另一种红。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from scripts.check_alignment_evidence import REGENERATE_HINT, check_evidence, main
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+SPEC_TEXT = "requirements:\n  - id: REQ-001\n    text: 报告需要分组渲染\n"
+
+
+def _git(repo: Path, *args: str) -> str:
+    """在临时仓库里跑 git，并屏蔽宿主的全局/系统 git config（#54 的隔离教训）。"""
+    blank = repo.parent / "empty-gitconfig"
+    if not blank.exists():
+        blank.write_text("", encoding="utf-8")
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=str(blank), GIT_CONFIG_SYSTEM=str(blank))
+    proc = subprocess.run(
+        ["git", *args], cwd=repo, capture_output=True, text=True, check=True, env=env
+    )
+    return proc.stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> tuple[Path, str]:
+    """一个有两个提交的小仓库，`.sprint-state/` 里有一份合法规范。
+
+    返回 (repo, 第一个提交的 hash)——证据通常生成于第一个提交，之后的提交用来验
+    "祖先关系不恒红"。
+    """
+    r = tmp_path / "repo"
+    state = r / ".sprint-state"
+    state.mkdir(parents=True)
+    (state / "specification.yaml").write_text(SPEC_TEXT, encoding="utf-8")
+    _git(r, "init", "-q")
+    _git(r, "config", "user.email", "test@example.com")
+    _git(r, "config", "user.name", "Test")
+    _git(r, "config", "core.hooksPath", ".no-hooks")
+    (r / "a.txt").write_text("first\n", encoding="utf-8")
+    _git(r, "add", ".")
+    _git(r, "commit", "-q", "-m", "first")
+    first = _git(r, "rev-parse", "HEAD")
+    (r / "a.txt").write_text("second\n", encoding="utf-8")
+    _git(r, "commit", "-aqm", "second")
+    return r, first
+
+
+def _write_report(repo: Path, **overrides: Any) -> Path:
+    spec_path = repo / ".sprint-state" / "specification.yaml"
+    report = {
+        "alignment_status": "PASS",
+        "score": 100.0,
+        "head_commit": _git(repo, "rev-parse", "HEAD"),
+        "spec_hash": hashlib.sha256(spec_path.read_bytes()).hexdigest(),
+        "misaligned_tests": [],
+        "errors": [],
+    }
+    report.update(overrides)
+    out = repo / ".sprint-state" / "phase-outputs" / "test-alignment-report.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+    return out
+
+
+def _check(repo: Path, report: Path | None = None) -> list[str]:
+    return check_evidence(
+        report or repo / ".sprint-state" / "phase-outputs" / "test-alignment-report.json",
+        repo / ".sprint-state" / "specification.yaml",
+        root=repo,
+    )
+
+
+class TestGreenPath:
+    def test_fresh_passing_evidence_has_no_problem(self, repo: tuple[Path, str]) -> None:
+        r, _ = repo
+        _write_report(r)
+        assert _check(r) == []
+
+    def test_commits_after_the_evidence_do_not_make_it_red(self, repo: tuple[Path, str]) -> None:
+        """反向判据：证据生成于 HEAD~1 仍算新鲜（祖先关系，不是相等）。"""
+        r, first = repo
+        _write_report(r, head_commit=first)
+        assert _check(r) == [], "Phase 4 之后的正常提交不该把门禁做成恒红"
+
+
+class TestUnknownIsRed:
+    def test_missing_report_is_red(self, repo: tuple[Path, str]) -> None:
+        r, _ = repo
+        problems = _check(r)
+        assert len(problems) == 1
+        assert "对齐证据不存在" in problems[0]
+        assert REGENERATE_HINT in problems[0], "红必须给出可执行的下一步"
+
+    def test_malformed_json_is_red(self, repo: tuple[Path, str]) -> None:
+        r, _ = repo
+        out = _write_report(r)
+        out.write_text("{not json", encoding="utf-8")
+        assert any("不是合法 JSON" in p for p in _check(r, out))
+
+    def test_unknown_head_commit_is_red(self, repo: tuple[Path, str]) -> None:
+        """生成时 git 失败会写 `unknown`（见 generate_alignment_report.get_head_commit）。"""
+        r, _ = repo
+        out = _write_report(r, head_commit="unknown")
+        assert any("head_commit" in p for p in _check(r, out))
+
+    def test_missing_spec_file_is_red(self, repo: tuple[Path, str]) -> None:
+        """没有规范就无从判断证据属于哪一轮 ⇒ 未知当红。"""
+        r, _ = repo
+        out = _write_report(r)
+        (r / ".sprint-state" / "specification.yaml").unlink()
+        assert any("规范文件不存在" in p for p in _check(r, out))
+
+
+class TestStaleEvidenceIsRed:
+    def test_evidence_about_another_spec_is_red(self, repo: tuple[Path, str]) -> None:
+        """本轮撞上的形态：换了一轮 sprint（规范变了）却仍在用上一轮的报告。"""
+        r, _ = repo
+        out = _write_report(r)
+        (r / ".sprint-state" / "specification.yaml").write_text(
+            "requirements:\n  - id: REQ-002\n", encoding="utf-8"
+        )
+        problems = _check(r, out)
+        assert any("spec_hash" in p for p in problems)
+
+    def test_evidence_from_an_unrelated_commit_is_red(self, repo: tuple[Path, str]) -> None:
+        r, _ = repo
+        out = _write_report(r, head_commit="0" * 40)
+        assert any("不是 HEAD" in p for p in _check(r, out))
+
+    def test_head_ahead_of_repo_is_red(self, repo: tuple[Path, str]) -> None:
+        """显式传一个仓库里不存在的 ref 时也必须红，不能因取不到 HEAD 而放行。"""
+        r, _ = repo
+        out = _write_report(r)
+        problems = check_evidence(
+            out,
+            r / ".sprint-state" / "specification.yaml",
+            root=r,
+            head="1" * 40,
+        )
+        assert problems, "head 无法解析时不得判绿"
+
+
+class TestAlignmentConclusionIsRed:
+    def test_fail_status_is_red(self, repo: tuple[Path, str]) -> None:
+        r, _ = repo
+        out = _write_report(
+            r, alignment_status="FAIL", score=40.0, misaligned_tests=[{"test_name": "REQ-001"}]
+        )
+        problems = _check(r, out)
+        assert any("alignment_status=FAIL" in p for p in problems)
+
+
+class TestCliContract:
+    def _argv(self, r: Path, out: Path | None = None) -> list[str]:
+        report = out or r / ".sprint-state" / "phase-outputs" / "test-alignment-report.json"
+        return [
+            "--report",
+            str(report),
+            "--spec",
+            str(r / ".sprint-state" / "specification.yaml"),
+            "--root",
+            str(r),
+        ]
+
+    def test_main_returns_one_when_problems(self, repo: tuple[Path, str], capsys: Any) -> None:
+        r, _ = repo
+        assert main(self._argv(r)) == 1
+        printed = capsys.readouterr().out
+        assert "❌" in printed
+        assert REGENERATE_HINT in printed, "CLI 的红必须能直接照做"
+
+    def test_main_returns_zero_on_fresh_evidence(self, repo: tuple[Path, str], capsys: Any) -> None:
+        r, _ = repo
+        out = _write_report(r)
+        assert main(self._argv(r, out)) == 0
+        assert "✅" in capsys.readouterr().out
