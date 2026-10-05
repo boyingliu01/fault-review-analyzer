@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shutil
@@ -109,11 +110,18 @@ def _run_gate(
     branch: str = "master",
     include_merged: bool = True,
     env: dict[str, str] | None = None,
+    completed_phases: int = 0,
+    fresh_alignment_evidence: bool = False,
+    include_alignment_script: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     """在临时 git 仓库里跑一次 `sprint-gate.sh --pre-push`。
 
     `env` 缺省走 `_clean_git_env()`（自洽环境）；只有反向判据那条测试才显式传，
     用来锁"门禁在缺解释器时必须点名报错"，而不是让它随宿主变化。
+
+    `completed_phases` 决定 `phase_history` 里写几条 completed（#57 的 Check 4 只在
+    >= 4 时触发）。`fresh_alignment_evidence` 则顺手把一份**属于本临时仓库**的对齐证据
+    摆好（spec_hash 与 head_commit 都对得上），用来验"新鲜证据不报警"的反向判据。
     """
     git_bash = Path(os.environ.get("PROGRAMFILES", "")) / "Git" / "bin" / "bash.exe"
     bash = str(git_bash) if git_bash.exists() else shutil.which("bash")
@@ -132,6 +140,14 @@ def _run_gate(
     source_gate = Path(__file__).parents[1] / "githooks" / "sprint-gate.sh"
     gate = hooks_dir / "sprint-gate.sh"
     gate.write_text(source_gate.read_text(encoding="utf-8"), encoding="utf-8")
+    # Check 4 调的是仓库里的核对脚本；夹具必须把它一并带进临时仓库，否则
+    # "脚本缺失"那条分支会替主分支说话（门禁看着跑了，其实没跑）。
+    scripts_dir = repo / "scripts"
+    scripts_dir.mkdir()
+    if include_alignment_script:
+        shutil.copy(
+            Path(__file__).parents[1] / "scripts" / "check_alignment_evidence.py", scripts_dir
+        )
     isolation: dict[str, Any] = {"branch": branch}
     if include_merged:
         isolation["merged"] = merged
@@ -142,11 +158,16 @@ def _run_gate(
                 "isolation": isolation,
                 "phase": 6,
                 "status": "user_acceptance_pending",
-                "phase_history": [],
+                "phase_history": [
+                    {"phase": i, "phase_name": f"P{i}", "status": "completed"}
+                    for i in range(1, completed_phases + 1)
+                ],
             }
         ),
         encoding="utf-8",
     )
+    if fresh_alignment_evidence:
+        (state_dir / "specification.yaml").write_text("requirements: []\n", encoding="utf-8")
 
     (repo / ".no-hooks").mkdir()
     setup_commands: list[list[str]] = [
@@ -160,6 +181,31 @@ def _run_gate(
     ]
     for cmd in setup_commands:
         subprocess.run(cmd, cwd=repo, check=True, env=env)
+
+    if fresh_alignment_evidence:
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        ).stdout.strip()
+        spec_bytes = (state_dir / "specification.yaml").read_bytes()
+        out = state_dir / "phase-outputs"
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "test-alignment-report.json").write_text(
+            json.dumps(
+                {
+                    "alignment_status": "PASS",
+                    "score": 100.0,
+                    "head_commit": head,
+                    "spec_hash": hashlib.sha256(spec_bytes).hexdigest(),
+                    "misaligned_tests": [],
+                }
+            ),
+            encoding="utf-8",
+        )
 
     return subprocess.run(
         [bash, str(gate), "--pre-push"],
@@ -273,3 +319,51 @@ def test_gate_blocks_by_naming_missing_python(tmp_path: Path) -> None:
     assert "python" in (result.stdout + result.stderr).lower(), (
         f"拦截必须点名原因，实测输出：{result.stdout + result.stderr!r}"
     )
+
+
+class TestPhase4AlignmentEvidence:
+    """#57：声称 Phase 4 完成时，对齐证据必须**当场可复核**，不能靠历史文件。
+
+    上游 `xp-gate check-alignment` 在没写出报告时也 `exit 0`，而门禁读的是
+    `.sprint-state/phase-outputs/test-alignment-report.json` —— 于是"没产出"与"上一轮的
+    旧报告"都长得像通过。本类锁的是仓库侧那半：核对脚本被真的调用、报警有可读原因、
+    新鲜证据不报警（反向判据），以及"还没到 Phase 4"时不该有无谓的噪音。
+    """
+
+    def test_claimed_phase4_without_evidence_is_surfaced(self, tmp_path: Path) -> None:
+        result = _run_gate(tmp_path, False, branch="chore/handoff", completed_phases=4)
+        out = result.stdout + result.stderr
+        assert "对齐证据不可信" in out, f"证据缺失必须报警，实测：{out!r}"
+        assert "python scripts/generate_alignment_report.py" in out, "报警要能直接照做"
+        # 目前定的是"报警不阻断"（翻红属 #57 的待裁定项）——这条断言把决定钉在这里，
+        # 谁改成阻断都必须顺手改这条，而不是让行为悄悄漂移。
+        assert result.returncode == 0
+
+    def test_fresh_evidence_produces_no_warning(self, tmp_path: Path) -> None:
+        """反向判据：spec_hash 与 head_commit 都对得上的证据**不得**报警。"""
+        result = _run_gate(
+            tmp_path,
+            False,
+            branch="chore/handoff",
+            completed_phases=4,
+            fresh_alignment_evidence=True,
+        )
+        out = result.stdout + result.stderr
+        assert "对齐证据" not in out, f"新鲜证据被报警 ⇒ 门禁恒红 ⇒ 另一种假门禁：{out!r}"
+        assert result.returncode == 0
+
+    def test_check_is_skipped_before_phase4(self, tmp_path: Path) -> None:
+        result = _run_gate(tmp_path, False, branch="chore/handoff", completed_phases=3)
+        assert "对齐证据" not in result.stdout + result.stderr
+
+    def test_missing_checker_script_is_surfaced_not_silently_skipped(self, tmp_path: Path) -> None:
+        """核对脚本本身缺失时也必须出声——静默跳过就是 #57 的原病灶。"""
+        result = _run_gate(
+            tmp_path,
+            False,
+            branch="chore/handoff",
+            completed_phases=4,
+            include_alignment_script=False,
+        )
+        out = result.stdout + result.stderr
+        assert "核对脚本缺失" in out, f"实测：{out!r}"

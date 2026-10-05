@@ -131,6 +131,29 @@ if [ "$MODE" = "pre-push" ]; then
     echo "⚠️  Gate MS: Only $PHASE_HISTORY_COUNT phases completed. Expected >= 3 (PREP+DESIGN+BUILD)."
   fi
 
+  # Check 4: Phase 4 (VERIFY) 的对齐证据必须当场可复核（issue #57）
+  # 上游 `xp-gate check-alignment` 在**没写出报告时也 exit 0**（bin/xp-gate.js 的
+  # execSync 吞异常），于是"要求产出但没产出"与"通过"同外观；而 Phase 4 转 completed
+  # 必需这份报告 ⇒ 门禁读到的其实是**上一轮的旧文件**（本仓活证据：sprint-20261003-43
+  # 记 Phase 4 completed，磁盘上的报告却是 2026-09-04、head_commit=145fbf0）。
+  # 这里先终止"静默"：核对报告存在、属于当前规范、head_commit 在当前提交线上、
+  # 且 alignment_status=PASS。
+  # ⚠️ 暂不计入 ERRORS（不阻断）。翻成阻断要同时裁定"历史 sprint 留下的旧证据怎么办"，
+  #    该决定属 issue #57，不要在这里悄悄改牌。
+  ALIGNMENT_SCRIPT="$PROJECT_ROOT/scripts/check_alignment_evidence.py"
+  if [ "$PHASE_HISTORY_COUNT" -ge 4 ] 2>/dev/null; then
+    if [ -f "$ALIGNMENT_SCRIPT" ]; then
+      ALIGNMENT_RC=0
+      ALIGNMENT_OUT=$("$PYTHON" "$ALIGNMENT_SCRIPT" 2>&1) || ALIGNMENT_RC=$?
+      if [ "$ALIGNMENT_RC" -ne 0 ]; then
+        echo "⚠️  Gate MS: Phase 4 对齐证据不可信（#57，暂不阻断）："
+        printf '%s\n' "$ALIGNMENT_OUT" | sed 's/^/   /'
+      fi
+    else
+      echo "⚠️  Gate MS: 声称 Phase 4 已完成，但核对脚本缺失：$ALIGNMENT_SCRIPT（#57）"
+    fi
+  fi
+
   if [ "$ERRORS" -gt 0 ]; then
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -140,6 +163,6 @@ if [ "$MODE" = "pre-push" ]; then
     exit 1
   fi
 
-  echo "✅ Gate MS: Sprint Flow Enforcement — PASS (branch=$CURRENT_BRANCH, phase=$SPRINT_PHASE, completed=$PHASE_HISTORY_COUNT)"
+  echo "✅ Gate MS: Sprint Flow Enforcement — PASS (branch=$CURRENT_BRANCH, phase=$SPRINT_PHASE, status=$SPRINT_STATUS, completed=$PHASE_HISTORY_COUNT)"
   exit 0
 fi

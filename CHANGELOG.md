@@ -6,6 +6,36 @@
 
 ## [Unreleased]
 
+### fix(scripts,gates,#57): Phase 4 对齐证据不再接受"历史文件"——新增可判假的核对脚本并接进 Gate MS
+
+上游 `xp-gate check-alignment` 在**没写出报告时也 `exit 0`**（`bin/xp-gate.js` 把
+`runFullAlignment` 包在 `execSync` 里吞掉异常），"要求产出但没产出"与"通过"同外观；
+而 Phase 4 转 completed 必需 `test-alignment-report.json` ⇒ 静默失败时门禁读的是
+**上一轮的旧文件**。本仓留有一条活证据：`sprint-state.json` 记 sprint-20261003-43 的
+Phase 4 = completed，磁盘上那份报告却是 2026-09-04、`head_commit=145fbf0…`。
+
+AC1-3 的根因在 npm 包里（本机之外的面），本批只落**仓库侧可判假的这一半**：
+
+- `scripts/check_alignment_evidence.py`：缺文件 / 非 JSON / `head_commit` 为 `unknown`
+  或不在当前提交线上 / `spec_hash` 与现算规范不符 / `alignment_status != PASS`
+  **一律红**（#45 AC2 同口径：未知状态当红），每条红都点名下一步（重跑生成脚本）。
+  判"新不新"用**祖先关系**而不是 `head_commit == HEAD`：严格相等会让 Phase 4 之后的正常
+  提交全部推不动 ⇒ 把真门禁做成恒红门禁；"证据属于哪一轮"改由 `spec_hash` 判。
+- `githooks/sprint-gate.sh` 加 Check 4：仅在声称 ≥4 个 phase completed 时核对，
+  报警**暂不阻断**（翻红的决定要同时裁定历史 sprint 的旧证据怎么办，记在 #57）。
+  核对脚本本身缺失时也出声——静默跳过就是 #57 的原病灶。
+- 顺带用掉一处 `SPRINT_STATUS`（提取了却从不使用，shellcheck SC2034；`.xp-gate/lint-baseline.json`
+  是空基线，所以只要 stage 这个 .sh 就必须是 0 条）。
+
+判据：`tests/scripts/test_check_alignment_evidence.py`（12 条，含"证据在先、HEAD 在后
+仍算新鲜"的反向判据与 CLI 双向退出码）+ `tests/test_sprint_gate.py::TestPhase4AlignmentEvidence`
+（4 条：无证据必报警且给出重跑命令、新鲜证据不报警、未到 Phase 4 不产生噪音、脚本缺失也报警）。
+变异验证：删掉 Check 4 ⇒ 这 4 条红。临时仓库夹具沿用 #54 的 `GIT_CONFIG_GLOBAL` 隔离。
+
+默认集合全量（2026-10-06，`pytest -q --cov=src`）：**2692 passed / 2 skipped / 89.20%**；
+`shellcheck -x githooks/sprint-gate.sh` 0 条（`.xp-gate/lint-baseline.json` 是空基线，
+stage 这个 .sh 就必须是 0）。
+
 ### fix(feedback,#61): `pattern_id` 语义定为内容指纹——此前每次 uuid4() 让它无法作复发跟踪主键
 
 `src/feedback/models.py` 的 `pattern_id` 原本是 `default_factory=lambda: str(uuid.uuid4())`，
