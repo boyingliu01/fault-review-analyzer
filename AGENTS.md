@@ -436,6 +436,18 @@ docs(readme): update installation instructions
   被跟踪文件**。如需本地配置，先 `git rm --cached config/config.yaml`，不要指望忽略规则生效。）
 - **禁止提交生产故障数据** - 冒烟/演示一律使用 `sample_data/`（**合成** fixture：假 urId 900001+、虚构标题与 diff，由 `python scripts/gen_sample_fixtures.py --out DIR` 再生，可安全入库）
 - **清理输出** - `output/` 内容分享前执行 `python scripts/sanitize_output.py`，导出到 `output-sanitized/`：真实单号一致性映射、邮箱与私网 IP 打码；内网域名与客户名经 `SANITIZE_INNER_DOMAINS` / `SANITIZE_CUSTOMER_NAMES`（或 `--inner-domains` / `--customer-names`）注入占位——**脚本自身零硬编码机密**，映射表仅本机打印，勿随导出物分享。
+- 🔴 **规范库（安全规则的下界）的出处面已可判假（#63，2026-10-06）**：入库
+  `data/standards/production/*_standards.json`（java 143 + security 40）**不是**当前
+  `scripts/parse_standards.py` 能从登记输入 `docs/规范库内容.txt` 跑出来的结果——重跑得 132 条、
+  11 条只在库里（3 条来源定位不到）、116 条字段漂移、8 条带 PDF 页脚串 ⇒ 入库那份出自更早的
+  "直接吃 PDF 文本层"的管道，而那份 PDF **未入库**、无法换机复核。逐条出处登记在
+  `data/standards/production/standards_provenance.json`（随库入库，名字故意不匹配
+  `*_standards.json`，因为那个 glob 是运行时装载面）。判据命令：
+  `python scripts/gen_standards_provenance.py --check`（清单==现实）与 `--stability`
+  （重跑两次 byte 一致，AC1）；改规范数据/解析脚本后必须 `--write` 重生成并一起提交，
+  否则 `tests/knowledge/test_standards_provenance.py` 判红。**`MIN_RULES` 自本条起是实测值
+  （143/40）而不是余量**——原来的 135 下界正好盖住了"143→132"这种缩水，谁重跑都不会报。
+  **不要再在任何文档里说"143 条=源 PDF 完整提取"。**
 - **密钥检测（M4 三件套已于 2026-09-14 全部落地，不要再按"待落地"描述）**:
   - gitleaks — xp-gate **Gate 8** 主防线，**fail-closed**：本机未安装或异常退出一律 `exit 1` 阻断提交（附安装指引），
     不再 SKIP 放行（`githooks/gate-8.sh:51-65`）。本机经 winget 装有 gitleaks 8.30.1，其包目录已在注册表用户 PATH，
