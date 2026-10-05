@@ -217,3 +217,46 @@ lint/mypy/覆盖率面上，合计约 2189 行。它们的共同形态是"当时
 会杀 `count>=50` 的批量删除）或 gitleaks 进程时序有关。**重启条件**：再次出现全量偶发失败时，
 先用 `--basetemp=<仓内目录>` 排除宿主守卫，再抓失败当次的 `result.stdout` 全量输出
 （该测试的断言信息里已经带了 STDOUT，直接看即可）。
+
+## 9. 统计图表与可解释性归因（#60 删除后的重启条件 · 2026-10-06）
+
+2026-10-06 处置零读者存量账时删了两块"实现完整、测试齐全、生产无人调用"的能力面。
+本节按面板纪律登记**重启条件**，并写清"当前代码已具备什么"，避免下次误判成零起点或重复造轮子。
+
+### 9.1 统计图表（原 `src/visualization/charts.py`，9 个公开符号）
+
+**当前代码已具备什么（实测）**：
+- 报告侧的**图表数据容器**在产：`ChartData`（`src/report/generator.py:83-96`）与
+  `ReportData.charts`（同文件 `:126`），序列化口径 `:136`。
+- 两个**渲染消费面**都已写好并等着数据：HTML 模板分支 `:1208-1211` / `:1271-1273`，
+  Excel 的"图表数据" sheet `:1123-1136`。
+- 散点图不在此列，它一直在产：`src/visualization/cluster_scatter.py`（UMAP+Plotly），
+  UI 接线在 `src/ui/streamlit_app.py:293`。
+
+**真缺口不是"没有绘图代码"，而是"没有产出图表数据的环节"**：`git grep charts -- src` 的
+18 处命中除那条字段声明外**全是读取**，没有任何赋值方 ⇒ `ReportData.charts` 恒为空，
+Excel 那份 sheet 永远打印"暂无图表数据"。被删的 `charts.py` 正是补不上这个缺口的方向
+（它造的是图片，而报告面要的是数据）。
+
+**重启条件**：补**一个**生产者——把 `ClusterResult` 折叠成 `ChartData`（候选：簇规模分布、
+标签 Top-N、规范冲突计数），接在报告 payload 组装处。一处补齐即 HTML/Excel 两个面同时活；
+**不要再建 `charts.py` 式的绘图库**。
+
+### 9.2 可解释性归因（原 `src/analysis/explainability.py`，616 行 SHAP/plotly）
+
+**当前代码已具备什么（实测）**：
+- 向量通道在产：`src/embedding/generator.py` → `ClusterAnalyzer.fit_predict(embeddings)`
+  （`src/clustering/analyzer.py:24`）→ `ClusterResult`；降维结果模型 `src/clustering/models.py:16`。
+- plotly 仍在依赖里（散点图在用）。
+
+**当时为什么恒走降级分支**（不是"再装一下就好"）：
+1. `shap` / `matplotlib` **本机与 CI 均未安装**（`[explain]` extra 已随本模块一并删除，
+   这是 **#44 路线 1 的改判**——当时保留 extra 的前提是"有真实调用点"，实测不成立）；
+2. 全仓**没有特征矩阵**：`git grep "Tfidf\|feature_matrix\|Vectorizer" -- src` **0 命中**。
+   SHAP 需要逐维可解释的特征，而现在是稠密 embedding；
+3. **没有任何 CLI/API 入口可达**——即使前两条成立也调不到。
+
+**重启条件**：先回答"归因的输入是什么"。两条可行路线——① 引入词表通道（TF-IDF 或簇内代表词），
+② 干脆放弃 SHAP，改用不需要它的归因形态（簇内标签共现 / 关键词贡献度）。任一路线都必须
+同时补一个真实调用点（CLI 或 API 端点），否则又会长成下一个零读者模块。恢复 `shap` 依赖属
+新增依赖面，需重新走 #44 那类裁定。

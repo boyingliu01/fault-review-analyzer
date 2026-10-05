@@ -428,6 +428,15 @@ docs(readme): update installation instructions
 - 人工验收类（#3 ~ #6）**永不因"看起来测过了"而关**：关单等于谎称已验收。
 - **不要在文档里钉住会随提交漂移的计数**（如 `verify_delivery.py` 的 A1 条数、diff/equal 计数）：
   写一次就埋一条会腐烂的事实源，一律指向脚本当场输出。
+- 🧹 **零读者模块的门禁在扫描器里，不在 issue 面板**：判据命令
+  `python scripts/scan_zero_reader_assets.py`（`tests/test_zero_reader_assets.py` 锁）。
+  `__init__.py` 的 re-export **不算读者**——#33/#60 反复出现的形态正是"实现+测试齐全、生产零引用、
+  靠 re-export 看起来像能力"。**`KNOWN_DEAD_MODULES` 存量账自 #60 起为 0 且上限也是 0**：新长大的
+  零读者模块只能**当场处置**（接线或删除），往账上加数字即判红。
+  ⚠️ 已知盲区（实测，尚未立 issue）：扫描器按 AST **名字 token** 匹配读者，于是
+  `validate`/`guard` 这类全仓高频名会让模块被误判成"有读者"——`src/security/prompt_guard.py`
+  （5 个公开符号、17 个测试、只有 `src/security/__init__.py` re-export）就是靠这个盲区漏网的。
+  所以"扫描器没报"**不等于**"没有零读者模块"，怀疑时手工 `git grep <module> -- src` 复核。
 
 ## Security & Data Handling
 - **禁止提交真实API密钥** - 使用 `.env` 文件管理（`.env` 已被忽略且未跟踪；⚠️ `config/config.yaml`

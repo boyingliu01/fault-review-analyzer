@@ -379,9 +379,10 @@ pytest tests/ -v --cov=src # 自己跑这条命令时读 pyproject 的 fail_unde
 
 1. ~~**Duplicate ClusteringResult** — `src/core/models.py` 与 `src/analysis/clustering.py` 各定义一份且互不相容~~
    **已不成立**：全仓 `git grep "class ClusteringResult" -- src` **0 命中**（连名字都不存在）；
-   实际只有 `src/core/models.py:213 class ClusterResult` 一处定义，`src/analysis/clustering.py:24`
-   定义的是 `ClusteringAnalyzer`（分析器，不是结果模型），`src/clustering/models.py:16` 是
-   `DimensionReductionResult`。无重复类型。
+   实际只有 `src/core/models.py:213 class ClusterResult` 一处定义，`src/clustering/models.py:16` 是
+   `DimensionReductionResult`。无重复类型。**2026-10-06 追加**：`src/analysis/clustering.py` 本身
+   也已删除（#60 实测它在 `src/` 内零读者，与在产的 `src/clustering/analyzer.py` 是同族重复实现），
+   ⇒ 这条现在连"两份"都不存在了，聚类能力唯一事实源是 `src.clustering`。
 2. **E2E Test Dependencies**（真实）— UI E2E 需要 `pip install -e ".[e2e]"`（`pyproject.toml:69` 的
    `e2e` extra 含 `pytest-playwright` / `playwright`）并 `playwright install chromium`。
    另注：`pyproject.toml:89` 的 `addopts` 已带 `--ignore=tests/e2e/ui`，UI E2E **默认不跑**。

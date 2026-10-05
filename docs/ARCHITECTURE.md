@@ -198,8 +198,11 @@ docs/浩鲸在线规范库*.pdf  （客户文档，`.gitignore` 排除，不入�
 可视化模块负责生成分析结果的可视化图表。
 
 **核心组件**:
-- `charts.py`: 图表生成
-- `cluster_scatter.py`: 聚类散点图
+- `cluster_scatter.py`: 聚类散点图（UMAP + Plotly，已接进 `src/ui/streamlit_app.py`）
+
+> 本目录曾有 `charts.py`（统计图表，9 个公开符号）。2026-10-06 实测它在 `src/` 内零读者
+> ——报告侧另有自己在用的图表数据面（`src/report/generator.py`），而它的 `charts` 字段
+> **从无生产者填充**——于是 #60 把它连同测试一起删除。重启条件记录在 `docs/ROADMAP.md`。
 
 ### 10. 工具和辅助函数
 

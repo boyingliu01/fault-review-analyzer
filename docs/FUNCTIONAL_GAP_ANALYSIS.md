@@ -87,7 +87,7 @@
 |------|------|-------------|
 | CLI 批量操作（fetch/analyze/report） | ✅ 已实现 | `src/cli/main.py:17-21` 注册 5 个子应用 |
 | Streamlit 交互式 Web 界面 | ✅ 已实现 | `streamlit_app.py:40-85`（5 个页面） |
-| **可视化报告（Excel 导出 + 聚类散点图、统计图表）** | ⚠️ **PARTIAL** | 散点图（`cluster_scatter.py` UMAP+Plotly）与统计图表（`charts.py`）已实现；但 **Excel 导出完全缺失**（全仓 grep openpyxl/xlsx 0 匹配）。报告仅 Markdown/HTML/PDF/JSON |
+| **可视化报告（Excel 导出 + 聚类散点图、统计图表）** | ⚠️ **PARTIAL** | **散点图**在产：`src/visualization/cluster_scatter.py`（UMAP+Plotly），已接进 UI（`src/ui/streamlit_app.py:293`）。**Excel 导出已实现**：`src/report/generator.py:1082 _export_excel` 写摘要/图表数据/表格三 sheet，`--format excel` 经 `parse_report_format` 可达，openpyxl 是核心依赖（`pyproject.toml:65`）——本行原写的"**Excel 导出完全缺失**（全仓 grep openpyxl/xlsx 0 匹配）"是**过期事实**，已于 2026-10-06 更正。真缺的是**统计图表的数据生产环节**：`ReportData.charts`（`src/report/generator.py:126`）在 `src/` 内**只有读取、没有任何赋值方**（`git grep charts -- src` 的 18 处命中除那条字段声明外全是读取），故 Excel 的"图表数据"sheet 恒走"暂无图表数据"分支；曾用于此的 `src/visualization/charts.py` 因零读者于 #60 删除，重启条件见 `docs/ROADMAP.md` §9 |
 | **REST API 端点** | ⚠️ **PARTIAL** | 端点存在但**路径与规范不一致**：无 `/api/v1` 前缀（全部在根路径）；无 `GET /api/v1/tasks/{id}/result`（最接近为 `GET /reports/{task_id}`）；**无 `/ready` 健康检查**（仅 `/health`）；`GET /clusters` 读内存缓存 `_cluster_cache` 但**无任何路由填充它** → 实际恒为空列表，`GET /clusters/{id}` 恒 404 |
 | **反馈循环（RecurrencePattern、recurrence_detector.py）** | ⚠️ **PARTIAL** | Feedback 模型/管理器/SQLite 持久化/API/重训触发器均已实现；但 **`RecurrencePattern` 模型缺失**、**`recurrence_detector.py` 不存在**、模型命名为 `Feedback` 而非 `FeedbackRecord` |
 
