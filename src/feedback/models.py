@@ -1,11 +1,13 @@
 """反馈数据模型"""
 
+import hashlib
 import uuid
+from collections.abc import Iterable
 from datetime import datetime
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class FeedbackType(str, Enum):
@@ -74,10 +76,29 @@ class FeedbackStatsResponse(BaseModel):
     positive_ratio: float
 
 
+def pattern_fingerprint(task_ids: Iterable[str]) -> str:
+    """复发模式的内容指纹：排序后 task_ids 的 SHA-256 前 12 位十六进制。
+
+    指纹只依赖**成员集合**（先排序，故与输入顺序无关），所以：
+
+    - 同一族故障重跑一次分析 ⇒ 同一 `pattern_id`，可跨请求/跨批次作跟踪键；
+    - 成员不同 ⇒ 不同 `pattern_id`。
+
+    这里是 `pattern_id` 与 `RecurrenceDetector._pattern_name` 的**唯一**指纹来源
+    （#38 已把 name 改成内容派生，两处各算一遍迟早漂移）。
+    """
+    payload = "\x1f".join(sorted(str(tid) for tid in task_ids)).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()[:12]
+
+
 class RecurrencePattern(BaseModel):
     """复发模式 - 检测到的重复故障模式"""
 
-    pattern_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    # issue #61：语义定为**模式指纹**，不是实例 UUID。复发检测的用途是"同一族故障
+    # 跨次分析关联回同一模式"，而 `uuid4()` 每次构造都是新值 ⇒ 同一模式重跑一次就
+    # 换一个 id，面板/告警按它去重必然把一族散成 N 条。字段名与语义不符属"能骗人
+    # 的字段"（同 #28 已删的 llm.provider），故默认留空、由成员集合派生。
+    pattern_id: str = ""
     name: str  # 模式名称
     description: str = ""  # 模式描述
     keywords: list[str] = Field(default_factory=list)  # 模式关键词
@@ -89,6 +110,12 @@ class RecurrencePattern(BaseModel):
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)  # 置信度
     severity: str = Field(default="medium")  # 严重程度: high/medium/low
     metadata: dict[str, Any] = Field(default_factory=dict)  # 额外元数据
+
+    @model_validator(mode="after")
+    def _fill_pattern_fingerprint(self) -> "RecurrencePattern":
+        if not self.pattern_id:
+            self.pattern_id = pattern_fingerprint(self.task_ids)
+        return self
 
 
 class RecurrencePatternListResponse(BaseModel):

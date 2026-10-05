@@ -6,6 +6,29 @@
 
 ## [Unreleased]
 
+### fix(feedback,#61): `pattern_id` 语义定为内容指纹——此前每次 uuid4() 让它无法作复发跟踪主键
+
+`src/feedback/models.py` 的 `pattern_id` 原本是 `default_factory=lambda: str(uuid.uuid4())`，
+字段名叫"模式标识"、行为却是"实例标识"——**能骗人的字段**（与 #28 已删的 `llm.provider`
+同族）。#38 当时只把 `name` 改成内容派生，并在注释里点破了"id 同样不能作跟踪键"，却没动它。
+
+真实后果：`GET /recurrences` 每次调用都现场重算（`routes/feedback.py:191`），同一族故障
+每请求拿一个新 id ⇒ 面板/告警按 id 去重必然把一族散成 N 条，跨批次跟踪（#51）以它为 join
+键必然失效。
+
+处置（AC1 选"模式指纹"，非改名）：新增 `pattern_fingerprint(task_ids)` = **排序后**成员集合
+的 SHA-256 前 12 位，`pattern_id` 默认留空、由 `model_validator(mode="after")` 补齐（调用方
+显式给值不覆盖）；`RecurrenceDetector._pattern_name` 改为复用同一函数，删掉它自带的那份
+`hashlib` 计算——id 与 name 从此同一个来源，`name == f"复发模式 #{pattern_id}"`。
+成员集合是同一性：与输入顺序无关（#38 的顺序不变性锁继续成立），加一个成员即换指纹。
+
+判据（`tests/feedback/test_pattern_id_fingerprint.py`，10 条，双向）：同族两次构造必同值、
+成员顺序不影响、成员集合不同必不同值、形态必须是 12 位十六进制（uuid 是 36 位带连字符）、
+显式 id 不被覆盖、跨 detector 实例/跨顺序一致、name 与 id 同后缀，外加一条文本锁
+"检测器内不得再出现 hashlib/sha256"。变异验证：把默认值改回 uuid4 ⇒ 6 条判据红。
+
+默认集合全量（2026-10-06，`pytest -q --cov=src`）：**2676 passed / 2 skipped / 89.20%**。
+
 ### fix(report,#64): 单故障报告两处"缺失与空外观一致"——同名根因标题重复 + 规范匹配为空时整节消失
 
 真实链路实测（任务 `11748712`，2026-10-05）暴露渲染层两处：
