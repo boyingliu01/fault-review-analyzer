@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
 from loguru import logger
 
 from src.analyzer.image_evidence import (
@@ -14,8 +15,6 @@ from src.analyzer.image_evidence import (
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
 DESC_WITH_IMAGES = """### 重现步骤：
 ![image.png](${tenantCosEndpoint}/cos-devspace/task/default_add/1330f133-b86f-485c-91db-0b67dcdc1197/image.png)
@@ -132,3 +131,53 @@ def asyncio_run(coro):
     import asyncio
 
     return asyncio.run(coro)
+
+
+class TestEvidenceCacheIsAtomicWrite:
+    """#60：图片证据缓存必须走 `atomic_write_json`，不许回到裸 `write_text`。
+
+    为什么值得单独锁：这份缓存是**视觉模型读图的结果**，重写一次要花真钱。裸
+    `write_text` 被中断会留下半截 JSON，下一次 `_load_evidence` 的 `json.loads`
+    抛错 ⇒ 静默重跑读图，而且失败外观与"这张单没截图"完全一致。
+    """
+
+    def test_save_writes_valid_json_without_tmp_leftover(self, tmp_path: Path) -> None:
+        import json
+
+        payload = {"urId": 900001, "image_evidence": [{"image": "a.png", "content": "中文证据"}]}
+        ImageEvidenceExtractor(out_dir=tmp_path)._save_evidence(900001, payload)
+
+        fp = tmp_path / "900001" / "image_evidence.json"
+        assert json.loads(fp.read_text(encoding="utf-8")) == payload
+        assert not list(fp.parent.glob("*.tmp")), "原子写完成后不应残留 .tmp"
+
+    def test_interrupted_write_keeps_the_old_cache_intact(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """写入中途失败时，目标文件必须还是**上一次的完整 JSON**（而不是半截）。
+
+        判据是"这条路径是不是原子替换"，不是"有没有报错"：把 `Path.write_text` 换成
+        "先写半截再抛 OSError"，裸 `write_text` 的实现会当场把目标文件写坏，
+        `atomic_write_json` 只会毁掉同目录的 `.tmp`。
+        """
+        import json
+        import pathlib
+
+        extractor = ImageEvidenceExtractor(out_dir=tmp_path)
+        old = {"urId": 900002, "image_evidence": [{"image": "old.png", "content": "旧结果"}]}
+        extractor._save_evidence(900002, old)
+        fp = tmp_path / "900002" / "image_evidence.json"
+        assert json.loads(fp.read_text(encoding="utf-8")) == old
+
+        def half_then_boom(self: pathlib.Path, content: str, *a: object, **k: object) -> None:
+            with open(self, "w", encoding="utf-8") as fh:
+                fh.write(content[: max(len(content) // 2, 1)])
+            raise OSError("simulated interrupt")
+
+        monkeypatch.setattr(pathlib.Path, "write_text", half_then_boom)
+        with pytest.raises(OSError):
+            extractor._save_evidence(900002, {"urId": 900002, "image_evidence": []})
+
+        assert json.loads(fp.read_text(encoding="utf-8")) == old, (
+            "缓存被写坏了 ⇒ 下次读图白跑一遍；说明这条落盘路径不是原子替换"
+        )

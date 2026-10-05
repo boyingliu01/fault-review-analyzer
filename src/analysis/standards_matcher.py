@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from loguru import logger
 
+from src.utils.atomic_io import atomic_write_json
+
 if TYPE_CHECKING:
     from src.embedding.generator import EmbeddingGenerator
     from src.knowledge.manager import StandardsManager
@@ -304,12 +306,13 @@ class StandardsMatcher:
     def _save_embedding_cache(self) -> None:
         """保存规范embedding缓存到磁盘。"""
         try:
-            self._cache_dir.mkdir(parents=True, exist_ok=True)
             data = {
                 rid: {"hash": h, "embedding": emb}
                 for rid, (h, emb) in (self._rule_embeddings or {}).items()
             }
-            self._emb_cache_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            # 原子写：这份缓存是**已付费 embedding 调用**的产物，半截 JSON 会让下一次
+            # 加载整块失败并静默重算全部规则（src/utils/atomic_io.py 的立模块动机）
+            atomic_write_json(self._emb_cache_file, data, indent=None)
         except Exception as e:
             logger.warning(f"规范embedding缓存保存失败: {e}")
 

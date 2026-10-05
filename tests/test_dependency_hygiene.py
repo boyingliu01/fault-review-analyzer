@@ -5,6 +5,12 @@
 `src/analysis/clustering.py` 在顶层 `import hdbscan` / `sklearn`，单故障复盘
 链路就会被拖进聚类依赖栈（skill 封装要求单任务安装不含这些包）。
 
+⚠️ 那个模块本身已在 #60 删除（`src/` 内零读者的重复实现），但**本文件的锁不是**：
+"单任务安装面不得拉起聚类族"是持续契约，读者换成了 `src/analysis/__init__.py` 现在
+re-export 的那几个模块，以及将来任何新加进去的 re-export。所以这里的判据一律写成
+"import 之后 `sys.modules` 里不许出现 FORBIDDEN_ON_SINGLE_TASK_PATH"，而不是
+"某个文件不许 import hdbscan"——前者对未来的改动仍然判假，后者会随文件消失变空转。
+
 必须在**子进程**中测：pytest 进程内其他测试模块早已把 hdbscan/sklearn 载入
 sys.modules，在当前进程断言恒为假阴性。
 """
@@ -155,14 +161,20 @@ class TestSingleTaskDependencyBoundary:
         )
 
     def test_clustering_still_importable_on_demand(self) -> None:
-        """反向保险：延迟导入不等于不可用，真正调用聚类时必须能拿到 hdbscan。"""
+        """反向保险：延迟导入不等于不可用，真正调用聚类时必须能拿到 hdbscan。
+
+        #60 删掉的是 `src/analysis/clustering.py`（零读者的重复实现），聚类唯一事实源
+        一直是 `src/clustering/analyzer.py::ClusterAnalyzer`——本锁跟着换到真实调用面，
+        否则"惰性可用"这件事会随被删模块一起失去守护。
+        """
         script = """
 import sys
-import src.analysis
+import numpy as np
+import src.clustering
 assert 'hdbscan' not in {m.split('.')[0] for m in sys.modules}
-from src.analysis import ClusteringAnalyzer
-data = [[float(i), float(i % 3)] for i in range(12)]
-result = ClusteringAnalyzer().cluster_hdbscan(data, min_cluster_size=3, min_samples=1)
+from src.clustering import ClusterAnalyzer
+data = np.array([[float(i), float(i % 3)] for i in range(12)])
+result = ClusterAnalyzer(min_cluster_size=3, min_samples=1).fit_predict(data)
 assert 'hdbscan' in {m.split('.')[0] for m in sys.modules}
 print(result.n_clusters)
 """

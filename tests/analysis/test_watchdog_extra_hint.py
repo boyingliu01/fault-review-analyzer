@@ -17,6 +17,11 @@
   它只在"源码里没有 `rules-watch` 字样"时 `warnings.warn`，**不 assert** ⇒
   缺口一修，警告消失、测试恒绿，缺口也不再被登记（"只报不红"的门禁）。
   G6 已把它改成**双向判据**（见该文件的 `TestWatchdogImportSiteHintIsWired`）。
+  ⚠️ **#60 更新（2026-10-06）**：那个文件随 `src/analysis/explainability.py` 一起删除，
+  于是"锁另一个测试文件里有没有 assert"这种**元锁**失去了宿主（它此前正是靠读那个文件
+  的 AST 判假的）。本文件的四个方向把同一件事**就地**锁住（缺件必红、装了必绿、
+  消息必带 extra 名、helper 换回裸 import 必转红），所以契约没有变松——**删的是宿主，
+  不是判据**。若将来要恢复那条元锁，请锁本仓仍在的锁面，不要再指向已删除的文件。
 
 本文件是那一处的**独立锁面**，四个方向都验：
 
@@ -27,8 +32,7 @@
 
 行为验证一律走**子进程 + `sys.meta_path` import hook**，而不是改本机环境：
 本机 watchdog **恰好装着**，若写"依赖本机缺件"的断言，装上/卸掉 watchdog 的机器上
-就会变成假绿或假红。这与 `tests/analysis/test_explainability_optional_deps.py`
-的做法同源。
+就会变成假绿或假红（#44 与 #54 都踩过这一类；本仓口径见 AGENTS.md 的"判据一律写命令"）。
 """
 
 from __future__ import annotations
@@ -256,31 +260,3 @@ class TestCallSiteUsesTheSingleExistingImplementation:
                 "`import_optional` 外面仍包着手写的 try/except —— 那会吃掉 "
                 "OptionalDependencyError 的类型与属性"
             )
-
-
-class TestG5GapRegistryIsNowBidirectional:
-    """G6 对 G5 那条"只报不红"缺口登记测试的收口。"""
-
-    def test_g5_registry_test_now_asserts(self) -> None:
-        """`test_watchdog_import_site_is_declared_but_message_is_terse` 必须**有 assert**。
-
-        G5 原版只在缺口存在时 `warnings.warn`、不 assert ⇒ 缺口一修就恒绿，
-        缺口本身也不再被登记（本批在删的那类"只报不红"门禁）。G6 已改为双向判据。
-        """
-        path = REPO_ROOT / "tests" / "analysis" / "test_explainability_optional_deps.py"
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        target = next(
-            (
-                node
-                for node in ast.walk(tree)
-                if isinstance(node, ast.FunctionDef)
-                and node.name == "test_watchdog_import_site_is_declared_but_message_is_terse"
-            ),
-            None,
-        )
-        assert target is not None, (
-            "G5 的缺口登记测试 `test_watchdog_import_site_is_declared_but_message_is_terse` 消失了；"
-            "它应被改成双向判据而不是删除"
-        )
-        asserts = [n for n in ast.walk(target) if isinstance(n, ast.Assert)]
-        assert asserts, "该测试仍然没有 assert ⇒ 它只能'报'不能'红'，缺口修好后会永久假绿"
