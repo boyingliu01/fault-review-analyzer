@@ -187,9 +187,29 @@ Key config sections:
 
 ### 开发规范文档
 
-**浩鲸Java编码规范**：`docs/浩鲸在线规范库.pdf`（212页）
+**浩鲸Java编码规范**：文本事实源是 `docs/规范库内容.txt`（已入库），结构化产物是
+`data/standards/production/*_standards.json`（143 条 java + 40 条 security = 183 条）。
 
-**关键规范章节**：
+🔴 **#63 已核实的边界（2026-10-06）**：入库那 143 条**不是**当前 `scripts/parse_standards.py`
+从登记输入能跑出来的结果——重跑只得 **132** 条，另有 **11 条**只在入库文件里（其中 3 条
+连来源都定位不到），116 条存在字段漂移，8 条带着 PDF 页脚串（"版权所有"等）⇒ 入库那份出自
+更早的"直接吃 PDF 文本层"的管道。**引用规范库时不得再说"143 条=源 PDF 完整提取"。**
+逐条出处状态在这里判假：
+
+```bash
+python scripts/gen_standards_provenance.py --check      # 清单 == 现实（含逐条理由）
+python scripts/gen_standards_provenance.py --stability  # 重跑两次 byte 一致（AC1）
+python scripts/gen_standards_provenance.py --write      # 规范/输入/登记表变过后重生成
+```
+
+清单产物 `data/standards/production/standards_provenance.json` **随规范库一起入库**，
+且**故意不匹配** `*_standards.json`（那个 glob 是运行时装载面与测试取证面）。
+改规范库或改 `parse_standards.py` 之后必须重生成并一起提交，否则
+`tests/knowledge/test_standards_provenance.py` 当场判红（清单陈旧与静默缩水都能报）。
+
+**关键规范章节**（⚠️ 下表取自**未入库**的 `docs/浩鲸在线规范库.pdf`（212 页）文本层，
+该 PDF 不在 git 索引里 ⇒ 换机无法逐字复核，章节↔id 的对应关系属"仅 id 字面串可辨认"，
+不是已核实事实。逐条可复核的出处一律看上面那份清单）：
 - 2.1 集合处理（J000000-J000013）：hashCode/equals、subList、Map遍历、ConcurrentModificationException等
 - 2.2 并发处理（J000014）：单例线程安全
 - 3.1 内存管理（J000107-J000113）：对象引用、内存回收、SQL拼装
