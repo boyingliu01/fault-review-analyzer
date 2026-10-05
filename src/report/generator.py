@@ -13,6 +13,10 @@ from src.core.exceptions import ReportGenerationError
 from src.utils.helpers import normalize_evidence
 
 from .models import BatchReport, BatchReviewReport, ClusterReport
+from .standards_wording import build_match_note
+
+# #64 现象 A 的渲染形状：一个类别标题 + 该类别下的根因列表（顺序即首次出现顺序）。
+RootCauseGroup = dict[str, Any]
 
 
 class ReportType(Enum):
@@ -221,16 +225,21 @@ DEFAULT_TEMPLATE = """# 故障复盘分析报告
 {% endfor %}
 {% endif %}
 
-{% if standard_matches %}
+{% if standards_section_visible %}
 ## 规范匹配
 
 故障分析结论与研发规范库的语义匹配结果：
-
+{% if standards_match_note %}
+> {{ standards_match_note }}
+{% endif %}
 {% for match in standard_matches %}
 - **{{ match.rule_id }} {{ match.rule_title }}** [{{ '违反' if match.relation == 'violated' else '相关' }}] ({{ match.level }}) - 置信度: {{ "%.0f%%"|format(match.confidence * 100) }} - 相似度: {{ "%.2f"|format(match.similarity) }}
   {% if match.evidence %}证据: {{ match.evidence }}{% endif %}
 
 {% endfor %}
+{% if not standard_matches %}
+- 本次无匹配条款
+{% endif %}
 {% endif %}
 
 {% if labels %}
@@ -246,9 +255,10 @@ DEFAULT_TEMPLATE = """# 故障复盘分析报告
 {% if root_causes %}
 ## 根因分析
 
-{% for cause in root_causes %}
-### {{ cause.cause_type }}
+{% for group in root_cause_groups %}
+### {{ group.cause_type }}
 
+{% for cause in group.causes %}
 {{ cause.description }}
 
 **证据**:
@@ -259,6 +269,7 @@ DEFAULT_TEMPLATE = """# 故障复盘分析报告
   - 结论域复审: {{ '复审确认' if cause.conclusion_verdict == 'confirmed' else ('专家分歧，待人工裁决' if cause.conclusion_verdict == 'diverged' else '复审撤销') }}{% if cause.conclusion_reason %} — {{ cause.conclusion_reason | truncate(200) }}{% endif %}
 {% endif %}
 
+{% endfor %}
 {% endfor %}
 {% endif %}
 
@@ -541,10 +552,13 @@ h3 { color: #4a5568; }
 </div>
 {% endif %}
 
-{% if standard_matches %}
+{% if standards_section_visible %}
 <div class="section">
 <h2>规范匹配</h2>
 <p>故障分析结论与研发规范库的语义匹配结果：</p>
+{% if standards_match_note %}
+<p class="violation">{{ standards_match_note }}</p>
+{% endif %}
 {% for match in standard_matches %}
 <div class="match">
 <p><strong>{{ match.rule_id }} {{ match.rule_title }}</strong> [{{ '违反' if match.relation == 'violated' else '相关' }}] ({{ match.level }}) - 置信度: {{ "%.0f%%"|format(match.confidence * 100) }} - 相似度: {{ "%.2f"|format(match.similarity) }}</p>
@@ -553,6 +567,9 @@ h3 { color: #4a5568; }
 {% endif %}
 </div>
 {% endfor %}
+{% if not standard_matches %}
+<p class="meta">本次无匹配条款</p>
+{% endif %}
 </div>
 {% endif %}
 
@@ -568,9 +585,10 @@ h3 { color: #4a5568; }
 {% if root_causes %}
 <div class="section">
 <h2>根因分析</h2>
-{% for cause in root_causes %}
+{% for group in root_cause_groups %}
+<h3>{{ group.cause_type }}</h3>
+{% for cause in group.causes %}
 <div class="root-cause">
-<h3>{{ cause.cause_type }}</h3>
 <p>{{ cause.description }}</p>
 {% if cause.evidence %}
 <p><strong>证据:</strong></p>
@@ -584,6 +602,7 @@ h3 { color: #4a5568; }
 <p class="meta">结论域复审: {{ '复审确认' if cause.conclusion_verdict == 'confirmed' else ('专家分歧，待人工裁决' if cause.conclusion_verdict == 'diverged' else '复审撤销') }}{% if cause.conclusion_reason %} — {{ cause.conclusion_reason | truncate(200) }}{% endif %}</p>
 {% endif %}
 </div>
+{% endfor %}
 {% endfor %}
 </div>
 {% endif %}
@@ -703,6 +722,23 @@ def normalize_degradations(
     return notes
 
 
+def group_root_causes(causes: Iterable[dict[str, Any]]) -> list[RootCauseGroup]:
+    """按 `cause_type` 分组，**保留首次出现顺序**（#64 现象 A）。
+
+    为什么不用模板里的 `root_causes | groupby('cause_type')`（实测否决）：jinja 的
+    `groupby` 先做 `sorted()`，类别于是变成**字典序**——`测试遗漏`(U+6D4B) 排在
+    `设计遗漏`(U+8BBE) 前面。根因列表本身是按重要性排的，把它的顺序换成 Unicode 码点序
+    就是悄悄丢信息，所以分组挪到 Python 侧，模板只渲染 `root_cause_groups`。
+
+    类型标签缺失的根因归到"未分类"，不另起一个空标题（空标题在目录里是一个跳不到的锚点）。
+    """
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for cause in causes:
+        cause_type = str(cause.get("cause_type") or "").strip() or "未分类"
+        groups.setdefault(cause_type, []).append(cause)
+    return [{"cause_type": cause_type, "causes": items} for cause_type, items in groups.items()]
+
+
 def build_single_report_payload(
     task_data: dict[str, Any],
     segments: list[dict[str, Any]] | None = None,
@@ -716,6 +752,7 @@ def build_single_report_payload(
     delphi_review: dict[str, Any] | None = None,
     improvements: list[dict[str, Any]] | None = None,
     degradations: Iterable[Any] | None = None,
+    standards_match_mode: str | None = None,
     generated_at: str = "",
 ) -> dict[str, Any]:
     """单故障报告的唯一渲染载荷。
@@ -731,7 +768,21 @@ def build_single_report_payload(
     文案（`str`），经 `normalize_degradations` 归一。它进 JSON、进 HTML 的顶部区块、
     也进 markdown——**因为实际用法是把文件转发出去，手册不会跟着走**。缺省是空列表
     （不是 None）：老缓存/旧调用点读出来也是 `[]`。
+
+    `standards_match_mode`（#64 现象 B）是规范匹配的**成因**（向量精排 / 仅相似度 /
+    关键词降级 / 无候选 / 空查询），由 `StandardsMatchResult.match_mode` 原样带出。
+    它决定"规范匹配"这一节**是否渲染**与**如何解释空结果**：
+    `None` = 匹配阶段没跑（开关关闭或老缓存）⇒ 整节不出现；非 `None` ⇒ 节必须在，
+    即使 `standard_matches` 为空。说明文案取自 `standards_wording`，模板只渲染变量。
     """
+    normalized_causes = [
+        {**rc, "evidence": normalize_evidence(rc.get("evidence"))} for rc in (root_causes or [])
+    ]
+    # 证据形状归一（#14）：`RootCause.evidence` 注解是 list[str]，但 LLM 常输出一整段
+    # 字符串，而 dataclass 不做运行时校验 —— 字符串一路传到模板的
+    # `{% for ev in cause.evidence %}` 就**逐字符**成条（旧的快照基线正是把这个渲染
+    # 当成了正确结果）。归一放在载荷这一层：四种格式都从这里出，历史缓存里的脏形状也
+    # 一并覆盖，不必在 markdown/HTML 两份模板各写一遍 string 判断。不改调用方对象。
     return {
         "task_data": task_data,
         "task_id": task_data.get("task_id", 0),
@@ -739,19 +790,23 @@ def build_single_report_payload(
         "summary": task_data.get("summary", ""),
         "segments": segments or [],
         "labels": labels or [],
-        # 证据形状归一（#14）：`RootCause.evidence` 注解是 list[str]，但 LLM 常输出一整段
-        # 字符串，而 dataclass 不做运行时校验 —— 字符串一路传到模板的
-        # `{% for ev in cause.evidence %}` 就**逐字符**成条（旧的快照基线正是把这个渲染
-        # 当成了正确结果）。归一放在载荷这一层：四种格式都从这里出，历史缓存里的脏形状也
-        # 一并覆盖，不必在 markdown/HTML 两份模板各写一遍 string 判断。不改调用方对象。
-        "root_causes": [
-            {**rc, "evidence": normalize_evidence(rc.get("evidence"))} for rc in (root_causes or [])
-        ],
+        "root_causes": normalized_causes,
+        # #64 现象 A：模板按"类别 → 该类别的根因"渲染，标题集合因此无重复。
+        # 分组不放模板（jinja 的 `groupby` 会先 `sorted()`，把模型给的排序换成字典序）。
+        # ⚠️ 它是 `root_causes` 的**同一批对象**换个形状，不是新增信息 —— JSON 读者二选一即可。
+        "root_cause_groups": group_root_causes(normalized_causes),
         "suggestions": suggestions or [],
         "improvements": improvements or [],
         "violations": violations or [],
         "code_change_analysis": code_change_analysis,
         "standard_matches": standard_matches or [],
+        # #64：模式与说明成对出现。判据是 `标准条款非空 或 跑过匹配`——只看空列表不行
+        # （空列表恰是四种成因共有的外观），只看模式也不行（老缓存/旧调用点只给条款不给模式）。
+        "standards_match_mode": standards_match_mode,
+        "standards_section_visible": bool(standard_matches) or standards_match_mode is not None,
+        "standards_match_note": build_match_note(
+            standards_match_mode, has_matches=bool(standard_matches)
+        ),
         "conclusion_review": conclusion_review,
         "delphi_review": delphi_review,
         "degradations": normalize_degradations(degradations),
@@ -808,6 +863,7 @@ class ReportGenerator:
         delphi_review: dict[str, Any] | None = None,
         improvements: list[dict[str, Any]] | None = None,
         degradations: Iterable[Any] | None = None,
+        standards_match_mode: str | None = None,
     ) -> str:
         """Generate a single task analysis report."""
         payload = build_single_report_payload(
@@ -823,6 +879,7 @@ class ReportGenerator:
             delphi_review=delphi_review,
             improvements=improvements,
             degradations=degradations,
+            standards_match_mode=standards_match_mode,
             generated_at=self._get_timestamp(),
         )
 

@@ -599,8 +599,8 @@ class TestRequirementContextReachesProductionChain:
         pipeline._deep_root_cause_analyzer = fake  # type: ignore[assignment]
         api_client = AsyncMock()
         api_client.get_fault_analysis = AsyncMock(return_value={})
-        pipeline._api_client = api_client  # type: ignore[assignment]
-        pipeline._image_evidence_extractor = MagicMock(  # type: ignore[assignment]
+        pipeline._api_client = api_client
+        pipeline._image_evidence_extractor = MagicMock(
             get_image_evidence=AsyncMock(return_value="")
         )
         return pipeline, fake
@@ -627,8 +627,8 @@ class TestRequirementContextReachesProductionChain:
 
         pipeline = _make_pipeline()
         pipeline._deep_root_cause_analyzer = self._RecordingDeepAnalyzer()  # type: ignore[assignment]
-        pipeline._api_client = None  # type: ignore[assignment]
-        pipeline._image_evidence_extractor = MagicMock(  # type: ignore[assignment]
+        pipeline._api_client = None
+        pipeline._image_evidence_extractor = MagicMock(
             get_image_evidence=AsyncMock(return_value="")
         )
         with patch.object(
@@ -813,15 +813,31 @@ class TestOrchestrationOnlyDelegates:
 
     @pytest.mark.asyncio
     async def test_standards_match_only_overwrites_on_hit(self) -> None:
-        """无命中不覆写：复用链路带来的既有匹配记录不能被空列表冲掉。"""
+        """无命中不覆写：复用链路带来的既有匹配记录不能被空列表冲掉。
+
+        #64 的另一半：即便**没有**覆写条款，本次跑过的成因仍要写回——否则报告会因为
+        `standards_match_mode is None` 把整节藏掉，"本次没匹配到"又变回看不见。
+        """
         pipeline = _make_pipeline()
-        pipeline._get_standards_handler().match = AsyncMock(return_value=[])
+        pipeline._get_standards_handler().match = AsyncMock(return_value=([], "no_candidates"))
         existing = [{"rule_id": "S1"}]
         result = PipelineResult(task_id=1, standard_matches=existing)
 
         await pipeline._match_standards(self._task(), result)
 
         assert result.standard_matches == existing
+        assert result.standards_match_mode == "no_candidates"
+
+    @pytest.mark.asyncio
+    async def test_standards_switch_off_leaves_mode_none(self) -> None:
+        """开关关掉时成因必须留在 None：报告据此**不渲染**该节，而不是渲染一条"没匹配到"。"""
+        pipeline = _make_pipeline(match_standards=False)
+        pipeline._get_standards_handler().match = AsyncMock(return_value=([], "no_candidates"))
+        result = PipelineResult(task_id=1)
+
+        await pipeline._match_standards(self._task(), result)
+
+        assert result.standards_match_mode is None
 
     @pytest.mark.asyncio
     async def test_standards_switch_off_skips_matcher_construction(self) -> None:
@@ -835,6 +851,29 @@ class TestOrchestrationOnlyDelegates:
         assert pipeline._standards_matcher is None, (
             "开关关掉就不该建 matcher（连带 embedding 配置）"
         )
+
+    def test_report_delegation_forwards_match_mode(self) -> None:
+        """#64：`_generate_report` 与 `rerender_result_report` 各有一处传参，任一处写漏都无痕。
+
+        漏传 `standards_match_mode` 的表现不是报错，而是"规范匹配"节在真实报告里**静默
+        消失**（模式退回 None ⇒ 模板判不可见）——正是本单要消灭的那类外观，所以要钉住
+        两头：handler 收到的 kwargs、以及 result → 渲染入参的映射。
+        """
+        pipeline = _make_pipeline()
+        handler = pipeline._get_report_handler()
+        handler.generate_report = MagicMock(return_value="report")
+
+        pipeline._generate_report(
+            {"task_id": 1}, {"segments": []}, None, None, standards_match_mode="no_candidates"
+        )
+        assert handler.generate_report.call_args.kwargs["standards_match_mode"] == "no_candidates"
+
+        result = PipelineResult(task_id=1, standards_match_mode="keyword_degraded_no_match")
+        pipeline._pipeline_config.generate_report = True
+        with patch.object(pipeline, "_generate_report") as gen:
+            gen.return_value = "report"
+            pipeline.rerender_result_report({"task_id": 1}, result)
+        assert gen.call_args.kwargs["standards_match_mode"] == "keyword_degraded_no_match"
 
     def test_improvements_delegate_uses_the_single_implementation(self) -> None:
         """在线复盘与离线脚本必须同源：口径写在 regenerate_improvements 里。"""

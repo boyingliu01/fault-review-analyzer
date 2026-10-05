@@ -28,6 +28,8 @@ _ANALYSIS_FIELDS = (
     "violations",
     "code_change_analysis",
     "standard_matches",
+    # #64：缓存里存了成因才能渲染"为什么这一节是空的"；老缓存没这个键 ⇒ None ⇒ 整节不出现
+    "standards_match_mode",
     "conclusion_review",
     "delphi_review",
     "improvements",

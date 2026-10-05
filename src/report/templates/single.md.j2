@@ -85,16 +85,21 @@
 {% endfor %}
 {% endif %}
 
-{% if standard_matches %}
+{% if standards_section_visible %}
 ## 规范匹配
 
 故障分析结论与研发规范库的语义匹配结果：
-
+{% if standards_match_note %}
+> {{ standards_match_note }}
+{% endif %}
 {% for match in standard_matches %}
 - **{{ match.rule_id }} {{ match.rule_title }}** [{{ '违反' if match.relation == 'violated' else '相关' }}] ({{ match.level }}) - 置信度: {{ "%.0f%%"|format(match.confidence * 100) }} - 相似度: {{ "%.2f"|format(match.similarity) }}
   {% if match.evidence %}证据: {{ match.evidence }}{% endif %}
 
 {% endfor %}
+{% if not standard_matches %}
+- 本次无匹配条款
+{% endif %}
 {% endif %}
 
 {% if labels %}
@@ -110,9 +115,10 @@
 {% if root_causes %}
 ## 根因分析
 
-{% for cause in root_causes %}
-### {{ cause.cause_type }}
+{% for group in root_cause_groups %}
+### {{ group.cause_type }}
 
+{% for cause in group.causes %}
 {{ cause.description }}
 
 **证据**:
@@ -123,6 +129,7 @@
   - 结论域复审: {{ '复审确认' if cause.conclusion_verdict == 'confirmed' else ('专家分歧，待人工裁决' if cause.conclusion_verdict == 'diverged' else '复审撤销') }}{% if cause.conclusion_reason %} — {{ cause.conclusion_reason | truncate(200) }}{% endif %}
 {% endif %}
 
+{% endfor %}
 {% endfor %}
 {% endif %}
 
