@@ -542,7 +542,7 @@
     {
       "git_tracked": true,
       "path": "docs/规范库内容.txt",
-      "sha256": "28a58f7eb8406813492e676043427cdab3eddb3675ce54afdc1b2af5dac02e1b"
+      "sha256": "af63252e375011d45dc98729fa7ca6d95a2b85f9b64fdb49a189d6493c752c42"
     }
   ],
   "schema": "standards-provenance-v1",

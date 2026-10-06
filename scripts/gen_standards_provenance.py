@@ -123,7 +123,9 @@ UNACCOUNTED_RULES: dict[str, dict[str, str]] = {
 
 
 def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    # LF 归一：哈希标识"内容"而非"检出字节"。同一份 CRLF 文件在 Windows 检出是 CRLF、
+    # 在 Linux 检出是 LF，裸 read_bytes 的哈希换机必不等（2026-10-06 CI 三版本实测）。
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 def _git_tracked(rel: str, root: Path) -> bool:

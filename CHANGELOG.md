@@ -6,6 +6,28 @@
 
 ## [Unreleased]
 
+### fix(ci): Linux 上两条"开发机才绿"的测试——provenance 哈希没归一换行、sprint-gate 夹具被 `pathsep` 劈碎
+
+推送 f865bbb 后 CI run 37453395766：lint/type/secret/smoke 全绿，test job 在 3.10/3.11/3.12
+（Linux）**同一批用例全红**，而本机 Windows 全绿——正是走查专家点名的"宿主依赖"类的现行犯。两条根因：
+
+- **`gen_standards_provenance.py::_sha256` 对工作区原始字节取哈希**：`docs/规范库内容.txt`
+  在 Windows 检出是 CRLF、在 Linux 检出是 LF ⇒ 清单里记的 sha256 换机必不等，
+  `test_committed_manifest_matches_a_fresh_build` 与逐条复核双双判红。现先 `replace(b"\r\n", b"\n")`
+  再哈希——哈希标识"内容"而非"检出字节"。清单已按新口径 `--write` 重生成（唯一变化 =
+  那份 CRLF 输入的哈希值；产物 JSON 本就是 LF 不受影响）。**测试侧不再另写哈希**：
+  `test_registered_input_is_tracked_and_hashed` 复用 importlib 加载的 `module._sha256`，
+  归一规则单点维护——本地再抄一份裸 `read_bytes()` 就是下一次换机分叉的种子。
+- **`tests/test_sprint_gate.py` 的 PATH 夹具用 `os.pathsep.join` 拼 Windows 盘符路径**：
+  Linux 的 pathsep 是 `:`，`C:\Users\x\...` 被劈成 `C` 与 `\Users\x\...` 两段 ⇒
+  `assert "C:\\some\\dir" in parts` 恒假。改为按平台给**同构**夹具
+  （win32 用 Windows 路径，其余用 `/home/x/.../WindowsApps` + `/some/dir`），
+  剔除判据（`WindowsApps` 子串）在两侧语义不变；相邻的另一条同款夹具一并修。
+
+实测：`tests/knowledge/test_standards_provenance.py` + `tests/test_sprint_gate.py` 36 passed；
+`python scripts/gen_standards_provenance.py --check` 绿；ruff / mypy（3 个改动文件）干净。
+Linux 侧正确性由 CI 复验（本机无法构造 pathsep=`:` 的环境）。
+
 ### fix(report,deps): Excel 缺件提示指向了一个**从未声明过**的 `[excel]` extra
 
 #60 核对文档事实时顺手实测了 `src/report/generator.py` 的 Excel 导出面，发现两件事：

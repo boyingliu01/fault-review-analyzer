@@ -131,15 +131,17 @@ class TestManifestIsWhatRealitySays:
         "可复现"这句话的前提是输入拿得到。清单曾记录的两份 PDF **未入库**，
         这正是那批入库独有规则无法逐字复核的原因，所以它们只能待在
         `unregistered_inputs` 里（`git_tracked` 必须为 false，谎称已入库就是清单造假）。
+        复核必须用与生成器**同一个** `_sha256`（LF 归一）：本地另写一份裸
+        `sha256(read_bytes())` 会在 LF/CRLF 检出差异上分叉（2026-10-06 CI 实测）。
         """
-        import hashlib
+        module = _load_script(PROVENANCE_SCRIPT, "g63_provenance_hash")
 
         assert provenance["registered_inputs"], "清单没有登记输入 ⇒ '可复现'无主语"
         for item in provenance["registered_inputs"]:
             rel = str(item["path"])
             path = REPO_ROOT / rel
             assert path.is_file(), f"登记输入不在工作区：{rel}"
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            digest = module._sha256(path)
             assert item["sha256"] == digest, f"{rel} 内容与清单哈希不符 ⇒ 输入变过而清单未重生成"
             ls = subprocess.run(
                 ["git", "ls-files", "--error-unmatch", "--", rel],
