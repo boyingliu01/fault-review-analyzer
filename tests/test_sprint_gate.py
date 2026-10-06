@@ -264,11 +264,14 @@ def test_interpreter_dir_leads_path_and_store_stub_is_dropped(
     """`_isolate_path` 必须把测试解释器目录置顶，并剔除 Windows Store 存根目录。
 
     置顶（不是追加）是这条判据的重点：追加时 `python3` 仍可能先命中 WindowsApps 的存根，
-    探测结果就还随宿主 PATH 顺序变。
+    探测结果就还随宿主 PATH 顺序变。夹具路径按平台给**同构**形态——`os.pathsep` 在 Linux
+    是 `:`，Windows 盘符路径会被它劈碎（2026-10-06 CI 三版本实测）。
     """
-    host_path = os.pathsep.join(
-        [r"C:\Users\x\AppData\Local\Microsoft\WindowsApps", "C:\\some\\dir"]
-    )
+    if sys.platform == "win32":
+        store_stub, unrelated = r"C:\Users\x\AppData\Local\Microsoft\WindowsApps", "C:\\some\\dir"
+    else:
+        store_stub, unrelated = "/home/x/AppData/Local/Microsoft/WindowsApps", "/some/dir"
+    host_path = os.pathsep.join([store_stub, unrelated])
     monkeypatch.setenv("PATH", host_path)
 
     result_path = _isolate_path(os.environ["PATH"])
@@ -276,7 +279,7 @@ def test_interpreter_dir_leads_path_and_store_stub_is_dropped(
 
     assert parts[0] == _interpreter_dir(), f"解释器目录未置顶：{parts[:3]}"
     assert not any(_WINDOWS_APPS_HINT in p for p in parts), f"Store 存根目录没被剔除：{parts}"
-    assert "C:\\some\\dir" in parts, "无关宿主目录不应被顺手删掉"
+    assert unrelated in parts, "无关宿主目录不应被顺手删掉"
 
 
 def test_path_isolation_is_the_same_no_matter_how_the_host_looks() -> None:
@@ -284,10 +287,15 @@ def test_path_isolation_is_the_same_no_matter_how_the_host_looks() -> None:
     `_clean_git_env()` 给出的 PATH 必须**首项同为解释器目录且都不含存根目录**。
 
     这就是"同一条命令这次绿那次红"的机理面：判定不依赖宿主有什么。
+    路径同样按平台给同构形态（WindowsApps 子串在两侧都是剔除判据）。
     """
+    if sys.platform == "win32":
+        store_stub = r"C:\Users\x\AppData\Local\Microsoft\WindowsApps"
+    else:
+        store_stub = "/home/x/AppData/Local/Microsoft/WindowsApps"
     variants = [
-        os.pathsep.join([_interpreter_dir(), r"C:\Users\x\AppData\Local\Microsoft\WindowsApps"]),
-        r"C:\Users\x\AppData\Local\Microsoft\WindowsApps",
+        os.pathsep.join([_interpreter_dir(), store_stub]),
+        store_stub,
         "",
     ]
     for host_path in variants:
