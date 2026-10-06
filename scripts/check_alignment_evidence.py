@@ -45,25 +45,33 @@ def _git(*args: str, root: Path = ROOT) -> str:
     return proc.stdout.strip()
 
 
-def _is_ancestor(commit: str, ref: str, root: Path = ROOT) -> bool:
+def _is_ancestor(commit: str, ref: str, root: Path = ROOT) -> bool | None:
     """`commit` 是否是 `ref` 的祖先（含相等）。
 
     为什么不是 `head_commit == HEAD`：Phase 4 之后正常还会继续提交（改文档、补测试），
     严格相等会让门禁**恒红**——那是另一种假门禁。证据与 HEAD 的关系该是"证据在先、
     HEAD 在后"，而"证据属于哪一轮"由 `spec_hash` 判（换一轮 sprint 就换一份规范）。
+
+    三态：True=是祖先；False=merge-base 以 exit 1 判定"不是"；None=git 本身出错
+    （OSError 或 exit 1 以外的码，如引用了仓库里不存在的提交）。None 由调用方按
+    "未知状态当红"处置——把 git 故障混进 False 会把"核对不了"谎报成"不属于这条线"。
     """
     if not commit or not ref:
-        return False
+        return None
     try:
-        subprocess.run(
+        proc = subprocess.run(
             ["git", "merge-base", "--is-ancestor", commit, ref],
             cwd=str(root),
             capture_output=True,
-            check=True,
+            check=False,
         )
-    except (OSError, subprocess.CalledProcessError):
+    except OSError:
+        return None
+    if proc.returncode == 0:
+        return True
+    if proc.returncode == 1:
         return False
-    return True
+    return None
 
 
 def check_evidence(
@@ -99,11 +107,24 @@ def check_evidence(
             f"证据里的 head_commit 是 {recorded_head or '(空)'!r}——生成时没取到提交，"
             "无法判断它属于哪条提交（未知状态按红，#45 AC2 同口径）"
         )
-    elif not _is_ancestor(recorded_head, head_commit_ref, root=root):
+    elif not head_commit_ref:
         problems.append(
-            f"证据已过时：head_commit={recorded_head[:12]} 不是 HEAD"
-            f"（{head_commit_ref[:12] or '未知'}）的祖先——它不属于当前这条线"
+            "无法确定当前 HEAD（git rev-parse 失败）——核对不了证据归属，"
+            "不是证据的错（未知状态按红，#45 AC2 同口径）"
         )
+    else:
+        related = _is_ancestor(recorded_head, head_commit_ref, root=root)
+        if related is None:
+            problems.append(
+                f"无法核对证据归属：git merge-base 判定不了 {recorded_head[:12]} 与"
+                f" HEAD（{head_commit_ref[:12]}）的祖先关系——常为该提交不在本仓库历史，"
+                "git 本身出错也会落在这里（未知状态按红，#45 AC2 同口径）"
+            )
+        elif not related:
+            problems.append(
+                f"证据已过时：head_commit={recorded_head[:12]} 不是 HEAD"
+                f"（{head_commit_ref[:12]}）的祖先——它不属于当前这条线"
+            )
 
     if not spec_path.exists():
         problems.append(

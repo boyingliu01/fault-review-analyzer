@@ -6,6 +6,34 @@
 
 ## [Unreleased]
 
+### fix(review): 走查批 C 三条非阻塞 finding 当场处置（A1/B2/B3），B1 立 #66
+
+走查（批 A/B/C）记录的 follow-up 按"小改直接落地"原则处置：
+
+- **A1（批 A）**：`scripts/check_alignment_evidence.py` 的 `_is_ancestor()` 把
+  git 本身出错（OSError / exit 128 等）与"exit 1 = 真不是祖先"混成一个 False，
+  `_git()` 取不到 HEAD 时还会掉进"证据已过时"的消息分支——读的人会把环境故障
+  误当陈旧证据去修。现三态化：True / False（仅 exit 1）/ None（未知），
+  None 与 rev-parse 失败各自点名"未知状态按红，#45 AC2 同口径"。测试侧：
+  "不相关提交"改用**真孤儿提交**（exit 1 路径，原来的 `"0"*40` 其实走的是
+  git exit 128——正好掩盖了这条缺陷）；新增"提交不存在"与"畸形 `.git` 取不到
+  HEAD"两条锁，后者用畸形 `.git` 文件保证 rev-parse **确定性**失败，不依赖
+  临时目录是否恰好位于某个真仓库之下（又一个宿主依赖盲区）。
+- **B2（批 B）**：清单 `registered_inputs`/`unregistered_inputs` 与脚本
+  `REGISTERED_INPUTS`/`UNREGISTERED_INPUTS` 常量加一一对应核对
+  （`test_input_lists_come_from_the_script_registry`）。fresh-build 比对虽已
+  传递性盖住它，但那条测试若被削弱，登记表与清单可以静默漂移——直接钉一条。
+- **B3（批 B）**：`tests/test_e2e_env_exemption.py` 的探针文件名加 pid 后缀，
+  并发跑两份 pytest 不再互相覆写探针内容。探针**不能**搬去 `tmp_path`——
+  它必须落在仓库 `tests/` 下根 conftest 才参与 fixture 解析（搬走就测不到
+  隔离本身）；残留安全性靠命名兜底：`_probe_*.py` 不匹配 pytest 默认收集模式。
+- **B1（批 B）**：J000129/131/134 三条"来源未定位"规范的处置属数据决策
+  （溯源 / 降级登记 / 删除），涉及 `MIN_RULES` 实测口径，立 [issue #66] 跟踪。
+
+实测：`tests/scripts/test_check_alignment_evidence.py` 14 passed、
+`tests/knowledge/test_standards_provenance.py` 17 passed、
+`tests/test_e2e_env_exemption.py` 2 passed；ruff / mypy（4 个改动文件）干净。
+
 ### fix(ci): Linux 上两条"开发机才绿"的测试——provenance 哈希没归一换行、sprint-gate 夹具被 `pathsep` 劈碎
 
 推送 f865bbb 后 CI run 37453395766：lint/type/secret/smoke 全绿，test job 在 3.10/3.11/3.12

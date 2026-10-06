@@ -53,8 +53,14 @@ def test_e2e_marked_test_keeps_credentials():
 
 @pytest.fixture
 def probe_file(tmp_path: Path) -> Iterator[Path]:
-    """探针必须落在仓库 tests/ 下，否则根 conftest.py 不参与 fixture 解析。"""
-    target = REPO_ROOT / "tests" / "_probe_e2e_env_exemption_tmp.py"
+    """探针必须落在仓库 tests/ 下，否则根 conftest.py 不参与 fixture 解析
+    （tmp_path 不在 conftest 链上，放那里隔离就测不到隔离本身）。
+
+    文件名带 pid：两个 pytest 进程并发跑本文件时，固定名会互相覆写探针内容
+    （走查 B3）。残留安全性靠命名兜底——`_probe_*.py` 不匹配 pytest 默认收集
+    模式（`test_*.py`/`*_test.py`），中断残留不会被主套件收进去。
+    """
+    target = REPO_ROOT / "tests" / f"_probe_e2e_env_exemption_tmp_{os.getpid()}.py"
     target.write_text(_PROBE_SOURCE, encoding="utf-8")
     try:
         yield target
