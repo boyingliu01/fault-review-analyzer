@@ -149,10 +149,54 @@ class TestStaleEvidenceIsRed:
         problems = _check(r, out)
         assert any("spec_hash" in p for p in problems)
 
-    def test_evidence_from_an_unrelated_commit_is_red(self, repo: tuple[Path, str]) -> None:
+    @pytest.fixture
+    def orphan_commit(self, repo: tuple[Path, str]) -> tuple[Path, str]:
+        """一条与主线无共同祖先的真提交（orphan 分支）⇒ merge-base 以 exit 1 判"不是"。"""
+        r, _ = repo
+        branch = _git(r, "rev-parse", "--abbrev-ref", "HEAD")
+        _git(r, "checkout", "-q", "--orphan", "unrelated-line")
+        (r / "side.txt").write_text("side\n", encoding="utf-8")
+        _git(r, "add", "-A")
+        _git(r, "commit", "-q", "-m", "orphan")
+        orphan = _git(r, "rev-parse", "HEAD")
+        _git(r, "checkout", "-q", branch)
+        return r, orphan
+
+    def test_evidence_from_an_unrelated_commit_is_red(
+        self, orphan_commit: tuple[Path, str]
+    ) -> None:
+        r, orphan = orphan_commit
+        out = _write_report(r, head_commit=orphan)
+        assert any("不是 HEAD" in p for p in _check(r, out))
+
+    def test_nonexistent_commit_is_unverifiable_not_stale(self, repo: tuple[Path, str]) -> None:
+        """引用仓库里不存在的提交：git 以 exit 128 报错，不是 exit 1 的"不是祖先"。
+
+        把 git 故障混进 False 会把"核对不了"谎报成"不属于当前这条线"——两条红
+        长得一样，读的人就分不清该修证据还是该修环境。未知状态必须点名自己。
+        """
         r, _ = repo
         out = _write_report(r, head_commit="0" * 40)
-        assert any("不是 HEAD" in p for p in _check(r, out))
+        problems = _check(r, out)
+        assert any("无法核对证据归属" in p for p in problems)
+        assert not any("不是 HEAD" in p for p in problems), (
+            "git 出错（未知）不得伪装成'不是祖先'（过时）"
+        )
+
+    def test_git_broken_reports_unverifiable_head(
+        self, repo: tuple[Path, str], tmp_path: Path
+    ) -> None:
+        """root 取不到 HEAD 时单独报"核对不了"，不得掉进"证据过时"的消息分支
+        （走查 A1：吞掉 git 失败会误导修复方向）。畸形 `.git` 文件让 rev-parse
+        **确定性**失败——不依赖 tmp 目录是否恰好位于某个真仓库之下。"""
+        r, _ = repo
+        out = _write_report(r)
+        not_a_repo = tmp_path / "plain-dir"
+        not_a_repo.mkdir()
+        (not_a_repo / ".git").write_text("", encoding="utf-8")
+        problems = check_evidence(out, r / ".sprint-state" / "specification.yaml", root=not_a_repo)
+        assert any("无法确定当前 HEAD" in p for p in problems)
+        assert not any("不是 HEAD" in p for p in problems)
 
     def test_head_ahead_of_repo_is_red(self, repo: tuple[Path, str]) -> None:
         """显式传一个仓库里不存在的 ref 时也必须红，不能因取不到 HEAD 而放行。"""

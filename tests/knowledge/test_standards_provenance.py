@@ -87,6 +87,22 @@ def provenance() -> dict[str, Any]:
 class TestManifestIsWhatRealitySays:
     """A 组：入库那份清单必须与**当场重算**逐字节相等。"""
 
+    def test_input_lists_come_from_the_script_registry(self, provenance: dict[str, Any]) -> None:
+        """清单的 registered/unregistered 输入表必须与脚本登记表**一一对应**（走查 B2）。
+
+        清单是生成的，但"哪些输入算登记"的唯一事实源是 `REGISTERED_INPUTS`/
+        `UNREGISTERED_INPUTS` 常量。没有这条核对，两处可以静默漂移——比如有人手工
+        往清单里塞一条登记输入、或脚本登记表改了清单却没重生成，`--check` 的哈希
+        比对发现不了"多/少一条"以外的结构差异。
+        """
+        module = _load_script(PROVENANCE_SCRIPT, "g63_provenance_registry")
+        assert [str(i["path"]) for i in provenance["registered_inputs"]] == list(
+            module.REGISTERED_INPUTS
+        )
+        assert [str(i["path"]) for i in provenance["unregistered_inputs"]] == list(
+            module.UNREGISTERED_INPUTS
+        )
+
     def test_committed_manifest_matches_a_fresh_build(self, provenance: dict[str, Any]) -> None:
         module = _load_script(PROVENANCE_SCRIPT, "g63_provenance_fresh")
         rebuilt = module.serialize(
