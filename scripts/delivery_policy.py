@@ -326,6 +326,10 @@ TICKET_MAP: dict[str, str] = {
     # ---- 无 oracle 证据的新增分配（分叉后主线新增内容里的真实单号；空闲槽 26/27/28/31/32/38）----
     "11743724": "90000026",  # CHANGELOG.md、tests/test_data_flow_validation.py（§1.1 🚨 3 文件 7 处之一）
     "11820145": "90000027",  # CHANGELOG.md（改进措施置空案例单）
+    # ---- 2026-10-06 分发前校验补充（v0.5.0 的 #52 实测记录引用了单号本身，故障数据未入库）----
+    "11802887": "90000038",  # 整文件假删除失真案例：src/api/client.py、src/analyzer/handlers/code_analysis.py、
+    # tests/{analyzer/test_diff_provenance_reaches_product,analyzer/test_handlers_code_analysis,
+    # api/test_diff_scope_and_fake_deletion}.py、docs/ROADMAP.md（共 7 处）
     # ---- 2026-09-11 M1.1 parity 循环补充（master 既有、早先映射表漏收）----
     "21537689": "90000039",  # 需求/任务号（8 位形态，票号正则扫不到）；test_requirement_context.py 5 处、
     # tests/analysis/root_cause/test_analyzer.py 2 处
@@ -545,6 +549,56 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         "tests/test_snapshots.py",  # 9a152bb/d1f491a：快照测试重写
         "tests/test_utils.py",  # f890294：删日志旧用例（迁往 tests/utils/test_logger.py）
         "tests/utils/test_logger.py",  # f890294/9a152bb/97816a8：logger 契约测试重写
+        # ---- 2026-10-06 分发前重基线（a0aedc7 之后 master 一个月演进；A1 实测清单外 40 条）----
+        # 裁定同 2026-09-29 #41 重基线：T' 随包取主线新版，敏感面由构建器残扫兜底
+        # （重基线时残扫 0 命中）。逐路径对应批次实测自 git log。
+        # 密钥门禁线（#40/#45/M4）：allowlist 收紧 + gitleaks --staged 旗标修复。
+        ".gitleaks.toml",
+        "githooks/gate-8.sh",
+        # sprint-gate 平台路径修复（pathsep 劈碎夹具，838aca6）。
+        "githooks/sprint-gate.sh",
+        # scripts 演进（#63 规范库重解析 / #52 diff 口径实测）。
+        "scripts/analyze_faults_v2.py",
+        "scripts/extract_product_line_map.py",
+        "scripts/parse_standards.py",
+        "scripts/test_llm.py",
+        # src/ 演进（#27 端点分级校验、#28 llm.provider 删除、#36 规则装载接线、
+        # #62 温度警告、#64 报告缺件修复、#60 atomic_io 接线保留）。
+        "src/__init__.py",
+        "src/analysis/__init__.py",
+        "src/analysis/standards_matcher.py",
+        "src/api/__init__.py",
+        "src/api/client.py",
+        "src/api/dependencies.py",
+        "src/api/models.py",
+        "src/api/routes/analyze.py",
+        "src/api/routes/clusters.py",
+        "src/cli/main.py",
+        "src/core/models.py",
+        "src/feedback/__init__.py",
+        "src/feedback/models.py",
+        "src/rules/engine.py",
+        "src/rules/engine_enhanced.py",
+        "src/rules/models.py",
+        "src/security/__init__.py",
+        "src/utils/atomic_io.py",
+        # tests/ 演进（对应上面各批次的锁面测试）。
+        "tests/api/routes/test_analyze.py",
+        "tests/api/test_gap_fixes.py",
+        "tests/api/test_server.py",
+        "tests/clustering/test_analyzer_extended.py",
+        "tests/e2e/api/test_user_workflows.py",
+        "tests/e2e/run_e2e_tests.py",
+        "tests/embedding/test_generator_extended.py",
+        "tests/integration/test_clustering_real_data.py",
+        "tests/report/test_generator.py",
+        "tests/rules/test_engine.py",
+        "tests/test_api_client.py",
+        "tests/test_clustering.py",
+        "tests/test_sprint_gate.py",
+        "tests/utils/test_atomic_io.py",
+        # #59 e2e 验收的环境文档。
+        "tests/e2e/E2E_SETUP.md",
     }
 )
 
@@ -568,11 +622,12 @@ ORACLE_ONLY_ALLOWED: frozenset[str] = frozenset(
 # 2026-09-29 #41 重基线登记（工程债清理批次实测，逐条依据 git log 145fbf0..HEAD）。
 MAINLINE_DELETED: frozenset[str] = frozenset(
     {
-        # 2026-10-03：走查证据移出版本库（由 EXCLUDE_FILES 迁入）。
-        # 它是**每 push 重生成**的瞬时物，入库只会留一份恒陈旧、且会被误读成
-        # "当前 push 已通过走查"的假事实源（实测：库里那份仍绑 baseline 5d6a919，
-        # 而 HEAD 已 8b1c472）。真证据由本机生成、由 Gate MW 当场校验绑定 HEAD。
-        ".code-walkthrough-result.json",
+        # 2026-10-06 分发前重基线销账：以下 22 条原登记于此（#34 的 18 个根目录一次性
+        # 脚本 + 2 个寄生测试 + `.code-walkthrough-result.json`，处置史见 output/issue-34-acceptance.md
+        # 与各面注释），但 A2 双向核对判它们陈旧——当前 oracle a0aedc7（单次提交历史）
+        # 根本不含这些路径，"oracle 有、主线已无"不成立（两侧都无），留在账上
+        # 只会让下次核对多一堆看不出原因的假差异。逐条依据：
+        # `git ls-tree -r a0aedc7` 对本面做集合差。
         "src/analyzer/orchestrator.py",  # bbcf2ff：#13 收口①删除死实现（handlers 步骤化取代）
         "src/rules/pdf_parser.py",  # f519d73：#7 删除 PDFRuleParser（无调用方）
         "tests/test_logger_enhanced.py",  # f890294：#12 随 logger 重写删旧用例（契约迁往 tests/utils/test_logger.py）
@@ -607,34 +662,17 @@ MAINLINE_DELETED: frozenset[str] = frozenset(
         "src/security/token_manager.py",  # #60 删（需要本仓从不记录的 token 创建时间）
         "tests/analysis/test_clustering.py",  # #60 与实现同批删除
         "tests/analysis/test_explainability.py",  # #60 同上
-        "tests/analysis/test_explainability_optional_deps.py",  # #60 同上
+        # tests/analysis/test_explainability_optional_deps.py 同批删除，但 2026-10-06
+        # 重基线销账：oracle a0aedc7 不含该路径（两侧都无，非"主线删了 oracle 还留着"）。
         "tests/visualization/test_charts.py",  # #60 同上
         "tests/security/test_input_validator.py",  # #60 同上
         "tests/security/test_token_manager.py",  # #60 同上
         # #34：18 个根目录一次性脚本的逐条处置（判据见 output/issue-34-acceptance.md）。
         # 16 个删除，1 个（run_cli.py）收编进 scripts/run_cli.py（新路径在 MUST_INCLUDE）。
-        "debug_recommendations.py",
-        "demo_phase1_mock.py",
-        "demo_phase2_mock.py",
-        "example_feedback.py",
-        "example_observability.py",
-        "fetch_batch_live.py",
-        "fetch_final.py",
-        "fetch_final_v2.py",
-        "fetch_fixed.py",
-        "fetch_more_tasks.py",
-        "fetch_with_requests.py",
-        "parse_swagger.py",
-        "phase2_real_analysis.py",
-        "playwright.config.py",
-        "run_cli.py",  # #34 收编为 scripts/run_cli.py（本路径已删）
-        "run_explainability_test.py",
-        "validate_and_fix.py",
-        "validate_api_fields.py",
-        # 寄生测试：这两份测试的**全部**断言都 import 已删的根目录脚本，
-        # 实现没了它们就成了空壳（且会在收集期 ImportError），同批删除。
-        "tests/test_data_flow_validation.py",
-        "tests/test_fetch_batch_live.py",
+        # ⚠️ 2026-10-06 分发前重基线销账：这 18 条 + 下方 2 个寄生测试原登记在本面，
+        # 但 A2 双向核对判陈旧——oracle a0aedc7（单次提交历史）从未含它们，
+        # "oracle 有、主线已无"不成立；处置史以 output/issue-34-acceptance.md 与
+        # git log（37353cc/4adf590）为准，不再占用比对面。
     }
 )
 
