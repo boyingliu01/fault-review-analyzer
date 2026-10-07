@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import functools
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -176,4 +177,65 @@ def test_ledger_entries_point_at_existing_paths(face_name: str) -> None:
     assert not missing, (
         f"{face_name} 指向 git 索引里没有的路径（已改名或删除？还是本就被 .gitignore "
         f"排除、任何构建源都拿不到？请同步清单）：{missing}"
+    )
+
+
+def test_ticket_map_values_keep_digit_width_of_their_keys() -> None:
+    """合成号与被替换的真实号**位数必须一致**。
+
+    实测形态：`1757372`（task_id，7 位字段）→ `9000016`，而 8 位号 → 8 位合成号。
+    位数一变，交付物里的字段宽度/列对齐与 oracle 就不一致（A1 会报 blob 不等，
+    但那已是构建产物层面；改表时先在这里被拦）。
+    """
+    bad = sorted(f"{k}→{v}" for k, v in P.TICKET_MAP.items() if len(k) != len(v))
+    assert not bad, f"TICKET_MAP 键值位数不等（改写会改变字段宽度）：{bad}"
+
+
+def test_ticket_map_keys_are_prefix_free_and_not_self_mapped() -> None:
+    """键之间不得互为前缀，任何合成号也不得再被映射。
+
+    构建器把键拼成一条 `(?<![0-9])(?:k1|k2|...)(?![0-9])`（`build_delivery_tree.py`
+    按长度降序排）——"A 是 B 前缀"在定宽号段里不可能，但 8 位与 7 位混排后可以，
+    届时匹配顺序会决定改写结果，同一段文本在不同表序下产出不同交付物。
+    合成号若成了键（把 `90000016` 再映射一次）则是自我改写，多半是抄错列。
+    """
+    keys = set(P.TICKET_MAP)
+    shadowing = sorted(
+        f"{a} 是 {b} 的前缀" for a in keys for b in keys if a != b and b.startswith(a)
+    )
+    assert not shadowing, f"TICKET_MAP 键互为前缀（改写不确定）：{shadowing}"
+    self_mapped = sorted(v for v in set(P.TICKET_MAP.values()) if v in keys)
+    assert not self_mapped, f"合成号同时是映射键（自我改写？）：{self_mapped}"
+
+
+def test_shared_synthetic_slots_are_declared() -> None:
+    """一个合成槽被多个真实号共用 ⇒ 必须显式声明（逆向映射不唯一是有意为之）。
+
+    槽位是手工分配的，无声明的"撞号"会让两张不同的单在交付物里长得一样，
+    事后无法从交付侧发现（2026-10-06 走查批 E 的 F2）。声明的意义在于：新增共用
+    必须同时在值旁写出与 oracle 一致的依据，否则判红。
+    """
+    used: dict[str, list[str]] = {}
+    for real, synthetic in P.TICKET_MAP.items():
+        used.setdefault(synthetic, []).append(real)
+    shared = {s for s, reals in used.items() if len(reals) > 1}
+    assert shared == set(P.SHARED_SYNTHETIC_SLOTS), (
+        f"实际共用槽 {sorted(shared)} 与声明 {sorted(P.SHARED_SYNTHETIC_SLOTS)} 不符"
+        "（新增共用须注明 oracle 依据；撤销共用须同步删声明）"
+    )
+
+
+def test_unscanned_ticket_keys_are_declared() -> None:
+    """残扫正则盖不到的键必须逐条登记——那部分映射**没有 fail-closed 兜底**。
+
+    `scan_unknown_tickets` 与残扫都按 `RESIDUAL_PATTERNS["真实单号"]`（`11[0-9]{6}`）
+    找号，于是非 11 前缀的键（8 位需求号、明细 URL 的 urId、7 位 task_id）若漏登进
+    `TICKET_MAP`，交付物里就会原样带着真实号而无人报错。本判据按**正则现算**集合，
+    所以把口径放宽后声明表会"该缩就缩"（不一致即红），不会变成第二份会腐烂的真相。
+    """
+    rx = dict(P.RESIDUAL_PATTERNS)["真实单号"]
+    unscanned = {k for k in P.TICKET_MAP if not re.search(rx, k)}
+    assert unscanned == set(P.TICKET_KEYS_UNSCANNED), (
+        f"残扫盖不到的键实测 {sorted(unscanned)}，声明 {sorted(P.TICKET_KEYS_UNSCANNED)} 不符"
+        "（漏登的真实号不会有任何报警，只能靠这条声明显式化）"
     )

@@ -40,6 +40,32 @@ ORACLE_REF = "internal-open-source"
 # blob sha（action ∈ _SHA_ACTIONS 时），由 action 区分语义。
 BuildEntry = tuple[str, str, str, "dict[str, int] | None"]
 
+# 语义前提是"条目在**当前** oracle 树里"的三个面（判据来自 2026-10-06 走查批 E 的 F1）。
+# A2/A1 早已双向核对这些面，但只在跑到 verify_delivery.py 时才报，且报的是"陈旧记账"
+# 这类结果性描述——看不出根因往往是 **oracle 指针被移动/重建**（本仓实测：`internal-open-source`
+# 的 reflog 有四次 Reset，#34 那批路径按旧 oracle 登记，新 oracle 从未含它们，于是 22 条
+# 账静默腐烂，直到下次分发前核对才红）。构建阶段先按名字点破前提，改账的人不必自己反推。
+_LEDGER_FACES_REQUIRING_ORACLE: tuple[tuple[str, str], ...] = (
+    ("MAINLINE_DELETED", "oracle 有、主线已无"),
+    ("ORACLE_ONLY_ALLOWED", "oracle 有、T' 未带"),
+    ("INTENTIONAL_DIFF", "两侧都在、内容不同"),
+)
+
+
+def ledger_violations_against_oracle(oracle_paths: set[str]) -> list[str]:
+    """台账条目必须真的在当前 oracle 树里；返回违例描述（空 = 相符）。"""
+    problems: list[str] = []
+    for face_name, meaning in _LEDGER_FACES_REQUIRING_ORACLE:
+        entries = frozenset(getattr(P, face_name))
+        absent = sorted(entries - oracle_paths)
+        if absent:
+            problems.append(
+                f"{face_name} 的 {len(absent)}/{len(entries)} 条不在当前 oracle（{ORACLE_REF}）树里——"
+                f"该面的语义「{meaning}」前提不成立（oracle 被移动/重建过？两侧都无不构成比对面，"
+                f"应销账或改登正确面）：{absent}"
+            )
+    return problems
+
 
 @overload
 def git(*args: str) -> str: ...
@@ -403,6 +429,8 @@ def main() -> int:
     args = ap.parse_args()
 
     b = DeliveryBuilder(args.source)
+    for problem in ledger_violations_against_oracle(set(b.oracle)):
+        b._fail(problem)
     built = b.build()
     b.scan_unknown_tickets(built)
     b.regen_secrets_baseline(built)
