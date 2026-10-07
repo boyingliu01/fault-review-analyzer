@@ -6,6 +6,27 @@
 
 ## [Unreleased]
 
+### chore(delivery): 分发前交付重基线——登记 40 条主线演进差异，A2 的 22 条陈旧账销账
+
+`python scripts/verify_delivery.py` 恢复 A1–A6 全绿（exit 0，计数以当场输出为准）：
+
+- **A1 重基线**：a0aedc7 之后主线一个月演进的 40 个未登记路径按目录分组登进
+  `INTENTIONAL_DIFF`（裁定同 2026-09-29 #41 重基线——T' 随包取主线新版，敏感面由
+  构建器残扫兜底，本次重基线残扫 0 命中）。
+- **A2 销账 22 条**（`MAINLINE_DELETED` 43 → 21）：#34 的 18 个根目录一次性脚本、
+  2 个寄生测试与 `.code-walkthrough-result.json` 登记的是"oracle 有、主线已无"，
+  但实测当前 oracle `a0aedc7`（单次提交历史）**从未含这些路径**——两侧都无的条目
+  不构成比对面，留着就是 A2 双向核对点名的"陈旧记账"（本次即被它当场抓红）。
+  处置史以 `output/issue-34-acceptance.md` 与 git log（37353cc/4adf590）为准。
+- **TICKET_MAP 补 `11802887 → 90000038`**：构建器残扫在续跟踪文档里命中该真实单号
+  （#52 的整文件假删除失真案例，见 4adf590），按既有映射表合成化。
+- 政策文件注释同步改为如实口径（EXCLUDE_FILES / MAINLINE_DELETED / MUST_INCLUDE 三处
+  "已移入 MAINLINE_DELETED"的旧说法，其中两条指向的条目本次已销账）。
+
+一致性锁 `tests/scripts/test_delivery_policy_consistency.py` 14 条全绿；
+`tests/` 未改（oracle 比对需要 `internal-open-source` ref，CI 的 fresh clone 拿不到，
+按该文件既有设计继续由 `verify_delivery.py` 承担这一侧）。
+
 ### fix(review): 走查批 C 三条非阻塞 finding 当场处置（A1/B2/B3），B1 立 #66
 
 走查（批 A/B/C）记录的 follow-up 按"小改直接落地"原则处置：
