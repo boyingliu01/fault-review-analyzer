@@ -13,6 +13,7 @@ A5 幂等判红）；真实扫描由 `verify_delivery.py` 的 A6 端到端覆盖
 from __future__ import annotations
 
 import json
+import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -167,4 +168,85 @@ class TestRegenSuccess:
         assert outputs[0] == outputs[1], "同源树两次重生成必须逐字节相同（A5 幂等）"
         assert json.loads(outputs[0])["generated_at"] == "2026-09-29T00:00:00Z", (
             "时间戳取被重生成那份（来源）的值，而不是扫描当下"
+        )
+
+
+class TestLedgerAgainstOracle:
+    """F1（走查批 E）：三个"oracle 侧"清单面的前提必须在**当前** oracle 树里。
+
+    2026-10-06 实测：`MAINLINE_DELETED` 里 22 条（#34 的一次性脚本 + 2 个寄生测试 +
+    走查证据）按旧 oracle 登记，而 `internal-open-source` 后来被重置过（reflog 四次
+    Reset）——新 oracle 从未含这些路径，两侧都无的条目不再构成比对面，却留在账上。
+    这类腐烂过去只有跑到 `verify_delivery.py` 才报，且报的是"陈旧记账"这种结果描述；
+    构建阶段先按语义点名，改账的人不必反推 oracle 换过。
+    """
+
+    def test_consistent_ledger_reports_nothing(self) -> None:
+        oracle = {
+            p
+            for face in ("MAINLINE_DELETED", "ORACLE_ONLY_ALLOWED", "INTENTIONAL_DIFF")
+            for p in getattr(P, face)
+        }
+        assert bt.ledger_violations_against_oracle(oracle) == []
+
+    def test_missing_entry_is_named_with_face_and_meaning(self) -> None:
+        """三条面各抽一条"从 oracle 里消失"，报出的必须是**面名 + 语义 + 路径**，不是计数。"""
+        oracle = {
+            p
+            for face in ("MAINLINE_DELETED", "ORACLE_ONLY_ALLOWED", "INTENTIONAL_DIFF")
+            for p in getattr(P, face)
+        }
+        dropped = {
+            "MAINLINE_DELETED": sorted(P.MAINLINE_DELETED)[0],
+            "ORACLE_ONLY_ALLOWED": sorted(P.ORACLE_ONLY_ALLOWED)[0],
+            "INTENTIONAL_DIFF": sorted(P.INTENTIONAL_DIFF)[0],
+        }
+        problems = bt.ledger_violations_against_oracle(oracle - set(dropped.values()))
+
+        assert len(problems) == 3
+        for face_name, path in dropped.items():
+            hit = [m for m in problems if m.startswith(f"{face_name} ")]
+            assert len(hit) == 1, f"{face_name} 未被单独点名：{problems}"
+            assert path in hit[0]
+            assert "不在当前 oracle" in hit[0]
+
+    def test_faces_covered_are_exactly_the_three_oracle_side_ledgers(self) -> None:
+        """漏一面 = 该面的前提无人核对；多一面 = 把"T' 侧"的账当成 oracle 侧判红。
+
+        `_MUST_APPEAR_IN_T`（MUST_INCLUDE/REINSTATE/OVERRIDE）描述的是 T' 侧，
+        EXCLUDE_FILES 描述"主线存在但不放行"——两者都与 oracle 树无关，不得混进来。
+        """
+        assert {name for name, _ in bt._LEDGER_FACES_REQUIRING_ORACLE} == {
+            "MAINLINE_DELETED",
+            "ORACLE_ONLY_ALLOWED",
+            "INTENTIONAL_DIFF",
+        }
+
+    def test_main_wires_the_check_into_fail_closed_errors(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """判据必须是**构建器真会调它**，否则只是又一条没人接线的自检（#60 同族形态）。"""
+        captured: list[list[str]] = []
+
+        class _Stop(Exception):
+            pass
+
+        def _fake_build(self: bt.DeliveryBuilder) -> dict[str, bt.BuildEntry]:
+            captured.append(list(self.report["errors"]))
+            raise _Stop  # 到此为止：不跑真正的建树与密钥重生成
+
+        # oracle 传空集 = "清单条目都不在当前 oracle 里"的最强情形
+        def _fake_init(self: bt.DeliveryBuilder, _ref: str) -> None:
+            self.oracle = {}
+            self.report = {"actions": {}, "errors": []}
+
+        monkeypatch.setattr(bt.DeliveryBuilder, "__init__", _fake_init)
+        monkeypatch.setattr(bt.DeliveryBuilder, "build", _fake_build)
+        monkeypatch.setattr(sys, "argv", ["build_delivery_tree.py", "--quiet"])
+
+        with pytest.raises(_Stop):
+            bt.main()
+
+        assert captured and any("不在当前 oracle" in m for m in captured[0]), (
+            "空 oracle 必须当场产生 fail-closed 错误（exit 2），而不是静默构建"
         )

@@ -6,6 +6,31 @@
 
 ## [Unreleased]
 
+### fix(delivery): 走查批 E 两条 follow-up 当场落地（F1 台账↔oracle 前提、F2 票号表形态锁）
+
+批 E（绑 `0d145d6`，2 轮 100% 共识）Round 1 由可行性专家提出、Round 2 共识放行的两条，
+按"小改直接落地"口径即刻处置：
+
+- **F1**：`build_delivery_tree.ledger_violations_against_oracle()` 在构建阶段核
+  `MAINLINE_DELETED` / `ORACLE_ONLY_ALLOWED` / `INTENTIONAL_DIFF` 三个面的共同前提——
+  **条目必须在当前 oracle 树里**，不符即 `_fail`（构建 exit 2 ⇒ verify 的 A4 判红）。
+  此前这类腐烂只有跑到 `verify_delivery.py` 才报，且报的是"陈旧记账"这类结果描述，
+  看不出根因往往是 oracle 指针被移动/重建过（本批 22 条即此形态）。消息点名面名、
+  语义与逐条路径。测试含"三面集合恰好如此"（漏一面=无人核对，多一面=把 T' 侧的账
+  当 oracle 侧判红）与"`main()` 真的接了这条线"（否则又是零读者自检，#60 同族形态）。
+- **F2**：`TICKET_MAP` 此前**一条测试都没有**，而它是手工分配的号表。四条纯文本锁：
+  ① 键值位数必须相等（`1757372→9000016` 这类定宽字段，改写宽度一变就与 oracle 不一致）；
+  ② 键不得互为前缀、合成号不得再当键（构建器把键拼成一条正则，前缀关系会让同一段文本
+  在不同表序下产出不同交付物）；③ 一槽多号的共用必须写进新增的 `SHARED_SYNTHETIC_SLOTS`
+  并附 oracle 依据；④ 残扫正则（`11[0-9]{6}`）**盖不到**的键必须逐条登进新增的
+  `TICKET_KEYS_UNSCANNED`——那部分漏登不会有任何报警，只能靠声明显式化；
+  ④ 的集合按 `RESIDUAL_PATTERNS` 现算，正则口径一变声明就得跟着变。
+
+判据：`tests/scripts/test_build_delivery_tree.py` 11 passed（+4）、
+`tests/scripts/test_delivery_policy_consistency.py` 18 passed（+4）；
+`python scripts/build_delivery_tree.py --quiet` exit 0、`python scripts/verify_delivery.py`
+A1–A6 全 ✓（计数以当场输出为准）。
+
 ### chore(delivery): 分发前交付重基线——登记 40 条主线演进差异，A2 的 22 条陈旧账销账
 
 `python scripts/verify_delivery.py` 恢复 A1–A6 全绿（exit 0，计数以当场输出为准）：
