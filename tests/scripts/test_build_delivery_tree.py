@@ -225,7 +225,14 @@ class TestLedgerAgainstOracle:
     def test_main_wires_the_check_into_fail_closed_errors(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """判据必须是**构建器真会调它**，否则只是又一条没人接线的自检（#60 同族形态）。"""
+        """判据必须是**构建器真会调它**，否则只是又一条没人接线的自检（#60 同族形态）。
+
+        注入点选 `ls_tree`（三棵树都空 ⇒ oracle 空，是最强情形）而不是替换 `__init__`：
+        替换构造器会绕过真实初始化（token 正则预编译、report 容器），`__init__` 此后
+        新增任何副作用都不会被这条测试走到，甚至可能把它一起带崩（批 F 的 F1-1）。
+        `build()` 仍然拦停——这条测试要验的是"检查发生在构建之前并进了 errors"，
+        不是重跑一遍建树。
+        """
         captured: list[list[str]] = []
 
         class _Stop(Exception):
@@ -235,12 +242,7 @@ class TestLedgerAgainstOracle:
             captured.append(list(self.report["errors"]))
             raise _Stop  # 到此为止：不跑真正的建树与密钥重生成
 
-        # oracle 传空集 = "清单条目都不在当前 oracle 里"的最强情形
-        def _fake_init(self: bt.DeliveryBuilder, _ref: str) -> None:
-            self.oracle = {}
-            self.report = {"actions": {}, "errors": []}
-
-        monkeypatch.setattr(bt.DeliveryBuilder, "__init__", _fake_init)
+        monkeypatch.setattr(bt, "ls_tree", lambda _ref: {})
         monkeypatch.setattr(bt.DeliveryBuilder, "build", _fake_build)
         monkeypatch.setattr(sys, "argv", ["build_delivery_tree.py", "--quiet"])
 

@@ -31,6 +31,12 @@
 `python scripts/build_delivery_tree.py --quiet` exit 0、`python scripts/verify_delivery.py`
 A1–A6 全 ✓（计数以当场输出为准）。
 
+走查批 F（绑 `bd4b942`，2 轮 100%）的 F1-1 又就地修一处测试脆弱性：
+锁 `main()` 接线的测试原先直接替换 `DeliveryBuilder.__init__`，等于绕过真实构造
+（token 正则预编译、report 容器），构造器此后新增的副作用一条都不会被走到。
+现改为注入 `ls_tree`（三棵树皆空 ⇒ oracle 为空的最强情形）并保留 `build()` 拦停。
+变异核过：摘掉 `main()` 里那两行接线，该测试即红。
+
 ### chore(delivery): 分发前交付重基线——登记 40 条主线演进差异，A2 的 22 条陈旧账销账
 
 `python scripts/verify_delivery.py` 恢复 A1–A6 全绿（exit 0，计数以当场输出为准）：
