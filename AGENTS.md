@@ -442,7 +442,8 @@ docs(readme): update installation instructions
   三轨**可归因证据**——①import 语句解析到绝对模块路径或 `(模块,符号)` 对（含 `from . import x`
   这类**相对导入**，不解析就会让整个 `src/rules/` 误报），②符号在全仓只有唯一定义面**且**读者文件
   自己没有绑定这个名字（形参/赋值/`with … as`/`except as`/import alias 都算自绑），③进程入口豁免 =
-  `[project.scripts]` 声明，或 `__main__` 守卫**且**被启动面按路径记载（只有守卫不算，那只是自测）。
+  `[project.scripts]` 声明，或 `__main__` 守卫**且**被启动面按路径**整词**记载（子串不算——
+  `python -m src.boot_ext` 不能让 `src/boot.py` 买到豁免；只有守卫也不算，那只是自测）。
   旧口径的撞名命中降级为提示（"请复核有无动态派发"），不参与判定。收紧后当场暴露并删除 5 簇
   （`enhanced_llm_analyzer` / `src/i18n` 整包 / `engine_enhanced` 三件套 / `src/security` 整包 /
   `root_cause_validator` 与它在 `src/core/models.py` 的同族残留），重启条件写在 `docs/ROADMAP.md` §10。
