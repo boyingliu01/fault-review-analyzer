@@ -203,14 +203,19 @@ exclude_lines = [
 # "Required test coverage of X% reached"），因此 githooks/adapters/python.sh 与 CI
 # 一律**不再**重复传 --cov-fail-under，避免多处硬编码漂移（曾出现 pyproject=79.9
 # 与文档宣称 80% 不一致）。
-# 基线：2026-10-02 实测裸 `pytest --cov` = **88.07%**（2440 passed / 2 skipped /
+# 基线：2026-10-08 实测裸 `pytest --cov` = **90.71%**（2516 passed / 2 skipped /
+# 93 deselected，7726 stmts / 577 miss / 2196 branch / 241 partial）。该批次含 #65
+# 零读者清面（删 1849 行源码 + 1416 行测试）以及 #54/#57/#58/#59/#60/#61/#63/#64。
+# ⚠️ 这个读数相对 88.07% 的 +2.64pp **不是 #65 单批次的净效应**，也无需拆出来：
+# 想归因只能逐批次重跑，而本行只承诺"当前 HEAD 的实测值"。
+# 此前记录：2026-10-02 实测裸 `pytest --cov` = **88.07%**（2440 passed / 2 skipped /
 # 93 deselected，8863 stmts / 868 miss / 2506 branch / 334 partial）。该批次含
 # #33/#34/#39 的零读者资产清面（删 1010 行源码 + 606 行测试）与并行任务组的改动。
 # ⚠️ 删资产对覆盖率是**双向**的，不要假定期望方向：删掉的 `src/utils/metrics.py`
 # 由 30 条用例覆盖到 ~100%，它离场会把分子分母一起拉低；同批删掉的
 # `tests/test_data_flow_validation.py` 等只影响分子侧的分母不变部分。实测净效应
 # 是 88.99% → 88.07%（−0.92pp），主因是删除的模块本身覆盖率高于全仓均值。
-# 此前记录：2026-09-30 裸 `pytest --cov` = 88.99%（2258 passed / 93 deselected）；
+# 再往前：2026-09-30 裸 `pytest --cov` = 88.99%（2258 passed / 93 deselected）；
 # 2026-09-14 `pytest tests/ -m "not e2e" --cov=src` = 86.45%
 # （8823 stmts / 993 miss / 2524 branch / 347 partial，1892 passed）。
 # 取 82 而非贴近 86：CI 上 e2e 因无 DEVCLOUD_TOKEN 全部 skip，86.45% 是下界而非
