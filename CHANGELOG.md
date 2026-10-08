@@ -6,6 +6,39 @@
 
 ## [Unreleased]
 
+### fix(scan): #65 AC1–AC3——零读者判据从"名字 token 撞上了"升级为"可归因证据"
+
+`scripts/scan_zero_reader_assets.py` 原来只要 `src/` 里任何位置出现过模块的公开符号**名**，
+就判该模块"有读者"。名字越通用越判活，于是长期门禁的**漏报面没有任何锁**——"存量账 0 / 上限 0"
+给的是虚假完成感。现改为三轨**可归因**证据，任一成立才算读者：
+
+1. **import 证据**：`_resolve_import()` 把 import 语句解析成绝对模块路径 + `(模块, 名字)` 对，
+   覆盖 `import a.b` / `from a import b` / `from . import b` / `from ..o import c` 四种写法。
+   相对导入必须解析——`src/rules/engine.py` 写的是 `from .models import Rule`，只认绝对写法会让
+   整个 `src/rules/` 集体误报（收紧判据第一版的实测反例）。
+2. **唯一定义面**：符号在全仓只有这一个定义处，**且读者文件自己没有绑定这个名字**
+   （`_bound_names` 收集 def/class、形参、赋值/增赋/注解目标、for、comprehension、with-as、
+   `except as`、import alias、global/nonlocal）。缺这半条会把"某函数有个叫 `widget` 的参数"
+   当成对 `src/i18n` 的引用——`language` 正是 translations.py 自己的形参。
+3. **进程入口豁免**：`[project.scripts]` 声明的模块，或带 `if __name__ == "__main__"` 守卫
+   **且**路径/模块路径被启动面（docs/ scripts/ skills/ .github/ README/AGENTS/CLAUDE/pyproject/
+   Docker*/Makefile）按文字记载的模块。守卫单独不够——那只是自测代码，必须有"怎么启动它"的记载。
+
+旧口径的 token 命中**降级成提示**仍随 A 类结论输出（"旧口径曾靠这些通用名顶命，请复核有无动态
+派发"），因为 getattr/字符串路由这类形态 AST 看不到；它不参与判定。`__init__.py` 的 re-export
+既不算读者也不算定义面（#33/#60 的藏法）。
+
+新增 6 条双向夹具（`tests/test_zero_reader_assets.py::TestBlindSpotFixes`）：`validate` 撞名必红、
+真 `from … import validate` 后必绿；形参撞名必红；相对导入必绿；`[project.scripts]` 声明必绿；
+只有 `__main__` 守卫先红、补上启动记载后转绿；真实树上入口豁免面逐个自证（既不在
+`[project.scripts]` 就必须同时有守卫与启动记载）。**先红后绿**已在 HEAD 版扫描器上验过：
+5 红 1 绿（唯一那条绿的本来就是防误判方向的相对导入）。
+
+判据/复核命令：`python scripts/scan_zero_reader_assets.py`（exit 0；JSON 字段面不变，
+`new_dead_module_count`/`stale_known_modules` 均为空）、
+`python -m pytest tests/test_zero_reader_assets.py`（17 passed）、
+`ruff check src/ tests/ scripts/` 与 `mypy src/ scripts/` 全绿。
+
 ### chore(dead-code): #65 零读者清面——5 簇从未接线的实现退场（src 1849 行 / 测试 1416 行 / 146 条用例）
 
 判据收紧（下一笔提交）后实测暴露的 5 簇"实现+测试齐全、生产零引用"资产，按 #60 先例全删

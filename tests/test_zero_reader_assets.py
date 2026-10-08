@@ -21,9 +21,11 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from types import ModuleType
+
     import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -33,7 +35,31 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 
-def _run_scanner_json() -> dict:
+def _write_file(tmp_path: Path, rel: str, text: str) -> None:
+    """合成仓库里写一份文件，并让扫描器的读取/词法/import/绑定缓存失效。"""
+    path = tmp_path / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    from scripts import scan_zero_reader_assets as scanner
+
+    scanner.refresh()
+
+
+def _synthetic_scanner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """把扫描器的 `REPO_ROOT` 指向合成仓库，返回扫描器模块（判据口径同真实仓库）。"""
+    from scripts import scan_zero_reader_assets as scanner
+
+    monkeypatch.setattr(scanner, "REPO_ROOT", tmp_path)
+    scanner.refresh()
+    return scanner
+
+
+def _dead_paths(scanner: ModuleType) -> set[str]:
+    """跑 A 类判据，返回被判为零读者的路径集合。"""
+    return {f.path for f in scanner.scan_dead_modules(scanner._tests_referenced_symbols())[0]}
+
+
+def _run_scanner_json() -> dict[str, Any]:
     """跑脚本本体（子进程，与 CI 同口径），取 JSON。"""
     result = subprocess.run(  # noqa: S603 - 固定 argv，无 shell 注入面
         [sys.executable, str(SCANNER), "--json"],
@@ -43,7 +69,8 @@ def _run_scanner_json() -> dict:
         encoding="utf-8",
     )
     assert result.stdout.strip(), f"扫描脚本无输出；stderr={result.stderr}"
-    return json.loads(result.stdout)
+    parsed: dict[str, Any] = json.loads(result.stdout)
+    return parsed
 
 
 class TestNoNewDeadModules:
@@ -248,3 +275,147 @@ class TestCriterionActuallyDetects:
         assert "src/api/routes/analyze.py" not in {f.path for f in findings}, (
             "以模块 import 形式被使用的模块被误判成零读者——实测这会让 src/api/routes/*.py 全进误报"
         )
+
+
+class TestBlindSpotFixes:
+    """#65：读者判定必须**可归因**，不能只看"名字撞上了"。
+
+    四条形态全部来自本仓实测（不是假想的反例）：
+      · `src/security/prompt_guard.py` 靠 `validate` 顶命（那 4 个文件里的 `validate`
+        是它们自己的方法/函数）——**漏判**。
+      · `src/i18n/manager.py` 靠 `get`/`t`/`language` 顶命（`dict.get` 与别人的参数名）——**漏判**。
+      · `src/rules/engine.py` 用 `from .models import Rule`（相对导入）——旧归一逻辑解析不出
+        模块路径，一旦改成只认 import 证据就会**误判**整个 `src/rules/`。
+      · 进程入口（`[project.scripts]` 与 `streamlit run` 的目标）永远没有 import 读者，
+        按 import 判会**误判**——但豁免面必须是"可判假的声明"，不能是"文件里有 `__main__`"。
+    """
+
+    def test_generic_name_hit_is_not_a_reader(self, tmp_path, monkeypatch) -> None:
+        """prompt_guard 形态：同名符号各归各家，撞名不构成读者。"""
+        _write_file(
+            tmp_path, "src/guard_mod.py", "def validate(text: str) -> str:\n    return text\n"
+        )
+        # 另一个模块**自己**定义了 validate 并调用它——旧口径会把这条算成读者
+        _write_file(
+            tmp_path,
+            "src/own_validator.py",
+            "def validate(text: str) -> str:\n    return text.strip()\n\n\n"
+            "def go() -> str:\n    return validate('x')\n",
+        )
+        _write_file(
+            tmp_path,
+            "tests/test_guard_mod.py",
+            "from src.guard_mod import validate\n\n\ndef test_v() -> None:\n    assert validate('a') == 'a'\n",
+        )
+        scanner = _synthetic_scanner(tmp_path, monkeypatch)
+        assert "src/guard_mod.py" in _dead_paths(scanner), (
+            "通用名 validate 仍被当成读者：#65 的漏判形态没修掉"
+        )
+        # 反向：真接上线（符号 import）后必须消失，否则判据恒真
+        _write_file(
+            tmp_path,
+            "src/own_validator.py",
+            "from src.guard_mod import validate\n\n\ndef go() -> str:\n    return validate('x')\n",
+        )
+        assert "src/guard_mod.py" not in _dead_paths(scanner), "真 import 读者未被识别（判据恒真）"
+
+    def test_parameter_name_hit_is_not_a_reader(self, tmp_path, monkeypatch) -> None:
+        """i18n 形态：读者文件里的**同名参数**不是引用（`language` 是它自己的形参）。"""
+        _write_file(
+            tmp_path,
+            "src/unique_name.py",
+            "def widget(x: int) -> int:\n    return x\n",
+        )
+        _write_file(
+            tmp_path,
+            "src/param_owner.py",
+            "def f(widget: int) -> int:\n    return widget + 1\n",
+        )
+        _write_file(
+            tmp_path,
+            "tests/test_unique_name.py",
+            "from src.unique_name import widget\n\n\ndef test_w() -> None:\n    assert widget(1) == 1\n",
+        )
+        scanner = _synthetic_scanner(tmp_path, monkeypatch)
+        assert "src/unique_name.py" in _dead_paths(scanner), (
+            "唯一定义面 + 对方的参数名 = 读者：这是 i18n/manager.py 漏判的第二层"
+        )
+
+    def test_relative_import_counts_as_reader(self, tmp_path, monkeypatch) -> None:
+        """`from .live import x` 必须解析成 `src.pkg.live` 的读者（否则整包误报）。"""
+        _write_file(tmp_path, "src/pkg/__init__.py", "")
+        _write_file(tmp_path, "src/pkg/live.py", "def thing() -> int:\n    return 3\n")
+        _write_file(
+            tmp_path,
+            "src/pkg/consumer.py",
+            "from .live import thing\n\n\ndef go() -> int:\n    return thing()\n",
+        )
+        _write_file(
+            tmp_path,
+            "tests/test_live.py",
+            "from src.pkg.live import thing\n\n\ndef test_t() -> None:\n    assert thing() == 3\n",
+        )
+        scanner = _synthetic_scanner(tmp_path, monkeypatch)
+        assert "src/pkg/live.py" not in _dead_paths(scanner), (
+            "相对导入没被解析成 import 证据：实测会让 src/rules/（from .models import Rule）整包误报"
+        )
+
+    def test_declared_entry_point_is_exempt(self, tmp_path, monkeypatch) -> None:
+        """`[project.scripts]` 声明的入口不经 import 抵达，不得按"零 import 读者"判死。"""
+        _write_file(tmp_path, "pyproject.toml", '[project.scripts]\nboot = "src.boot:main"\n')
+        _write_file(tmp_path, "src/boot.py", "def main() -> int:\n    return 0\n")
+        _write_file(
+            tmp_path,
+            "tests/test_boot.py",
+            "from src.boot import main\n\n\ndef test_m() -> None:\n    assert main() == 0\n",
+        )
+        scanner = _synthetic_scanner(tmp_path, monkeypatch)
+        assert "src/boot.py" not in _dead_paths(scanner), "声明式入口被误判成零读者"
+
+    def test_main_guard_needs_launch_evidence(self, tmp_path, monkeypatch) -> None:
+        """`__main__` 守卫**本身不构成豁免**——必须有人按路径启动它。
+
+        反向也锁：加了启动命令（文档/脚本/CI）才放行。否则任何零读者模块加一段自测
+        `if __name__ == "__main__":` 就能自我豁免，入口面会变成新的逃生门。
+        """
+        _write_file(
+            tmp_path,
+            "src/standalone.py",
+            'def run() -> int:\n    return 5\n\n\nif __name__ == "__main__":\n    print(run())\n',
+        )
+        _write_file(
+            tmp_path,
+            "tests/test_standalone.py",
+            "from src.standalone import run\n\n\ndef test_r() -> None:\n    assert run() == 5\n",
+        )
+        scanner = _synthetic_scanner(tmp_path, monkeypatch)
+        assert "src/standalone.py" in _dead_paths(scanner), (
+            "仅凭 __main__ 守卫就豁免：入口面成了零读者模块的逃生门"
+        )
+        _write_file(tmp_path, "docs/RUN.md", "# 启动\n\n```bash\npython src/standalone.py\n```\n")
+        assert "src/standalone.py" not in _dead_paths(scanner), (
+            "有文档启动命令的入口仍被判死：豁免面认不出真实入口"
+        )
+
+    def test_entry_point_face_stays_small_on_real_tree(self) -> None:
+        """真实仓库的豁免面必须**逐条可核**：只允许声明式入口 + 有启动证据的 `__main__` 模块。
+
+        不钉成员数（钉了就会随提交腐烂），改锁"每个成员都能自证身份"。
+        """
+        from scripts import scan_zero_reader_assets as scanner
+
+        declared = scanner._project_scripts_modules()
+        face = scanner._entry_point_modules()
+        launch_texts = [
+            (REPO_ROOT / f).read_text(encoding="utf-8", errors="ignore")
+            for f in scanner._launch_evidence_files()
+        ]
+        for module in sorted(face - declared):
+            rel = f"{module.replace('.', '/')}.py"
+            source = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            assert 'if __name__ == "__main__"' in source, (
+                f"豁免成员 {module} 既不在 [project.scripts] 也没有 __main__ 守卫"
+            )
+            assert any(module in t or rel in t for t in launch_texts), (
+                f"豁免成员 {module} 的启动命令没有任何记载——它只是一段自测代码，不该享受入口豁免"
+            )

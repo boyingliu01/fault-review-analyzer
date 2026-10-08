@@ -207,9 +207,11 @@ _TOKEN_CACHE: Final[dict[str, set[str]]] = {}
 
 
 def refresh() -> None:
-    """清空读取/词法缓存（同一进程内改了树之后复用本模块时必须调用）。"""
+    """清空读取/词法/import/绑定缓存（同一进程内改了树之后复用本模块时必须调用）。"""
     _READ_CACHE.clear()
     _TOKEN_CACHE.clear()
+    _FILE_IMPORT_CACHE.clear()
+    _BOUND_NAME_CACHE.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -305,9 +307,12 @@ def _tree(rel: str) -> ast.Module:
 # A 类：src/ 内被 tests/ 引用、却被 src/ 零引用的公开符号
 # ---------------------------------------------------------------------------
 def _public_definitions(rel: str) -> list[str]:
-    """文件里定义的公开类/函数名（下划线开头的是私有，不参与）。
+    """文件里定义的公开类/函数名（下划线开头的是私有，不参与；顺序保留、去重）。
 
-    只取**模块顶部可见的名称**：嵌套函数/内部类不是资产面，报出来只会是噪音。
+    ⚠️ **类的方法也在面内**，这是有意的（#65）：判定"这个名字能不能归因到本模块"
+    靠的是"全仓有几处定义"，而 `get`/`run`/`check` 这类名字之所以**不能**当读者证据，
+    正因为几十上百个类都定义了它们。把方法剔出去会让 `get` 变成"唯一定义面"，
+    等于把 #65 的盲区换个方向再犯一遍。
     """
     names: list[str] = []
     for node in ast.walk(_tree(rel)):
@@ -315,7 +320,7 @@ def _public_definitions(rel: str) -> list[str]:
             not node.name.startswith("_")
         ):
             names.append(node.name)
-    return names
+    return list(dict.fromkeys(names))
 
 
 def _name_tokens(text: str) -> set[str]:
@@ -352,21 +357,316 @@ def _cached_tokens(rel: str) -> set[str]:
     return _TOKEN_CACHE[rel]
 
 
-def _src_reference_counts(defining_file: str, names: list[str]) -> dict[str, int]:
-    """统计每个名字在 **src/ 内除定义文件外** 的引用次数。
+# ---------------------------------------------------------------------------
+# 读者证据面（#65：从"名字撞上了"升级为"这条证据真的指向它"）
+#
+# 旧口径把**名字 token** 当读者，因此有两个方向相反的盲区（都是实测）：
+#   · 漏判：`src/security/prompt_guard.py` 的 5 个公开符号里只有 `validate` 在 src/ 别处
+#     出现，而那 4 个文件里的 `validate` 全是**它们自己的**方法/函数——一个从未被 import
+#     过的模块因此看起来"有人用"。同理 `src/i18n/manager.py` 靠 `get`/`t` 顶命（`dict.get`！）。
+#   · 误判：`src/rules/engine.py` 写的是 `from .models import Rule` ——**相对导入**在旧归一
+#     逻辑里根本解析不出模块路径，所以一旦只认 import 证据，整个 `src/rules/` 会集体误报。
+# 因此这里的三轨证据都要求"可归因"：import 语句解析到绝对路径、名字只在**唯一**定义面出现、
+# 或模块本身是进程入口。
+# ---------------------------------------------------------------------------
 
-    定义文件自身被排除：`__init__.py` 的 re-export 与模块内的自引用都发生在那里，
-    而 re-export **不是读者**——"用导出符号冒充能力"正是本脚本要抓的形态。
+
+@dataclass
+class ReaderEvidence:
+    """一次扫描内共享的证据面（避免每个模块重解析全仓，见 `_READ_CACHE` 的性能说明）。"""
+
+    sites: dict[str, set[str]]  # 公开符号 → 在 src/ 里定义它的文件（`__init__.py` 不算定义面）
+    entry_points: set[str]  # 进程入口模块：不由 import 抵达，"无 import 读者"对它们不成立
+
+
+def _resolve_import(
+    rel: str, node: ast.Import | ast.ImportFrom
+) -> tuple[set[str], set[tuple[str, str]]]:
+    """把一条 import 语句解析成 (绝对模块路径集合, (模块路径, 名字) 集合)。
+
+    覆盖四种写法：
+
+        import src.foo.bar                  → {src.foo.bar}
+        from src.foo import bar             → {src.foo, src.foo.bar} + (src.foo, bar)
+        from . import bar        （同包）    → (src.foo, bar)
+        from ..other import baz  （跨包）    → src.other.baz + (src.other, baz)
+
+    `bar` 既可能是子模块也可能是符号，两种都登记——判"模块被 import"看路径，
+    判"符号被 import"看 (模块, 名字) 对。
     """
-    counts = dict.fromkeys(names, 0)
+    paths: set[str] = set()
+    syms: set[tuple[str, str]] = set()
+    if isinstance(node, ast.Import):
+        for alias in node.names:
+            paths.add(alias.name)
+            if alias.asname:
+                paths.add(alias.asname)
+        return paths, syms
+    if not isinstance(node, ast.ImportFrom):
+        return paths, syms
+
+    pkg = _module_path_of(rel).rpartition(".")[0]  # `src/rules/engine.py` → `src/rules`
+    if node.level == 0:
+        base = node.module or ""
+    else:
+        parts = pkg.split(".") if pkg else []
+        climb = node.level - 1  # level=1 就是当前包
+        anchor = ".".join(parts[: len(parts) - climb]) if climb < len(parts) else ""
+        base = f"{anchor}.{node.module}" if node.module and anchor else node.module or anchor
+    if not base:
+        return paths, syms
+    paths.add(base)
+    for alias in node.names:
+        syms.add((base, alias.name))
+        if base.startswith("src."):
+            paths.add(f"{base}.{alias.name}")
+    return paths, syms
+
+
+_FILE_IMPORT_CACHE: Final[dict[str, tuple[set[str], set[tuple[str, str]]]]] = {}
+
+
+def _file_imports(rel: str) -> tuple[set[str], set[tuple[str, str]]]:
+    """单个文件的 import 证据（记忆化）。`__init__.py` 的 re-export 不算读者，直接空集。"""
+    if rel in _FILE_IMPORT_CACHE:
+        return _FILE_IMPORT_CACHE[rel]
+    if Path(rel).name == "__init__.py":
+        empty: tuple[set[str], set[tuple[str, str]]] = (set(), set())
+        _FILE_IMPORT_CACHE[rel] = empty
+        return empty
+    paths: set[str] = set()
+    syms: set[tuple[str, str]] = set()
+    for node in ast.walk(_tree(rel)):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            p, s = _resolve_import(rel, node)
+            paths |= p
+            syms |= s
+    _FILE_IMPORT_CACHE[rel] = (paths, syms)
+    return _FILE_IMPORT_CACHE[rel]
+
+
+def _reader_src_files(excluding: str) -> list[str]:
+    """读者候选面：src/ 里除本文件、除 `__init__.py` 的模块。
+
+    `__init__.py` 被排除是核心：re-export（`from src.utils.metrics import MetricsCollector`
+    + `__all__` 里再写一遍）会让"零引用"看起来不成立，而 re-export **不是读者**——
+    "用导出符号冒充能力"正是本脚本要抓的形态（#33/#39 都是这样藏了三年）。
+    """
+    return [r for r in _src_py_files() if r != excluding and Path(r).name != "__init__.py"]
+
+
+# "进程入口"的启动证据只能来自这些面：文档、脚本、CI、打包声明。
+# tests/ 与各类工具缓存不算——否则任何模块写一句 `streamlit_app.py` 就能买豁免。
+_LAUNCH_EVIDENCE_PREFIXES: Final[tuple[str, ...]] = (
+    "docs/",
+    "scripts/",
+    "skills/",
+    ".github/",
+    "README.md",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "pyproject.toml",
+    "Dockerfile",
+    "docker-compose.yml",
+    "Makefile",
+)
+
+
+def _launch_evidence_files() -> list[str]:
+    """可能记载"怎么启动"的跟踪文件（src/ 之外、白名单前缀内）。"""
+    if _in_synthetic_repo():
+        all_files = sorted(
+            p.relative_to(REPO_ROOT).as_posix() for p in REPO_ROOT.rglob("*") if p.is_file()
+        )
+    else:
+        out = subprocess.run(  # noqa: S603 - 固定 argv，无 shell 注入面
+            ["git", "ls-files", "-z"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            check=True,
+        )
+        all_files = [p for p in out.stdout.decode("utf-8").split("\0") if p]
+    return [
+        f
+        for f in all_files
+        if not f.startswith("src/")
+        and any(f == p or f.startswith(p) for p in _LAUNCH_EVIDENCE_PREFIXES)
+        and (REPO_ROOT / f).is_file()
+    ]
+
+
+def _project_scripts_modules() -> set[str]:
+    """`pyproject.toml` 的 `[project.scripts]` 里声明的模块路径（`a.b:attr` → `a.b`）。"""
+    text = _read("pyproject.toml")
+    if "[project.scripts]" not in text:
+        return set()
+    block = text.split("[project.scripts]", 1)[1]
+    for marker in ("[project.entry", "[tool.", "[build-system]", "[dependency-groups]"):
+        if marker in block:
+            block = block.split(marker, 1)[0]
+    return {m for m, _attr in re.findall(r'"([\w.]+):([\w.]+)"', block)}
+
+
+def _entry_point_modules() -> set[str]:
+    """不由 import 抵达、由进程启动抵达的模块 ⇒ 不得按"零 import 读者"判死。
+
+    两条合法来源：① `[project.scripts]` 声明；② 有 `if __name__ == "__main__"` 守卫
+    **且** 模块路径被"启动证据面"按路径提到。第 ② 条后半是必须的：只认守卫的话，
+    任何零读者模块加一段自测 `__main__` 就能自我豁免（合成仓库里有一条测试钉住这点）。
+    """
+    entries = _project_scripts_modules()
+    launch_files = _launch_evidence_files()
     for rel in _src_py_files():
-        if rel == defining_file:
+        if Path(rel).name == "__init__.py":
             continue
+        text = _read(rel)
+        if 'if __name__ == "__main__"' not in text and "if __name__ == '__main__'" not in text:
+            continue
+        module = _module_path_of(rel)
+        if module in entries:
+            continue
+        if any(rel in _read(other) or module in _read(other) for other in launch_files):
+            entries.add(module)
+    return entries
+
+
+def _collect_reader_evidence() -> ReaderEvidence:
+    """汇总定义面与入口面（import 证据按文件即时取，见 `_file_imports`）。"""
+    sites: dict[str, set[str]] = {}
+    for rel in _src_py_files():
+        if Path(rel).name == "__init__.py":
+            continue
+        for name in _public_definitions(rel):
+            sites.setdefault(name, set()).add(rel)
+    return ReaderEvidence(sites=sites, entry_points=_entry_point_modules())
+
+
+def _bound_names(rel: str) -> set[str]:
+    """文件里**自己绑定**的名字（定义、参数、赋值、别名、循环/推导式目标……）。
+
+    用途：`src/i18n/translations.py` 里的 `language` 是它**自己的参数名**，不是对
+    `src/i18n/manager.py::I18nManager.language` 的引用。#65 的教训是"撞名 ≠ 读者"，
+    而参数/局部变量正是最常见的撞名来源——只判"全仓唯一定义面"还漏这一层。
+    """
+    bound: set[str] = set()
+
+    def _targets(node: ast.expr) -> None:
+        if isinstance(node, ast.Name):
+            bound.add(node.id)
+        elif isinstance(node, (ast.Tuple, ast.List)):
+            for elt in node.elts:
+                _targets(elt)
+        elif isinstance(node, ast.Starred):
+            _targets(node.value)
+
+    for tree_node in ast.walk(_tree(rel)):
+        if isinstance(tree_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            bound.add(tree_node.name)
+            a = tree_node.args
+            for arg in (*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg):
+                if arg is not None:
+                    bound.add(arg.arg)
+        elif isinstance(tree_node, ast.ClassDef):
+            bound.add(tree_node.name)
+        elif isinstance(tree_node, ast.Assign):
+            for t in tree_node.targets:
+                _targets(t)
+        elif isinstance(
+            tree_node, (ast.AugAssign, ast.AnnAssign, ast.For, ast.AsyncFor, ast.comprehension)
+        ):
+            _targets(tree_node.target)
+        elif isinstance(tree_node, ast.withitem) and tree_node.optional_vars is not None:
+            _targets(tree_node.optional_vars)
+        elif isinstance(tree_node, ast.ExceptHandler) and tree_node.name:
+            bound.add(tree_node.name)
+        elif isinstance(tree_node, ast.alias):
+            bound.add(tree_node.name.split(".")[-1])
+            if tree_node.asname:
+                bound.add(tree_node.asname)
+        elif isinstance(tree_node, (ast.Global, ast.Nonlocal)):
+            bound.update(tree_node.names)
+    return bound
+
+
+_BOUND_NAME_CACHE: Final[dict[str, set[str]]] = {}
+
+
+def _bound_names_cached(rel: str) -> set[str]:
+    if rel not in _BOUND_NAME_CACHE:
+        _BOUND_NAME_CACHE[rel] = _bound_names(rel)
+    return _BOUND_NAME_CACHE[rel]
+
+
+def _name_is_attributed(
+    name: str, defining_file: str, reader_file: str, ev: ReaderEvidence
+) -> bool:
+    """`reader_file` 里出现的 `name` 是否**真的指向** `defining_file` 的符号。"""
+    module = _module_path_of(defining_file)
+    pkg = module.rpartition(".")[0]
+    paths, syms = _file_imports(reader_file)
+    if module in paths or (module, name) in syms or (pkg, name) in syms:
+        return True
+    # 名字在全仓 src/ 只有一处定义，且读者文件自己没有绑定这个名字 ⇒ 撞上即归因
+    return ev.sites.get(name) == {defining_file} and name not in _bound_names_cached(reader_file)
+
+
+def _src_symbol_reference_counts(
+    defining_file: str, names: list[str], ev: ReaderEvidence
+) -> dict[str, int]:
+    """每个名字在 src/ 内（除本文件与 `__init__.py`）的**可归因**引用文件数。"""
+    counts = dict.fromkeys(names, 0)
+    for rel in _reader_src_files(defining_file):
         tokens = _cached_tokens(rel)
         for name in counts:
-            if name in tokens:
+            if name in tokens and _name_is_attributed(name, defining_file, rel, ev):
                 counts[name] += 1
     return counts
+
+
+def _module_reader_reason(rel: str, names: list[str], ev: ReaderEvidence) -> str | None:
+    """模块有真实读者 ⇒ 返回证据说明；返回 `None` ⇒ 按 A 类零读者模块处置。
+
+    **`from src.api.routes import analyze` 这类"按模块路径 import"必须先单独看**：
+    `analyze` 在这里是**模块名**、不是被引用的符号，符号面根本看不到它 ⇒ 一个正在
+    生产使用的 FastAPI 路由模块会被误判成"零读者模块"（实测：`src/api/routes/*.py`
+    三条全在误报里）。同理 `src/analyzer/duplicate/issue_map.py` 由
+    `src/api/file_parsers.py` 以 `from src.analyzer.duplicate.issue_map import (...)` 引用。
+    """
+    module = _module_path_of(rel)
+    if module in ev.entry_points:
+        return f"进程入口模块（{_entry_source(module)}），不经 import 抵达"
+    for other in _reader_src_files(rel):
+        paths, syms = _file_imports(other)
+        if module in paths:
+            return f"被 {other} 以模块路径 import"
+        pkg = module.rpartition(".")[0]
+        for name in names:
+            if (module, name) in syms or (pkg, name) in syms:
+                return f"被 {other} 以符号 import（{name}）"
+    counts = _src_symbol_reference_counts(rel, names, ev)
+    for name, n in counts.items():
+        if n:
+            return f"公开符号 {name} 定义面唯一且在 {n} 个 src/ 文件中被引用"
+    return None
+
+
+def _entry_source(module: str) -> str:
+    return (
+        "[project.scripts]"
+        if module in _project_scripts_modules()
+        else "__main__ 守卫 + 文档启动命令"
+    )
+
+
+def _unattributable_name_hits(rel: str, names: list[str], ev: ReaderEvidence) -> dict[str, int]:
+    """旧口径会用来"顶命"、但**不可归因**的名字（供人工复核动态派发，不参与判定）。"""
+    hits: dict[str, int] = {}
+    for other in _reader_src_files(rel):
+        tokens = _cached_tokens(other)
+        for name in names:
+            if name in tokens and not _name_is_attributed(name, rel, other, ev):
+                hits[name] = hits.get(name, 0) + 1
+    return hits
 
 
 def _tests_referenced_symbols() -> set[str]:
@@ -375,50 +675,6 @@ def _tests_referenced_symbols() -> set[str]:
     for rel in _test_py_files():
         tokens |= _cached_tokens(rel)
     return tokens
-
-
-def _module_reference_count(defining_file: str, names: list[str]) -> int:
-    """该模块的全部公开符号在 src/ 内（除本文件与 `__init__.py`）被引用的**总次数**。
-
-    `__init__.py` 被排除是核心：re-export（`from src.utils.metrics import MetricsCollector`
-    + `__all__` 里再写一遍）会让"零引用"看起来不成立，而 re-export **不是读者**——
-    "用导出符号冒充能力"正是本脚本要抓的形态（#33/#39 都是这样藏了三年）。
-    """
-    total = 0
-    for rel in _src_py_files():
-        if rel == defining_file or Path(rel).name == "__init__.py":
-            continue
-        tokens = _name_tokens(_read(rel))
-        total += sum(1 for name in names if name in tokens)
-    return total
-
-
-def _imported_module_paths() -> set[str]:
-    """src/ 里 import 过的**模块路径**集合，两种写法都归一成 `a.b.c`：
-
-        import src.foo.bar              → src.foo.bar
-        from src.foo import bar         → src.foo.bar
-        from src.foo.bar import Baz     → src.foo.bar（同时 Baz 进符号面）
-
-    **为什么必须有这条**：`from src.api.routes import analyze, clusters` 这种写法里，
-    `analyze` 是**模块名**、不是被引用的符号，符号面根本看不到它 ⇒ 一个正在生产使用的
-    FastAPI 路由模块会被误判成"零读者模块"（实测：`src/api/routes/*.py` 三条全在误报里）。
-    同理 `src/analyzer/duplicate/issue_map.py` 由 `src/api/file_parsers.py` 以
-    `from src.analyzer.duplicate.issue_map import (...)` 引用。
-    """
-    paths: set[str] = set()
-    for rel in _src_py_files():
-        if Path(rel).name == "__init__.py":
-            continue
-        for node in ast.walk(_tree(rel)):
-            if isinstance(node, ast.Import):
-                paths.update(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                paths.add(node.module)
-                if node.module.startswith("src."):
-                    # `from src.a.b import c` 里的 c 可能是子模块（src.a.b.c）
-                    paths.update(f"{node.module}.{alias.name}" for alias in node.names)
-    return paths
 
 
 def _module_path_of(rel: str) -> str:
@@ -434,7 +690,7 @@ def scan_dead_modules(test_tokens: set[str]) -> tuple[list[Finding], list[Findin
     """
     dead_modules: list[Finding] = []
     dead_symbols: list[Finding] = []
-    imported_paths = _imported_module_paths()
+    ev = _collect_reader_evidence()
 
     for rel in _src_py_files():
         # `__init__.py` 只做 re-export，它的"定义"全是转手，读者判定毫无意义
@@ -446,25 +702,32 @@ def scan_dead_modules(test_tokens: set[str]) -> tuple[list[Finding], list[Findin
         # 只判定"被测试引用过"的模块：测试从没碰过的模块由覆盖率与 ruff F401 管
         if not any(name in test_tokens for name in definitions):
             continue
-        # 模块被 `import x.y` / `from pkg import mod` 直接引用 ⇒ 有真实读者
-        if _module_path_of(rel) in imported_paths:
-            continue
-        if _module_reference_count(rel, definitions) == 0:
+        reason = _module_reader_reason(rel, definitions, ev)
+        if reason is None:
             if rel not in ALLOWLIST and rel not in KNOWN_DEAD_MODULES:
+                hits = _unattributable_name_hits(rel, definitions, ev)
+                hint = (
+                    "；旧口径曾靠这些通用名顶命（不可归因，请复核有无动态派发）："
+                    + "、".join(f"{n}({c})" for n, c in sorted(hits.items()))
+                    if hits
+                    else ""
+                )
                 dead_modules.append(
                     Finding(
                         kind="dead_module",
                         path=rel,
                         detail=(
-                            f"{len(definitions)} 个公开符号在 src/ 内合计零引用，"
-                            "且模块本身也未被 src/ import（tests/ 在替它维持生命体征）"
+                            f"{len(definitions)} 个公开符号在 src/ 内没有任何可归因读者"
+                            "（无 import 证据、无唯一符号引用、非进程入口）——"
+                            "tests/ 在替它维持生命体征"
+                            f"{hint}"
                         ),
                     )
                 )
             continue
 
         # 模块还在用：下钻到符号粒度（模块各符号**分别**统计，避免互相顶替）
-        counts = _src_reference_counts(rel, definitions)
+        counts = _src_symbol_reference_counts(rel, definitions, ev)
         for name in definitions:
             if counts[name] == 0 and name in test_tokens and f"{rel}::{name}" not in ALLOWLIST:
                 dead_symbols.append(
@@ -561,6 +824,7 @@ def scan() -> ScanResult:
 def _known_modules_still_dead(test_tokens: set[str]) -> set[str]:
     """登记表里那些**本次扫描仍判定为零读者**的路径（未处置的存量）。"""
     still_dead: set[str] = set()
+    ev = _collect_reader_evidence()
     for path in KNOWN_DEAD_MODULES:
         if not (REPO_ROOT / path).is_file():
             continue  # 文件已被删除 ⇒ 该条目陈旧，由 stale 分支报出
@@ -568,7 +832,7 @@ def _known_modules_still_dead(test_tokens: set[str]) -> set[str]:
         if not definitions:
             continue
         if any(name in test_tokens for name in definitions) and (
-            _module_reference_count(path, definitions) == 0
+            _module_reader_reason(path, definitions, ev) is None
         ):
             still_dead.add(path)
     return still_dead
