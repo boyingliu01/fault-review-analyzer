@@ -393,14 +393,16 @@ def _resolve_import(
 
     `bar` 既可能是子模块也可能是符号，两种都登记——判"模块被 import"看路径，
     判"符号被 import"看 (模块, 名字) 对。
+
+    ⚠️ `import a.b.c as d` 只登记 `a.b.c`，**不**登记 `d`：读者面里每个模块路径都带点
+    （最小的是 `src.x`），而 alias 名永远不含点，所以登记进去的那条**永远匹配不上任何判据面**
+    ——一条结构上惰形的行会被读成"别名也算读者"（本批走查就把它误读成了幽灵读者）。
     """
     paths: set[str] = set()
     syms: set[tuple[str, str]] = set()
     if isinstance(node, ast.Import):
         for alias in node.names:
             paths.add(alias.name)
-            if alias.asname:
-                paths.add(alias.asname)
         return paths, syms
     if not isinstance(node, ast.ImportFrom):
         return paths, syms
