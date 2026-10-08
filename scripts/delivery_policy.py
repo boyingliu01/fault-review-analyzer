@@ -621,6 +621,13 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         "tests/utils/test_atomic_io.py",
         # #59 e2e 验收的环境文档。
         "tests/e2e/E2E_SETUP.md",
+        # ---- 2026-10-08 #65 零读者清面（A1 实测清单外 2 条）----
+        # 两条都是"簇删了、包门面还写着簇的事"：`src/rules/__init__.py` 的 docstring 记下
+        # engine_enhanced 三件套为何退场，`tests/analysis/conftest.py` 删掉了唯一读者是
+        # fixture 的 `root_cause_validator`（连带 `mock_llm_provider`）。内容与 oracle 不同，
+        # 取主线版（同上方裁定：T' 随包取主线新版，敏感面由构建器残扫兜底）。
+        "src/rules/__init__.py",
+        "tests/analysis/conftest.py",
     }
 )
 

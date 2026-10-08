@@ -69,6 +69,19 @@ tests/analysis tests/test_dependency_hygiene.py tests/test_scripts_type_scope.py
 `mypy src/ scripts/`（167 files clean）。重启条件写在 `docs/ROADMAP.md`（根因验证器 §1，
 统计图表与归因 §9 为 #60 那批）。
 
+### fix(delivery): #65 交付台账补登 2 条——A1 双向核对当场抓到的清单外差异
+
+`INTENTIONAL_DIFF` 补 `src/rules/__init__.py` 与 `tests/analysis/conftest.py`。
+两条都是清面后**才**产生的内容差：包门面的 docstring 记下了三件套为何退场，conftest 删掉了
+只为验证器服务的 fixture。A1 是双向的（清单外不等=FAIL、条目回等/消失=陈旧），所以
+"改了却没登记"在 `verify_delivery.py` 当场判红而不是留到分发时——实测 exit=2、
+`A1 清单外 blob 不等（2）`，其余 A2–A6 全 ✓（466 files，diff 148）。
+
+判据/复核命令：`python scripts/verify_delivery.py`（补登后须"全部断言通过"）。
+⚠️ 本机跑法：`TMPDIR`/`TEMP`/`TMP` 必须指到**仓内目录**再跑，否则 `%TEMP%` 里那次
+`TemporaryDirectory` 清理会被宿主 safe-delete 守卫拦杀——表现是构建行打印完就 `exit 1`
+且**没有任何断言行**，容易被误读成"构建失败"（与 pytest 需要 `--basetemp=<仓内目录>` 同一条病灶）。
+
 ### fix(delivery): 走查批 E 两条 follow-up 当场落地（F1 台账↔oracle 前提、F2 票号表形态锁）
 
 批 E（绑 `0d145d6`，2 轮 100% 共识）Round 1 由可行性专家提出、Round 2 共识放行的两条，
