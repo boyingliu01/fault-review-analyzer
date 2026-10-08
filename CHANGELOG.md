@@ -6,6 +6,30 @@
 
 ## [Unreleased]
 
+### fix(scan): #65 走查 follow-up——启动证据按**整词**命中，子串前缀不再买到入口豁免
+
+push 走查（批 G，Round 1 由可行性专家提出 F2）指出 `_entry_point_modules()` 的"被启动面按路径记载"
+用的是**子串**匹配，于是 `src/boot.py`（模块路径 `src.boot`）会因为文档写着
+`python -m src.boot_ext`（另一个文件）而买到豁免。方向要紧：**误豁免 = 漏报**，正是 #65 要收的那一面。
+
+- **本仓当前无实例**：改前后豁免面逐条相同（`src.api.server` / `src.cli.main` /
+  `src.cli.review_entry` 走 `[project.scripts]`，`src.ui.streamlit_app` 走文档路径），
+  所以这条是**预防面**而不是事故面——`test_entry_point_face_stays_small_on_real_tree` 继续盯着真实面。
+- 新锁 `TestBlindSpotFixes::test_launch_evidence_must_not_be_a_substring`（合成仓库，双向）：
+  只记载邻居入口时本模块必须判死；补上整词记载后必须放行。
+  **红→绿实测**：把 `_mentions` 退回 `needle in text` 后该测试当场失败
+  （`assert 'src/boot.py' in set()`），恢复实现后 7 passed。
+- 界判两侧都管（`_TOKEN_BOUNDARY = [A-Za-z0-9_/]`）：只禁尾界的话 `xsrc.boot` 这类
+  "更长名字的尾部"照样能买到豁免。文档里 `src.ui.streamlit_app.main` 这种成员写法仍然算记载。
+
+同批走查的 **F1**（"`from . import b` 若 `b` 是 `__init__.py` 里的符号而非子模块，解析出的
+`pkg.b` 是假路径"）**判为非缺陷、未改代码**：CPython 的 `_handle_fromlist` 对 `from . import b`
+**总会**先尝试导入 `pkg.b` 子模块（属性遮蔽只影响绑定到的值，不影响该导入是否发生），
+所以"这条 import 读到了 `pkg/b.py`"是成立的事实而非误记；且扫描器把 `<base>.<alias>` 登记成
+路径时同时登记 `(base, alias)` 对，判"模块被 import"看路径、判"符号被引用"看对，两条互不冒充。
+真实仓库实测：`__init__.py` 之外共 5 条相对 import，解析出的 16 条路径**全部**对应真实存在的模块，
+或就是该条 import 自己登记的 `(模块, 符号)` 对（零孤儿）。
+
 ### chore(coverage): 覆盖率**实测基线**换数——裸 `pytest --cov` 现为 90.71%
 
 只改注释与文档里的实测值，`fail_under = 82` **没动**（阈值是决定，基线是测量，两者不是一件事）。
