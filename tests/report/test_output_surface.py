@@ -423,6 +423,28 @@ def runner() -> CliRunner:
     return CliRunner()
 
 
+def _write_cli_config(tmp_path: Path, db_path: Path) -> Path:
+    """写一份指向临时缓存的最小 config.yaml（PUSH7b R2 Major：YAML 模板单点维护，
+    cli_config 夹具与自建缓存的用例共用，不再各抄一份）。"""
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        f"""api:
+  base_url: "https://example.com"
+  timeout: 30
+  retry: 3
+  api_key: ""
+cache:
+  db_path: "{str(db_path).replace(chr(92), "/")}"
+  ttl: 3600
+  enabled: true
+output:
+  directory: "{str(tmp_path / "output").replace(chr(92), "/")}"
+""",
+        encoding="utf-8",
+    )
+    return config_path
+
+
 @pytest.fixture
 def cli_config(tmp_path: Path) -> Path:
     """指向临时缓存的配置文件（report 走 validate=False，凭据留空也能跑）。
@@ -451,22 +473,7 @@ def cli_config(tmp_path: Path) -> Path:
                 ],
             },
         )
-    config_path = tmp_path / "config.yaml"
-    config_path.write_text(
-        f"""api:
-  base_url: "https://example.com"
-  timeout: 30
-  retry: 3
-  api_key: ""
-cache:
-  db_path: "{str(db_path).replace(chr(92), "/")}"
-  ttl: 3600
-  enabled: true
-output:
-  directory: "{str(tmp_path / "output").replace(chr(92), "/")}"
-""",
-        encoding="utf-8",
-    )
+    config_path = _write_cli_config(tmp_path, db_path)
     return config_path
 
 
@@ -630,3 +637,106 @@ class TestCliNoAnalysisMustNotClobber:
         canonical = out_dir / "task_900002_report.md"
         assert canonical.exists(), f"带分析产物应走正式名：{result.output}"
         assert "编码环节" in canonical.read_text(encoding="utf-8")
+
+
+class TestAnalysisFieldAlignment:
+    """PUSH7 走查 Minor：`_has_analysis` 的实质键必须始终是渲染面 `_ANALYSIS_FIELDS`
+    的子集——两边各自演化后会出现"渲染层认得、判据不认得"（或反之）的错位。"""
+
+    def test_substance_fields_are_subset_of_render_fields(self) -> None:
+        from src.cli.commands import report as report_cmd
+
+        assert set(report_cmd._ANALYSIS_SUBSTANCE_FIELDS) <= set(report_cmd._ANALYSIS_FIELDS)
+
+
+class TestCliBatchNoAnalysisExitsNonzero:
+    """PUSH7 走查 Major（A/B 一致）：批量分支与单任务分支同口径——缓存里混有
+    无分析单时必须非零退出，否则 CI/脚本无法识别批量产物里的空壳报告。"""
+
+    def test_batch_with_only_basic_tasks_exits_nonzero(
+        self, runner: CliRunner, cli_config: Path, tmp_path: Path
+    ) -> None:
+        out_dir = tmp_path / "out"
+        result = runner.invoke(
+            app,
+            ["report", "generate", "--config", str(cli_config), "-o", str(out_dir)],
+        )
+        assert result.exit_code == 1, f"批量全为无分析单却 exit 0：{result.output}"
+        assert "*_basic_report" in result.output
+        basics = list(out_dir.glob("task_900001_basic_report.*"))
+        assert len(basics) == 1, f"基本信息版必须另名落盘：{result.output}"
+
+    def test_batch_mixed_exits_nonzero_but_analysis_report_uses_canonical_name(
+        self, runner: CliRunner, cli_config: Path, tmp_path: Path
+    ) -> None:
+        """混合缓存：有分析的单仍走正式名，无分析的单另名 + 整体 exit 1。"""
+        out_dir = tmp_path / "out"
+        result = runner.invoke(
+            app,
+            ["report", "generate", "--config", str(cli_config), "-o", str(out_dir)],
+        )
+        assert result.exit_code == 1, result.output
+        canonical = out_dir / "task_900002_report.md"
+        assert canonical.exists(), f"带分析产物应走正式名：{result.output}"
+        assert "编码环节" in canonical.read_text(encoding="utf-8")
+        basic = out_dir / "task_900001_basic_report.md"
+        assert basic.exists(), f"无分析产物应另名落盘：{result.output}"
+
+    def test_success_batch_still_exits_zero_when_all_analyzed(
+        self, runner: CliRunner, tmp_path: Path
+    ) -> None:
+        """反方向锁：若缓存里所有单都带分析产物，批量必须回到 exit 0——
+        防止"批量一律 exit 1"式的过修。"""
+        db_path = tmp_path / "cache.db"
+        analyzed = {
+            "task_id": 900003,
+            "title": "已分析的单",
+            "description": "d",
+            "labels": [{"name": "编码环节", "category": "phase", "confidence": 0.9}],
+        }
+        with CacheManager(db_path=db_path, ttl=3600) as manager:
+            manager.save_task(900003, analyzed)
+        config_path = _write_cli_config(tmp_path, db_path)
+        out_dir = tmp_path / "out"
+        result = runner.invoke(
+            app,
+            ["report", "generate", "--config", str(config_path), "-o", str(out_dir)],
+        )
+        assert result.exit_code == 0, result.output
+        assert (out_dir / "task_900003_report.md").exists()
+
+
+class TestCliBatchAllowPartial:
+    """PUSH7b R2 Major（B/C）：批量严格模式提供显式宽松出口——
+    --allow-partial 时部分空壳不再整体判死，但警告仍逐单点名。"""
+
+    def test_allow_partial_batch_exits_zero_with_warning(
+        self, runner: CliRunner, cli_config: Path, tmp_path: Path
+    ) -> None:
+        out_dir = tmp_path / "out"
+        result = runner.invoke(
+            app,
+            [
+                "report",
+                "generate",
+                "--config",
+                str(cli_config),
+                "-o",
+                str(out_dir),
+                "--allow-partial",
+            ],
+        )
+        assert result.exit_code == 0, f"--allow-partial 却 exit 非零：{result.output}"
+        assert "宽松模式" in result.output
+        assert "900001" in result.output, "宽松模式也必须逐单点名"
+        basic = out_dir / "task_900001_basic_report.md"
+        assert basic.exists(), f"另名落盘不受宽松模式影响：{result.output}"
+
+    def test_default_is_strict(self, runner: CliRunner, cli_config: Path, tmp_path: Path) -> None:
+        """不加旗标即严格模式——防止宽松成为默认后空壳报告重新隐身。"""
+        result = runner.invoke(
+            app,
+            ["report", "generate", "--config", str(cli_config), "-o", str(tmp_path / "out")],
+        )
+        assert result.exit_code == 1, f"默认必须严格：{result.output}"
+        assert "--allow-partial" in result.output, "拒绝信息要指出宽松出口"

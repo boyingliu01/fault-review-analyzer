@@ -6,6 +6,32 @@
 
 ## [Unreleased]
 
+### fix(report,#67 止血 follow-up): 批量分支同口径 exit 1 + 失败路径不再先打绿色成功行（PUSH7 走查 A/B 两条 Major 当场落地）
+
+走查批 PUSH7（绑 `62af125`）Round 1 架构角与技术角**各自独立**提出两条 Major，意见一致：
+
+- **批量分支没有对应的 exit 1**：单任务分支无分析产物时 exit 1，批量分支却恒 exit 0——
+  CI/脚本无法识别批量产物里的空壳报告，与"未知即红"口径冲突。现批量同样收集
+  `no_analysis_ids`，落盘汇总后非零退出，警告逐单点名并指向 `analyze`（issue #67）。
+- **"先报成功再报失败"语义冲突**：原实现先打绿色"报告已生成"再 `exit 1`。现失败路径
+  **不打印**绿色成功行，改为黄色"已落盘基本信息版（exit 1，不作为成功交付）"；
+  绿色成功行只出现在有分析产物的成功路径。
+
+另按 Minor 落一条：`_has_analysis` 的四个实质键提为模块常量 `_ANALYSIS_SUBSTANCE_FIELDS`，
+子集关系（⊆ `_ANALYSIS_FIELDS`）由 `TestAnalysisFieldAlignment` 锁住，防渲染面与判据面各自演化错位。
+
+**PUSH7b Round 2（B/C 两条 Major）同批落地**：
+
+- **批量退出策略缺宽松出口**：新增 `--allow-partial` 旗标——默认严格（任一任务无分析
+  产物即 exit 1，未知即红），显式传旗标时仍逐单警告但整体 exit 0。宽松必须是显式选择
+  （`TestCliBatchAllowPartial::test_default_is_strict` 反向锁）。
+- **测试 YAML 模板重复**：`test_success_batch_still_exits_zero_when_all_analyzed` 手抄
+  config.yaml 与 `cli_config` 夹具漂移风险——抽出 `_write_cli_config()` 单点维护。
+
+判据：`tests/report/test_output_surface.py` **39 passed**（+6：批量全空壳 exit 1、混合批量
+exit 1 但分析单仍走正式名、全分析批量必须回到 exit 0 的反方向锁、字段子集锁、
+`--allow-partial` 宽松放行、默认严格反向锁）；ruff check/format、mypy 干净。
+
 ### fix(report,#67 止血): `report generate` 无分析产物时**另名落盘 + exit 1**，不再覆盖 analyze 的产物
 
 #2 端到端冒烟（真单号 / 内网 / 真 token，HEAD `b886a05`）实测抓出：`analyze single <TID> -o DIR`
