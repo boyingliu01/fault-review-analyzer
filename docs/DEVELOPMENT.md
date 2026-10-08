@@ -91,8 +91,7 @@ fault-review-analyzer/
 │   │   └── models.py          # Embedding 数据模型
 │   ├── feedback/               # 反馈管理
 │   │   ├── manager.py         # 反馈管理器
-│   │   ├── models.py          # 反馈数据模型
-│   │   └── trigger.py         # 反馈触发机制
+│   │   └── models.py          # 反馈数据模型
 │   ├── config/                 # 配置管理
 │   │   ├── manager.py         # 配置管理器
 │   │   ├── models.py          # 配置数据模型
@@ -104,8 +103,6 @@ fault-review-analyzer/
 │   │   ├── metrics.py         # 指标计算
 │   │   ├── logger.py          # 日志管理
 │   │   └── circuit_breaker.py # 熔断器模式
-│   ├── i18n/                   # 国际化
-│   │   └── translations.py    # 翻译文件
 │   └── __init__.py            # 包初始化
 ├── config/                      # 配置文件
 │   └── config.yaml             # 系统配置（可选）

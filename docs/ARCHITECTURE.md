@@ -144,9 +144,14 @@ docs/浩鲸在线规范库*.pdf  （客户文档，`.gitignore` 排除，不入�
 > 验证"的死代码。要接入新的规范来源，请扩 `scripts/parse_standards.py` 或新增一个产出
 > `*_standards.json` 同形状的脚本，不要再往 `RulesEngine` 里加第二条装载路径。
 
-> ⚠️ 尚未接线的配置面（**issue #36**）：`AppConfig.rules`（`builtin_enabled` / `custom_paths`）
-> 在 `src/` 内零读者；`src/rules/builtin/*.yaml` 与 `engine_enhanced.py` 的
-> `EnhancedRulesEngine.load_custom_rules()` 都不在生产调用链上。
+> ✅ **issue #36 已落地**：`AppConfig.rules`（`builtin_enabled` / `custom_paths`）由 `RulesEngine`
+> 在构造时读取，内置规则的唯一事实源是 `src/rules/engine.py::BUILTIN_RULES` 常量。
+> ~~`engine_enhanced.py` 的 `EnhancedRulesEngine.load_custom_rules()` 不在生产调用链上~~ ——
+> **整簇已于 #65（2026-10-08）删除**（`engine_enhanced.py` + `advanced_models.py` +
+> `condition_evaluator.py`，686 行）：判据从"名字撞上了"改成"可归因证据"后实测，这三个文件只在
+> **簇内互相 import**，簇外零读者；`[rules-watch]` extra（watchdog）随它们退场，因为 watchdog 的
+> 唯一调用点就是 `engine_enhanced.py` 的规则热重载。**规则装载只有一个入口 `RulesEngine`，
+> 不要再加第二条路径。** 重启条件见 `docs/ROADMAP.md` §10.3。
 >
 > ⚠️ 上述装载链路的**数据侧尚无测试读**（**issue #37**）：`tests/knowledge/` 用的是 `tmp_path`
 > 下手工复刻的 mock，`data/standards/production/` 那 183 条、`scripts/parse_standards.py` 与
@@ -178,7 +183,10 @@ docs/浩鲸在线规范库*.pdf  （客户文档，`.gitignore` 排除，不入�
 - `feedback/`: 反馈管理
   - `manager.py`: 反馈管理器
   - `models.py`: 反馈数据模型
-  - `trigger.py`: 反馈触发机制
+
+> 本目录曾有 `trigger.py`（`RetrainingTrigger`，名字像"触发重训"实则只返回一段给人看的文案），
+> **issue #39** 裁定删除：无调用方、不落库、不入队。增量聚类落地时若要触发重算，那是**新写**
+> 一个入口，不要去找回那个类（重启条件见 `docs/ROADMAP.md` §2）。
 
 ### 8. 配置管理
 
@@ -216,14 +224,14 @@ docs/浩鲸在线规范库*.pdf  （客户文档，`.gitignore` 排除，不入�
 - `logger.py`: 日志管理
 - `circuit_breaker.py`: 熔断器模式
 
-### 11. 国际化
+### 11. 国际化（已删除 · #65）
 
-**路径**: `src/i18n/`
-
-国际化模块负责系统的国际化支持。
-
-**核心组件**:
-- `translations.py`: 翻译文件
+~~`src/i18n/`~~ —— 该包（`manager.py` + `translations.py`，共 370 行）**从未接进任何入口**：
+没有 CLI 命令、没有 API 端点、没有 UI 调用点读它，唯一"读者"是包内自己。它能在
+`KNOWN_DEAD_MODULES = 0` 的账上长期存活，是因为扫描器旧口径按**名字 token** 判读者，
+而 `get` / `t` / `language` 是全仓高频名（`dict.get` 也算命中）。2026-10-08 判据收紧为
+"可归因证据"后当场删除，连同 `tests/i18n/test_i18n.py`（15 条）。
+判据命令：`python scripts/scan_zero_reader_assets.py`。
 
 ## 数据流程
 
