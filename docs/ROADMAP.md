@@ -29,15 +29,25 @@
 **当前基础（实测）**：
 - 建议的数据结构已要求责任方：`src/analysis/root_cause/models.py:108` `owner: str`；
   prompt 侧写明 `"owner": "建议的责任方"`（`src/analysis/root_cause/prompts.py:124`）。
-- 建议生成器：`src/analysis/improvement_recommender.py:41` `ImprovementRecommender`，
+- 在产的建议生成器：`src/analysis/improvement_recommender.py:41` `ImprovementRecommender`，
+  经 `src/analyzer/pipeline.py:9` 的 `regenerate_improvements` 接进复盘链路，
   输出 `ImprovementMeasure`（`src/core/models.py:332`）。
 
-**缺口**：**没有任何校验器**。`owner` 是必填字段，但 LLM 填什么就收什么——空泛建议现在只是
-"字段非空"，不是"可落地"。校验规则（何为空泛、如何判假）完全未定义。
+**⚠️ 本条目曾在 2026-10-08 被实测推翻过一次**：本节此前写"没有任何校验器"，而仓库里其实躺着
+`src/analysis/root_cause_validator.py`（367 行、含 `NON_ACTIONABLE_PATTERNS` 与打分规则）——
+它的**唯一读者是 `tests/analysis/conftest.py` 的 fixture**，从未接进任何入口，于是"文档说没有、
+代码里有一块没人用的"两边同时错。**#65 已把它连同 `src/core/models.py` 里的同族残留
+（`RootCauseValidation`、`LLMAnalysisResult`）一并删除**（判据与理由见 `CHANGELOG.md` 与 §10.5）。
+删它而不是接线，是因为它的答案是**硬编码关键词表**判"可落地"（`关闭/校验/培训/加强`…），
+把这种规则接进在产链路等于给结论加一个未标定的裁判；本条目要的判据至今仍未定义。
+
+**缺口**：**没有可判假的"可落地"判据**。`owner` 是必填字段，但 LLM 填什么就收什么——空泛建议
+现在只是"字段非空"，不是"可落地"。
 
 **重启条件**：先定判据（例如"成功标准必须含数字或可枚举验收动作"），再决定是 LLM 复审
-（可复用 `src/analyzer/review/` 的 Delphi 骨架）还是规则打分。判据定不出来就不要开工——
-否则只是给 LLM 再加一次自我肯定。
+（可复用 `src/analyzer/review/` 的 Delphi 骨架）还是规则打分。**判据定不出来就不要开工**——
+否则只是给 LLM 再加一次自我肯定；且落地时必须同时给出真实调用点（CLI 或 API），
+否则又会长成下一个零读者模块（长期门禁：`python scripts/scan_zero_reader_assets.py`）。
 
 ## 2. 实时增量聚类（原 #15 · 迭代5 · P3）
 
@@ -260,3 +270,68 @@ Excel 那份 sheet 永远打印"暂无图表数据"。被删的 `charts.py` 正�
 ② 干脆放弃 SHAP，改用不需要它的归因形态（簇内标签共现 / 关键词贡献度）。任一路线都必须
 同时补一个真实调用点（CLI 或 API 端点），否则又会长成下一个零读者模块。恢复 `shap` 依赖属
 新增依赖面，需重新走 #44 那类裁定。
+
+## 10. 零读者清面第二批（#65 删除的五簇 · 2026-10-08）
+
+扫描器的读者判定从"AST **名字 token** 撞上了"改成"**可归因证据**"（import 语句解析 /
+唯一定义面 / 进程入口三轨，判据与夹具见 `tests/test_zero_reader_assets.py::TestBlindSpotFixes`）
+之后，实测暴露 5 簇从未被 `src/` 使用的实现。按 #60 先例全删（用户裁定），处置史在
+`CHANGELOG.md` 与 `scripts/delivery_policy.py` 的 `MAINLINE_DELETED` 面。本节按面板纪律写
+"当前代码已具备什么（`file:line` 实测）"与"重启条件"。
+
+### 10.1 LLM 增强分析（原 `src/analysis/enhanced_llm_analyzer.py`，205 行）
+
+**当前代码已具备什么（实测）**：在产的 LLM 分析链路是 `src/analyzer/` ——标签生成
+`src/analyzer/labeling/generator.py:63` `LabelGenerator`、根因推理
+`src/analyzer/reasoning/generator.py:86` `RootCauseAnalyzer`、客户端工厂
+`src/analyzer/llm_provider.py:171` `create_llm_provider()`（出站 fail-closed 在 `:19-23`）。
+
+**重启条件**：需要"更强的单次分析"时，扩 `src/analyzer/` 那三处并接进
+`src/analyzer/pipeline.py`，**不要再建第二个 analyzer 类**——两块形状相同、只有一块被调用的
+形态（`ClusterResult` 那对 `src/analysis/clustering.py` / `src/clustering/analyzer.py` 是 #60 的同款）
+正是本簇过去藏身的样子。
+
+### 10.2 国际化（原 `src/i18n/`，370 行 + 15 条测试）
+
+**当前代码已具备什么（实测）**：**零**。全部面向用户的文本直接以中文写在
+`src/cli/`、`src/api/`、`src/report/templates/*.j2` 与 `src/ui/streamlit_app.py` 里；
+`AppConfig` 没有 `language`/`locale` 字段，环境变量面也没有。
+
+**重启条件**：先回答两个问题——①目标语言集合与判定来源（请求头？配置？用户会话？），
+②谁负责翻译（人工词表还是 LLM）。定不出来就别开工：翻译层一旦存在，`src/report/` 与
+`src/ui/` 的每一条字面串都成债，而"建个 translations 字典"这种半成品正是本簇活了三年的原因。
+
+### 10.3 增强规则引擎（原 `src/rules/{engine_enhanced,advanced_models,condition_evaluator}.py`，686 行）
+
+**当前代码已具备什么（实测）**：规则装载**唯一入口** `src/rules/engine.py:213` `RulesEngine`
+——内置规则事实源是 `BUILTIN_RULES` 常量，`AppConfig.rules`（`builtin_enabled` / `custom_paths`）
+自 #36 起在构造时被真正读取。**不要加第二条装载路径。**
+
+**当时为什么没被扫出来**：这三个文件在**簇内互相 import**（`engine_enhanced` 引
+`advanced_models` 与 `condition_evaluator`），旧口径的 token 匹配把簇内的自引用算成了读者；
+`watchdog` 热重载的唯一调用点也在 `engine_enhanced.py` 里 ⇒ `[rules-watch]` extra 随簇退场。
+
+**重启条件**：条件表达式求值（`condition_evaluator` 想做的那件事）只在"规则需要跨字段比较"
+时才值得复活，届时应作为 `RulesEngine` 内部的一个求值后端接进去，并同步补 `AppConfig` 开关；
+新增可选依赖走 #44 路线裁定。
+
+### 10.4 Prompt 注入防护（原 `src/security/` 整包：`prompt_guard.py` 193 行 + `__init__.py`）
+
+**当前代码已具备什么（实测）**：入站防护面是**认证与限流**（`src/api/middleware.py`）+
+配置校验（`src/config/validator.py`）；**没有**任何 prompt 文本层的检测。出站侧唯一咽喉是
+`src/analyzer/llm_provider.py:124`（构造 `messages=[...]` 处）。
+
+**为什么删而不是接线**：它的正则全是通用攻击模式（`<system>`、`debug mode`、`you are now`…），
+**从未对研发云真实故障载荷标定过**——内部工单里出现 `<system>` 这类 XML 片段、"调试模式"字样
+是常态，接到链路上第一反应会是误报风暴；而它没有任何调用点，等于"检测能力"只存在于名字里。
+
+**重启条件**：① 先拿脱敏样本标定 FP/TP（`sample_data/` + `output-sanitized/`），给出可判假的
+阈值；② 接线点必须是 `llm_provider` 的那一处构造（检测结论写进 `DegradationNote`，#32 的形态），
+而不是再开一个"人人可调但没人调"的安全包。
+
+### 10.5 根因可落地性验证（原 `src/analysis/root_cause_validator.py` 367 行 +
+`src/core/models.py` 的 `RootCauseValidation`/`LLMAnalysisResult`）
+
+这是 v4 设计稿（`docs/任务名/DESIGN_..._v4.md`）留下的"实现—模型—容器"三件套：三者齐全、
+互相引用、**没有一个入口调用**。处置与重启条件见本文 **§1**（该能力仍在册，P1）。
+

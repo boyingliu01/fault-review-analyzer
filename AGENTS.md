@@ -433,10 +433,16 @@ docs(readme): update installation instructions
   `__init__.py` 的 re-export **不算读者**——#33/#60 反复出现的形态正是"实现+测试齐全、生产零引用、
   靠 re-export 看起来像能力"。**`KNOWN_DEAD_MODULES` 存量账自 #60 起为 0 且上限也是 0**：新长大的
   零读者模块只能**当场处置**（接线或删除），往账上加数字即判红。
-  ⚠️ 已知盲区（实测，尚未立 issue）：扫描器按 AST **名字 token** 匹配读者，于是
-  `validate`/`guard` 这类全仓高频名会让模块被误判成"有读者"——`src/security/prompt_guard.py`
-  （5 个公开符号、17 个测试、只有 `src/security/__init__.py` re-export）就是靠这个盲区漏网的。
-  所以"扫描器没报"**不等于**"没有零读者模块"，怀疑时手工 `git grep <module> -- src` 复核。
+  ✅ **#65（2026-10-08）把"漏报面"本身变成可判假**：判据不再是 AST **名字 token** 撞上了，而是
+  三轨**可归因证据**——①import 语句解析到绝对模块路径或 `(模块,符号)` 对（含 `from . import x`
+  这类**相对导入**，不解析就会让整个 `src/rules/` 误报），②符号在全仓只有唯一定义面**且**读者文件
+  自己没有绑定这个名字（形参/赋值/`with … as`/`except as`/import alias 都算自绑），③进程入口豁免 =
+  `[project.scripts]` 声明，或 `__main__` 守卫**且**被启动面按路径记载（只有守卫不算，那只是自测）。
+  旧口径的撞名命中降级为提示（"请复核有无动态派发"），不参与判定。收紧后当场暴露并删除 5 簇
+  （`enhanced_llm_analyzer` / `src/i18n` 整包 / `engine_enhanced` 三件套 / `src/security` 整包 /
+  `root_cause_validator` 与它在 `src/core/models.py` 的同族残留），重启条件写在 `docs/ROADMAP.md` §10。
+  ⚠️ 仍然成立的盲区：getattr / 字符串路由这类**动态派发** AST 看不见 ⇒ "扫描器没报"**不等于**
+  "没有零读者模块"，怀疑时手工 `git grep <module> -- src` 复核。
 
 ## Security & Data Handling
 - **禁止提交真实API密钥** - 使用 `.env` 文件管理（`.env` 已被忽略且未跟踪；⚠️ `config/config.yaml`
