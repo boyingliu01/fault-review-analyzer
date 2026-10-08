@@ -69,6 +69,19 @@ tests/analysis tests/test_dependency_hygiene.py tests/test_scripts_type_scope.py
 `mypy src/ scripts/`（167 files clean）。重启条件写在 `docs/ROADMAP.md`（根因验证器 §1，
 统计图表与归因 §9 为 #60 那批）。
 
+### chore(dead-code): #36 的空包壳退场——`src/rules/{builtin,custom}/__init__.py`
+
+YAML 在 #36 就删完了，两个目录只剩一行 docstring 的 `__init__.py`。后果不是 25 字节，而是
+**目录树继续宣称"内置规范住在 `src/rules/builtin/`"**（`CLAUDE.md` 的规则面至今这么写），
+而事实源是 `src/rules/engine.py::BUILTIN_RULES`。这条长期门禁**扫不出来**：扫描器按设计排除
+`__init__.py`（re-export 不算读者，空包也就无人查）。实测 `git grep` 三面（`src/`、`tests/`、
+`scripts/`）零 import 引用，外部规则目录一律是 `data/rules/custom/`
+（`.env.example:80`、`config/config.yaml:39`、`src/rules/models.py:62`）⇒ 删除并把两条登记进
+`MAINLINE_DELETED`（oracle `a0aedc7` 含这两条，F1 前提成立）。文档面随下一笔 docs 提交退出。
+
+判据/复核命令：`python scripts/scan_zero_reader_assets.py`（exit 0，存量账 0 / 上限 0）、
+`python -m pytest tests/scripts tests/rules`（203 passed）。
+
 ### fix(delivery): #65 交付台账补登 2 条——A1 双向核对当场抓到的清单外差异
 
 `INTENTIONAL_DIFF` 补 `src/rules/__init__.py` 与 `tests/analysis/conftest.py`。

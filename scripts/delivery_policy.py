@@ -670,6 +670,12 @@ MAINLINE_DELETED: frozenset[str] = frozenset(
         "src/rules/custom/example_custom_rules.yaml",  # #36 删（承诺自动加载但从不生效）
         "src/rules/builtin/java_rules.yaml",  # #36 删（9 条已并入 BUILTIN_RULES 常量）
         "src/rules/builtin/database_rules.yaml",  # #36 删（同上）
+        # #36 的同批残留：YAML 删完后这两个目录只剩一行 docstring 的 `__init__.py`，
+        # 于是"内置规范住在 src/rules/builtin/"这个形状在目录树上继续成立，而事实源是
+        # `engine.py::BUILTIN_RULES`。扫描器按设计排除 `__init__.py`（re-export 不算读者，
+        # 空包也就无人查），所以这条只能靠手工核——#65 清面时逐目录 `ls` 才看见。
+        "src/rules/builtin/__init__.py",  # #65 删（空包壳，无任何 import 引用）
+        "src/rules/custom/__init__.py",  # #65 删（同上；外部规则目录实为 data/rules/custom/）
         # 2026-10-02 零读者资产清面（#33/#39/#34）：
         # ⚠️ 这些原本登记在 EXCLUDE_FILES（"存在但不放行"），现文件已从主线删除 ⇒
         # 按上一条同源教训移入 MAINLINE_DELETED——留在排除面就是"陈旧记账"，
