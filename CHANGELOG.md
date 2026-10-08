@@ -6,6 +6,34 @@
 
 ## [Unreleased]
 
+### fix(report,#67 止血): `report generate` 无分析产物时**另名落盘 + exit 1**，不再覆盖 analyze 的产物
+
+#2 端到端冒烟（真单号 / 内网 / 真 token，HEAD `b886a05`）实测抓出：`analyze single <TID> -o DIR`
+落盘 **5392 字节**的分析报告（规范匹配/分类标签/根因分析/改进建议六节齐全），紧接着
+`report generate <TID> -o DIR` 打印一句 yellow 警告，就**用同一个文件名** `task_<TID>_report.md`
+把它重写成 **854 字节**的基本信息版，然后 **exit 0**。⇒ 警告不阻断 + 文件名相同 = 覆盖发生后
+没有任何痕迹，而 AGENTS.md 教的正是"先 analyze 再 report 渲染"这条走不通的路。
+
+根因不在渲染层：`src/cli/commands/report.py` 的读取面（`_ANALYSIS_FIELDS`）早就按分析产物设计好了，
+但**写侧从来没人写那些键**——全仓只有 3 处 `save_task`，写的都是 `TaskInfo.model_dump()`
+（`src/analyzer/handlers/fetch.py:92`、`src/cli/commands/fetch.py:59,129`）。落库接线属链路契约变更，
+按裁定**另留 #67 跟进**；本批只做止血两件事：
+
+- `_single_stem()`：有分析产物 ⇒ 正式名 `task_<id>_report`；无 ⇒ `task_<id>_basic_report`。
+  名字里保留 `report`，`report list` 的 `*report*.md` 通配仍看得见它（否则止血会把产物变成隐形文件）。
+  批量分支同样走该判据。
+- 无分析产物 ⇒ 落盘后 `exit 1`（"空壳报告"不等于"成功交付一份复盘报告"，与本仓"未知即红"同口径），
+  警告文案改为如实说明**产物不落库**并指向 `analyze single <id> -o <目录>`。
+
+锁面 `tests/report/test_output_surface.py::TestCliNoAnalysisMustNotClobber`（三条，双向）：
+预置正式名文件内容后跑 `report generate` ⇒ 内容必须**逐字不变**且基本信息落在 `_basic_report` 名；
+无分析必须 exit 1；反方向"真有分析产物 ⇒ 正式名 + exit 0 + 正文含标签"也钉住，防止止血变成误伤。
+夹具新增 `900002`（带 labels/root_causes 的缓存记录——写侧目前没有任何东西会产出它，
+所以它只能由测试直接 `save_task` 造出来，这本身就是那条断层的证据）。
+**红→绿实测**：改动前三条全红（其中一条报 `assert 0 == 1`、一条报正式名文件被覆盖）；
+改动后 `tests/report` + 三份报告相关套件 **148 passed**，`tests/report/test_output_surface.py` 33 passed。
+
+
 ### fix(scan,#65): 走查第二轮——路径面不再登记 import 别名（那行是惰形的，且已被误读成幽灵读者）
 
 第二轮走查里**两位专家各自**把 `_resolve_import()` 的 `paths.add(alias.asname)` 读成
