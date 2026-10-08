@@ -425,10 +425,32 @@ def runner() -> CliRunner:
 
 @pytest.fixture
 def cli_config(tmp_path: Path) -> Path:
-    """指向临时缓存的配置文件（report 走 validate=False，凭据留空也能跑）。"""
+    """指向临时缓存的配置文件（report 走 validate=False，凭据留空也能跑）。
+
+    故意塞两条：`900001` 只有原始工单（缓存表今天的常态），`900002` 带分析产物
+    （#67 接线前的"应有形态"夹具——写侧目前没有任何东西会产出它，所以它只能由测试
+    直接 `save_task` 造出来；正因如此，读取面与写侧的断层才需要双向锁）。
+    """
     db_path = tmp_path / "cache.db"
     with CacheManager(db_path=db_path, ttl=3600) as manager:
         manager.save_task(900001, {"task_id": 900001, "title": "只有原始工单", "description": "d"})
+        manager.save_task(
+            900002,
+            {
+                "task_id": 900002,
+                "title": "已分析的单",
+                "description": "d",
+                "labels": [{"name": "编码环节", "category": "phase", "confidence": 0.9}],
+                "root_causes": [
+                    {
+                        "cause_type": "数据完整性约束缺失",
+                        "description": "缺少唯一约束校验",
+                        "evidence": ["时间线缺校验记录"],
+                        "confidence": 0.8,
+                    }
+                ],
+            },
+        )
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
         f"""api:
@@ -461,7 +483,7 @@ class TestCliReportFormatOption:
             [
                 "report",
                 "generate",
-                "900001",
+                "900002",  # 带分析产物那条：走正式名 + exit 0
                 "--config",
                 str(cli_config),
                 "-o",
@@ -531,5 +553,80 @@ class TestCliReportFormatOption:
                 str(tmp_path / "out"),
             ],
         )
-        assert result.exit_code == 0, result.output
         assert "无分析结果" in result.output
+
+
+class TestCliNoAnalysisMustNotClobber:
+    """#67 止血：`report generate` 无分析产物时不得占用 `analyze` 的产物文件名。
+
+    实测的破坏形态（真单号，2026-10-08）：`analyze single <TID> -o DIR` 落盘 5392 字节
+    的分析报告，紧接着 `report generate <TID> -o DIR` 打印一句警告就**用同一个文件名**
+    写成 854 字节的基本信息版，且 exit 0。警告不阻断 ⇒ 用户看到的仍是"报告已生成"。
+    """
+
+    def test_basic_report_does_not_overwrite_analysis_report(
+        self, runner: CliRunner, cli_config: Path, tmp_path: Path
+    ) -> None:
+        out_dir = tmp_path / "out"
+        out_dir.mkdir(parents=True)
+        # 模拟 analyze 刚落盘的分析报告（同目录、同正式名）
+        canonical = out_dir / "task_900001_report.md"
+        canonical.write_text("分析产物，不许被覆盖", encoding="utf-8")
+
+        result = runner.invoke(
+            app,
+            [
+                "report",
+                "generate",
+                "900001",
+                "--config",
+                str(cli_config),
+                "-o",
+                str(out_dir),
+            ],
+        )
+        assert canonical.read_text(encoding="utf-8") == "分析产物，不许被覆盖", (
+            "无分析产物的 report generate 覆盖了 analyze 的产物文件"
+        )
+        basics = list(out_dir.glob("task_900001_basic_report.*"))
+        assert len(basics) == 1, f"基本信息版必须另名落盘：{result.output}"
+
+    def test_no_analysis_exits_nonzero(
+        self, runner: CliRunner, cli_config: Path, tmp_path: Path
+    ) -> None:
+        """ "只警告不阻断"就是这条链路能静默走完的原因：无分析产物必须非零退出。"""
+        result = runner.invoke(
+            app,
+            [
+                "report",
+                "generate",
+                "900001",
+                "--config",
+                str(cli_config),
+                "-o",
+                str(tmp_path / "out"),
+            ],
+        )
+        assert result.exit_code == 1, f"无分析产物却 exit 0：{result.output}"
+
+    def test_with_analysis_keeps_canonical_name_and_zero(
+        self, runner: CliRunner, cli_config: Path, tmp_path: Path
+    ) -> None:
+        """反方向：真有分析产物时走正式名、exit 0、内容含标签——不得把止血改成误伤。"""
+        out_dir = tmp_path / "out"
+        result = runner.invoke(
+            app,
+            [
+                "report",
+                "generate",
+                "900002",
+                "--config",
+                str(cli_config),
+                "-o",
+                str(out_dir),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        canonical = out_dir / "task_900002_report.md"
+        assert canonical.exists(), f"带分析产物应走正式名：{result.output}"
+        assert "编码环节" in canonical.read_text(encoding="utf-8")

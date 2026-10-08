@@ -66,11 +66,25 @@ def _has_analysis(record: dict[str, Any]) -> bool:
     return any(record.get(key) for key in ("labels", "root_causes", "violations", "improvements"))
 
 
+def _single_stem(record: dict[str, Any], task_id: int) -> str:
+    """报告文件名主干（#67 止血）。
+
+    `analyze single <id> -o DIR` 与 `report generate <id> -o DIR` 曾写**同一个**
+    `task_<id>_report.md`：后者只在缓存里看到原始工单，于是把前者刚落盘的分析报告
+    覆盖成基本信息版（实测 5392 → 854 字节），且只警告、exit 0。
+    无分析产物时改用 `task_<id>_basic_report`——仍含 `report`，所以 `report list`
+    的 `*report*.md` 通配看得见它，不会把产物变成隐形文件。
+    """
+    return f"task_{task_id}_report" if _has_analysis(record) else f"task_{task_id}_basic_report"
+
+
 def _warn_if_no_analysis(record: dict[str, Any], task_id: int) -> None:
     if not _has_analysis(record):
         console.print(
             f"[yellow]任务 {task_id} 缓存中只有原始工单，无分析结果："
-            f"报告仅含基本信息。请先执行 analyze 命令，再用 report 渲染。[/yellow]"
+            f"报告仅含基本信息（已另名落盘，不覆盖 analyze 的产物）。"
+            f"CLI analyze 的产物目前不落库（见 issue #67），要拿分析报告请用"
+            f" `analyze single {task_id} -o <目录>`。[/yellow]"
         )
 
 
@@ -103,8 +117,13 @@ def generate(
             report = generator.generate_single(
                 task_data=task_data, format=fmt, **_analysis_kwargs(task_data)
             )
-            output_path = _write_report(generator, output, f"task_{task_id}_report", report, fmt)
+            stem = _single_stem(task_data, task_id)
+            output_path = _write_report(generator, output, stem, report, fmt)
             console.print(f"[green]报告已生成: {output_path}[/green]")
+            if not _has_analysis(task_data):
+                # 空壳报告不是"成功交付一份复盘报告"。exit 0 让脚本与 CI 看不出区别，
+                # 而这份文件的名字曾经和 analyze 的产物同名——覆盖过一次就再没人发现。
+                raise typer.Exit(1) from None
         elif cluster_id is not None:
             fmt = _resolve_format(format, _CLUSTER_FORMATS, "聚类报告")
             console.print(f"[cyan]生成聚类 {cluster_id} 的分析报告...[/cyan]")
@@ -147,7 +166,7 @@ def generate(
                 report = generator.generate_single(
                     task_data=task, format=fmt, **_analysis_kwargs(task)
                 )
-                _write_report(generator, output, f"task_{tid}_report", report, fmt)
+                _write_report(generator, output, _single_stem(task, int(tid)), report, fmt)
             console.print(f"[green]已为 {len(all_tasks)} 个任务生成报告[/green]")
             if skipped:
                 console.print(
