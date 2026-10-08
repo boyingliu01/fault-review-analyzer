@@ -391,11 +391,16 @@ with patch.object(pipeline, "_fetch_task", new_callable=AsyncMock) as mock_fetch
   - pytest-cov 会自动读取它，因此 CI 与 `githooks/adapters/python.sh` 都**不再**传 `--cov-fail-under`；
     在命令行重复传值会造成双写漂移（历史上 pyproject 是 79.9 而文档宣称 80%，两边都对不上）
   - 调阈值只改 pyproject，并同步更新其注释中记录的实测基线
-- 实测基线: 88.99%（2026-09-30，裸 `pytest --cov`，2258 passed / 93 deselected；e2e 已由
-  `addopts` 默认排除，故与 CI 的 `-m "not e2e"` 同集合）
-- **两个读数不是同一命令的两次测量，不要互相"修正"**：88.99% = 裸 `pytest --cov`；
-  89.01% = 本地 Gate 5 那条 `pytest --exitfirst --tb=short --cov=src -m "not e2e"`
-  （分母同为 `src`，差别在 `-x` 与用例集合）。调阈值或核对门禁时以**自己实际跑的命令**为准。
+- 实测基线: **90.71%**（2026-10-08，裸 `python -m pytest -q --cov`，2516 passed / 2 skipped /
+  93 deselected，7726 stmts / 577 miss / 2196 branch / 241 partial）。**历史读数与由来只写在
+  `pyproject.toml` `[tool.coverage.report]` 上方的注释里**，本文件不再复述第二份（避免双写漂移）。
+- **本地 Gate 5 的读数与裸跑不是同一件事，不要互相"修正"**：2026-10-08 同一笔提交的日志报
+  84.33%，用例集合与裸跑**完全相同**，差别全在分母与阈值来源——钩子那次 TOTAL 是
+  **9974 条语句**（把 `tests/` 也算进覆盖率面），且打印 "Required test coverage of **80%**"
+  （命令行硬编码，没读 pyproject 的 82）。⚠️ 本文件曾记录"89.01% = Gate 5、分母同为 `src`"，
+  那是**执行仓库适配器**时的实测；现在实际执行的全局层钩子带着 #45/#58 的病灶（复验判据
+  `python scripts/sync_xp_gate.py --check` **现 exit 1**），同批日志还出现
+  `Could not determine Python coverage percentage` **却判 PASS**。调阈值或核对门禁时以**自己实际跑的命令**为准。
 - 排除: `src/cli/*`, `src/ui/*`, `tests/*`, 所有 `__init__.py`
 - 使用 `pytest -v --cov=src` 验证
 
