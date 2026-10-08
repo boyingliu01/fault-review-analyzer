@@ -602,9 +602,7 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         "src/feedback/__init__.py",
         "src/feedback/models.py",
         "src/rules/engine.py",
-        "src/rules/engine_enhanced.py",
         "src/rules/models.py",
-        "src/security/__init__.py",
         "src/utils/atomic_io.py",
         # tests/ 演进（对应上面各批次的锁面测试）。
         "tests/api/routes/test_analyze.py",
@@ -691,6 +689,35 @@ MAINLINE_DELETED: frozenset[str] = frozenset(
         "tests/visualization/test_charts.py",  # #60 同上
         "tests/security/test_input_validator.py",  # #60 同上
         "tests/security/test_token_manager.py",  # #60 同上
+        # 2026-10-08 零读者清面（#65）：扫描器的读者判定从"名字 token 撞上了"改成
+        # "可归因证据（import 语句 / 唯一定义面 / 进程入口）"后，实测暴露 5 簇从未被
+        # src/ 使用的实现——它们过去靠 `validate`/`get`/`language`/`check`/`analyze`
+        # 这类全仓高频名维持"有人用"的外观。处置口径按 #60 先例（用户裁定：全删），
+        # 重启条件写在 docs/ROADMAP.md（根因验证器见 §1，统计图表与归因见 §9）；
+        # `[rules-watch]` extra 与 watchdog 的 mypy override 同批退场（与 `[explain]`
+        # 同因：为不存在的调用点声明依赖）。
+        # ⚠️ tests/analysis/test_watchdog_extra_hint.py 同批删除但**不登记**——oracle
+        # a0aedc7 不含该路径（两侧都无），登记进本面会被 A2 双向核对判陈旧。
+        "src/analysis/enhanced_llm_analyzer.py",  # #65 删（在产 LLM 链路是 src/analyzer/）
+        "src/i18n/__init__.py",  # #65 删（国际化整包从未接线）
+        "src/i18n/manager.py",  # #65 同上
+        "src/i18n/translations.py",  # #65 同上（唯一"读者"是 manager 自己）
+        "src/rules/engine_enhanced.py",  # #65 删（增强规则引擎不在产链，见 ARCHITECTURE §规则）
+        "src/rules/advanced_models.py",  # #65 同上（唯一读者是 engine_enhanced，簇内互相顶命）
+        "src/rules/condition_evaluator.py",  # #65 同上
+        "src/security/__init__.py",  # #65 删（整包只剩 prompt_guard 的 re-export）
+        "src/security/prompt_guard.py",  # #65 删（注入正则未对研发云真实载荷标定，无调用方）
+        # 第 5 簇：`RootCauseValidator` 的唯一读者是 tests/analysis/conftest.py 的 fixture，
+        # 在产的建议生成是 `src/analysis/improvement_recommender.py`（经
+        # `src/analyzer/pipeline.py` 接线）。它与 `src/core/models.py` 里同批删掉的
+        # `RootCauseValidation` / `LLMAnalysisResult` 一起，是 v4 设计稿从未接线的三件套。
+        "src/analysis/root_cause_validator.py",
+        "tests/analysis/test_enhanced_llm_analyzer.py",  # #65 与实现同批删除
+        "tests/analysis/test_root_cause_validator.py",  # #65 同上
+        "tests/i18n/test_i18n.py",  # #65 同上
+        "tests/rules/test_advanced_rules.py",  # #65 同上
+        "tests/rules/test_condition_evaluator.py",  # #65 同上
+        "tests/security/test_prompt_guard.py",  # #65 同上
         # #34：18 个根目录一次性脚本的逐条处置（判据见 output/issue-34-acceptance.md）。
         # 16 个删除，1 个（run_cli.py）收编进 scripts/run_cli.py（新路径在 MUST_INCLUDE）。
         # ⚠️ 2026-10-06 分发前重基线销账：这 18 条 + 下方 2 个寄生测试原登记在本面，

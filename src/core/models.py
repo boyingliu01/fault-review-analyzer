@@ -354,37 +354,6 @@ class ViolationDetection(BaseModel):
     rule_details: list[dict[str, Any]] = Field(default_factory=list, description="命中规则对齐详情")
 
 
-class RootCauseValidation(BaseModel):
-    """根因可落地性验证结果"""
-
-    root_cause: str = Field(..., description="根因描述")
-    is_actionable: bool = Field(..., description="是否可落地")
-    actionability_score: float = Field(default=0.0, ge=0.0, le=1.0, description="可落地性评分")
-    improvement_measures: list[ImprovementMeasure] = Field(
-        default_factory=list, description="改进措施列表"
-    )
-    validation_reason: str = Field(default="", description="验证理由")
-    needs_reanalysis: bool = Field(default=False, description="是否需要重新分析")
-    reanalysis_feedback: str = Field(default="", description="重新分析的反馈建议")
-
-
-# ---------------------------------------------------------------------------
-# LLM 分析结果
-# ---------------------------------------------------------------------------
-
-
-class LLMAnalysisResult(BaseModel):
-    """LLM 深度分析结果（含违规检测 + 代码变更 + 根因验证）"""
-
-    task_id: str = Field(..., description="故障单ID")
-    violation_detection: ViolationDetection = Field(..., description="违规检测结果")
-    root_cause: str = Field(default="", description="根因分析文本")
-    root_cause_validation: RootCauseValidation = Field(..., description="根因验证结果")
-    code_changes: list[CodeChange] = Field(default_factory=list, description="关联的代码变更")
-    analysis_text: str = Field(default="", description="完整分析文本")
-    timestamp: datetime = Field(default_factory=datetime.now, description="分析时间")
-
-
 # ---------------------------------------------------------------------------
 # 降级登记（#32）
 # ---------------------------------------------------------------------------
