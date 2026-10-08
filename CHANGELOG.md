@@ -6,6 +6,30 @@
 
 ## [Unreleased]
 
+### fix(scan,#65): 走查第二轮——路径面不再登记 import 别名（那行是惰形的，且已被误读成幽灵读者）
+
+第二轮走查里**两位专家各自**把 `_resolve_import()` 的 `paths.add(alias.asname)` 读成
+"别名也算读者 ⇒ 别的模块会被幽灵顶命"。查下来：那条登记**结构上惰形**——读者面里每个模块路径
+都带点（最小形 `src.x`），而 `import a.b.c as d` 的别名 `d` 永不含点，所以它匹配不上任何判据面。
+真正的读者证据来自同一行的 `paths.add(alias.name)`。
+
+处置=删，不解释：一条"看起来在做something"的行留在判据里，代价就是下一轮再被误读一次
+（本仓对零读者代码的口径同构）。新锁
+`TestBlindSpotFixes::test_aliased_module_import_credits_the_module_not_the_alias` 锁两面：
+
+- 行为面：只有 `import src.pkg.live as L` 这种写法时，`live.py` 必须判活（删掉 `alias.name`
+  那条登记会误伤真实读者）。
+- 结构面：`_resolve_import("import src.pkg.live as L")` 的路径集合**恰好**是 `{src.pkg.live}`。
+  **红→绿实测**：把别名重新塞回路径面后该测试当场失败（差集里多出一个 `'L'`），删掉后
+  `tests/test_zero_reader_assets.py` 19 passed。真实树扫描结果不变（exit 0 / 存量 0 / 上限 0），
+  与"惰形"的判定一致。
+
+同轮另两条**判为非缺陷、未改代码**：
+- `_entry_source()` 每条红项重跑一次 `_project_scripts_modules()`：它只在**报告文案**里用
+  （不在判据路径上），且红项数量本身就是 0；缓存它是性能洁癖，不是缺陷。
+- "`from . import b` 把 `pkg.b` 登记成路径可能是假路径"：只有当 `pkg/b.py` **不存在**时才是假的，
+  而那种情况下压根没有名为 `pkg.b` 的判据对象，登记不上任何读者 ⇒ 惰形而非误判（与上面 F1 同一机理）。
+
 ### fix(scan): #65 走查 follow-up——启动证据按**整词**命中，子串前缀不再买到入口豁免
 
 push 走查（批 G，Round 1 由可行性专家提出 F2）指出 `_entry_point_modules()` 的"被启动面按路径记载"

@@ -438,6 +438,38 @@ class TestBlindSpotFixes:
         )
         assert "src/boot.py" not in _dead_paths(scanner), "整词记载的真实入口被判死"
 
+    def test_aliased_module_import_credits_the_module_not_the_alias(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """`import a.b.c as d` 的读者证据是 `a.b.c`，别名 `d` 不进路径面。
+
+        两面都锁：① 行为面——只写别名式 import 的消费者必须让 `live.py` 活着（删掉
+        `alias.name` 那条登记就会误伤真实读者）；② 结构面——解析结果里不得出现 `d`，
+        因为读者面里每个模块路径都带点，别名名永不含点，那条登记是**惰形**的。
+        惰形的行本批被两位专家各自读成"幽灵读者"，删掉它比留着解释便宜。
+        """
+        import ast
+
+        _write_file(tmp_path, "src/pkg/live.py", "def thing() -> int:\n    return 3\n")
+        _write_file(
+            tmp_path,
+            "src/pkg/consumer.py",
+            "import src.pkg.live as L\n\n\ndef go() -> int:\n    return L.thing()\n",
+        )
+        _write_file(
+            tmp_path,
+            "tests/test_live.py",
+            "from src.pkg.live import thing\n\n\ndef test_t() -> None:\n    assert thing() == 3\n",
+        )
+        scanner = _synthetic_scanner(tmp_path, monkeypatch)
+        assert "src/pkg/live.py" not in _dead_paths(scanner), (
+            "别名式 import 不计算读者：以 `import x.y as z` 接线的面会被误判成零读者"
+        )
+
+        node = ast.parse("import src.pkg.live as L").body[0]
+        paths, _syms = scanner._resolve_import("src/pkg/consumer.py", node)
+        assert paths == {"src.pkg.live"}, f"别名解析进了路径面（惰形行）：{sorted(paths)}"
+
     def test_entry_point_face_stays_small_on_real_tree(self) -> None:
         """真实仓库的豁免面必须**逐条可核**：只允许声明式入口 + 有启动证据的 `__main__` 模块。
 
