@@ -6,6 +6,37 @@
 
 ## [Unreleased]
 
+### chore(coverage): 覆盖率**实测基线**换数——裸 `pytest --cov` 现为 90.71%
+
+只改注释与文档里的实测值，`fail_under = 82` **没动**（阈值是决定，基线是测量，两者不是一件事）。
+
+10-02 记录的 88.07% 到今天已隔 8 个批次，`AGENTS.md` 那一行更旧（2026-09-30 / 88.99%）。
+本次在当前 HEAD 实测：
+
+```
+python -m pytest -q --cov          # 2516 passed, 2 skipped, 93 deselected, 7 snapshots
+TOTAL  7726 stmts / 577 miss / 2196 branch / 241 partial  →  90.71%
+Required test coverage of 82.0% reached.
+```
+
+⚠️ 三点口径，写给下一个核这个数的人：
+- **+2.64pp 不归因于 #65**。删掉的全覆盖死码会把比值往下拉（10-02 那批实测 −0.92pp），
+  而同窗期内 #54/#57/#58/#59/#60/#61/#63/#64 同时在加测试与加源码；要拆开只能逐批重跑。
+  基线行的职责是"当前 HEAD 的实测值"，不是"某一批的净效应"。
+- **90.71% 与本地 Gate 5 报的 84.33% 不是同一件事**，不要互相"修正"。同一笔提交的两份日志
+  给的用例集合**完全相同**（2516 passed / 2 skipped / 93 deselected），差别只在分母与阈值来源：
+  钩子那次的 TOTAL 是 **9974 条语句**（把 `tests/` 一起算进覆盖率面），而仓库口径的
+  `[tool.coverage.report] source=["src"]` 是 **7726 条**；钩子那次还打印
+  "Required test coverage of **80%**"——命令行硬编码，没读 pyproject 的 82（#45 的病灶，
+  实际执行的又是全局层那份，见 `python scripts/sync_xp_gate.py --check` 现 exit 1）。
+  更重的一条：那次钩子自己的百分比解析报 `Could not determine Python coverage percentage`
+  **却仍然判 PASS**——即"从未真正核过百分比"的老形态回来了。
+- 分母（7726 条语句）比 10-02 少 1137 条，正是 #65/#60 两批清面的直接结果。
+
+判据/复核命令：`python -m pytest -q --cov`（阈值由 pytest-cov 自动从 pyproject 读取，
+命令行**不要**再传 `--cov-fail-under`）。基线由来与历史读数写在 `pyproject.toml`
+`[tool.coverage.report]` 上方的注释里。
+
 ### fix(scan): #65 AC1–AC3——零读者判据从"名字 token 撞上了"升级为"可归因证据"
 
 `scripts/scan_zero_reader_assets.py` 原来只要 `src/` 里任何位置出现过模块的公开符号**名**，
