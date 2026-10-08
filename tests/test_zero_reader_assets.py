@@ -280,7 +280,7 @@ class TestCriterionActuallyDetects:
 class TestBlindSpotFixes:
     """#65：读者判定必须**可归因**，不能只看"名字撞上了"。
 
-    四条形态全部来自本仓实测（不是假想的反例）：
+    前四条形态来自本仓实测（不是假想的反例）：
       · `src/security/prompt_guard.py` 靠 `validate` 顶命（那 4 个文件里的 `validate`
         是它们自己的方法/函数）——**漏判**。
       · `src/i18n/manager.py` 靠 `get`/`t`/`language` 顶命（`dict.get` 与别人的参数名）——**漏判**。
@@ -288,6 +288,10 @@ class TestBlindSpotFixes:
         模块路径，一旦改成只认 import 证据就会**误判**整个 `src/rules/`。
       · 进程入口（`[project.scripts]` 与 `streamlit run` 的目标）永远没有 import 读者，
         按 import 判会**误判**——但豁免面必须是"可判假的声明"，不能是"文件里有 `__main__`"。
+      · 最后一条（`test_launch_evidence_must_not_be_a_substring`）由 push 走查提出：
+        启动证据用子串匹配时，`src.boot` 会靠文档里的 `src.boot_ext` 买到豁免。
+        本仓**当前无实例**（改前后豁免面逐条相同，见
+        `test_entry_point_face_stays_small_on_real_tree`），锁的是方向——误豁免就是漏报。
     """
 
     def test_generic_name_hit_is_not_a_reader(self, tmp_path, monkeypatch) -> None:
@@ -396,6 +400,43 @@ class TestBlindSpotFixes:
         assert "src/standalone.py" not in _dead_paths(scanner), (
             "有文档启动命令的入口仍被判死：豁免面认不出真实入口"
         )
+
+    def test_launch_evidence_must_not_be_a_substring(self, tmp_path, monkeypatch) -> None:
+        """启动证据按**整词**命中；"更长的邻居名字"不能替本模块买到豁免。
+
+        形态：`src/boot.py`（模块路径 `src.boot`）带守卫，仓库里唯一的文档只写
+        `python -m src.boot_ext`（那是另一个文件 `src/boot_ext.py` 的入口）。
+        子串匹配下 `src.boot` 是 `src.boot_ext` 的前缀 ⇒ `src/boot.py` 被误豁免。
+        方向要紧：**误豁免 = 漏报**，正是本单要收的那一面，所以两侧都判界。
+        """
+        _write_file(
+            tmp_path,
+            "src/boot.py",
+            'def main() -> int:\n    return 0\n\n\nif __name__ == "__main__":\n    print(main())\n',
+        )
+        _write_file(
+            tmp_path,
+            "src/boot_ext.py",
+            'def main() -> int:\n    return 1\n\n\nif __name__ == "__main__":\n    print(main())\n',
+        )
+        _write_file(
+            tmp_path,
+            "tests/test_boot.py",
+            "from src.boot import main\n\n\ndef test_m() -> None:\n    assert main() == 0\n",
+        )
+        scanner = _synthetic_scanner(tmp_path, monkeypatch)
+        # 邻居的入口被文档记载，本模块没有 ⇒ 本模块仍须判死
+        _write_file(tmp_path, "docs/RUN.md", "# 启动\n\n```bash\npython -m src.boot_ext\n```\n")
+        assert "src/boot.py" in _dead_paths(scanner), (
+            "文档只提到 src.boot_ext，src/boot.py 却靠子串前缀买到豁免：入口面漏报"
+        )
+        # 反向：整词记载本模块时必须放行（否则界判太紧，真入口被误判）
+        _write_file(
+            tmp_path,
+            "docs/RUN.md",
+            "# 启动\n\n```bash\npython -m src.boot_ext\npython src/boot.py\n```\n",
+        )
+        assert "src/boot.py" not in _dead_paths(scanner), "整词记载的真实入口被判死"
 
     def test_entry_point_face_stays_small_on_real_tree(self) -> None:
         """真实仓库的豁免面必须**逐条可核**：只允许声明式入口 + 有启动证据的 `__main__` 模块。

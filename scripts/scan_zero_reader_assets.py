@@ -495,6 +495,26 @@ def _launch_evidence_files() -> list[str]:
     ]
 
 
+_TOKEN_BOUNDARY: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_/]")
+
+
+def _mentions(text: str, needle: str) -> bool:
+    """`text` 是否**整词**提到 `needle`（命中位置的两侧不得再接标识符字符或 `/`）。
+
+    两侧都管：只禁尾界的话，`xsrc.boot` 这类"更长名字的尾部"仍会给 `src.boot` 买到豁免。
+    """
+    start = 0
+    while (hit := text.find(needle, start)) != -1:
+        before = text[hit - 1] if hit else ""
+        after = text[hit + len(needle) : hit + len(needle) + 1]
+        if not (before and _TOKEN_BOUNDARY.match(before)) and not (
+            after and _TOKEN_BOUNDARY.match(after)
+        ):
+            return True
+        start = hit + 1
+    return False
+
+
 def _project_scripts_modules() -> set[str]:
     """`pyproject.toml` 的 `[project.scripts]` 里声明的模块路径（`a.b:attr` → `a.b`）。"""
     text = _read("pyproject.toml")
@@ -513,6 +533,10 @@ def _entry_point_modules() -> set[str]:
     两条合法来源：① `[project.scripts]` 声明；② 有 `if __name__ == "__main__"` 守卫
     **且** 模块路径被"启动证据面"按路径提到。第 ② 条后半是必须的：只认守卫的话，
     任何零读者模块加一段自测 `__main__` 就能自我豁免（合成仓库里有一条测试钉住这点）。
+
+    ⚠️ "提到"按**整词**判（`_mentions`），不按子串：文档写 `python -m src.boot_ext`
+    时，子串匹配会让 `src/boot.py`（它的模块路径 `src.boot` 是那个串的前缀）也买到豁免。
+    方向要紧——**误豁免 = 漏报**，正是 #65 要收的那一面。
     """
     entries = _project_scripts_modules()
     launch_files = _launch_evidence_files()
@@ -525,7 +549,10 @@ def _entry_point_modules() -> set[str]:
         module = _module_path_of(rel)
         if module in entries:
             continue
-        if any(rel in _read(other) or module in _read(other) for other in launch_files):
+        if any(
+            _mentions(_read(other), rel) or _mentions(_read(other), module)
+            for other in launch_files
+        ):
             entries.add(module)
     return entries
 
