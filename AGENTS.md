@@ -443,6 +443,12 @@ docs(readme): update installation instructions
   `root_cause_validator` 与它在 `src/core/models.py` 的同族残留），重启条件写在 `docs/ROADMAP.md` §10。
   ⚠️ 仍然成立的盲区：getattr / 字符串路由这类**动态派发** AST 看不见 ⇒ "扫描器没报"**不等于**
   "没有零读者模块"，怀疑时手工 `git grep <module> -- src` 复核。
+  ⚠️ **第二个盲区（#36 的空包壳实测）：扫描器按设计整份排除 `__init__.py`**，于是"只剩一行
+  docstring 的包目录"完全不在它的判据面内——`src/rules/{builtin,custom}/__init__.py` 就靠这条
+  在 YAML 删除后又活了一轮，并且让 `CLAUDE.md` 的"内置规范住在 `src/rules/builtin/`"看起来仍然
+  成立。已于 `23267c2` 删除并登记进 `MAINLINE_DELETED`。判据命令对这类形态是**结构性失明**的，
+  所以清面包时必须做一次"包目录只剩壳"的走查，别只看扫描器的 exit code。判据命令（实测现输出为空）：
+  `for f in $(git ls-files "src/**/__init__.py"); do d=$(dirname "$f"); [ "$(git ls-files "$d" | wc -l)" -eq 1 ] && echo "$d"; done`
 
 ## Security & Data Handling
 - **禁止提交真实API密钥** - 使用 `.env` 文件管理（`.env` 已被忽略且未跟踪；⚠️ `config/config.yaml`
@@ -569,6 +575,11 @@ docs(readme): update installation instructions
   `MAINLINE_DELETED`（不要写进 `EXCLUDE_FILES`——那面的条目被锁"必须在 git 索引里"），
   并回写方案文档 M1 小节。核对交付面时**必须按 blob 逐项比对，按路径核对会漏判**
   （例：`docs/研发云API/*` 记为"排除"，实际以改名的 `docs/task-api-specs/*` 留存于交付树）。
+  ⚠️ **本机跑 `verify_delivery.py` 必须先把 `TMPDIR`/`TEMP`/`TMP` 指到仓内目录**
+  （`export TMPDIR="$PWD/.verify-tmp"` 之类）：它在 `%TEMP%` 里做两次全量构建 + 一次 staging
+  密钥核对，`TemporaryDirectory` 清理会被宿主 safe-delete 守卫拦杀——症状是"构建行打印完就
+  `exit 1`，**一行断言都没有**"，极易被误读成构建本身失败。与裸 `pytest` 需要
+  `--basetemp=<仓内目录>` 是同一条病灶（见上文），不是改动引入的。
   `.secrets.baseline` 由构建器在 T' 内容上**重生成**（现成副本会因 token 改写改变 finding 哈希，
   让交付仓 security job 开盒即红——2026-09-29 实测 4 处；verify 的 A6 常驻兜底）。
   口径由来见 `docs/研发云集成改造方案.md` §1.1 与 M1。

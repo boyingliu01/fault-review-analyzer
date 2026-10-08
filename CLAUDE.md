@@ -163,7 +163,9 @@ Key config sections:
   "缓存是空的"的错误结论（实测：真库 60 MB / 11 条任务，那个字面路径下的库 0 条）。
   核对一律用 `ConfigManager().load().cache.db_path`，不要信文档里的字面路径。
 - **Image Evidence**: `./output/cos_images/` — Downloaded fault screenshots + vision-LLM extracted evidence cache
-- **Rules**: `src/rules/builtin/` and `data/rules/custom/` — Built-in and custom rules
+- **Rules**: built-in rules live in the `BUILTIN_RULES` constant (`src/rules/engine.py`) — not in
+  a `src/rules/builtin/` directory (that package was removed with #36/#65; external rule
+  directories come from `rules.custom_paths` / `RULES_CUSTOM_PATH`, default `data/rules/custom/`)
 - **Standards**: `data/standards/` — JSON-formatted development standards
 - **Reports**: `./output/` — Analysis reports (configurable)
 
