@@ -6,6 +6,36 @@
 
 ## [Unreleased]
 
+### chore(dead-code): #65 零读者清面——5 簇从未接线的实现退场（src 1849 行 / 测试 1416 行 / 146 条用例）
+
+判据收紧（下一笔提交）后实测暴露的 5 簇"实现+测试齐全、生产零引用"资产，按 #60 先例全删
+（用户裁定）：
+
+| 簇 | 删除面 | 过去怎么"看起来有人用" |
+|---|---|---|
+| LLM 增强分析 | `src/analysis/enhanced_llm_analyzer.py`(205) | `analyze` 是全仓高频名；在产 LLM 链路是 `src/analyzer/` |
+| 国际化 | `src/i18n/{__init__,manager,translations}.py`(370) | `get`/`t`/`language` 顶命——`dict.get` 也算读者；唯一"读者"是包内自己 |
+| 增强规则引擎 | `src/rules/{engine_enhanced,advanced_models,condition_evaluator}.py`(686) | 簇内三个文件互相 import，簇外零读者；在产装载入口只有 `RulesEngine`（#36） |
+| Prompt 注入防护 | `src/security/{__init__,prompt_guard}.py`(221) | `validate`/`guard` 撞名；注入正则从未对研发云真实载荷标定，无任何 CLI/API 入口可达 |
+| 根因可落地性验证 | `src/analysis/root_cause_validator.py`(367) + `src/core/models.py` 的 `RootCauseValidation`/`LLMAnalysisResult` | 唯一读者是 `tests/analysis/conftest.py` 的 fixture；在产建议生成是 `improvement_recommender`（经 `src/analyzer/pipeline.py` 接线）。这三件套是 v4 设计稿从未接线的残留 |
+
+配套退场：`[rules-watch]` extra 与 watchdog 的 mypy override（#44 判据的同一把尺——
+"为不存在的调用点声明依赖"；#60 当时判 watchdog"有真实调用点"，拿的正是本批删掉的
+`engine_enhanced.py` 自己的 import）；`src/rules/__init__.py`、`src/analysis/__init__.py`
+的 re-export 收回；`tests/analysis/conftest.py` 里只为验证器服务的两个 fixture 一并删。
+
+交付台账同步换面：`MAINLINE_DELETED` +16 条（10 src + 6 tests，逐条带理由），
+`INTENTIONAL_DIFF` 删掉 `src/rules/engine_enhanced.py` 与 `src/security/__init__.py`
+（主线已无该路径，不再是"两侧都在、内容不同"）；
+`tests/analysis/test_watchdog_extra_hint.py` 同批删除但**不登记**——oracle `a0aedc7`
+从未含它，登记会被 A2 双向核对判陈旧。
+
+判据/复核命令：`python scripts/scan_zero_reader_assets.py`（exit 0，存量账 0 / 上限 0）、
+`python -m pytest tests/test_zero_reader_assets.py tests/scripts/test_delivery_policy_consistency.py
+tests/analysis tests/test_dependency_hygiene.py tests/test_scripts_type_scope.py`（244 passed）、
+`mypy src/ scripts/`（167 files clean）。重启条件写在 `docs/ROADMAP.md`（根因验证器 §1，
+统计图表与归因 §9 为 #60 那批）。
+
 ### fix(delivery): 走查批 E 两条 follow-up 当场落地（F1 台账↔oracle 前提、F2 票号表形态锁）
 
 批 E（绑 `0d145d6`，2 轮 100% 共识）Round 1 由可行性专家提出、Round 2 共识放行的两条，

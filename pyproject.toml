@@ -117,15 +117,16 @@ e2e = [
 #                        无任何 CLI/API 入口可达，本机与 CI 也都没装（恒走降级）⇒ 该模块
 #                        已删，`[explain]` extra 与配套的 2 条 mypy override 同批删除。
 #                        留下它们等于"为一个不存在的调用点声明依赖"——正是 #44 要治的病。
-#   watchdog           -- src/rules/engine_enhanced.py:81,82（规则热重载）**有真实调用点**
-#                        ⇒ 保留 `[rules-watch]` 与其 mypy override。
+#   watchdog           -- **2026-10-08 #65 同批改判**：#60 当时判它"有真实调用点"是拿
+#                        `src/rules/engine_enhanced.py` 自己的 import 当读者，而那个模块
+#                        本身在 `src/` 内零读者（旧扫描器靠 `check`/`create` 这类通用名
+#                        顶命）。判据收紧后 engine_enhanced + advanced_models +
+#                        condition_evaluator 一并删除 ⇒ `[rules-watch]` extra 与其 mypy
+#                        override 同批退场，理由与 `[explain]` 完全一致。
 # 判据命令：`python scripts/scan_zero_reader_assets.py`（A 类零读者模块）与
 # `tests/test_scripts_type_scope.py::test_src_has_no_undeclared_third_party_import`
-# （声明面 vs 实际 import 面，删除后仍应判绿——src/ 已不再 import shap/matplotlib）。
-# 若将来重建可解释性能力，先写清"哪个入口调用它"，再按 #44 路线 1 补回 extra。
-rules-watch = [
-    "watchdog>=3.0.0",
-]
+# （声明面 vs 实际 import 面，删除后仍应判绿——src/ 已不再 import shap/matplotlib/watchdog）。
+# 若将来重建可解释性或规则热重载能力，先写清"哪个入口调用它"，再按 #44 路线 1 补回 extra。
 
 [project.scripts]
 fault-analyzer = "src.cli.main:app"
@@ -371,7 +372,6 @@ module = [
     "pandas",
     "numpy",
     "streamlit.*",
-    "watchdog.*",
     "openpyxl.*",
 ]
 ignore_missing_imports = true
