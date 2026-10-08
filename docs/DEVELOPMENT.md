@@ -74,11 +74,9 @@ fault-review-analyzer/
 │   │   ├── analyzer.py        # 聚类分析器
 │   │   └── models.py          # 聚类数据模型
 │   ├── rules/                  # 规范检查
-│   │   ├── engine.py          # 规范检查引擎
+│   │   ├── engine.py          # 规范检查引擎（内置规则事实源 = BUILTIN_RULES 常量）
 │   │   ├── models.py          # 规范检查数据模型
-│   │   ├── categories.py      # 规范类别定义
-│   │   ├── builtin/           # 内置规范
-│   │   └── custom/            # 自定义规范
+│   │   └── categories.py      # 规范类别定义
 │   ├── report/                 # 报告生成
 │   │   ├── generator.py       # 报告生成器
 │   │   ├── models.py          # 报告数据模型
