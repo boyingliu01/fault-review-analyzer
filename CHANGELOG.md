@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-10-09
+
 ### fix(report,#67 止血 follow-up): 批量分支同口径 exit 1 + 失败路径不再先打绿色成功行（PUSH7 走查 A/B 两条 Major 当场落地）
 
 走查批 PUSH7（绑 `62af125`）Round 1 架构角与技术角**各自独立**提出两条 Major，意见一致：
