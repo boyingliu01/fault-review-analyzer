@@ -90,6 +90,17 @@ _ID_HIT_JAVA_PDF = "id 字面串出现在 docs/浩鲸在线规范库-Java编码�
 _ID_MISS_ANY = "登记输入与两份本机 PDF 的提取文本里都找不到该 id"
 _NOT_IN_REGISTERED = "不在登记输入 docs/规范库内容.txt 中（重跑恒得不含它）"
 
+#: #66 处置标记（2026-10-09 裁定：降级登记）。这 3 条按 issue #66 三选一路径走了
+#: 「降级登记」：不删数据、不改 MIN_RULES，但状态从"一句话说明"升级为正式
+#: **unverified** 终局登记 —— 复核已到头（见 _UNVERIFIED_EVIDENCE），无源可考，
+#: 消费方（规则引擎/报告）应将其视为未核实规则决定是否放行。
+_UNVERIFIED_EVIDENCE = (
+    "2026-10-09 pdftotext 复核收口：Java 版 PDF 文本层的 J0001xx 全集为 "
+    "101-128/130/132/133/135/136（不含本条）；全库版文本层 J0001xx 最高只到 J000127；"
+    "内容关键词（全量拷贝/内部配置文件、Spring Boot 启动时、Merge Request/算法复杂度）"
+    "在两份提取文本与登记输入中零命中 ⇒ id 与内容在所有本机可得来源均不存在，来源不可考"
+)
+
 #: **人工登记表**：入库有、但登记输入复现不出来的每一条，都必须在这里有一条理由。
 #: 没登记就 `--write` 会被拒绝（fail-closed）——这正是 AC4 要的"哪些进了、哪些没进"的可审计面。
 #: ⚠️ 表里只允许写**当场复核得出的事实**；复核不了的（如未入库 PDF 的正文）一律写明复核不了。
@@ -101,18 +112,21 @@ UNACCOUNTED_RULES: dict[str, dict[str, str]] = {
         "但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
         "J000128": f"{_NOT_IN_REGISTERED}；{_ID_HIT_JAVA_PDF}，"
         "但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
-        "J000129": f"{_NOT_IN_REGISTERED}；{_ID_MISS_ANY}（2026-10-06 pdftotext 实测）"
-        "⇒ 来源**未定位**，本条不是已核实规则",
+        "J000129": f"[unverified] {_NOT_IN_REGISTERED}；{_ID_MISS_ANY}（2026-10-06 首测）。"
+        f"{_UNVERIFIED_EVIDENCE} ⇒ 处置：unverified（来源不可考，保留在库但不是已核实规则；"
+        "如业务方后续提供原件可重新核实，见 issue #66）",
         "J000130": f"{_NOT_IN_REGISTERED}；{_ID_HIT_JAVA_PDF}，"
         "但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
-        "J000131": f"{_NOT_IN_REGISTERED}；{_ID_MISS_ANY}（2026-10-06 pdftotext 实测）"
-        "⇒ 来源**未定位**，本条不是已核实规则",
+        "J000131": f"[unverified] {_NOT_IN_REGISTERED}；{_ID_MISS_ANY}（2026-10-06 首测）。"
+        f"{_UNVERIFIED_EVIDENCE} ⇒ 处置：unverified（来源不可考，保留在库但不是已核实规则；"
+        "如业务方后续提供原件可重新核实，见 issue #66）",
         "J000132": f"{_NOT_IN_REGISTERED}；{_ID_HIT_JAVA_PDF}，"
         "但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
         "J000133": f"{_NOT_IN_REGISTERED}；{_ID_HIT_JAVA_PDF}，"
         "但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
-        "J000134": f"{_NOT_IN_REGISTERED}；{_ID_MISS_ANY}（2026-10-06 pdftotext 实测）"
-        "⇒ 来源**未定位**，本条不是已核实规则",
+        "J000134": f"[unverified] {_NOT_IN_REGISTERED}；{_ID_MISS_ANY}（2026-10-06 首测）。"
+        f"{_UNVERIFIED_EVIDENCE} ⇒ 处置：unverified（来源不可考，保留在库但不是已核实规则；"
+        "如业务方后续提供原件可重新核实，见 issue #66）",
         "J000135": f"{_NOT_IN_REGISTERED}；{_ID_HIT_JAVA_PDF}，"
         "但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
         "J000136": f"{_NOT_IN_REGISTERED}；{_ID_HIT_JAVA_PDF}，"
