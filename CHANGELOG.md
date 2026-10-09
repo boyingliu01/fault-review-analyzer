@@ -6,7 +6,24 @@
 
 ## [Unreleased]
 
+### fix(gate,#58,#57): 判据盲区补丁（MYPY_ARGS 数组形态）+ check-alignment CLI 行为锁
+
+- **#58 判据补盲区**：npm 0.19.5+ 把「变更清单→mypy」改写成 while-read 数组循环
+  （`MYPY_ARGS`），既有两信号（`$( )` 赋值形态 / 变量名 files-targets）双双失明。
+  `scripts/sync_xp_gate.py` 新增第三信号：`done <<< "$CHANGED_FILES"` 回看 8 行窗口内
+  数组填充名 × mypy args 变量引用交叉判红；反向锁 ruff/fmt 数组不误伤。
+  钩子体本体已按声明口径手改（`mypy src/` + `mypy scripts/`，见 #58 结案评论）。
+- **#57 锁面**：`tests/test_gate_alignment_cli.py` 钉 check-alignment CLI 行为契约
+  （spec 缺失必须 exit≠0 且 stderr 可读；报告未产出必须 exit≠0），宿主无 CLI 时 skip。
+  CLI 修复本体在 npm 包（四层 Windows 根因：反斜杠转义 / ESM 盘符路径 / cmd 引号地狱 /
+  testDirs=null），见 #57 结案评论。
+
+判据：`tests/test_gate_mypy_scope.py` 29 passed (+2)；alignment 锁 1 passed 1 skipped；
+ruff/mypy 干净。
+
 ## [0.5.1] - 2026-10-09
+
+### fix(report,#67 止血 follow-up): 批量分支同口径 exit 1 + 失败路径不再先打绿色成功行（PUSH7 走查 A/B 两条 Major 当场落地）
 
 ### fix(report,#67 止血 follow-up): 批量分支同口径 exit 1 + 失败路径不再先打绿色成功行（PUSH7 走查 A/B 两条 Major 当场落地）
 

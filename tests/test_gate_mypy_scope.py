@@ -230,6 +230,51 @@ class TestHookBodyMypyScope:
         problems = self._problems(tmp_path, "#!/usr/bin/env bash\nmypy . 2>&1 | head -20\nexit 0\n")
         assert any("#58" in p for p in problems), problems
 
+    def test_array_filled_from_changed_files_is_flagged(self, tmp_path: Path) -> None:
+        """npm 0.19.5+ 的数组循环形态必须判红（2026-10-09 实测补盲区）。
+
+        上游把"变更清单 → 清单变量"改写成 while-read 循环（数组名 MYPY_ARGS）：
+        赋值不是 `$(...)` 形态（信号①失明）、变量名不含 files/targets（信号②失明），
+        两个旧信号同时打空 ⇒ 病灶在判据眼皮下存活。稳定结构事实是循环终点的
+        `done <<< "$CHANGED_FILES"` —— 判据按它回看窗口内的数组填充名。
+        夹具取的是本机真实钩子体（修复前）的确切字节形态。
+        """
+        problems = self._problems(
+            tmp_path,
+            "#!/usr/bin/env bash\n"
+            "MYPY_ARGS=()\n"
+            "while IFS= read -r staged_file; do\n"
+            '  case "$staged_file" in\n'
+            '    *.py|*.pyi) MYPY_ARGS+=("$staged_file") ;;\n'
+            "  esac\n"
+            'done <<< "$CHANGED_FILES"\n'
+            'mypy --ignore-missing-imports "${MYPY_ARGS[@]}" 2>&1 | head -20 | tail -10\n'
+            "exit 0\n",
+        )
+        assert any("#58" in p for p in problems), problems
+
+    def test_non_mypy_arrays_from_same_loop_do_not_false_positive(self, tmp_path: Path) -> None:
+        """同循环填充的 ruff/fmt 数组不得误伤：它们不出现在 mypy 命令行里。
+
+        钩子体对 ruff 逐文件跑是合法的（单文件 lint 语义 ≡ 全量），只有 mypy 的
+        扫描面有跨文件语义。判据若把 ruff 分支也判红，人就会去改判据。
+        """
+        problems = self._problems(
+            tmp_path,
+            "#!/usr/bin/env bash\n"
+            "RUFF_ARGS=()\n"
+            "while IFS= read -r staged_file; do\n"
+            '  case "$staged_file" in\n'
+            '    *.py|*.pyi) RUFF_ARGS+=("$staged_file") ;;\n'
+            "  esac\n"
+            'done <<< "$CHANGED_FILES"\n'
+            'ruff check "${RUFF_ARGS[@]}"\n'
+            "mypy src/\n"
+            "mypy scripts/\n"
+            "exit 0\n",
+        )
+        assert not any("#58" in p for p in problems), problems
+
     @pytest.mark.parametrize(
         ("label", "body"),
         [
