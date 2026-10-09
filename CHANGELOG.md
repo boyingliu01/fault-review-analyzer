@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+### fix(standards,#66): J000129/131/134 降级登记为 `[unverified]`（处置裁定的可执行路）
+
+三选一路径的裁定落地：溯源已到头（2026-10-09 pdftotext 独立复核——Java 版 PDF 文本层
+J0001xx 全集不含这 3 条、全库版最高 J000127、内容关键词零命中），无源可考；不删数据
+（MIN_RULES=143/40 实测口径不变），状态从「一句话说明」升级为正式 `[unverified]` 终局
+登记 + 复核证据，消费方可据此决定是否放行；业务方后续提供原件可重新核实。
+
+登记表说明升级 ⇒ provenance 清单 `--write` 重生成；`--check` / `--stability` 均绿；
+AGENTS.md #63 条目同步。
+
+判据：`tests/knowledge/test_standards_provenance.py` 17 passed；ruff/mypy 干净。
+
 ### fix(gate,#58,#57): 判据盲区补丁（MYPY_ARGS 数组形态）+ check-alignment CLI 行为锁
 
 - **#58 判据补盲区**：npm 0.19.5+ 把「变更清单→mypy」改写成 while-read 数组循环

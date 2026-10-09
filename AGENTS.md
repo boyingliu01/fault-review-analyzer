@@ -469,7 +469,11 @@ docs(readme): update installation instructions
   11 条只在库里（3 条来源定位不到）、116 条字段漂移、8 条带 PDF 页脚串 ⇒ 入库那份出自更早的
   "直接吃 PDF 文本层"的管道，而那份 PDF **未入库**、无法换机复核。逐条出处登记在
   `data/standards/production/standards_provenance.json`（随库入库，名字故意不匹配
-  `*_standards.json`，因为那个 glob 是运行时装载面）。判据命令：
+  `*_standards.json`，因为那个 glob 是运行时装载面）。**3 条来源定位不到的规则
+  （J000129/131/134）已于 2026-10-09 按 #66 裁定降级登记为 `[unverified]`**：
+  复核到头（两份 PDF 文本层 J0001xx 全集与内容关键词均不含这 3 条），保留在库但
+  消费方应视为未核实规则；未走删除路径（MIN_RULES=143/40 实测口径不变）。
+  判据命令：
   `python scripts/gen_standards_provenance.py --check`（清单==现实）与 `--stability`
   （重跑两次 byte 一致，AC1）；改规范数据/解析脚本后必须 `--write` 重生成并一起提交，
   否则 `tests/knowledge/test_standards_provenance.py` 判红。**`MIN_RULES` 自本条起是实测值
