@@ -90,6 +90,13 @@ _PER_FILE_LIST_NAME_RE = re.compile(
 )
 # `mypy .`（裸点）——#58 的同族另一形态：`.` 的扫描面从未被仓库声明过。
 _MYPY_BARE_DOT_RE = re.compile(r"(?:^|\s)(?:-\S+\s+)*\.(?=\s|$|[;&|])")
+# 第三形态（2026-10-09 实测补盲区）：npm 0.19.5+ 把"变更清单 → 数组"改写成 while-read
+# 循环（变量名 MYPY_ARGS），两个旧信号都打空——赋值不是 `$(...)` 形态（信号①失明），
+# 变量名不含 files/targets 等词（信号②失明）。但循环终点的 `done <<< "$CHANGED_FILES"`
+# 是稳定的结构事实。判据：该行出现 ⇒ 回看窗口内被 `(+=)` 填充的数组名，
+# 与 mypy 调用 args 里的变量引用交叉即判红（窗口取 8 行，覆盖真实病灶 5 行循环）。
+_ARRAY_LOOP_FEED_RE = re.compile(r"done\s*<<<\s*[\"']?\$\{?(?:CHANGED_FILES|STAGED_FILES)\b")
+_ARRAY_APPEND_RE = re.compile(r"(?P<var>[A-Za-z_]\w*)\+?=\(")
 
 
 def _sha256(path: Path) -> str:
@@ -181,6 +188,12 @@ def _mypy_scope_problems(body: Path, live_lines: list[str]) -> list[str]:
     for line in live_lines:
         for match in _CHANGED_FILES_ASSIGN_RE.finditer(line):
             dynamic_vars.add(match.group("var").lower())
+    # 第三形态（#58 数组循环）：`done <<< "$CHANGED_FILES"` ⇒ 回看窗口内的数组填充名。
+    for idx, line in enumerate(live_lines):
+        if _ARRAY_LOOP_FEED_RE.search(line):
+            for back in live_lines[max(0, idx - 8) : idx]:
+                for match in _ARRAY_APPEND_RE.finditer(back):
+                    dynamic_vars.add(match.group("var").lower())
 
     messages: list[str] = []
     for line in live_lines:
