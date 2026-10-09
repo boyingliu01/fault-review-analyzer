@@ -1,36 +1,73 @@
-# 代码变更分析链路补齐方案
+# #67 analyze 产物落库 — 规格说明书 (sprint-20261009-01)
+# 格式说明：本文件为合法 YAML；正文各节以多行字符串承载，保持人类可读。
+# 详见 .sprint-state/design.md（v2，Delphi 3/3 APPROVED）。
 
-## 目标
-补齐从"获取代码diff"到"分析代码diff"到"规范检查"到"基于代码变更聚类"的完整链路。
+goal: >-
+  接通 analyze→report 链路的写侧（方案 A，DR-001）：analyze 的分析产物落 cache.db
+  的 analysis 表，report generate 据此渲染真分析报告；无分析产物时保持 v0.5.1
+  止血行为（*_basic_report 另名落盘 + exit 1）。
 
-## 核心改动
+requirements:
+  - id: REQ-1
+    title: CacheManager analysis 存取（src/cache/manager.py）
+    detail: >-
+      _init_db 新建 analysis 表（task_id PK, data JSON, created_at, expires_at）；
+      save_analysis(task_id, analysis) 参数校验（task_id 正 int / data dict），
+      INSERT OR REPLACE，TTL 同 save_task；load_analysis(task_id) 惰性过期
+      （删行返 None），非 dict 返 None；invalidate / invalidate_all /
+      cleanup_expired 双表联动，cleanup 增加孤儿 GC
+      （analysis.task_id NOT IN cache）；不得在构造时做任何删除（11955497 纪律）。
+  - id: REQ-2
+    title: pipeline 写侧（src/analyzer/pipeline.py）
+    detail: >-
+      模块级 analysis_payload(result)：segments（取自 preprocessed）+
+      labels / root_causes / violations / code_change_analysis /
+      standard_matches / standards_match_mode / conclusion_review /
+      delphi_review / improvements（truthy 过滤，与读侧 _analysis_kwargs 同语义）；
+      AnalysisPipeline._persist_analysis(result)：use_cache 且无 error 且
+      payload 非空才写；写失败降级 logger.warning（含 task_id + 异常类型），
+      不中断主流程；调用点：run_single 成功收尾 + run_batch 每个非 error result。
+  - id: REQ-3
+    title: report 读侧（src/cli/commands/report.py）
+    detail: >-
+      单任务/批量分支改读 load_analysis(task_id)，_analysis_kwargs /
+      _has_analysis / _single_stem 吃 analysis 记录；_warn_if_no_analysis
+      文案改为最终口径（不再引用 #67 未完成时态）；既有止血行为不变：
+      无分析 ⇒ *_basic_report 另名落盘 + exit 1（批量默认严格，
+      --allow-partial 宽松）。
+  - id: REQ-4
+    title: 文档同步
+    detail: >-
+      AGENTS.md CLI 示例段、report.py 提示语、docs/ARCHITECTURE.md 数据流
+      （分析产物落 analysis 表 + --no-cache 不落库语义）。
 
-### 1. API层 - 代码diff获取
-- `CommitInfo` 增加 `diff` 字段
-- `APIClient` 增加 `get_code_diffs()` 方法，从研发云获取commit对应的diff内容
-- 支持降级：API不可用时，diff为空字符串
+acceptance_criteria:
+  - id: AC1
+    scenario: fetch→analyze→report
+    expected: 渲染标签/根因/规范匹配，task_<TID>_report.md，exit 0
+  - id: AC2
+    scenario: fetch→（未 analyze）→report
+    expected: basic 另名落盘 + 警告 + exit 1
+  - id: AC3
+    scenario: 双向锁
+    expected: 上两行由测试钉死；invalidate/过期回退 basic 分支
+  - id: AC4
+    scenario: 文档
+    expected: 三处按最终口径改写
 
-### 2. Pipeline集成 - 代码变更分析
-- 在 `AnalysisPipeline.run_single()` 中集成 `CodeChangeAnalyzer`
-- 新增 `_analyze_code_changes()` 方法
-- `PipelineResult` 增加 `code_change_analysis` 字段
+test_plan:
+  - tests/cache/test_analysis_store.py: >-
+      roundtrip / 惰性过期 / invalidate 联动 / 孤儿 GC / 参数校验
+  - tests/analyzer/test_analysis_payload.py: >-
+      映射完整性（payload 键 ⊇ 契约键，含 segments 分支；
+      standard_matches=[] 与 standards_match_mode 存活语义）
+  - tests/report/test_report_chain.py: >-
+      CliRunner 行为锁（analyze 后渲染分析节 exit 0；未 analyze exit 1
+      basic 另名；同目录不覆盖）
+  - pipeline 写侧: >-
+      run_single 后落库被调 / --no-cache 不写 / error 不写 /
+      写失败降级日志含 task_id
 
-### 3. 规范检查 - 基于实际代码
-- 重写 `RulesEngine.check()` 使其检查代码diff而非commit message
-- 同时保留对commit message的检查作为补充
-- `PipelineResult.violations` 填充真实违规数据
-
-### 4. 聚类改造 - 基于代码变更
-- `run_clustering()` 的输入文本从纯故障描述改为"故障描述+代码变更分析摘要"
-- 当有代码diff数据时，优先使用代码变更特征进行聚类
-
-## 数据流
-```
-API获取任务 → 获取代码diff → 预处理器(含diff) → CodeChangeAnalyzer分析
-→ RulesEngine检查违规 → LLM分析(标签/根因) → 聚类(基于代码变更+文本)
-→ 报告生成(含违规信息)
-```
-
-## 向后兼容
-- 所有改动对无diff数据的场景保持兼容（diff为空时降级到原有文本分析）
-- 不破坏现有测试
+backward_compatibility:
+  - 老库文件 CREATE TABLE IF NOT EXISTS 幂等升级，无迁移
+  - report exit 码与文件名行为 = v0.5.1 现状（62af125/8055c71），本批零变更

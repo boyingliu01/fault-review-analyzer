@@ -62,22 +62,28 @@ def _resolve_format(value: str, allowed: tuple[ReportFormat, ...], command: str)
     return fmt
 
 
-def _analysis_kwargs(record: dict[str, Any]) -> dict[str, Any]:
-    """把缓存记录里已有的分析产物全部传给渲染层（缺的键自然跳过）。"""
-    return {key: record.get(key) for key in _ANALYSIS_FIELDS if record.get(key)}
+def _analysis_kwargs(analysis: dict[str, Any]) -> dict[str, Any]:
+    """把分析产物里已有的字段全部传给渲染层（缺的键自然跳过）。
 
-
-def _has_analysis(record: dict[str, Any]) -> bool:
-    """缓存记录是否含任何分析产物。
-
-    缓存表只保存 TaskInfo 原始工单（fetch/pipeline 写的是 model_dump()），
-    因此这条判据在当前的 report 命令下几乎恒为假——正因如此不能沉默成功。
+    #67 起 `analysis` 来自 CacheManager.load_analysis（写侧：pipeline 收尾落库），
+    不再是原始工单记录——键契约不变（_ANALYSIS_FIELDS），值走 truthy 过滤与
+    写侧 analysis_payload 保持一致。
     """
-    return any(record.get(key) for key in _ANALYSIS_SUBSTANCE_FIELDS)
+    return {key: analysis.get(key) for key in _ANALYSIS_FIELDS if analysis.get(key)}
 
 
-def _single_stem(record: dict[str, Any], task_id: int) -> str:
-    """报告文件名主干（#67 止血）。
+def _has_analysis(analysis: dict[str, Any]) -> bool:
+    """分析产物是否含实质内容（_ANALYSIS_SUBSTANCE_FIELDS 任一非空）。
+
+    #67 写侧接通后此判据不再恒假：analyze 完成时 pipeline 会把产物落
+    analysis 表，report 命令读到的就是它；只有"从未 analyze 过"（或已过期/
+    被失效）才会为假。
+    """
+    return any(analysis.get(key) for key in _ANALYSIS_SUBSTANCE_FIELDS)
+
+
+def _single_stem(analysis: dict[str, Any], task_id: int) -> str:
+    """报告文件名主干（#67 止血，v0.5.1 行为原样保留）。
 
     `analyze single <id> -o DIR` 与 `report generate <id> -o DIR` 曾写**同一个**
     `task_<id>_report.md`：后者只在缓存里看到原始工单，于是把前者刚落盘的分析报告
@@ -85,16 +91,16 @@ def _single_stem(record: dict[str, Any], task_id: int) -> str:
     无分析产物时改用 `task_<id>_basic_report`——仍含 `report`，所以 `report list`
     的 `*report*.md` 通配看得见它，不会把产物变成隐形文件。
     """
-    return f"task_{task_id}_report" if _has_analysis(record) else f"task_{task_id}_basic_report"
+    return f"task_{task_id}_report" if _has_analysis(analysis) else f"task_{task_id}_basic_report"
 
 
-def _warn_if_no_analysis(record: dict[str, Any], task_id: int) -> None:
-    if not _has_analysis(record):
+def _warn_if_no_analysis(analysis: dict[str, Any], task_id: int) -> None:
+    if not _has_analysis(analysis):
         console.print(
-            f"[yellow]任务 {task_id} 缓存中只有原始工单，无分析结果："
-            f"报告仅含基本信息（已另名落盘，不覆盖 analyze 的产物）。"
-            f"CLI analyze 的产物目前不落库（见 issue #67），要拿分析报告请用"
-            f" `analyze single {task_id} -o <目录>`。[/yellow]"
+            f"[yellow]任务 {task_id} 无分析产物（analyze 的产物落库 analysis 表，"
+            f"此记录没有分析结果——尚未执行 analyze，或产物已过期/被失效）："
+            f"报告仅含基本信息（已另名落盘，不覆盖已有产物）。"
+            f"请先执行 `analyze single {task_id}`。[/yellow]"
         )
 
 
@@ -129,13 +135,16 @@ def generate(
                 console.print(f"[red]任务 {task_id} 不在缓存中[/red]")
                 console.print("[yellow]请先使用 fetch 命令获取任务数据[/yellow]")
                 return
-            _warn_if_no_analysis(task_data, task_id)
+            # #67：分析产物从 analysis 表读（写侧 = pipeline 收尾 _persist_analysis）；
+            # 原始工单与产物分表，工单不在缓存时上面已 fail-fast，不会出现孤儿产物。
+            analysis = cache_manager.load_analysis(task_id) or {}
+            _warn_if_no_analysis(analysis, task_id)
             report = generator.generate_single(
-                task_data=task_data, format=fmt, **_analysis_kwargs(task_data)
+                task_data=task_data, format=fmt, **_analysis_kwargs(analysis)
             )
-            stem = _single_stem(task_data, task_id)
+            stem = _single_stem(analysis, task_id)
             output_path = _write_report(generator, output, stem, report, fmt)
-            if not _has_analysis(task_data):
+            if not _has_analysis(analysis):
                 # 空壳报告不是"成功交付一份复盘报告"。exit 0 让脚本与 CI 看不出区别，
                 # 而这份文件的名字曾经和 analyze 的产物同名——覆盖过一次就再没人发现。
                 # 注意顺序：失败路径**不打印**绿色成功行，避免"先报成功再报失败"的认知混淆。
@@ -180,13 +189,14 @@ def generate(
                 tid = task.get("task_id")
                 if not tid:
                     continue
-                if not _has_analysis(task):
+                analysis = cache_manager.load_analysis(int(tid)) or {}
+                if not _has_analysis(analysis):
                     no_analysis_ids.append(int(tid))
-                _warn_if_no_analysis(task, int(tid))
+                _warn_if_no_analysis(analysis, int(tid))
                 report = generator.generate_single(
-                    task_data=task, format=fmt, **_analysis_kwargs(task)
+                    task_data=task, format=fmt, **_analysis_kwargs(analysis)
                 )
-                _write_report(generator, output, _single_stem(task, int(tid)), report, fmt)
+                _write_report(generator, output, _single_stem(analysis, int(tid)), report, fmt)
             console.print(f"[green]已为 {len(all_tasks)} 个任务生成报告[/green]")
             if no_analysis_ids:
                 # 与单任务分支同口径（走查批 PUSH7 两位专家的 Major）：默认严格模式——
@@ -198,13 +208,13 @@ def generate(
                     console.print(
                         f"[yellow]宽松模式（--allow-partial）：其中 {len(no_analysis_ids)} 个"
                         f"只有原始工单（已另名落盘为 *_basic_report）：{where}。"
-                        f"请尽快执行 analyze 命令（见 issue #67）。[/yellow]"
+                        f"请尽快执行 analyze 命令补分析。[/yellow]"
                     )
                 else:
                     console.print(
                         f"[yellow]其中 {len(no_analysis_ids)} 个只有原始工单"
                         f"（已另名落盘为 *_basic_report，报告无分析内容）：{where}。"
-                        f"请先执行 analyze 命令（见 issue #67）；"
+                        f"请先执行 analyze 命令；"
                         f"如需容忍部分失败请加 --allow-partial。[/yellow]"
                     )
                     raise typer.Exit(1) from None

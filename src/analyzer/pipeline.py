@@ -117,6 +117,41 @@ class PipelineResult:
     processing_time: float = 0.0  # 处理耗时（秒，不含 LLM 调用延迟）
 
 
+#: PipelineResult → 分析产物的字段清单（#67 方案 A）。
+#: 与 report 命令读取面 `_ANALYSIS_FIELDS` 的对应关系由
+#: tests/analyzer/test_analysis_payload.py 锁住（segments 在 preprocessed 里，
+#: 其余 9 键与 result 字段同名）。新增分析产物字段时两侧必须同步。
+_ANALYSIS_PAYLOAD_RESULT_FIELDS = (
+    "labels",
+    "root_causes",
+    "violations",
+    "code_change_analysis",
+    "standard_matches",
+    "standards_match_mode",
+    "conclusion_review",
+    "delphi_review",
+    "improvements",
+)
+
+
+def analysis_payload(result: PipelineResult) -> dict[str, Any]:
+    """PipelineResult → 分析产物 dict（#67 写侧落库的**唯一**映射）。
+
+    键 = report 命令读取面契约（`_ANALYSIS_FIELDS`）；值走 truthy 过滤——
+    与读侧 `_analysis_kwargs` 的取值语义**刻意一致**：空列表在写侧丢弃、
+    读侧同样跳过 falsy，两侧对"没有"的判定天然一致（R1-B/C 空值语义讨论的结论）。
+    例外是 `standards_match_mode`（#64 的"空也有含义"信号）：非空字符串恒存活。
+    """
+    payload: dict[str, Any] = {}
+    if result.preprocessed and result.preprocessed.get("segments"):
+        payload["segments"] = result.preprocessed["segments"]
+    for key in _ANALYSIS_PAYLOAD_RESULT_FIELDS:
+        value = getattr(result, key, None)
+        if value:
+            payload[key] = value
+    return payload
+
+
 class AnalysisPipeline:
     """Orchestrates the complete fault analysis pipeline."""
 
@@ -400,6 +435,9 @@ class AnalysisPipeline:
                 # 共识误报撤销、共识成立保留附依据、专家分歧保留并标记待人工
                 await self._review_violations_with_delphi(task_data, result)
                 self._generate_result_report(task_data, preprocessed, result)
+                # #67 写侧落库：run_single 是 single/batch/reuse 的共同收尾点，
+                # 分析产物在这里进 cache.db 的 analysis 表，report generate 才有得读。
+                self._persist_analysis(result)
 
             except Exception as error:  # noqa: BLE001 编排兜底：任一步失败都要产出 result（对外契约是"永不抛异常"）
                 # #31（方案③ 摘要 + 关联 ID）：兜底此前只留 exception_type，代价是**对内也
@@ -932,6 +970,29 @@ class AnalysisPipeline:
             )
             self._api_client.ensure_client()
         return self._api_client
+
+    def _persist_analysis(self, result: PipelineResult) -> None:
+        """把分析产物落 cache.db 的 analysis 表（#67 方案 A，design.md §3.2）。
+
+        门：use_cache 为真（`--no-cache` = 完全不碰缓存，含写——语义在 CLI help
+        与 ARCHITECTURE.md 声明）、结果无 error、payload 有实质内容。
+        写失败**降级不中断**：分析已成功，落库失败只经 warning 显式登记
+        （日志必含 task_id 与异常类型，供 correlation_id 串联排查），
+        对齐 #32 的降级纪律：显式说明，不靠日志反推。
+        """
+        if not self._pipeline_config.use_cache or result.error:
+            return
+        payload = analysis_payload(result)
+        if not payload:
+            return
+        try:
+            self._get_cache_manager().save_analysis(result.task_id, payload)
+        except Exception as exc:  # noqa: BLE001 落库降级必须兜住全部写故障面（序列化/存储层），不得吞掉已成功的分析
+            logger.bind(task_id=result.task_id).warning(
+                "分析产物落库失败（已降级，报告链路将读不到本单分析结果）| task_id={} | {}",
+                result.task_id,
+                type(exc).__name__,
+            )
 
     def _get_cache_manager(self) -> CacheManager:
         """Get or create cache manager."""

@@ -49,6 +49,25 @@ class CacheManager:
                 CREATE INDEX IF NOT EXISTS idx_expires_at ON cache(expires_at)
             """
             )
+            # #67 方案 A（DR-001）：分析产物独立表——与原始工单（cache 表）分存，
+            # 不把分析键混进 TaskInfo 记录（那会让 fetch 的命中判据和复用/指纹面一起改味）。
+            # 读侧契约 = report 命令的 _ANALYSIS_FIELDS（src/cli/commands/report.py）。
+            self._connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS analysis (
+                    task_id INTEGER PRIMARY KEY,
+                    data TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                )
+            """
+            )
+            self._connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_analysis_expires_at
+                ON analysis(expires_at)
+            """
+            )
             self._connection.commit()
 
     def close(self) -> None:
@@ -107,12 +126,57 @@ class CacheManager:
                 ),
             )
 
+    def save_analysis(self, task_id: int, analysis: dict[str, Any]) -> None:
+        """保存分析产物（#67 方案 A）。参数校验 fail-fast：写侧 bug 当场炸，不静默入库。"""
+        if not isinstance(task_id, int) or isinstance(task_id, bool) or task_id <= 0:
+            raise TypeError(f"task_id 必须是正整数，得到 {task_id!r}")
+        if not isinstance(analysis, dict):
+            raise TypeError(f"analysis 必须是 dict，得到 {type(analysis).__name__}")
+        now = datetime.now()
+        expires_at = now + timedelta(seconds=self.ttl)
+        with self._lock, self._connection:
+            self._connection.execute(
+                """
+                INSERT OR REPLACE INTO analysis (task_id, data, created_at, expires_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    task_id,
+                    json.dumps(analysis, ensure_ascii=False),
+                    now.isoformat(),
+                    expires_at.isoformat(),
+                ),
+            )
+
+    def load_analysis(self, task_id: int) -> dict[str, Any] | None:
+        """读取分析产物；惰性过期（与 get_task 同模式：过期行当场删除）。"""
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                "SELECT * FROM analysis WHERE task_id = ?",
+                (task_id,),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                return None
+            expires_at = datetime.fromisoformat(row["expires_at"])
+            if datetime.now() > expires_at:
+                self._connection.execute(
+                    "DELETE FROM analysis WHERE task_id = ? AND expires_at = ?",
+                    (task_id, row["expires_at"]),
+                )
+                return None
+            data = json.loads(row["data"])
+            return data if isinstance(data, dict) else None
+
     def invalidate(self, task_id: int | None = None) -> None:
         with self._lock, self._connection:
             if task_id is not None:
                 self._connection.execute("DELETE FROM cache WHERE task_id = ?", (task_id,))
+                # #67：原始工单失效 ⇒ 其分析产物同失效（生命周期绑定）
+                self._connection.execute("DELETE FROM analysis WHERE task_id = ?", (task_id,))
             else:
                 self._connection.execute("DELETE FROM cache")
+                self._connection.execute("DELETE FROM analysis")
 
     def invalidate_all(self) -> None:
         self.invalidate(None)
@@ -191,4 +255,20 @@ class CacheManager:
                 "DELETE FROM cache WHERE expires_at < ?",
                 (now,),
             )
-            return cursor.rowcount
+            removed = cursor.rowcount
+            cursor = self._connection.execute(
+                "DELETE FROM analysis WHERE expires_at < ?",
+                (now,),
+            )
+            removed += cursor.rowcount
+            # #67 孤儿 GC（R1-C CI-01 生命周期强绑定）：分析行的存在以对应工单行
+            # 的存在为前提——工单行已被过期清理/手动失效时，残留的分析产物在本轮
+            # 一并删除。NOT IN 子查询在 TTL 数据量级（万行以下）成本可忽略。
+            cursor = self._connection.execute(
+                """
+                DELETE FROM analysis
+                WHERE task_id NOT IN (SELECT task_id FROM cache)
+                """
+            )
+            removed += cursor.rowcount
+            return removed

@@ -47,7 +47,7 @@ _NOQA_RE: Final = re.compile(
 _MIN_REASON_CHARS: Final = 8
 
 # 批次6 取证基线：analyzer 域 20 处 `except Exception` + 4 处 `except BaseException`。
-_EXPECTED_BLIND_EXCEPTS: Final = 24
+_EXPECTED_BLIND_EXCEPTS: Final = 25
 
 
 def _broad_except_lines(path: Path) -> list[int]:

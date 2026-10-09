@@ -6,6 +6,56 @@
 
 ## [Unreleased]
 
+### fix(gate): 证据/枚举类 git 调用剥离 hook 泄漏的 GIT_* 仓库上下文
+
+2026-10-09 在 sprint worktree 里跑门禁实测（#67 sprint 期间）：git 向 pre-commit
+hook 导出 `GIT_DIR` 等 GIT_* 变量，xp-gate 钩子的 pytest 调用（2181 行）未包
+`run_without_git_context` ⇒ 测试子进程全体继承。两类后果：
+
+- **真实仓库被污染**：tmp 仓库夹具的 `git add/commit` 无视 cwd 落到真实仓库，
+  first/second/orphan 测试提交打进 sprint 分支（orphan 线还短暂顶掉了 HEAD）；
+- **红判据失灵**：`check_alignment_evidence` 在非仓库目录也能"成功"取到 HEAD
+  （"无法确定当前 HEAD"永不触发）；`gen_secrets_baseline` 的"非 git 目录"判定
+  失灵（`git ls-files` 在临时目录里枚举到了真实仓库）。
+
+修复（证据与枚举面必须锚定传入 root，不被环境劫持——#45 fail-closed 同精神）：
+
+- `scripts/check_alignment_evidence.py`：新增 `_clean_git_env()`（剥离
+  GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE 等 15 个 hook 泄漏变量，名单与钩子的
+  `run_without_git_context` 同源），`_git`/`_is_ancestor` 的 subprocess 全部带上；
+- `scripts/gen_secrets_baseline.py`：`_git_lists_tracked_files` 同样剥离；
+- `tests/scripts/test_check_alignment_evidence.py`：`_git` 测试 helper 同样剥离
+  （临时仓库测试在门禁环境下不再可能写穿到真实仓库）。
+
+判据：`GIT_DIR`/`GIT_WORK_TREE` 指向真实仓库的污染环境下，
+test_check_alignment_evidence（15）+ test_gen_secrets_baseline_check（12）全绿；
+干净环境同绿；ruff/mypy 干净。上游根治（钩子 pytest 调用包
+`run_without_git_context`）属 xp-gate npm 包，另案处理。
+
+### fix(chain,#67): analyze 产物落库——analyze→report 链路接通（方案 A）
+
+写侧接线（"读取面存在、写侧为空"链路级断层，与 #65 同 failure class）：
+
+- **CacheManager 新增 `analysis` 表**（`save_analysis`/`load_analysis`）：分析产物
+  独立成表不混进原始工单记录；TTL 同 cache 表；invalidate/invalidate_all/
+  cleanup_expired **双表联动 + 孤儿 GC**（`analysis.task_id NOT IN cache` ⇒ 删，
+  分析行存在性以工单行存在性为前提——生命周期强绑定，R1-C CI-01 的升级处置）；
+  save_analysis 参数校验 fail-fast（task_id 正 int / data dict）。
+- **pipeline 写侧**：模块级 `analysis_payload(result)`（result→产物键的唯一映射，
+  与读侧 `_ANALYSIS_FIELDS` 契约由测试对锁）；`run_single` 成功收尾
+  `_persist_analysis`（single/batch/reuse 共同收尾点）；`--no-cache` 不落库；
+  写失败降级不中断，warning 日志含 task_id 与异常类型。
+- **report 读侧**：`generate` 单任务/批量分支改读 `load_analysis`；提示语按最终
+  口径（不再引用 #67 未完成时态）；v0.5.1 止血行为原样保留（未 analyze ⇒
+  `*_basic_report` 另名落盘 + exit 1，批量默认严格 / `--allow-partial` 宽松）。
+- **文档同步**：AGENTS.md CLI 示例、`docs/ARCHITECTURE.md` 数据流补分析产物落点。
+
+设计经外部 Delphi 三专家两轮评审 3/3 APPROVED（A=8/B=9/C=9，CI-01 升级孤儿 GC、
+CI-02 核实为事实误报）。判据：tests/cache/test_analysis_store.py（11）、
+tests/analyzer/test_analysis_payload.py（4）、tests/analyzer/test_pipeline_persist_analysis.py（5）、
+tests/report/test_report_chain.py（3，AC3 双向锁）、output_surface 夹具迁移（7）；
+ruff/mypy（src/+scripts/ 声明口径）干净。
+
 ### fix(review,#66): PUSH9 走查 C 意见落地（CI-02 结构化 unverified 面 + MN-01/MN-02 精确化）
 
 - **CI-02**：`gen_standards_provenance.py` 新增 `UNVERIFIED_IDS` 常量（唯一登记点），

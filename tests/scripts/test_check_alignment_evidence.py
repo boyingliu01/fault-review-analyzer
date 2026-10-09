@@ -37,11 +37,24 @@ SPEC_TEXT = "requirements:\n  - id: REQ-001\n    text: 报告需要分组渲染\
 
 
 def _git(repo: Path, *args: str) -> str:
-    """在临时仓库里跑 git，并屏蔽宿主的全局/系统 git config（#54 的隔离教训）。"""
+    """在临时仓库里跑 git，并屏蔽宿主的全局/系统 git config（#54 的隔离教训）。
+
+    同时剥离 hook 链泄漏的 GIT_* 仓库上下文变量（名单同
+    scripts/check_alignment_evidence._clean_git_env）：门禁 pre-commit 下跑测试时
+    git 会向 hook 导出 GIT_DIR，子进程的 git 调用会无视 cwd 全部落到真实仓库——
+    2026-10-09 实测把 first/second/orphan 测试提交打进主仓历史并让本文件红一片。
+    """
     blank = repo.parent / "empty-gitconfig"
     if not blank.exists():
         blank.write_text("", encoding="utf-8")
-    env = dict(os.environ, GIT_CONFIG_GLOBAL=str(blank), GIT_CONFIG_SYSTEM=str(blank))
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("GIT_")
+        or k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CEILING_DIRECTORIES")
+    }
+    env["GIT_CONFIG_GLOBAL"] = str(blank)
+    env["GIT_CONFIG_SYSTEM"] = str(blank)
     proc = subprocess.run(
         ["git", *args], cwd=repo, capture_output=True, text=True, check=True, env=env
     )
