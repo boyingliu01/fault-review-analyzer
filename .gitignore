@@ -102,3 +102,11 @@ scripts/temp/
 复盘数据归档-*.zip
 # 走查/验收截图含真实客户界面数据
 review/*.png
+
+# 本机工作目录（#67 收口清理，2026-10-10）：
+# - .delphi-work/   Delphi 评审的本机工件（评审输出/调试脚本，环境事实不入库）
+# - .verify-tmp/    VERIFY 阶段临时验证产物
+# - .workbuddy/     WorkBuddy 会话/记忆数据（平台生成物）
+.delphi-work/
+.verify-tmp/
+.workbuddy/

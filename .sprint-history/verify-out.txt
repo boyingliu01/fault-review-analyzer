@@ -1,0 +1,17 @@
+   ℹ️  已忽略 1 处无凭据上下文的裸 hex 指纹（commit SHA / 内容哈希；有 token/key/secret 上下文的真凭据不受影响）
+tree: fe4b75b70d786f3b88bd7cf99790299798cd899e
+files: 483  (exclude 90, rename 4, rewrite 120, override 4)
+vs oracle: equal 243, diff 148, T'-only 92, oracle-only 25
+   ℹ️  已忽略 1 处无凭据上下文的裸 hex 指纹（commit SHA / 内容哈希；有 token/key/secret 上下文的真凭据不受影响）
+tree: fe4b75b70d786f3b88bd7cf99790299798cd899e
+files: 483  (exclude 90, rename 4, rewrite 120, override 4)
+vs oracle: equal 243, diff 148, T'-only 92, oracle-only 25
+source: HEAD  tree: fe4b75b70d786f3b88bd7cf99790299798cd899e  files: (见构建报告)
+vs oracle: equal 243 / diff 148 / T'-only 92 / oracle-only 25
+A1 diff == INTENTIONAL_DIFF(148)：✓
+A2 o_only == ORACLE_ONLY_ALLOWED(4) ∪ MAINLINE_DELETED(21)：✓
+A3 MUST_INCLUDE ∪ REINSTATE ⊆ T'：✓
+A4 残扫（构建器 fail-closed exit 0）：✓
+A5 幂等：✓
+A6 交付树密钥基线自洽（staging 上 --check）：✓
+M1.2 验收：全部断言通过
