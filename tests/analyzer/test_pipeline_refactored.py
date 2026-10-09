@@ -297,13 +297,19 @@ class TestAnalysisPipelineRefactored:
         mock_prepare.return_value = MagicMock()
 
         pipeline = AnalysisPipeline(config_manager, pipeline_config)
-        result = await pipeline.run_single(12345)
+        try:
+            result = await pipeline.run_single(12345)
 
-        assert result.task_id == 12345
-        mock_fetch_data.assert_called_once_with(12345)
-        mock_prepare.assert_called_once()
-        mock_analyze_llm.assert_called_once()
-        mock_generate_report.assert_called_once()
+            assert result.task_id == 12345
+            mock_fetch_data.assert_called_once_with(12345)
+            mock_prepare.assert_called_once()
+            mock_analyze_llm.assert_called_once()
+            mock_generate_report.assert_called_once()
+        finally:
+            # #67 起 run_single 成功路径会打开真实 SQLite 缓存写分析产物；
+            # 不关句柄 Windows 下 TemporaryDirectory 清理报 WinError 32。
+            if pipeline._cache_manager is not None:
+                pipeline._cache_manager.close()
 
     @pytest.mark.asyncio
     @patch("src.analyzer.pipeline.AnalysisPipeline._fetch_task_data")

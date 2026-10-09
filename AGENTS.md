@@ -199,9 +199,11 @@ output/               # 生成报告 (可安全清理)
 ```bash
 fault-analyzer --help                       # 查看所有命令
 fault-analyzer fetch single <id>            # 获取故障数据
-fault-analyzer analyze single <id>          # 分析故障
-fault-analyzer analyze batch --output DIR   # 批量分析并落盘每单报告
-fault-analyzer report generate <id> -f html # 渲染缓存结果（markdown/html/json，pdf 未实现）
+fault-analyzer analyze single <id>          # 分析故障（产物落库 analysis 表 + 可选落盘）
+fault-analyzer analyze batch --output DIR   # 批量分析并落盘每单报告（产物同样落库）
+fault-analyzer report generate <id> -f html # 渲染分析产物（markdown/html/json，pdf 未实现）
+                                            # 注：--no-cache 分析不落库；未 analyze 的单
+                                            # 只出基本信息版（*_basic_report.md，exit 1）
 ```
 
 ### Testing (Important for Single Test)

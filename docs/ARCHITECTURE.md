@@ -176,7 +176,9 @@ docs/浩鲸在线规范库*.pdf  （客户文档，`.gitignore` 排除，不入�
 
 **核心组件**:
 - `cache/`: 缓存管理
-  - `manager.py`: 缓存管理器（SQLite）
+  - `manager.py`: 缓存管理器（SQLite；`cache` 表存原始工单，`analysis` 表存分析产物——
+    #67 方案 A：pipeline 收尾 `save_analysis` 落库、`report generate` 读它渲染，
+    两表生命周期强绑定（invalidate/孤儿 GC 联动），`--no-cache` 分析不落库）
   - `models.py`: 缓存数据模型
 - `embedding/`: Embedding 生成与内存缓存
   - `generator.py`: Embedding 生成器（含 LRU 缓存、自适应限流）
@@ -244,6 +246,8 @@ docs/浩鲸在线规范库*.pdf  （客户文档，`.gitignore` 排除，不入�
 ### 详细流程说明
 
 1. **数据获取**: 从研发管理系统获取任务数据，包括任务详情、代码变更等。
+   - 分析产物落点：`cache.db` 的 `analysis` 表（pipeline `run_single` 收尾写入，
+     `report generate` 命令从该表读取渲染；原始工单在 `cache` 表，两表按 task_id 强绑定）。
 2. **数据预处理**: 对原始数据进行清洗、格式化和特征提取。
 3. **嵌入生成**: 将文本数据转换为向量表示。
 4. **聚类分析**: 使用 HDBSCAN 算法对任务进行聚类。

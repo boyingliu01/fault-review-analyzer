@@ -449,19 +449,17 @@ output:
 def cli_config(tmp_path: Path) -> Path:
     """指向临时缓存的配置文件（report 走 validate=False，凭据留空也能跑）。
 
-    故意塞两条：`900001` 只有原始工单（缓存表今天的常态），`900002` 带分析产物
-    （#67 接线前的"应有形态"夹具——写侧目前没有任何东西会产出它，所以它只能由测试
-    直接 `save_task` 造出来；正因如此，读取面与写侧的断层才需要双向锁）。
+    故意塞两条：`900001` 只有原始工单（未 analyze），`900002` 已 analyze
+    （原始工单走 save_task，分析产物走 save_analysis——#67 写侧接通后这就是
+    pipeline 落库的真实形态，测试按它造夹具）。
     """
     db_path = tmp_path / "cache.db"
     with CacheManager(db_path=db_path, ttl=3600) as manager:
         manager.save_task(900001, {"task_id": 900001, "title": "只有原始工单", "description": "d"})
-        manager.save_task(
+        manager.save_task(900002, {"task_id": 900002, "title": "已分析的单", "description": "d"})
+        manager.save_analysis(
             900002,
             {
-                "task_id": 900002,
-                "title": "已分析的单",
-                "description": "d",
                 "labels": [{"name": "编码环节", "category": "phase", "confidence": 0.9}],
                 "root_causes": [
                     {
@@ -560,7 +558,7 @@ class TestCliReportFormatOption:
                 str(tmp_path / "out"),
             ],
         )
-        assert "无分析结果" in result.output
+        assert "无分析产物" in result.output
 
 
 class TestCliNoAnalysisMustNotClobber:
@@ -688,14 +686,14 @@ class TestCliBatchNoAnalysisExitsNonzero:
         """反方向锁：若缓存里所有单都带分析产物，批量必须回到 exit 0——
         防止"批量一律 exit 1"式的过修。"""
         db_path = tmp_path / "cache.db"
-        analyzed = {
-            "task_id": 900003,
-            "title": "已分析的单",
-            "description": "d",
-            "labels": [{"name": "编码环节", "category": "phase", "confidence": 0.9}],
-        }
         with CacheManager(db_path=db_path, ttl=3600) as manager:
-            manager.save_task(900003, analyzed)
+            manager.save_task(
+                900003, {"task_id": 900003, "title": "已分析的单", "description": "d"}
+            )
+            manager.save_analysis(
+                900003,
+                {"labels": [{"name": "编码环节", "category": "phase", "confidence": 0.9}]},
+            )
         config_path = _write_cli_config(tmp_path, db_path)
         out_dir = tmp_path / "out"
         result = runner.invoke(

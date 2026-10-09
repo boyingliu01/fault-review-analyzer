@@ -85,10 +85,14 @@ def _git_lists_tracked_files(root: Path) -> bool:
     `output/_tprime_staging`（在库内但整树未跟踪）与系统临时目录 → 均为 0，须走
     `--all-files`（后者还能顺带修掉"按相对路径名撞上跟踪文件才被扫到"的漏扫）。
     """
+    # GIT_* 剥离同 scripts/check_alignment_evidence.py：hook 链泄漏的 GIT_DIR 会让
+    # 非仓库目录里的 `git ls-files` "成功"枚举到真实仓库 ⇒ "非 git 目录"判定失灵。
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     proc = subprocess.run(  # noqa: S603 - 固定 argv，无 shell 注入面
         ["git", "-C", str(root), "ls-files"],
         capture_output=True,
         check=False,
+        env=env,
     )
     return proc.returncode == 0 and bool(proc.stdout.strip())
 

@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -34,11 +35,51 @@ DEFAULT_SPEC = ROOT / ".sprint-state" / "specification.yaml"
 REGENERATE_HINT = "python scripts/generate_alignment_report.py"
 
 
+#: git 对 hook 及其子进程导出的仓库上下文变量（xp-gate pre-commit 的
+#: run_without_git_context 名单同源）。证据核对必须锚定传入的 root（cwd），
+#: 绝不能被环境里的 GIT_DIR 劫持到另一个仓库——那会把"核对不了"谎报成"核对通过"。
+_HOOK_LEAK_VARS = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_PREFIX",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+)
+
+
+def _clean_git_env() -> dict[str, str]:
+    """剥离 hook 链泄漏的 GIT_* 仓库上下文，git 调用只看 cwd 的仓库发现。
+
+    实测背景（2026-10-09）：sprint worktree 里跑门禁时 git 向 pre-commit 导出
+    GIT_DIR，pytest 全体子进程继承之 ⇒ check_evidence 在非仓库目录里也能
+    "成功"取到真实仓库的 HEAD，红判据整体失灵。
+    """
+    env = dict(os.environ)
+    for var in _HOOK_LEAK_VARS:
+        env.pop(var, None)
+    return env
+
+
 def _git(*args: str, root: Path = ROOT) -> str:
     """跑一条 git 命令，失败返回空串（调用方把空串当未知 ⇒ 红）。"""
     try:
         proc = subprocess.run(
-            ["git", *args], cwd=str(root), capture_output=True, text=True, check=True
+            ["git", *args],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            check=True,
+            env=_clean_git_env(),
         )
     except (OSError, subprocess.CalledProcessError):
         return ""
@@ -64,6 +105,7 @@ def _is_ancestor(commit: str, ref: str, root: Path = ROOT) -> bool | None:
             cwd=str(root),
             capture_output=True,
             check=False,
+            env=_clean_git_env(),
         )
     except OSError:
         return None
