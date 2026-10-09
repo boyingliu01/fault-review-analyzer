@@ -6,6 +6,22 @@
 
 ## [Unreleased]
 
+### fix(review,#66): PUSH9 走查 C 意见落地（CI-02 结构化 unverified 面 + MN-01/MN-02 精确化）
+
+- **CI-02**：`gen_standards_provenance.py` 新增 `UNVERIFIED_IDS` 常量（唯一登记点），
+  manifest `files[name]` 下展开结构化 `unverified_ids` 字段——消费方按列表判定未核实
+  规则，不再对说明字符串做 `[unverified]` 前缀匹配；与说明前缀集合的一致性由
+  `tests/knowledge/test_standards_provenance.py` 锁住。
+- **MN-01**：回看窗口魔数 8 常量化为 `_ARRAY_LOOP_LOOKBACK = 10`（真实病灶 5 行循环
+  取 2 倍余量），判红的第二步交叉检查（变量必须出现在 mypy args）兜住误收代价。
+- **MN-02**：`.gitignore` 去掉过宽的裸 `.pytest-tmp*`，只留目录形态 `.pytest-tmp*/`。
+- **CI-01/MC-01/MC-02 走 rebuttal**（详见 subject-PUSH9 附录）：CI-01 建议的
+  「只有被 mypy 实际引用的数组才参与判红」即现有实现；MC-01 空 spec 行为契约是
+  FAIL+exit 1 非静默成功；MC-02 冗余由单登记点+测试锁一致性兜住。
+
+判据：36 passed 1 skipped（mypy_scope 29 + alignment 1s1p + version 6）；
+`provenance --check` 绿；ruff/mypy（src/+scripts/ 声明口径）干净。
+
 ### fix(standards,#66): J000129/131/134 降级登记为 `[unverified]`（处置裁定的可执行路）
 
 三选一路径的裁定落地：溯源已到头（2026-10-09 pdftotext 独立复核——Java 版 PDF 文本层
@@ -22,8 +38,8 @@ AGENTS.md #63 条目同步。
 
 - **#58 判据补盲区**：npm 0.19.5+ 把「变更清单→mypy」改写成 while-read 数组循环
   （`MYPY_ARGS`），既有两信号（`$( )` 赋值形态 / 变量名 files-targets）双双失明。
-  `scripts/sync_xp_gate.py` 新增第三信号：`done <<< "$CHANGED_FILES"` 回看 8 行窗口内
-  数组填充名 × mypy args 变量引用交叉判红；反向锁 ruff/fmt 数组不误伤。
+  `scripts/sync_xp_gate.py` 新增第三信号：`done <<< "$CHANGED_FILES"` 回看窗口
+  （`_ARRAY_LOOP_LOOKBACK`）内数组填充名 × mypy args 变量引用交叉判红；反向锁 ruff/fmt 数组不误伤。
   钩子体本体已按声明口径手改（`mypy src/` + `mypy scripts/`，见 #58 结案评论）。
 - **#57 锁面**：`tests/test_gate_alignment_cli.py` 钉 check-alignment CLI 行为契约
   （spec 缺失必须 exit≠0 且 stderr 可读；报告未产出必须 exit≠0），宿主无 CLI 时 skip。

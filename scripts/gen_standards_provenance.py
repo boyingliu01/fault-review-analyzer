@@ -101,6 +101,10 @@ _UNVERIFIED_EVIDENCE = (
     "在两份提取文本与登记输入中零命中 ⇒ id 与内容在所有本机可得来源均不存在，来源不可考"
 )
 
+#: 结构化 unverified 面（#66 CI-02，PUSH9 R1 C）：消费方（规则引擎/报告）不应做
+#: 字符串前缀匹配 —— 这里是唯一登记点，manifest 会在 files[name] 下展开同名键。
+UNVERIFIED_IDS: frozenset[str] = frozenset({"J000129", "J000131", "J000134"})
+
 #: **人工登记表**：入库有、但登记输入复现不出来的每一条，都必须在这里有一条理由。
 #: 没登记就 `--write` 会被拒绝（fail-closed）——这正是 AC4 要的"哪些进了、哪些没进"的可审计面。
 #: ⚠️ 表里只允许写**当场复核得出的事实**；复核不了的（如未入库 PDF 的正文）一律写明复核不了。
@@ -241,6 +245,10 @@ def build_manifest(
             "identical_ids": sorted(identical),
             "drift": {k: drift[k] for k in sorted(drift)},
             "shipped_only": {k: shipped_only[k] for k in sorted(shipped_only)},
+            # 结构化 unverified 面（#66 CI-02）：消费方按此列表判定"未核实规则"，
+            # 不做说明字符串的前缀匹配。与 UNVERIFIED_IDS 的交集应等于
+            # 说明带 [unverified] 前缀的集合（tests/knowledge 锁住这一致性）。
+            "unverified_ids": sorted(set(shipped_only) & set(UNVERIFIED_IDS)),
             # 能从登记输入推出、入库却没有 ⇒ 规则被无声丢掉，比"多了"更危险。
             "reparse_only": sorted(set(repro) - set(shipped)),
             "missing_reasons": sorted(missing_reasons),
