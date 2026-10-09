@@ -23,7 +23,6 @@ wheels/
 # 必须指到仓内 ⇒ 每次提交都会再生，不入库）
 .pytest-bt*/
 .pytest-tmp*/
-.pytest-tmp*
 .coverage
 htmlcov/
 .tox/

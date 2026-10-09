@@ -94,9 +94,13 @@ _MYPY_BARE_DOT_RE = re.compile(r"(?:^|\s)(?:-\S+\s+)*\.(?=\s|$|[;&|])")
 # 循环（变量名 MYPY_ARGS），两个旧信号都打空——赋值不是 `$(...)` 形态（信号①失明），
 # 变量名不含 files/targets 等词（信号②失明）。但循环终点的 `done <<< "$CHANGED_FILES"`
 # 是稳定的结构事实。判据：该行出现 ⇒ 回看窗口内被 `(+=)` 填充的数组名，
-# 与 mypy 调用 args 里的变量引用交叉即判红（窗口取 8 行，覆盖真实病灶 5 行循环）。
+# 与 mypy 调用 args 里的变量引用交叉即判红（回看窗口见 _ARRAY_LOOP_LOOKBACK）。
 _ARRAY_LOOP_FEED_RE = re.compile(r"done\s*<<<\s*[\"']?\$\{?(?:CHANGED_FILES|STAGED_FILES)\b")
 _ARRAY_APPEND_RE = re.compile(r"(?P<var>[A-Za-z_]\w*)\+?=\(")
+#: 回看窗口：真实病灶循环 5 行（赋值/case/追加/esac/done），取 2 倍余量。
+#: 调大只会提高抓到数组名的概率，潜在误收的代价被第二步交叉检查
+#: （该变量必须出现在 mypy args 里）兜住，故宁大勿小。
+_ARRAY_LOOP_LOOKBACK = 10
 
 
 def _sha256(path: Path) -> str:
@@ -191,7 +195,7 @@ def _mypy_scope_problems(body: Path, live_lines: list[str]) -> list[str]:
     # 第三形态（#58 数组循环）：`done <<< "$CHANGED_FILES"` ⇒ 回看窗口内的数组填充名。
     for idx, line in enumerate(live_lines):
         if _ARRAY_LOOP_FEED_RE.search(line):
-            for back in live_lines[max(0, idx - 8) : idx]:
+            for back in live_lines[max(0, idx - _ARRAY_LOOP_LOOKBACK) : idx]:
                 for match in _ARRAY_APPEND_RE.finditer(back):
                     dynamic_vars.add(match.group("var").lower())
 
