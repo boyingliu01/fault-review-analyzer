@@ -1,72 +1,11 @@
 {
-  "alignment_status": "PASS",
+  "alignment_status": "FAIL",
   "phase": 2,
-  "sprint": "sprint-20260904-37",
-  "timestamp": "2026-09-04",
-  "head_commit": "145fbf0961048069808b647d4b80f75680a7cfd9",
-  "head_commit_dirty": true,
-  "dirty_note": "工作区含 sprint 全量未提交变更（S1-S8 TDD 产出 + delphi R1/R2 修复）；src/tests 状态与 Phase 2 执行时完全一致",
-  "specification_path": ".sprint-state/phase-outputs/specification.yaml",
-  "spec_hash": "a887817759a2ed170fa24d4ad71391cc89f1f8b5247fb26a5ad3dd88cc9155ba",
-  "score": 100.0,
+  "score": 0.0,
+  "head_commit": "00da6e5cb71f67cd6fbfcee993f58850ca4e71d8",
+  "spec_hash": "9852731b995849709da4eb3155f59349dda143dfc5b6fc0450a4c492ed2e937a",
+  "timestamp": "2026-10-09T11:47:35Z",
   "misaligned_tests": [],
   "anti_pattern_detected": false,
-  "errors": [],
-  "phase1_alignment": {
-    "method": "spec slices.files 映射 + 测试文件存在性 + 关键 AC 断言抽查（grep 测试函数名）",
-    "req_mapping": {
-      "REQ-1": [
-        "tests/api/test_job_store.py",
-        "tests/api/test_job_runner.py",
-        "tests/api/test_job_notifier.py",
-        "tests/api/routes/test_reviews.py"
-      ],
-      "REQ-2": [
-        "tests/api/test_job_store.py",
-        "tests/api/test_job_runner.py"
-      ],
-      "REQ-3": ["tests/api/test_file_parsers.py"],
-      "REQ-4": ["tests/api/routes/test_reviews.py"],
-      "REQ-5": [
-        "tests/analyzer/test_incident_injection.py",
-        "tests/analysis/root_cause/test_prompts.py"
-      ],
-      "REQ-6": [
-        "tests/api/test_middleware_weighting.py",
-        "tests/api/test_worker_lease.py",
-        "tests/api/test_server_recovery.py"
-      ],
-      "REQ-7": ["tests/report/test_batch_review_report.py"]
-    },
-    "ac_spot_checks": {
-      "AC-2.3": "test_mode_and_digest_participate / test_success_saves_conclusion_with_digest",
-      "AC-2.1": "test_force_rerun_overwrites_conclusion",
-      "AC-2.4": "test_oversized_conclusion_degraded_to_file",
-      "AC-4.2": "test_upload_oversized_rejected_413 / test_upload_too_many_tasks_rejected_422 / test_content_length_precheck_returns_413 / test_empty_upload_returns_400",
-      "AC-1.1": "test_idempotent_duplicate_returns_same_job_id",
-      "AC-5.1": "test_no_incident_segment_without_context",
-      "AC-5.2": "test_both_chains_receive_context_in_one_pass",
-      "AC-5.3": "test_deep_chain_receives_incident_context",
-      "AC-7.1/7.2": "test_has_detail_and_summary_sheets / test_summary_sheet_contains_totals / test_elapsed_and_template_rendered"
-    },
-    "annotation_style": "legacy mode：本仓库以中文意图 docstring 等价 @test/@intent/@covers 标签（如 'delphi R2-B1（Major-b）：CAS 领取仅 pending → running，防跨实例复活已取消单'），每个测试函数均有意图说明"
-  },
-  "freeze": {
-    "mode": "self-discipline + git verification",
-    "rationale": "freeze skill 语义为'限制编辑到指定目录'，与'锁定测试目录禁止修改'意图不匹配且阻碍报告写入；以 Phase 2 期间零 tests 写入承诺 + git status 验证达成 skill 意图",
-    "verification": "Phase 2 执行期间 tests/ 零写入操作；工作区 tests/ 仅含 Phase 3 期间 S7/S8 的 TDD 产出（test_middleware.py、test_server_lifecycle.py），与本轮 VERIFY 无关"
-  },
-  "phase2_execution": {
-    "command": "python -m pytest tests -q --no-header -p no:cacheprovider",
-    "result": "1892 passed, 9 skipped, 2 warnings in 170.03s",
-    "test_modifications_during_phase2": 0,
-    "skipped_note": "9 skipped 为既有 e2e/网络依赖标记跳过（非本轮新增），与基线一致",
-    "failure_classification": {
-      "BUSINESS_CODE_ERROR": 0,
-      "TEST_DATA_ERROR": 0,
-      "SPECIFICATION_ERROR": 0,
-      "ENVIRONMENT_ERROR": 0
-    }
-  },
-  "escalation_needed": false
+  "errors": []
 }

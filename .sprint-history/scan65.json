@@ -1,0 +1,1104 @@
+{
+  "findings": [
+    {
+      "kind": "dead_module",
+      "path": "src/analysis/enhanced_llm_analyzer.py",
+      "symbol": "",
+      "detail": "3 个公开符号在 src/ 内没有任何可归因读者（无 import 证据、无唯一符号引用、非进程入口）——tests/ 在替它维持生命体征；旧口径曾靠这些通用名顶命（不可归因，请复核有无动态派发）：analyze(5)"
+    },
+    {
+      "kind": "dead_module",
+      "path": "src/i18n/manager.py",
+      "symbol": "",
+      "detail": "10 个公开符号在 src/ 内没有任何可归因读者（无 import 证据、无唯一符号引用、非进程入口）——tests/ 在替它维持生命体征；旧口径曾靠这些通用名顶命（不可归因，请复核有无动态派发）：get(62)、language(1)、t(9)、translate_dict(1)"
+    },
+    {
+      "kind": "dead_module",
+      "path": "src/rules/engine_enhanced.py",
+      "symbol": "",
+      "detail": "11 个公开符号在 src/ 内没有任何可归因读者（无 import 证据、无唯一符号引用、非进程入口）——tests/ 在替它维持生命体征；旧口径曾靠这些通用名顶命（不可归因，请复核有无动态派发）：check(1)、create(4)、load_custom_rules(1)"
+    },
+    {
+      "kind": "dead_module",
+      "path": "src/security/prompt_guard.py",
+      "symbol": "",
+      "detail": "5 个公开符号在 src/ 内没有任何可归因读者（无 import 证据、无唯一符号引用、非进程入口）——tests/ 在替它维持生命体征；旧口径曾靠这些通用名顶命（不可归因，请复核有无动态派发）：validate(4)"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analysis/code_change_analyzer.py",
+      "symbol": "analyze_diff",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analysis/code_change_analyzer.py",
+      "symbol": "detect_file_types",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analysis/code_change_analyzer.py",
+      "symbol": "extract_code_patterns",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analysis/code_change_analyzer.py",
+      "symbol": "generate_change_summary",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analysis/code_change_analyzer.py",
+      "symbol": "identify_changed_modules",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analysis/improvement_recommender.py",
+      "symbol": "ImprovementMeasure",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analysis/improvement_recommender.py",
+      "symbol": "ImprovementRecommender",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analysis/improvement_recommender.py",
+      "symbol": "RootCauseFrequency",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analysis/improvement_recommender.py",
+      "symbol": "calculate_frequencies",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analysis/improvement_recommender.py",
+      "symbol": "filter_by_priority",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analysis/improvement_recommender.py",
+      "symbol": "recommend_measures",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analysis/root_cause/analyzer.py",
+      "symbol": "analyze",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analysis/standards_matcher.py",
+      "symbol": "StandardMatch",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analysis/standards_matcher.py",
+      "symbol": "related",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analysis/standards_matcher.py",
+      "symbol": "to_dict",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analysis/standards_matcher.py",
+      "symbol": "violated",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/duplicate/detector.py",
+      "symbol": "TaskCandidate",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/duplicate/detector.py",
+      "symbol": "find_all_pairs",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/duplicate/detector.py",
+      "symbol": "resolve_master",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/duplicate/issue_map.py",
+      "symbol": "load_issue_map",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/handlers/analyze.py",
+      "symbol": "fetch_introduce_task_diff",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/handlers/analyze.py",
+      "symbol": "generate",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/handlers/cluster.py",
+      "symbol": "has_code_analysis",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/handlers/code_analysis.py",
+      "symbol": "diff_provenance",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/handlers/fetch.py",
+      "symbol": "fetch_tasks",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/handlers/preprocess.py",
+      "symbol": "process",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/handlers/preprocess.py",
+      "symbol": "process_batch",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/handlers/report.py",
+      "symbol": "generate_report",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/handlers/standards.py",
+      "symbol": "match",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/image_evidence.py",
+      "symbol": "download_images",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/image_evidence.py",
+      "symbol": "extract_image_refs",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/image_evidence.py",
+      "symbol": "resolve_url",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/labeling/generator.py",
+      "symbol": "build_segment_details",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/labeling/generator.py",
+      "symbol": "generate",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/labeling/generator.py",
+      "symbol": "is_available",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/reasoning/generator.py",
+      "symbol": "analyze",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/reasoning/generator.py",
+      "symbol": "analyze_batch",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/reasoning/generator.py",
+      "symbol": "build_segment_details",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/reasoning/generator.py",
+      "symbol": "is_available",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/review/base.py",
+      "symbol": "review",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/review/base.py",
+      "symbol": "to_dict",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/review/base.py",
+      "symbol": "validate_verdict",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/analyzer/review/conclusion_reviewer.py",
+      "symbol": "validate_verdict",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/client.py",
+      "symbol": "circuit_breaker",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/client.py",
+      "symbol": "get_change_files",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/client.py",
+      "symbol": "get_code_diffs",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/client.py",
+      "symbol": "get_commit_diff",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/client.py",
+      "symbol": "get_production_info",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/client.py",
+      "symbol": "get_task",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/client.py",
+      "symbol": "verify_token",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/file_parsers.py",
+      "symbol": "ParsedReviewFile",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/job_notifier.py",
+      "symbol": "drain",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/job_notifier.py",
+      "symbol": "notify",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/job_runner.py",
+      "symbol": "drain",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/job_runner.py",
+      "symbol": "run_single",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/job_store.py",
+      "symbol": "compute_idempotency_key",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/middleware.py",
+      "symbol": "is_allowed",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/middleware.py",
+      "symbol": "is_valid",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/models.py",
+      "symbol": "CodeReview",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/models.py",
+      "symbol": "DesignInfo",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/models.py",
+      "symbol": "RequirementInfo",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/models.py",
+      "symbol": "TestingInfo",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/models.py",
+      "symbol": "TimelineEvent",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/routes/analyze.py",
+      "symbol": "analyze_batch",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/routes/analyze.py",
+      "symbol": "convert_pipeline_result_to_response",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/routes/clusters.py",
+      "symbol": "update_cluster_cache",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/routes/feedback.py",
+      "symbol": "get_feedback",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/routes/feedback.py",
+      "symbol": "get_feedback_manager",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/routes/feedback.py",
+      "symbol": "get_recurrences",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/routes/feedback.py",
+      "symbol": "list_feedback",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/routes/feedback.py",
+      "symbol": "review_feedback",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/server.py",
+      "symbol": "create_app",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/server.py",
+      "symbol": "dispatch",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/server.py",
+      "symbol": "main",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/server.py",
+      "symbol": "parse_environment_list",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/server.py",
+      "symbol": "root",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/server_models.py",
+      "symbol": "LabelInfo",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/api/server_models.py",
+      "symbol": "RootCauseInfo",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/cache/manager.py",
+      "symbol": "get_stats",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/cache/manager.py",
+      "symbol": "get_task",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/cache/models.py",
+      "symbol": "CacheEntry",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/cli/commands/analyze.py",
+      "symbol": "analyze_batch",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/cli/commands/analyze.py",
+      "symbol": "run_batch",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/cli/commands/analyze.py",
+      "symbol": "run_clustering",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/cli/commands/fetch.py",
+      "symbol": "fetch_tasks",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/cli/commands/report.py",
+      "symbol": "generate",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/cli/main.py",
+      "symbol": "main",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/cli/review_entry.py",
+      "symbol": "review",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/cli/review_entry.py",
+      "symbol": "run",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/config/manager.py",
+      "symbol": "ConfigKeyError",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/config/manager.py",
+      "symbol": "ConfigNotFoundError",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/config/manager.py",
+      "symbol": "load_from_file",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/config/manager.py",
+      "symbol": "merge",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/config/manager.py",
+      "symbol": "reset",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/config/manager.py",
+      "symbol": "save_to_file",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/config/manager.py",
+      "symbol": "validate",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/config/models.py",
+      "symbol": "APIConfig",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/config/models.py",
+      "symbol": "CacheConfig",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/config/models.py",
+      "symbol": "ClusteringConfig",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/config/models.py",
+      "symbol": "ConclusionReviewConfig",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/config/models.py",
+      "symbol": "DelphiReviewConfig",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/config/models.py",
+      "symbol": "EmbeddingConfig",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/config/models.py",
+      "symbol": "OutputConfig",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/core/exceptions.py",
+      "symbol": "FaultAnalyzerError",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/core/models.py",
+      "symbol": "AnalysisResult",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/core/models.py",
+      "symbol": "EmbeddingData",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/core/models.py",
+      "symbol": "LabelInfo",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/core/models.py",
+      "symbol": "RootCauseInfo",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/core/models.py",
+      "symbol": "TaskData",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/core/models.py",
+      "symbol": "TaskPriority",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/core/models.py",
+      "symbol": "TaskStatus",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/core/models.py",
+      "symbol": "get_cluster",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/embedding/generator.py",
+      "symbol": "LRUEmbeddingCache",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/embedding/generator.py",
+      "symbol": "circuit_breaker",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/embedding/generator.py",
+      "symbol": "cosine_similarity",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/embedding/generator.py",
+      "symbol": "cosine_similarity_matrix",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/embedding/generator.py",
+      "symbol": "embed_tasks",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/embedding/generator.py",
+      "symbol": "get_dimension",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/embedding/models.py",
+      "symbol": "to_numpy",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/knowledge/manager.py",
+      "symbol": "get_rules_by_level",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/knowledge/manager.py",
+      "symbol": "get_rules_by_subcategory",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/knowledge/manager.py",
+      "symbol": "get_total_rules_count",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/knowledge/manager.py",
+      "symbol": "load_category",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/knowledge/manager.py",
+      "symbol": "search_rules",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/preprocessor/models.py",
+      "symbol": "get_segments_by_type",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/report/generator.py",
+      "symbol": "ChartData",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/report/generator.py",
+      "symbol": "ReportData",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/report/generator.py",
+      "symbol": "ReportType",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/report/generator.py",
+      "symbol": "TableData",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/report/generator.py",
+      "symbol": "build_single_report_payload",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/report/generator.py",
+      "symbol": "generate",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/report/generator.py",
+      "symbol": "get_template",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/report/generator.py",
+      "symbol": "group_root_causes",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/report/generator.py",
+      "symbol": "to_dict",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/report/generator.py",
+      "symbol": "validate_data",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/report/models.py",
+      "symbol": "AnalysisReport",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/report/models.py",
+      "symbol": "ReportSection",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/rules/advanced_models.py",
+      "symbol": "RuleCheckResult",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/rules/condition_evaluator.py",
+      "symbol": "create_condition",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/rules/engine.py",
+      "symbol": "get_rules_by_category",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/rules/engine.py",
+      "symbol": "rules_config",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/rules/models.py",
+      "symbol": "RuleCheckResult",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/ui/review_data.py",
+      "symbol": "primary_cause",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/ui/review_data.py",
+      "symbol": "save_batches",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/ui/streamlit_app.py",
+      "symbol": "FaultAnalysisUI",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/ui/streamlit_app.py",
+      "symbol": "main",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/ui/streamlit_app.py",
+      "symbol": "run",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/circuit_breaker.py",
+      "symbol": "CircuitBreakerRegistry",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/circuit_breaker.py",
+      "symbol": "CircuitState",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/circuit_breaker.py",
+      "symbol": "get_all_stats",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/circuit_breaker.py",
+      "symbol": "get_or_create",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/circuit_breaker.py",
+      "symbol": "get_stats",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/circuit_breaker.py",
+      "symbol": "is_closed",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/circuit_breaker.py",
+      "symbol": "is_half_open",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/circuit_breaker.py",
+      "symbol": "is_open",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/circuit_breaker.py",
+      "symbol": "reset",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/circuit_breaker.py",
+      "symbol": "reset_all",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/circuit_breaker.py",
+      "symbol": "state",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/circuit_breaker.py",
+      "symbol": "with_circuit_breaker",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/helpers.py",
+      "symbol": "chunk_text",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/helpers.py",
+      "symbol": "count_tokens_estimate",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/helpers.py",
+      "symbol": "extract_code_blocks",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/helpers.py",
+      "symbol": "extract_sql_queries",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/helpers.py",
+      "symbol": "extract_stack_traces",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/helpers.py",
+      "symbol": "format_datetime",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/helpers.py",
+      "symbol": "normalize_whitespace",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/helpers.py",
+      "symbol": "sanitize_text",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/helpers.py",
+      "symbol": "truncate_text",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/logger.py",
+      "symbol": "current_correlation_id",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/logger.py",
+      "symbol": "new_correlation_id",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/utils/logger.py",
+      "symbol": "use_log_fields",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    },
+    {
+      "kind": "dead_symbol",
+      "path": "src/visualization/cluster_scatter.py",
+      "symbol": "create_scatter_plot",
+      "detail": "同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）"
+    }
+  ],
+  "blocking": [
+    {
+      "kind": "dead_module",
+      "path": "src/analysis/enhanced_llm_analyzer.py",
+      "symbol": "",
+      "detail": "3 个公开符号在 src/ 内没有任何可归因读者（无 import 证据、无唯一符号引用、非进程入口）——tests/ 在替它维持生命体征；旧口径曾靠这些通用名顶命（不可归因，请复核有无动态派发）：analyze(5)"
+    },
+    {
+      "kind": "dead_module",
+      "path": "src/i18n/manager.py",
+      "symbol": "",
+      "detail": "10 个公开符号在 src/ 内没有任何可归因读者（无 import 证据、无唯一符号引用、非进程入口）——tests/ 在替它维持生命体征；旧口径曾靠这些通用名顶命（不可归因，请复核有无动态派发）：get(62)、language(1)、t(9)、translate_dict(1)"
+    },
+    {
+      "kind": "dead_module",
+      "path": "src/rules/engine_enhanced.py",
+      "symbol": "",
+      "detail": "11 个公开符号在 src/ 内没有任何可归因读者（无 import 证据、无唯一符号引用、非进程入口）——tests/ 在替它维持生命体征；旧口径曾靠这些通用名顶命（不可归因，请复核有无动态派发）：check(1)、create(4)、load_custom_rules(1)"
+    },
+    {
+      "kind": "dead_module",
+      "path": "src/security/prompt_guard.py",
+      "symbol": "",
+      "detail": "5 个公开符号在 src/ 内没有任何可归因读者（无 import 证据、无唯一符号引用、非进程入口）——tests/ 在替它维持生命体征；旧口径曾靠这些通用名顶命（不可归因，请复核有无动态派发）：validate(4)"
+    },
+    {
+      "kind": "baseline_growth",
+      "path": "scripts/scan_zero_reader_assets.py",
+      "symbol": "",
+      "detail": "KNOWN_DEAD_MODULES 从 0 涨到 4：新增零读者模块必须当场处置（删或接线），不许加数字"
+    }
+  ],
+  "new_dead_module_count": 4,
+  "dead_symbol_count": 172,
+  "orphan_root_script_count": 0,
+  "known_dead_modules": [
+    "src/analysis/enhanced_llm_analyzer.py",
+    "src/i18n/manager.py",
+    "src/rules/engine_enhanced.py",
+    "src/security/prompt_guard.py"
+  ],
+  "known_dead_module_limit": 0,
+  "stale_known_modules": [],
+  "allowlist_size": 0
+}

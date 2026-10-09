@@ -3,7 +3,7 @@
   "evidence_schema_version": 2,
   "id": "sprint-20261009-49",
   "task_description": "#67 analyze 产物不落库——写侧接线 + report generate 行为修正 + 双向锁测试 + 文档同步（standard，4 AC）",
-  "phase": 3,
+  "phase": 6,
   "status": "in_progress",
   "started_at": "2026-10-09T04:37:28.538Z",
   "phase_history": [
@@ -24,13 +24,38 @@
     {
       "phase": 3,
       "phase_name": "BUILD",
-      "status": "in_progress",
-      "started_at": "2026-10-09T05:28:51.842Z"
+      "status": "completed",
+      "started_at": "2026-10-09T05:28:51.842Z",
+      "completed_at": "2026-10-09T11:38:39.099Z",
+      "duration_seconds": 22187
+    },
+    {
+      "phase": 4,
+      "phase_name": "VERIFY",
+      "status": "completed",
+      "started_at": "2026-10-09T11:38:43.672Z",
+      "completed_at": "2026-10-09T11:39:07.586Z",
+      "duration_seconds": 24
+    },
+    {
+      "phase": 5,
+      "phase_name": "SHIP",
+      "status": "completed",
+      "started_at": "2026-10-09T11:39:12.095Z",
+      "completed_at": "2026-10-09T11:49:03.382Z",
+      "duration_seconds": 591
+    },
+    {
+      "phase": 6,
+      "phase_name": "CLOSE",
+      "status": "completed",
+      "completed_at": "2026-10-09T11:49:08.072Z"
     }
   ],
   "isolation": {
     "worktree_path": "D:\\Study\\LLM\\Bug聚类分析\\.worktrees\\sprint-20261009-01",
-    "branch": "unknown"
+    "branch": "sprint/2026-10-09-67",
+    "merged": true
   },
   "outputs": {
     "worktree": ".worktrees/sprint-20261009-01",
@@ -39,7 +64,14 @@
     "base": "6bac33d",
     "design": "v2 3/3 APPROVED (A=8,B=9,C=9)",
     "specification": ".sprint-state/specification.yaml",
-    "decisions": "DR-001 方案A, DR-002 pipeline层写侧"
+    "decisions": "DR-001 方案A, DR-002 pipeline层写侧",
+    "commit": "00da6e5",
+    "tests": "2551 passed, coverage 85%",
+    "walkthrough": "3/3 APPROVED",
+    "alignment": "spec valid YAML, AC1-4 mapped",
+    "push": "00da6e5 → origin/master",
+    "issue": "#67 closed",
+    "followup": "alignment tool tests/ui limitation"
   },
   "metrics": {}
 }

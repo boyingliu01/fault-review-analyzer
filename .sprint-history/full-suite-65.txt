@@ -1,0 +1,276 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.1.1, pluggy-1.6.0
+rootdir: D:\Study\LLM\Bug聚类分析
+configfile: pyproject.toml
+testpaths: tests
+plugins: anyio-4.12.1, Faker-40.8.0, langsmith-0.7.12, asyncio-1.3.0, base-url-2.1.0, cov-7.0.0, mock-3.15.1, playwright-0.9.0, syrupy-5.5.3
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 2611 items / 93 deselected / 2518 selected
+
+tests\analysis\root_cause\test_analyzer.py ...................           [  0%]
+tests\analysis\root_cause\test_prompts.py ............                   [  1%]
+tests\analysis\test_code_change_analyzer.py .......                      [  1%]
+tests\analysis\test_code_change_analyzer_extended.py ................... [  2%]
+.                                                                        [  2%]
+tests\analysis\test_improvement_recommender.py ......................... [  3%]
+                                                                         [  3%]
+tests\analysis\test_root_cause_prompts_discipline.py ................... [  4%]
+........                                                                 [  4%]
+tests\analysis\test_violation_detector.py .................              [  5%]
+tests\analysis\test_violation_detector_extended.py ..................... [  5%]
+..............                                                           [  6%]
+tests\analyzer\duplicate\test_detector.py .............................  [  7%]
+tests\analyzer\duplicate\test_issue_map.py .....                         [  7%]
+tests\analyzer\duplicate\test_reuser.py .........                        [  8%]
+tests\analyzer\test_conclusion_reviewer.py ........................      [  9%]
+tests\analyzer\test_degradation_honesty.py .........................s.s. [ 10%]
+...............                                                          [ 10%]
+tests\analyzer\test_delphi_reviewer.py ...................               [ 11%]
+tests\analyzer\test_diff_provenance_reaches_product.py ...........       [ 12%]
+tests\analyzer\test_fetch_handler_cache_io.py ..                         [ 12%]
+tests\analyzer\test_gap_fixes.py ............                            [ 12%]
+tests\analyzer\test_gap_fixes_g14_g18.py ................                [ 13%]
+tests\analyzer\test_handlers.py ...................                      [ 13%]
+tests\analyzer\test_handlers_code_analysis.py .........................  [ 14%]
+tests\analyzer\test_handlers_preprocess_cluster.py ..................... [ 15%]
+.                                                                        [ 15%]
+tests\analyzer\test_handlers_review_reuse_standards.py ................. [ 16%]
+..........                                                               [ 16%]
+tests\analyzer\test_image_evidence.py ............                       [ 17%]
+tests\analyzer\test_incident_injection.py ..........                     [ 17%]
+tests\analyzer\test_introduce_diff.py .................                  [ 18%]
+tests\analyzer\test_material_parity.py ........                          [ 18%]
+tests\analyzer\test_pipeline_cache_io.py ..                              [ 18%]
+tests\analyzer\test_pipeline_clustering_concurrency.py .                 [ 18%]
+tests\analyzer\test_pipeline_conclusion_review.py ..........             [ 19%]
+tests\analyzer\test_pipeline_delegation.py ............................. [ 20%]
+............................................                             [ 22%]
+tests\analyzer\test_pipeline_duplicate_reuse.py ........                 [ 22%]
+tests\analyzer\test_pipeline_refactored.py ...................           [ 23%]
+tests\analyzer\test_pure_deletion_llm_gate.py ..............             [ 23%]
+tests\analyzer\test_requirement_context.py ........                      [ 24%]
+tests\analyzer\test_review_base.py ......                                [ 24%]
+tests\api\routes\test_analyze.py ................                        [ 25%]
+tests\api\routes\test_clusters.py ...........                            [ 25%]
+tests\api\routes\test_feedback.py ..................                     [ 26%]
+tests\api\routes\test_reports.py ...........                             [ 26%]
+tests\api\routes\test_reviews.py ......................................  [ 28%]
+tests\api\test_api_docs.py ......................                        [ 28%]
+tests\api\test_business_envelope.py .................................... [ 30%]
+..............                                                           [ 30%]
+tests\api\test_client_extended.py ........                               [ 31%]
+tests\api\test_config_gate.py ...........................                [ 32%]
+tests\api\test_cors.py .........                                         [ 32%]
+tests\api\test_diff_scope_and_fake_deletion.py .........                 [ 33%]
+tests\api\test_file_parsers.py .................                         [ 33%]
+tests\api\test_gap_fixes.py ..........                                   [ 34%]
+tests\api\test_introduce_task_no.py ........                             [ 34%]
+tests\api\test_job_notifier.py ...............                           [ 35%]
+tests\api\test_job_runner.py ................................            [ 36%]
+tests\api\test_job_store.py ....................................         [ 37%]
+tests\api\test_middleware.py ..........................                  [ 38%]
+tests\api\test_middleware_weighting.py ..........                        [ 39%]
+tests\api\test_route_shadowing.py ...                                    [ 39%]
+tests\api\test_server.py ..................                              [ 40%]
+tests\api\test_server_recovery.py .............                          [ 40%]
+tests\api\test_worker_lease.py ........                                  [ 40%]
+tests\cache\test_expired_cleanup.py ....                                 [ 41%]
+tests\cache\test_manager_task22.py ...........                           [ 41%]
+tests\clustering\test_analyzer_extended.py ......................        [ 42%]
+tests\config\test_default_config_sources.py ............                 [ 42%]
+tests\config\test_manager.py ........................................... [ 44%]
+.                                                                        [ 44%]
+tests\config\test_repo_config_contract.py .....                          [ 44%]
+tests\config\test_temperature_warning.py ...............                 [ 45%]
+tests\config\test_validator.py ........................................  [ 46%]
+tests\config\test_validator_silence.py .....                             [ 47%]
+tests\core\test_models.py ...........................                    [ 48%]
+tests\embedding\test_generator_extended.py ............................. [ 49%]
+..                                                                       [ 49%]
+tests\embedding\test_generator_task24.py ..................              [ 50%]
+tests\feedback\test_feedback_manager.py ........                         [ 50%]
+tests\feedback\test_gap_fixes_g10_g13.py ...............                 [ 51%]
+tests\feedback\test_pattern_id_fingerprint.py ..........                 [ 51%]
+tests\feedback\test_recurrence_order_invariance.py ..................... [ 52%]
+....                                                                     [ 52%]
+tests\integration\test_cache_integration.py .............                [ 52%]
+tests\integration\test_clustering_real_data.py ..........                [ 53%]
+tests\integration\test_pipeline_integration.py ........                  [ 53%]
+tests\integration\test_preprocessor_to_rules.py ...........              [ 54%]
+tests\knowledge\test_knowledge_base.py ............                      [ 54%]
+tests\knowledge\test_standards_data_contract.py ........................ [ 55%]
+......                                                                   [ 55%]
+tests\knowledge\test_standards_matcher.py ..........................     [ 56%]
+tests\knowledge\test_standards_packaging.py ........                     [ 57%]
+tests\knowledge\test_standards_provenance.py .................           [ 57%]
+tests\report\test_batch_review_report.py ..........                      [ 58%]
+tests\report\test_generator.py ................                          [ 58%]
+tests\report\test_generator_enhanced.py .............                    [ 59%]
+tests\report\test_output_surface.py ..............................       [ 60%]
+tests\report\test_single_report_quality.py .....................         [ 61%]
+tests\rules\test_builtin_rules_contract.py ..........                    [ 61%]
+tests\rules\test_engine.py ......                                        [ 62%]
+tests\rules\test_reuse_config_loading.py ............                    [ 62%]
+tests\rules\test_security001_regression.py ..................            [ 63%]
+tests\scripts\test_align_duplicate_conclusions.py .......                [ 63%]
+tests\scripts\test_build_delivery_tree.py ...........                    [ 63%]
+tests\scripts\test_check_alignment_evidence.py ..............            [ 64%]
+tests\scripts\test_delivery_policy_consistency.py ..................     [ 65%]
+tests\scripts\test_gen_secrets_baseline_check.py .............           [ 65%]
+tests\scripts\test_regenerate_improvements.py ........                   [ 66%]
+tests\scripts\test_rerun_conclusions.py ....................             [ 66%]
+tests\scripts\test_run_all_parallel.py ...........                       [ 67%]
+tests\scripts\test_run_e2e_tests.py ........                             [ 67%]
+tests\scripts\test_sanitize_output.py ...........................        [ 68%]
+tests\scripts\test_sync_xp_gate.py ...............                       [ 69%]
+tests\scripts\test_verify_delivery_a6.py .....                           [ 69%]
+tests\test_api_client.py .......................................         [ 71%]
+tests\test_broad_except_hygiene.py ..........                            [ 71%]
+tests\test_cache.py ...................                                  [ 72%]
+tests\test_cli_cache_path.py ....                                        [ 72%]
+tests\test_clustering.py ................                                [ 72%]
+tests\test_code_diff_integration.py .............                        [ 73%]
+tests\test_config.py .........................                           [ 74%]
+tests\test_dependency_hygiene.py ....................................    [ 75%]
+tests\test_e2e_env_exemption.py ..                                       [ 75%]
+tests\test_embedding.py ...............                                  [ 76%]
+tests\test_excel.py ...                                                  [ 76%]
+tests\test_exception_wiring.py ...................                       [ 77%]
+tests\test_exceptions.py ................................                [ 78%]
+tests\test_gate8_secret_gate.py .............                            [ 79%]
+tests\test_gate_mypy_scope.py ...........................                [ 80%]
+tests\test_labeling_generator.py ..........                              [ 80%]
+tests\test_labeling_models.py ...                                        [ 80%]
+tests\test_llm_provider.py ................                              [ 81%]
+tests\test_pipeline.py ....................................              [ 82%]
+tests\test_preprocessor.py ....................                          [ 83%]
+tests\test_reasoning_generator.py .........                              [ 84%]
+tests\test_reasoning_models.py ...                                       [ 84%]
+tests\test_report_generator.py .....................                     [ 84%]
+tests\test_report_generator_enhanced.py ...............                  [ 85%]
+tests\test_report_models.py ....                                         [ 85%]
+tests\test_review_entry.py ...................                           [ 86%]
+tests\test_ruff_exclude_lock.py ........                                 [ 86%]
+tests\test_rules_engine.py ................                              [ 87%]
+tests\test_rules_models.py ....                                          [ 87%]
+tests\test_scripts_type_scope.py ...........                             [ 88%]
+tests\test_skill_docs_sync.py ...........................                [ 89%]
+tests\test_snapshots.py ........                                         [ 89%]
+tests\test_sprint_gate.py ....................                           [ 90%]
+tests\test_tdd_gap_coverage.py ...................................       [ 91%]
+tests\test_utils.py ...............                                      [ 92%]
+tests\test_verify_token.py .......                                       [ 92%]
+tests\test_version_consistency.py ......                                 [ 92%]
+tests\test_zero_reader_assets.py .................                       [ 93%]
+tests\ui\test_cluster_scatter_wiring.py ..........                       [ 93%]
+tests\ui\test_review_data.py ..........................                  [ 94%]
+tests\ui\test_streamlit_app.py ........................                  [ 95%]
+tests\utils\test_atomic_io.py ...........                                [ 96%]
+tests\utils\test_circuit_breaker.py ..........................           [ 97%]
+tests\utils\test_diff_utils.py .........................                 [ 98%]
+tests\utils\test_logger.py ...................................           [ 99%]
+tests\visualization\test_cluster_scatter.py .........                    [100%]
+
+============================== warnings summary ===============================
+tests/analyzer/test_pipeline_refactored.py::TestAnalysisPipelineRefactored::test_analyze_with_llm_enabled
+tests/analyzer/test_pipeline_refactored.py::TestAnalysisPipelineRefactored::test_run_single_refactored
+tests/analyzer/test_pipeline_refactored.py::TestAnalysisPipelineRefactored::test_delphi_skipped_when_reviewer_unavailable
+tests/analyzer/test_pipeline_refactored.py::TestAnalysisPipelineRefactored::test_get_delphi_reviewer_respects_config
+  D:\Study\LLM\Bug聚类分析\.venv\Lib\site-packages\pydantic\main.py:250: UserWarning: llm.temperature=0.7 达到/超过复盘分析类调用的建议上限 0.2（AGENTS.md/CLAUDE.md 口径）。高温度会让根因结论把「修复动作」脑补成「设计缺陷」（实测 11757372）。本次不阻断（#62 方案 B），但请确认这是有意为之；要强制拒绝请走方案 A（收紧为 lt=0.2）。
+    validated_self = self.__pydantic_validator__.validate_python(data, self_instance=self)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=============================== tests coverage ================================
+______________ coverage: platform win32, python 3.12.10-final-0 _______________
+
+Name                                         Stmts   Miss Branch BrPart  Cover
+------------------------------------------------------------------------------
+src\analysis\code_change_analyzer.py           159      4     66      3    97%
+src\analysis\improvement_recommender.py        157      8     58     12    91%
+src\analysis\root_cause\analyzer.py            105     14     40      7    84%
+src\analysis\root_cause\models.py               62      0      0      0   100%
+src\analysis\root_cause\prompts.py              25      0     14      1    97%
+src\analysis\standards_matcher.py              203     68     50      7    63%
+src\analysis\violation_detector.py             107     25     38      0    79%
+src\analyzer\duplicate\detector.py             131      1     48      2    98%
+src\analyzer\duplicate\issue_map.py             23      0     10      0   100%
+src\analyzer\duplicate\reuser.py                15      0      2      0   100%
+src\analyzer\handlers\analyze.py               129     21     38      6    81%
+src\analyzer\handlers\cluster.py                73      1     30      2    97%
+src\analyzer\handlers\code_analysis.py         100      1     36      1    99%
+src\analyzer\handlers\fetch.py                  51      5     18      3    88%
+src\analyzer\handlers\preprocess.py             47      1     10      1    96%
+src\analyzer\handlers\report.py                 22      1      4      0    96%
+src\analyzer\handlers\reuse.py                  46      4     10      1    91%
+src\analyzer\handlers\review.py                 39      0     14      0   100%
+src\analyzer\handlers\standards.py              32      0     16      2    96%
+src\analyzer\image_evidence.py                 130     58     38      4    52%
+src\analyzer\introduce_diff.py                  25      2      8      1    91%
+src\analyzer\labeling\generator.py              78     10     22      2    80%
+src\analyzer\labeling\models.py                 17      1      0      0    94%
+src\analyzer\llm_provider.py                    66      2     18      0    98%
+src\analyzer\pipeline.py                       466     22    140     12    93%
+src\analyzer\reasoning\generator.py             84     10     28      3    81%
+src\analyzer\reasoning\models.py                14      0      0      0   100%
+src\analyzer\requirement_context.py             59      0     18      2    97%
+src\analyzer\review\base.py                    145      5     42      5    95%
+src\analyzer\review\conclusion_reviewer.py      45      0      8      0   100%
+src\analyzer\review\delphi_reviewer.py          31      0      4      0   100%
+src\analyzer\review\material.py                 39      2     20      3    92%
+src\api\client.py                              349     34    126     11    89%
+src\api\dependencies.py                         37      4      6      0    91%
+src\api\exceptions.py                           20      0      0      0   100%
+src\api\file_parsers.py                        201     18     94     16    87%
+src\api\job_notifier.py                         87     12     24      3    86%
+src\api\job_runner.py                          270     19     78     11    91%
+src\api\job_store.py                           248     10     42      9    93%
+src\api\middleware.py                           99      6     24      3    93%
+src\api\models.py                               84      0      0      0   100%
+src\api\routes\analyze.py                       77      7     12      1    91%
+src\api\routes\clusters.py                      71     14     18      1    81%
+src\api\routes\feedback.py                      79     11     10      1    87%
+src\api\routes\health.py                        15      0      0      0   100%
+src\api\routes\reports.py                       34      0      6      0   100%
+src\api\routes\reviews.py                      190     18     64      8    89%
+src\api\server.py                              220     25     62      6    88%
+src\api\server_models.py                       165      1      6      1    99%
+src\api\worker_lease.py                         45      3     10      3    89%
+src\cache\manager.py                           103      0     16      0   100%
+src\cache\models.py                             15      1      0      0    93%
+src\clustering\analyzer.py                      65      1     16      2    96%
+src\clustering\models.py                        10      0      0      0   100%
+src\config\manager.py                          201      9     72      7    94%
+src\config\models.py                           144      5     20      5    94%
+src\config\validator.py                         63      1     32      1    98%
+src\core\exceptions.py                          24      0      0      0   100%
+src\core\models.py                             232      3     34      2    98%
+src\embedding\generator.py                     257     28    100     19    85%
+src\embedding\models.py                         16      0      0      0   100%
+src\feedback\manager.py                        102      6     10      2    93%
+src\feedback\models.py                          82      0      2      0   100%
+src\feedback\recurrence_detector.py            164     17     60     12    86%
+src\knowledge\manager.py                        76      7     16      1    91%
+src\preprocessor\models.py                      20      0      0      0   100%
+src\preprocessor\processor.py                   64      1     44      2    97%
+src\report\generator.py                        331     17    108     10    92%
+src\report\models.py                            54      0      0      0   100%
+src\report\standards_wording.py                 16      1      8      1    92%
+src\rules\categories.py                          5      0      0      0   100%
+src\rules\engine.py                            126     11     62      8    90%
+src\rules\models.py                             36      0      0      0   100%
+src\utils\atomic_io.py                          17      0      2      0   100%
+src\utils\circuit_breaker.py                   136      2     32      3    97%
+src\utils\diff_utils.py                         81      3     56      4    95%
+src\utils\excel_reader.py                       44      3     22      2    92%
+src\utils\helpers.py                            62      2     24      1    97%
+src\utils\logger.py                             45      0      6      0   100%
+src\utils\optional_deps.py                      14      2      0      0    86%
+src\utils\rate_limiter.py                       24      0      2      0   100%
+src\visualization\cluster_scatter.py            81      9     22      5    86%
+------------------------------------------------------------------------------
+TOTAL                                         7726    577   2196    241    91%
+Required test coverage of 82.0% reached. Total coverage: 90.71%
+--------------------------- snapshot report summary ---------------------------
+7 snapshots passed.
+=== 2516 passed, 2 skipped, 93 deselected, 4 warnings in 472.10s (0:07:52) ====
+exit=0

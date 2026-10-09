@@ -1,0 +1,6 @@
+❌ xp-gate 全局层与仓库口径不一致：
+   - 钩子体的覆盖率解析退回已知病灶（C:\Users\think\.config\xp-gate\hooks\pre-commit）：COVERAGE_PERCENT=$(coverage report --format=total 2>/dev/null | grep -o '[0-9]*%' | head -1 | tr -d '%') || true ——`--format=total` 输出裸数字，该 grep 永不匹配（issue #45 的 coverage N/A 假绿）
+   - 钩子体的覆盖率解析退回已知病灶（C:\Users\think\.config\xp-gate\hooks\pre-commit）：COVERAGE_PERCENT=$(coverage report --format=total -i coverage 2>/dev/null | grep -o '[0-9]*%' | head -1 | tr -d '%') ||  ——`--format=total` 输出裸数字，该 grep 永不匹配（issue #45 的 coverage N/A 假绿）
+   - 钩子体缺少 #45 AC2 的 fail-closed 标记（C:\Users\think\.config\xp-gate\hooks\pre-commit）：钩子体在核 Python 覆盖率，但未找到 'BLOCKED - Could not determine Python coverage percentage' 这条生效断言。若上游升级把该修复抹掉（且未带回旧 grep 病灶），覆盖率会退回'⚠️ 警告后判绿' ⇒ 复验判据：删掉 .coverage 后门禁必须非零退出。修复动作：人工把该分支改回 fail-closed，或运行 python scripts/sync_xp_gate.py --sync。
+   钩子体不在 TRACKED_FILES 内（仓库没有该副本），只能手改实际执行的那一份，改完用 --check 复验
+   同步副本：python scripts/sync_xp_gate.py --sync
