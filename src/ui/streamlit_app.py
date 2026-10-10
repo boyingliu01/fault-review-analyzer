@@ -190,6 +190,11 @@ class FaultAnalysisUI:
             st.subheader("🚨 规范违规分布")
             violation_event = self._render_violation_table(violation_df)
 
+            # 复发模式统计（#17 AC4：哪些模式反复出现）
+            st.markdown("---")
+            st.subheader("🔁 复发模式统计")
+            self._render_recurrence_panel(batch_recs)
+
             # 缺陷明细（可筛选 + 联动）
             st.markdown("---")
             st.subheader("📑 缺陷明细")
@@ -464,6 +469,57 @@ class FaultAnalysisUI:
             selection_mode="single-row",
             key="violation_table",
         )
+
+    # ------------------------------------------------------------------
+    # 复发模式统计（#17 AC4）
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _render_recurrence_panel(batch_recs: dict[int, dict]) -> None:
+        """渲染复发模式统计面板（#17 AC4：哪些模式反复出现）。
+
+        数据源是当前批次的复盘记录（title/description/labels 进特征文本），
+        关键词 Jaccard 相似度聚合出出现 ≥2 次的模式——与 API
+        `/recurrences` 同一条 RecurrenceDetector，阈值语义一致。
+        embedding 相似度通道有 #38 记录的实现问题，修复前两边都走关键词。
+        """
+        from src.feedback.recurrence_detector import RecurrenceDetector
+
+        tasks = [
+            {"task_id": urid, **{k: v for k, v in rec.items() if k != "urId"}}
+            for urid, rec in batch_recs.items()
+        ]
+        if len(tasks) < 2:
+            st.info("当前批次不足 2 起，无法检测复发模式")
+            return
+
+        try:
+            patterns = RecurrenceDetector().detect(tasks)
+        except Exception as e:
+            st.warning(f"复发检测失败：{e}")
+            return
+
+        if not patterns:
+            st.info("未发现复发模式（无出现 ≥2 次的相似故障簇）")
+            return
+
+        st.caption(
+            f"检测到 {len(patterns)} 个复发模式（阈值 0.7，关键词相似度）；"
+            "命令行可用 fault-analyzer recurrence detect 推送告警"
+        )
+        panel_df = pd.DataFrame(
+            [
+                {
+                    "模式": p.name,
+                    "次数": p.occurrence_count,
+                    "关联故障单": ", ".join(p.task_ids[:10]),
+                    "关键词": ", ".join(p.keywords[:8]),
+                    "首次发现": p.first_seen.strftime("%Y-%m-%d"),
+                    "最近发现": p.last_seen.strftime("%Y-%m-%d"),
+                }
+                for p in patterns
+            ]
+        )
+        st.dataframe(panel_df, width="stretch", hide_index=True, key="recurrence_panel")
 
     # ------------------------------------------------------------------
     # 缺陷明细（联动 + 筛选）

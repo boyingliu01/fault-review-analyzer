@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+### feat(#17): 复发模式通知 + CLI 检测命令 + UI 统计面板
+
+- `src/feedback/notifier.py`（AC3）：日志通知恒发（每模式一条 WARNING，含名称/次数/
+  关联单/关键词）；webhook 可选（`--webhook-url` 或环境变量
+  `RECURRENCE_WEBHOOK_URL`），失败只记日志不抛出（尽力而为，与 #67 写失败降级同纪律）。
+- 新增 CLI `fault-analyzer recurrence detect`：从缓存拉全部任务跑
+  RecurrenceDetector，rich 表格展示 + `recurrence_patterns_<时间戳>.json` 落盘 +
+  通知；embedding 通道因 #38（每对样本单独 asyncio.run）暂不接入，keyword Jaccard
+  是当前唯一诚实相似度。
+- UI 复发模式统计面板（AC4）：复盘页新增 `🔁 复发模式统计` 区，与 API
+  `/recurrences` 同一条 RecurrenceDetector（阈值语义一致）；不足 2 起或无模式
+  给出明确空态，不造假面板。
+- 新增 tests/feedback/test_notifier.py（8 条）、test_recurrence_command.py（4 条，
+  真实 CacheManager + CliRunner）、tests/ui/test_recurrence_panel.py（3 条 AppTest）。
+
 ### fix(#68): 对齐报告工具适配非 UI sprint
 
 - `generate_alignment_report.py` REQ 抽取兼容结构化 YAML（requirements[].id 优先，
