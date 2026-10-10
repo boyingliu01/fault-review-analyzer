@@ -161,13 +161,22 @@ asyncio_mode = "auto"
 # 不在默认集合里排除，离线机器上 Gate 5 就会被两条网络失败恒拦（2026-09-30 实测
 # getaddrinfo failed ×2 → exit 1）。命令行传 `-m e2e` 会覆盖此默认值，CI 的显式
 # `-m "not e2e"` 同样幂等。
-# `-n auto --dist loadfile`（pytest-xdist，2026-10-10 实测固化）：全量 2555 条从
-# 串行 30-45 分钟降到 ~2.5 分钟（loadfile 按文件分组，规避跨文件共享状态冲突）。
-# 两轮验证（含 --cov=src 门禁等价调用）均 2555 passed / 3 skipped。
+# `-n auto`（pytest-xdist，2026-10-10 实测固化）：全量 2555 条从串行 30-45 分钟
+# 降到 ~2.5 分钟。分布策略两轮实测（同机同 HEAD 各两遍）：
+#   --dist loadfile（按文件分组，规避跨文件共享状态冲突）: 171.8s / 174.3s
+#   --dist worksteal（单条分发+空闲窃取，尾部负载更均衡）: 145.0s（↓16%）
+# worksteal 快的原因：loadfile 尾部被"单文件最重者"钉死（integration 下的
+# sprint_gate ~20 条子进程用例、visualization 的 umap JIT 文件各占一个 worker
+# 数十秒，其余 worker 早已跑完空转）；worksteal 允许把同一文件的剩余用例分给
+# 空闲 worker。代价是同文件用例可跨 worker 并行 ⇒ 写测试更要避免共享可变状态
+# （这也已写进 CONTRIBUTING 分层规范）。已验证：
+#   ① 裸全量 2555 passed / 3 skipped（145.0s）；
+#   ② 门禁等价调用 `pytest --cov=src` 2555 passed，覆盖率 90.77% ≥ 82% 门禁。
 # 注意：① pytest 启动时要清 --basetemp 遗留，若上一轮临时文件多会触发宿主
 # bulk-delete 守卫 INTERNALERROR——提交前照旧先 mv 走 .pytest-bt-gate；
-# ② 调试单条用例时可 `-n0` 关并行，省 worker 启动开销。
-addopts = "-v --tb=short --ignore=tests/e2e/ui -m \"not e2e\" -n auto --dist loadfile"
+# ② 调试单条用例时可 `-n0` 关并行，省 worker 启动开销；
+# ③ 确需文件级隔离的重度共享状态文件，可在该文件内用文件锁自保（当前无需）。
+addopts = "-v --tb=short --ignore=tests/e2e/ui -m \"not e2e\" -n auto --dist worksteal"
 filterwarnings = [
     "ignore::DeprecationWarning",
     # 这一条**不能**写成 `ignore::starlette.exceptions.StarletteDeprecationWarning`（2026-10-02 实测）：

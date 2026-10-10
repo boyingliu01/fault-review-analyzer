@@ -23,6 +23,11 @@ _EMPTY_GIT_CONFIG.write_text("", encoding="utf-8")
 #: （以及宿主 PATH 里 venv 在不在）——不是测试框架抖动。
 _WINDOWS_APPS_HINT = "WindowsApps"
 
+#: 仓库根。本文件位于 tests/integration/ 下（2026-10-10 从 tests/ 迁入，子进程型
+#: 真实集成按金字塔规范归位接口层），故 parents[2] 才是仓库根——迁层时这里是
+#: 静默坏点：路径不存在会让每条用例红得莫名其妙，而不是报"迁移错误"。
+_REPO_ROOT = Path(__file__).parents[2]
+
 
 def _interpreter_dir() -> str:
     """当前测试解释器所在目录（`sys.executable` 的父目录）。
@@ -137,7 +142,7 @@ def _run_gate(
     state_dir.mkdir(parents=True)
     hooks_dir.mkdir()
 
-    source_gate = Path(__file__).parents[1] / "githooks" / "sprint-gate.sh"
+    source_gate = _REPO_ROOT / "githooks" / "sprint-gate.sh"
     gate = hooks_dir / "sprint-gate.sh"
     gate.write_text(source_gate.read_text(encoding="utf-8"), encoding="utf-8")
     # Check 4 调的是仓库里的核对脚本；夹具必须把它一并带进临时仓库，否则
@@ -146,7 +151,7 @@ def _run_gate(
     scripts_dir.mkdir()
     if include_alignment_script:
         shutil.copy(
-            Path(__file__).parents[1] / "scripts" / "check_alignment_evidence.py", scripts_dir
+            _REPO_ROOT / "scripts" / "check_alignment_evidence.py", scripts_dir
         )
     isolation: dict[str, Any] = {"branch": branch}
     if include_merged:

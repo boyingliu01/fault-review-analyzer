@@ -1,19 +1,20 @@
 # 测试金字塔符合度体检报告
 
-> 生成：2026-10-10 · 基准：master（含当日两轮修复）
+> 生成：2026-10-10 · 基准：master（含当日两轮修复 + 当日第三轮：归位/并行策略/规范成文，见 §八）
 > 口径：收集数 2651+9（`pytest --collect-only`）；耗时为本机 X1C Gen9（4C8T）xdist（`-n auto --dist loadfile`）实测 wall-clock，同机同口径可横向比较；单条均值 = 层耗时/条数，仅作量级参考（xdist 下受负载均衡影响）。
-> 状态：**初版体检发现的问题已全部修复闭环**（见 §五），本版为修复后复核。
+> ⚠️ 跨时段可比性：本机同负载重复实测波动可达 ±60%（如 visualization 四连跑 31.2→39.3→50.4→30.1s，嫌疑：持续满载后热节流 + 三层杀软扫描噪声）。**背靠背同窗口对比有效，跨时段绝对值不可直接横比**——§一 表格各层耗时为上午实测，§八 的迁移后重测值整体系统性偏慢，属机器状态差异而非代码回归。
+> 状态：**初版体检发现的问题已全部修复闭环**（见 §五），本版为修复后复核；§六 遗留建议 2~5 已在 §八 闭环，1 按裁定不做。
 
 ## 一、分层实测总览（修复后）
 
 | 层 | 目录 | 用例数 | 占比 | xdist 耗时 | 单条均值 | 备注 |
 |---|---|---:|---:|---:|---:|---|
-| **L1 单元层** | tests/ 下除 api/integration/e2e/ui | **2042** | 77% | **97.5s**（修复前 681.6s，**↓7 倍**） | ~0.05s | 盲等清除 + 扫描去重后恢复"最快层"地位 |
-| **L2 接口层** | tests/api (415) + tests/integration (42) | **457** | 17% | 99.5s | 0.22s | 分层姿势健康（mock 仅出站边界） |
+| **L1 单元层** | tests/ 下除 api/integration/e2e/ui | **2022**（§八.1 迁出 20 条后） | 76% | **97.5s**（修复前 681.6s，**↓7 倍**） | ~0.05s | 盲等清除 + 扫描去重后恢复"最快层"地位；§八.1 起零子进程 |
+| **L2 接口层** | tests/api (415) + tests/integration (62，§八.1 迁入 sprint_gate 20 条) | **477** | 18% | 99.5s | 0.21s | 分层姿势健康（mock 仅出站边界） |
 | **L2.5 UI 层** | tests/ui（Streamlit AppTest 真渲染） | **60** | 2.3% | 58.5s | 0.98s | 零 mock（sys.modules spy 观测真实调用） |
 | **L3 端到端** | tests/e2e（92）+ tests/e2e/ui（9 playwright） | **101** | 3.8% | **85.9s**（49.2s + 36.8s） | 0.85s | **✅ 已接通执行**（见 §四） |
 
-全量默认套件（2558 条）xdist 142.9s → 本轮修复后单元层单独 97.5s；串行历史值 30-45 分钟（已被 xdist 并行化根治，见 xp-gate#516）。
+全量默认套件（2555 条）xdist：loadfile 171.8/174.3s；**worksteal 145.0s（§八.2 起为默认）**；串行历史值 30-45 分钟（已被 xdist 并行化根治，见 xp-gate#516）。
 
 ## 二、金字塔形状
 
@@ -62,13 +63,13 @@
 | e2e 执行 | 0 条（双重排除） | **101 条全绿（85.9s）** |
 | e2e LLM 成本 | —（未跑） | 0（本地免费模型） |
 
-## 六、遗留建议（按优先级）
+## 六、遗留建议（按优先级，处置见 §八）
 
-1. **e2e 进 CI 定时通道**：GitHub Actions `workflow_dispatch` + 每周定时 job，注入 DEVCLOUD_TOKEN secret，跑 `pytest -m e2e`（本地模型免额度，成本只有 runner 时间）。本机已验证可跑，CI 通道是防"断路回退"的制度保障。
-2. **子进程型测试归位**：`test_sprint_gate.py` 等真实集成用例（临时 git 仓库 + 子进程脚本）建议迁 tests/integration 或打独立 marker，单元层保持"纯进程内、零子进程"口径。
-3. **重单元瘦身**：analyzer 目录 mock 密度 74.6/千行，部分用例本是小型集成——按 §四.2 的 durations 数据逐个判定迁移。
-4. **把分层规范写进 CONTRIBUTING.md**：接口层"只 mock 出站边界"、UI 层"AppTest 真渲染禁 mock"、e2e"LLM 走本地模型"三条已成事实约定，应成文。
-5. **mock 路径守卫常驻化**：`.workbuddy/mock_path_guard.py` 证明"把 mock 当路径"可在测试进程内零成本捕获，建议并入 conftest 仅在 CI 启用。
+1. ~~e2e 进 CI 定时通道~~：**按 2026-10-10 用户裁定不做**——GitHub Actions runner 无法访问公司内网模型端点（whalecloud 网关）与研发云，e2e 只在本地做全量自动化回归（已接通，`pytest -m e2e`）。防"断路回退"改由 §八.4 的分层规范成文 + conftest 自动打标兜底。
+2. **子进程型测试归位**：`test_sprint_gate.py` 等真实集成用例（临时 git 仓库 + 子进程脚本）迁 tests/integration → **✅ 已完成（§八.1）**。
+3. **重单元瘦身**：analyzer 目录逐个判定 → **✅ 已完成（§八.3，实测结论：无需迁移；JIT 为结构性成本）**。
+4. **把分层规范写进 CONTRIBUTING.md** → **✅ 已完成（§八.4）**。
+5. **mock 路径守卫常驻化** → **✅ 已完成（§八.5）**。
 
 ## 七、附：修复清单（两轮）
 
@@ -86,3 +87,47 @@
 - `tests/e2e/conftest.py`：LLM 强制走 whalecloud 本地模型（`local-qwen3.8-27b`，`E2E_LLM_MODEL` 可覆盖）
 - `tests/e2e/cli/test_cli_workflow.py` / `test_user_workflows.py`：夹具补 `save_analysis`（#67 连带修复）
 - `tests/e2e/E2E_SETUP.md`：LLM 配置段同步本地模型口径
+
+## 八、第三轮：并发策略优化 + 遗留建议闭环（2026-10-10 下午）
+
+### 8.1 子进程型测试归位（遗留建议 2）✅
+
+- `tests/test_sprint_gate.py` → `tests/integration/test_sprint_gate.py`（20 条"临时 git 仓库 + 子进程跑门禁脚本"的真实集成用例），**单元层恢复"纯进程内、零子进程"口径**；接口层 42 → 62 个文件 / 477 条。
+- 迁层静默坏点修正：夹具内 `Path(__file__).parents[1]`（原指向仓库根）深了一层会指向 `tests/`，改为模块级 `_REPO_ROOT = Path(__file__).parents[2]` 并留注释——路径不存在时 20 条用例会一起红得莫名其妙，而非报"迁移错误"。
+- 迁移后验证：20 条串行全绿（64.0s）。台账 `scripts/delivery_policy.py` 同步新路径（18 条一致性测试全绿）。
+
+### 8.2 xdist 分布策略：loadfile → worksteal（性能优化主结论）✅
+
+同机同 HEAD 背靠背实测（同热窗口，对比有效）：
+
+| 分布策略 | 全量默认套件（2555 条）wall-clock |
+|---|---:|
+| `--dist loadfile`（按文件分组） | 171.8s / 174.3s（两遍） |
+| `--dist worksteal`（单条分发+空闲窃取） | **145.0s（↓16%）** |
+
+- worksteal 快的原因：loadfile 尾部被"单文件最重者"钉死（integration 的 sprint_gate 文件 ~64s、visualization 的 umap JIT 文件 ~30-50s 各占一个 worker，其余 worker 跑完空转）；worksteal 把同文件剩余用例分给空闲 worker。sprint_gate 每条用例自建独立 tmp repo、无跨条共享状态，天然可安全并行。
+- **门禁等价验证**：`pytest --cov=src`（worksteal）2555 passed / 3 skipped，覆盖率 **90.77%** ≥ 82% 门禁。
+- 已固化 pyproject addopts `-n auto --dist worksteal`（注释含完整实测数据与风险说明：同文件用例可跨 worker 并行，写测试避免共享可变状态——已同步 CONTRIBUTING）。
+
+### 8.3 重单元瘦身判定（遗留建议 3）✅ 结论：analyzer 无需迁移，JIT 为结构性成本
+
+- **analyzer 目录实测**（xdist loadfile，`--durations=30`）：459 passed + 2 skipped，**23.18s，0.05s/条**，最重单条 2.97s——体检报告 §六.3 担心的"小型集成混在单元层"已不存在（前两轮修复后），无迁移对象。
+- **umap/numba JIT（~30s/pytest 进程）为结构性成本，实测不可缓存**：
+  - umap 0.5.11 源码审计：`cache=True` 仅 layouts 1 处、utils 0 处 ⇒ `NUMBA_CACHE_DIR` 磁盘缓存只覆盖极少数函数；
+  - 四连跑实测：冷 31.2s / 无缓存目录 39.3s / NUMBA_CACHE_DIR 冷 50.4s / **NUMBA_CACHE_DIR 热 30.1s**——热缓存与冷启动差异在噪声内，磁盘缓存收益可忽略；
+  - JIT 触发面已收敛：全仓只有 `tests/visualization/test_cluster_scatter.py` 真跑 `fit_transform`（UI 层接线测试用 spy 顶掉 UMAP，不触发 JIT），loadfile/worksteal 下单 worker 只付一次。
+- CI e2e 定时通道（遗留建议 1）按用户裁定不做（runner 够不到公司内网端点），本地 `pytest -m e2e` 全量回归为准。
+
+### 8.4 分层规范成文（遗留建议 4）✅
+
+`CONTRIBUTING.md`「测试要求」新增**测试分层规范**一节：四层目录口径表 + 各层硬约定——①单元层纯进程内（零子进程/零网络/零真 sleep，时间行为回填时间戳或 patch 时钟；子进程型归 `tests/integration/`）；②接口层只 mock 出站边界；③UI 层 AppTest 真渲染禁 mock；④e2e 走内网本地模型（`local-qwen3.8-27b`）+ 默认套件排除；⑤CI 的 mock 路径守卫；⑥并行策略与 worksteal 下的共享状态注意。
+
+### 8.5 mock 路径守卫常驻化（遗留建议 5）✅
+
+- `.workbuddy/mock_path_guard.py`（诊断版，留存）改造为可跟踪的 `tests/mock_path_guard.py`：全部拦截点收进**幂等 `install()`**（xdist 下 conftest 主进程 + 每 worker 各 import 一次，防多层包装）。
+- `tests/conftest.py` 顶部条件启用：CI 环境（`CI` 非空）自动装；本机 `MOCK_PATH_GUARD=1` 显式开；默认关（与本机工具链零交互）。「MagicMock 被当路径使用」从间歇性静默污染变成 CI 上的确定性红灯 + 元凶栈。
+- 冒烟验证：`MOCK_PATH_GUARD=1` 下 45 条（cache/breaker）全绿无误伤。
+
+### 8.6 迁移后分层重测（口径注记）
+
+迁移后重测（loadfile）：单元层 2018 passed + 3 skipped / 174.9s；接口层 477 passed / 160.1s。**绝对值系统性偏慢于 §一 表格（97.5s/99.5s）**——同日持续满载 ~1.5h 后实测，热节流嫌疑（参见报告头部可比性注记）；本日有效对比只有背靠背同窗口的 8.2。用例分布变化（20 条单元→接口）方向正确：单元层最大单文件（sprint_gate ~64s）已随迁移移出。

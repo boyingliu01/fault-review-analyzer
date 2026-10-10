@@ -6,6 +6,14 @@
 
 ## [Unreleased]
 
+### test(pyramid): 子进程型测试归位 + worksteal 并行策略 + 分层规范成文
+
+- **子进程型测试归位接口层**：`tests/test_sprint_gate.py` → `tests/integration/`（20 条"临时 git 仓库 + 子进程跑门禁脚本"的真实集成用例），单元层恢复"纯进程内、零子进程"口径；修正迁层后 `parents[1]`→`parents[2]` 的静默坏点（模块级 `_REPO_ROOT`）；交付台账同步新路径。
+- **xdist 分布策略 loadfile → worksteal**（pyproject addopts 固化）：同机同 HEAD 背靠背实测 171.8/174.3s vs **145.0s（↓16%）**——loadfile 尾部被单文件最重者钉死（sprint_gate ~64s、umap JIT ~30-50s 各占一个 worker 空转），worksteal 按单条分发填充空闲 worker；门禁等价验证 `pytest --cov=src` 2555 passed，覆盖率 90.77% ≥ 82%。代价（同文件用例可跨 worker 并行）已写入 CONTRIBUTING 与 pyproject 注释。
+- **分层测试规范成文 `CONTRIBUTING.md`**：四层目录口径表 + 各层硬约定（单元层纯进程内/零真 sleep、接口层只 mock 出站边界、UI 层 AppTest 真渲染禁 mock、e2e 走内网本地模型）+ 并行策略注意事项。
+- **mock 路径守卫常驻化**：新增 `tests/mock_path_guard.py`（幂等 `install()`，与 `.workbuddy/` 诊断版互为镜像），conftest 在 CI 环境自动启用（本机 `MOCK_PATH_GUARD=1` 可显式开），「MagicMock 被当路径使用」在 CI 上从静默污染变为确定性红灯 + 元凶栈。
+- 体检报告同步（`output/test-pyramid-audit.md` §六/§八）：analyzer 目录实测 0.05s/条无需瘦身；umap JIT 磁盘缓存实测无效（`NUMBA_CACHE_DIR` 热冷差异在噪声内，umap 0.5.11 `cache=True` 仅 1 处），属结构性成本；e2e 进 CI 定时通道按裁定不做（runner 无法访问公司内网端点），本地 `pytest -m e2e` 为准。
+
 ### test(pyramid): 盲等清除 + 扫描去重 + e2e 接通本地模型（金字塔体检修复轮）
 
 - 单元层 xdist 总耗时 681.6s → 97.5s（↓7 倍）：清除 cache/TTL/熔断真 sleep 盲等（回填时间戳/patch 时钟，语义等价零等待）；修复 `test_request_timeout_handling` 漏 patch `asyncio.sleep` 的 3.7s 真退避；`test_zero_reader_assets.py` 5 条测试共享单次全树扫描（150s → 32s，退出码语义经核实由 blocking 字段等价判定）。

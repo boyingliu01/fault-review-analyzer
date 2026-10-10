@@ -1,7 +1,18 @@
 import gc
+import os
 from datetime import datetime
 
 import pytest
+
+# --- mock 路径守卫（常驻化，2026-10-10）---
+# CI 上自动启用，本机可用 MOCK_PATH_GUARD=1 显式开启（见 tests/mock_path_guard.py）。
+# conftest 在 xdist 主进程与每个 worker 都会 import，此处安装即可全覆盖；
+# install() 幂等，重复 import 不会多层包装。本地默认关闭：守卫曾被用于
+# 现场抓捕（-p 独立加载），常驻面收窄到 CI 是审计报告 §六.5 的裁定。
+if os.environ.get("CI") or os.environ.get("MOCK_PATH_GUARD") == "1":
+    from tests.mock_path_guard import install as _install_mock_path_guard
+
+    _install_mock_path_guard()
 
 from src.api.models import CommitInfo, DevelopmentInfo, ProductionInfo, TaskInfo
 from src.config.manager import ConfigManager
