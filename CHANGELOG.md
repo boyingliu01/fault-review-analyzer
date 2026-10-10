@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-10-10
+
 ### test(pyramid): 子进程型测试归位 + worksteal 并行策略 + 分层规范成文
 
 - **子进程型测试归位接口层**：`tests/test_sprint_gate.py` → `tests/integration/`（20 条"临时 git 仓库 + 子进程跑门禁脚本"的真实集成用例），单元层恢复"纯进程内、零子进程"口径；修正迁层后 `parents[1]`→`parents[2]` 的静默坏点（模块级 `_REPO_ROOT`）；交付台账同步新路径。

@@ -369,8 +369,12 @@ class TestGetRecurrences:
         """`detect` 必须离开事件循环线程执行，否则单个请求卡死整个 API。
 
         检测是同步 O(n²)（实测 181 单 0.2s / 16290 对 ≈ 12.5µs/对，外推到本 route
-        的上限 10000 条约 14.7 分钟）。这里把 detect 换成 0.4s 的 `time.sleep` 并同时数
+        的上限 10000 条约 14.7 分钟）。这里把 detect 换成 0.5s 的 `time.sleep` 并同时数
         心跳：经 `asyncio.to_thread` 调度时 ticker 照常跳；退回同步调用时 ticker 停在 0。
+
+        阈值裕度说明（2026-10-10）：0.5s 窗口名义 10 跳（0.05s/跳），断言 >=4 即容忍
+        ~2.5 倍调度膨胀——xdist 满载（worksteal 跨 worker 并行 + 8 worker 抢 GIL）
+        下曾实测 0.4s/5 跳口径被假红两次（判据的质是"阻塞=0 跳"，膨胀裕度不足）。
         """
         from src.api.routes.feedback import get_recurrences
         from src.feedback.recurrence_detector import RecurrenceDetector
@@ -378,7 +382,7 @@ class TestGetRecurrences:
         mock_feedback_manager.list_feedback.return_value = []
 
         def _slow_detect(self, tasks, task_ids=None):  # noqa: ARG001 - 替身保持签名
-            time.sleep(0.4)
+            time.sleep(0.5)
             return []
 
         monkeypatch.setattr(RecurrenceDetector, "detect", _slow_detect)
@@ -402,4 +406,4 @@ class TestGetRecurrences:
                 await ticker
 
         assert result.total == 0
-        assert ticks >= 5, f"事件循环被 detect 阻塞：0.4s 内只跳了 {ticks} 次"
+        assert ticks >= 4, f"事件循环被 detect 阻塞：0.5s 内只跳了 {ticks} 次"
