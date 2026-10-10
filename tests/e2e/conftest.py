@@ -9,6 +9,15 @@ from dotenv import load_dotenv
 # 加载 .env 文件
 load_dotenv()
 
+# E2E 的 LLM 调用统一走 whalecloud 网关的本地模型（免费、内网 vLLM 部署），不烧商用
+# 模型额度。注意：用户最初指定 local-qwen3.6-27b，2026-10-10 实测该模型已从网关下线
+# （model_sunset 404），现役 27B 本地款是 local-qwen3.8-27b（视觉模型 image_evidence.py
+# 的默认视觉模型同款）。env 覆盖 yaml（ConfigManager.ENV_MAPPINGS 的 LLM_MODEL 映射），
+# CLI 子进程继承本进程环境，故 subprocess 型 e2e 用例同样生效。
+# 需要临时换模型时设 E2E_LLM_MODEL 即可，不必改代码。
+os.environ.setdefault("E2E_LLM_MODEL", "local-qwen3.8-27b")
+os.environ["LLM_MODEL"] = os.environ["E2E_LLM_MODEL"]
+
 
 def pytest_collection_modifyitems(
     session: pytest.Session, config: pytest.Config, items: list[pytest.Item]

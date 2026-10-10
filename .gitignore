@@ -34,6 +34,14 @@ ENV/
 *.swp
 
 output/
+# 例外：测试金字塔体检报告是项目质量保证凭据（入库、随版本演进更新），
+# 其余 output/ 产物（报告导出、图片证据缓存、jobs 导出）仍是运行时产物。
+!output/
+output/*
+!output/test-pyramid-audit.md
+# 间歇性测试泄漏产物：某测试把 MagicMock 的 repr 当路径建目录（元凶未定，
+# 守卫插件三轮全量跑 0 命中未复现；见 output/test-pyramid-audit.md §四.4）
+MagicMock/
 *.xlsx
 !data/*.xlsx
 docs/*.pdf
