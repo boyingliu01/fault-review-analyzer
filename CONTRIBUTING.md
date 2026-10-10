@@ -215,6 +215,40 @@ Fixes #456
 - **集成测试**: 测试多个组件的交互
 - **端到端测试**: 测试完整的功能流程
 
+### 测试分层规范（测试金字塔）
+
+项目的自动化测试按金字塔分层，**新增用例必须放进正确的层**（2026-10-10 体检后成文，实测数据见 `output/test-pyramid-audit.md`）：
+
+| 层 | 目录 | 数量占比 | 口径 |
+|---|---|---|---|
+| L1 单元层 | `tests/` 下除 `api/` `integration/` `e2e/` `ui/` | ~77%（最多） | **纯进程内**：零子进程、零网络、零真 sleep |
+| L2 接口层 | `tests/api/` + `tests/integration/` | ~17% | 多组件组合；**只 mock 出站边界** |
+| L2.5 UI 层 | `tests/ui/` | ~2% | Streamlit `AppTest` 真渲染，**禁 mock** |
+| L3 端到端 | `tests/e2e/` | ~4%（最少） | 真实链路：本地 LLM 模型 + 真实凭据 |
+
+各层的硬约定：
+
+1. **单元层：纯进程内、零子进程。** 需要建临时 git 仓库 / 跑 shell 脚本 / 起
+   `subprocess` 的用例属于真实集成工作，**必须放 `tests/integration/`**（实例：
+   `test_sprint_gate.py`）。单元测试里禁止 `time.sleep` 盲等——测试过期、熔断、
+   退避等时间行为用**回填时间戳**（SQL 回拨 `expires_at`、回拨 `_last_failure_time`）
+   或 patch 时钟（`patch("asyncio.sleep")`）实现，语义等价且零等待。
+2. **接口层：只 mock 出站边界。** mock 仅允许出现在外部依赖边界（如研发云
+   devcloud 客户端）；进程内 FastAPI 全链路真实组装，不得 mock 内部组件。
+3. **UI 层：AppTest 真渲染、禁 mock。** 需要观测内部调用时用 `sys.modules` spy，
+   不打桩。
+4. **e2e 层：LLM 走内网本地模型。** `tests/e2e/conftest.py` 会强制
+   `LLM_MODEL=local-qwen3.8-27b`（内网 vLLM 免费额度，`E2E_LLM_MODEL` 可覆盖），
+   并自动为用例打 `e2e` marker——默认套件（addopts `-m "not e2e"`）与 CI 均不跑
+   e2e，需显式 `pytest -m e2e` 且内网可达。
+5. **CI 的 mock 路径守卫。** `tests/mock_path_guard.py` 会在 CI（`CI` 环境变量
+   非空）自动安装，把「MagicMock 被当路径使用」的测试污染当场变成红色断言；
+   本机要现场抓捕时用 `MOCK_PATH_GUARD=1 pytest ...`。
+
+**并行执行**：默认 addopts 含 `-n auto --dist worksteal`（pytest-xdist，实测较
+loadfile 快 ~16%，2026-10-10 固化）。worksteal 按单条分发、同文件用例可跨 worker
+并行，写测试时避免跨用例共享可变全局状态；调试单条用例可加 `-n0` 关闭并行。
+
 ### 运行测试
 
 ```bash
@@ -367,4 +401,4 @@ def test_cluster_analysis():
 
 ---
 
-**最后更新**: 2026-03-31
+**最后更新**: 2026-10-10

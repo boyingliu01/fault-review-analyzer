@@ -617,7 +617,8 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         "tests/rules/test_engine.py",
         "tests/test_api_client.py",
         "tests/test_clustering.py",
-        "tests/test_sprint_gate.py",
+        # 2026-10-10 子进程型测试按金字塔规范归位接口层（tests/test_sprint_gate.py 迁入）。
+        "tests/integration/test_sprint_gate.py",
         "tests/utils/test_atomic_io.py",
         # #59 e2e 验收的环境文档。
         "tests/e2e/E2E_SETUP.md",
