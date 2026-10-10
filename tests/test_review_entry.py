@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -444,7 +445,10 @@ class TestOfflineSmokeFixture:
     def _rows(self) -> list[dict[str, Any]]:
         import sqlite3
 
-        uri = f"file:{(self.SAMPLE_DIR / 'cache.db').as_posix()}?mode=ro"
+        # immutable=1：样本库是静态夹具，跳过锁面。否则 WAL 模式（历史遗留属性，
+        # 已在 gen_sample_fixtures.py 收尾转 DELETE 模式）下只读打开也会再生
+        # -shm/-wal 边车，弄脏 sample_data。
+        uri = f"file:{(self.SAMPLE_DIR / 'cache.db').as_posix()}?mode=ro&immutable=1"
         with contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute("SELECT task_id, data FROM cache ORDER BY task_id").fetchall()
@@ -474,6 +478,12 @@ class TestOfflineSmokeFixture:
         assert urids, "all_urids.json 为空，冒烟无从下手"
         task_id = urids[0]
 
+        # ⚠️ 冒烟跑的是**真实链路**（含 CacheManager 的 WAL 打开 + checkpoint），
+        # 直指被跟踪的 sample_data/cache.db 会把 fixture 跑脏（git status 恒 M）。
+        # 先拷贝到 tmp_path，语义不变（同一份样本数据、同一条链路），夹具只读。
+        sample_db_copy = tmp_path / "cache.db"
+        shutil.copy2(self.SAMPLE_DIR / "cache.db", sample_db_copy)
+
         config_path = tmp_path / "offline-smoke.yaml"
         config_path.write_text(
             "api:\n"
@@ -482,7 +492,7 @@ class TestOfflineSmokeFixture:
             "  retry: 1\n"
             '  api_key: "placeholder-offline-smoke"\n'
             "cache:\n"
-            f'  db_path: "{(self.SAMPLE_DIR / "cache.db").as_posix()}"\n'
+            f'  db_path: "{sample_db_copy.as_posix()}"\n'
             "  ttl: 3600\n"
             "  enabled: true\n",
             encoding="utf-8",

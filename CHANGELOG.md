@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+### chore(oss): 内部开源准备与测试夹具卫生
+
+- 补 `LICENSE`（MIT，与 README License 段对齐）；`CONTRIBUTING.md` 自 `docs/` 移至仓库根（GitHub 惯例位），交付台账 INTENTIONAL_DIFF 同步新路径。
+- 测试夹具卫生：离线冒烟测试改用 tmp 副本——此前**真实链路**（CacheManager WAL 打开 + checkpoint）直接指向被跟踪的 `sample_data/cache.db`，每次全量跑都把夹具弄脏（git status 恒 `M`）。
+- 样本库 `journal_mode` WAL→DELETE：journal_mode 是**持久属性**，只清 -wal/-shm 边车没用，任何后续打开（含 `mode=ro` 只读）都会再生；`gen_sample_fixtures.py` 生成收尾显式转换，`_rows()` 只读 URI 加 `immutable=1` 双保险。
+
 ### fix(gate): 证据/枚举类 git 调用剥离 hook 泄漏的 GIT_* 仓库上下文
 
 2026-10-09 在 sprint worktree 里跑门禁实测（#67 sprint 期间）：git 向 pre-commit

@@ -127,6 +127,10 @@ fault-review-analyzer/
 └── docs/                 # 文档
 ```
 
+## 贡献
+
+欢迎贡献！请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)（开发环境搭建、代码/提交规范、测试要求）。
+
 ## License
 
-MIT
+MIT，详见 [LICENSE](LICENSE)。
