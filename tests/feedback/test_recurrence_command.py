@@ -103,7 +103,7 @@ class TestDetectCommand:
         received: list[dict] = []
         monkeypatch.setattr(
             "src.cli.commands.recurrence.notify_recurrences",
-            lambda _patterns, webhook_url=None: received.append(
+            lambda _patterns, webhook_url=None, **_k: received.append(
                 {"n": len(_patterns), "url": webhook_url}
             ),
         )
@@ -128,7 +128,7 @@ class TestDetectCommand:
         received: list[dict] = []
         monkeypatch.setattr(
             "src.cli.commands.recurrence.notify_recurrences",
-            lambda _patterns, webhook_url=None: received.append(webhook_url),
+            lambda _patterns, webhook_url=None, **_k: received.append(webhook_url),
         )
         monkeypatch.setenv("RECURRENCE_WEBHOOK_URL", "https://env.example.test/hook")
         result = runner.invoke(
