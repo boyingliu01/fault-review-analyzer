@@ -59,35 +59,44 @@ def _dead_paths(scanner: ModuleType) -> set[str]:
     return {f.path for f in scanner.scan_dead_modules(scanner._tests_referenced_symbols())[0]}
 
 
+_SCANNER_PAYLOAD: dict[str, Any] | None = None
+
+
 def _run_scanner_json() -> dict[str, Any]:
-    """跑脚本本体（子进程，与 CI 同口径），取 JSON。"""
-    result = subprocess.run(  # noqa: S603 - 固定 argv，无 shell 注入面
-        [sys.executable, str(SCANNER), "--json"],
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
-    assert result.stdout.strip(), f"扫描脚本无输出；stderr={result.stderr}"
-    parsed: dict[str, Any] = json.loads(result.stdout)
-    return parsed
+    """跑脚本本体（子进程，与 CI 同口径），取 JSON —— 每进程只跑一次、全部用例共享。
+
+    一次全树扫描 ~30s：此前 5 条测试各自 subprocess 重跑共 ~150s，是单元层
+    最大热点（xdist 下同文件固定落同一 worker，缓存命中确定）。退出码语义已
+    核实为「blocking 非空 → 1」（main 尾部，--json 分支同样适用），blocking
+    字段就在 JSON 里，故一次 --json 运行同时覆盖判绿用例与账本用例，判据不弱化。
+    """
+    global _SCANNER_PAYLOAD
+    if _SCANNER_PAYLOAD is None:
+        result = subprocess.run(  # noqa: S603 - 固定 argv，无 shell 注入面
+            [sys.executable, str(SCANNER), "--json"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        assert result.stdout.strip(), f"扫描脚本无输出；stderr={result.stderr}"
+        _SCANNER_PAYLOAD = json.loads(result.stdout)
+    return _SCANNER_PAYLOAD
 
 
 class TestNoNewDeadModules:
     """① 存量不新增。"""
 
     def test_scanner_is_green_on_current_tree(self) -> None:
-        """当前工作区必须判绿（有任何新增零读者模块即红）。"""
-        result = subprocess.run(  # noqa: S603
-            [sys.executable, str(SCANNER)],
-            cwd=str(REPO_ROOT),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-        )
-        assert result.returncode == 0, (
+        """当前工作区必须判绿（有任何新增零读者模块即红）。
+
+        判绿 ⟺ blocking 为空（= 脚本退出码 0 的唯一条件，main 尾部），
+        与无参子进程运行等价但复用同一份扫描结果，不再为此单独跑 30s。
+        """
+        payload = _run_scanner_json()
+        assert payload["blocking"] == [], (
             "零读者资产扫描判红：\n"
-            f"{result.stdout}\n{result.stderr}\n"
+            f"{json.dumps(payload['blocking'], ensure_ascii=False, indent=2)}\n"
             "新增的零读者模块必须当场处置（删除或接线），**不要**往 "
             "KNOWN_DEAD_MODULES 加条目——那正是 #33/#39/#43 拖了三年的原因"
         )

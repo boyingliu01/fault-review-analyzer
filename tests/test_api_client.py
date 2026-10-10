@@ -744,7 +744,13 @@ class TestAPIClientExtended:
     @pytest.mark.asyncio
     async def test_request_timeout_handling(self, api_client):
         """测试超时错误处理"""
-        with patch("httpx.AsyncClient.request") as mock_request:
+        # patch asyncio.sleep：重试退避是 asyncio.sleep(2**attempt)，不 patch 的话
+        # 本用例真睡 ~3.7s（实测单元层最慢 50 榜上有名）。同文件其余 retry 用例
+        # 均已 patch，此前唯独这里漏了。
+        with (
+            patch("asyncio.sleep"),
+            patch("httpx.AsyncClient.request") as mock_request,
+        ):
             mock_request.side_effect = httpx.TimeoutException("Timeout")
 
             with pytest.raises(APIConnectionError):  # Should raise APIConnectionError

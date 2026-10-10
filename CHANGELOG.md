@@ -6,6 +6,13 @@
 
 ## [Unreleased]
 
+### test(pyramid): 盲等清除 + 扫描去重 + e2e 接通本地模型（金字塔体检修复轮）
+
+- 单元层 xdist 总耗时 681.6s → 97.5s（↓7 倍）：清除 cache/TTL/熔断真 sleep 盲等（回填时间戳/patch 时钟，语义等价零等待）；修复 `test_request_timeout_handling` 漏 patch `asyncio.sleep` 的 3.7s 真退避；`test_zero_reader_assets.py` 5 条测试共享单次全树扫描（150s → 32s，退出码语义经核实由 blocking 字段等价判定）。
+- **e2e 层接通执行**（此前双重排除从未跑过）：conftest 强制 LLM 走 whalecloud 本地免费模型 `local-qwen3.8-27b`（用户指定 3.6-27b 已从网关下线；`E2E_LLM_MODEL` 可覆盖），101 条（92 非 UI + 9 playwright UI）全部实跑通过，含真实研发云 fetch → analyze → report 冒烟。
+- 修复 #67 方案 A 的 e2e 夹具连带：CLI 工作流夹具补灌 `save_analysis`（此前 `report generate` 走 v0.5.1 止血路径 exit 1）。
+- 体检报告 `output/test-pyramid-audit.md` 入库为质量保证凭据（gitignore 白名单放行）。
+
 ### chore(oss): 内部开源准备与测试夹具卫生
 
 - 补 `LICENSE`（MIT，与 README License 段对齐）；`CONTRIBUTING.md` 自 `docs/` 移至仓库根（GitHub 惯例位），交付台账 INTENTIONAL_DIFF 同步新路径。

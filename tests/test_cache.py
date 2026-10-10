@@ -1,13 +1,30 @@
 import sqlite3
-import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
 
 from src.cache.manager import CacheManager
 from src.cache.models import CacheEntry, CacheStatus
+
+
+def _force_expire(db_path, task_id=None):
+    """把 expires_at 回拨到过去，零等待制造 TTL 过期态（替代 time.sleep 盲等）。
+
+    CacheManager 的时间源是 datetime.now()（墙钟），get_task/get_status/
+    cleanup_expired/get_stats 的过期判定全走 expires_at 比较——直接回填过期
+    时间戳与真实等待 TTL 流失在判定路径上完全等价。此前本文件 4 处
+    time.sleep(2) 盲等共吃掉 8s 墙钟，是单元层慢于接口层的元凶之一。
+    tests/cache/test_manager_task22.py 有同款助手（两目录无共享 helper 惯例，
+    各自持有一份，改动时请同步）。
+    """
+    past = (datetime.now() - timedelta(hours=1)).isoformat()
+    with sqlite3.connect(db_path) as conn:
+        if task_id is None:
+            conn.execute("UPDATE cache SET expires_at = ?", (past,))
+        else:
+            conn.execute("UPDATE cache SET expires_at = ? WHERE task_id = ?", (past, task_id))
 
 
 class TestCacheManager:
@@ -65,7 +82,7 @@ class TestCacheManager:
 
             assert ttl_cache_manager.get_task(12345) is not None
 
-            time.sleep(2)
+            _force_expire(ttl_cache_manager.db_path, 12345)
 
             assert ttl_cache_manager.get_task(12345) is None
 
@@ -141,7 +158,7 @@ class TestCacheManager:
         db_path = temp_dir / "cache_expired.db"
         with CacheManager(db_path=db_path, ttl=1) as cache_manager:
             cache_manager.save_task(12345, {"task_id": 12345})
-            time.sleep(2)
+            _force_expire(db_path, 12345)
 
             assert cache_manager.get_status(12345) == CacheStatus.EXPIRED
 
@@ -188,7 +205,7 @@ class TestCacheManager:
         with CacheManager(db_path=db_path, ttl=1) as cache_manager:
             cache_manager.save_task(1, {"task_id": 1})
             cache_manager.save_task(2, {"task_id": 2})
-            time.sleep(2)
+            _force_expire(db_path)
 
             cleaned = cache_manager.cleanup_expired()
 
@@ -199,7 +216,7 @@ class TestCacheManager:
         with CacheManager(db_path=db_path, ttl=1) as cache_manager:
             cache_manager.save_task(1, {"task_id": 1})
             cache_manager.save_task(2, {"task_id": 2})
-            time.sleep(2)
+            _force_expire(db_path)
 
             stats = cache_manager.get_stats()
 

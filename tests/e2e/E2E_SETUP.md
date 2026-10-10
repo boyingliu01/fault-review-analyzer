@@ -32,10 +32,12 @@ API_TIMEOUT=30
 API_RETRY=3
 
 # LLM 配置（用于分析功能）
-LLM_PROVIDER=openai
-LLM_MODEL=gpt-4
-LLM_API_KEY=your-api-key-here
-LLM_TEMPERATURE=0.7
+# E2E 的 LLM 调用统一走 whalecloud 网关本地免费模型，conftest.py 会强制
+# LLM_MODEL=local-qwen3.8-27b（用户指定 local-qwen3.6-27b 已于 2026-10 前从
+# 网关下线；3.8-27b 为现役 27B 本地款）。此处只需保证网关凭据可用：
+LLM_API_KEY=<whalecloud 网关 key>
+LLM_BASE_URL=https://lab.iwhalecloud.com/gpt-proxy
+LLM_TEMPERATURE=0.1
 LLM_MAX_TOKENS=4096
 ```
 

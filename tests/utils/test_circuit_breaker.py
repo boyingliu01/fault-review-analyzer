@@ -63,8 +63,9 @@ class TestCircuitBreaker:
         breaker.record_failure(Exception("test error"))
         assert breaker.state == CircuitState.OPEN
 
-        # Wait for reset timeout
-        time.sleep(0.15)
+        # 回拨 _last_failure_time 等效超时流逝，替代 time.sleep(0.15) 盲等
+        # （时间源 time.monotonic()，state 判定走 elapsed >= reset_timeout 比较）
+        breaker._last_failure_time = time.monotonic() - breaker.reset_timeout - 0.01
 
         # State should now be half-open when checked
         assert breaker.state == CircuitState.HALF_OPEN
@@ -84,8 +85,8 @@ class TestCircuitBreaker:
         breaker.record_failure(Exception("test error"))
         assert breaker.state == CircuitState.OPEN
 
-        # Wait for reset timeout
-        time.sleep(0.15)
+        # 回拨替代盲等（同 test_half_open_after_reset_timeout）
+        breaker._last_failure_time = time.monotonic() - breaker.reset_timeout - 0.01
         assert breaker.state == CircuitState.HALF_OPEN
 
         # Record successes
@@ -101,7 +102,7 @@ class TestCircuitBreaker:
 
         # Open the circuit
         breaker.record_failure(Exception("test error"))
-        time.sleep(0.15)
+        breaker._last_failure_time = time.monotonic() - breaker.reset_timeout - 0.01
         assert breaker.state == CircuitState.HALF_OPEN
 
         # Any failure should reopen

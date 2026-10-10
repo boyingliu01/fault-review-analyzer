@@ -1,9 +1,27 @@
+import sqlite3
 import time
+from datetime import datetime, timedelta
 
 import pytest
 
 from src.cache.manager import CacheManager
 from src.cache.models import CacheStatus
+
+
+def _force_expire(db_path, task_id=None):
+    """把 expires_at 回拨到过去，零等待制造 TTL 过期态（替代 time.sleep 盲等）。
+
+    CacheManager 的过期判定全走 expires_at 与 datetime.now() 的比较，直接回填
+    过期时间戳与真实等待在判定路径上完全等价。此前本文件 5 处 time.sleep
+    共吃掉 6.5s 墙钟。tests/test_cache.py 有同款助手（无共享 helper 惯例，
+    各自持有，改动时请同步）。
+    """
+    past = (datetime.now() - timedelta(hours=1)).isoformat()
+    with sqlite3.connect(db_path) as conn:
+        if task_id is None:
+            conn.execute("UPDATE cache SET expires_at = ?", (past,))
+        else:
+            conn.execute("UPDATE cache SET expires_at = ? WHERE task_id = ?", (past, task_id))
 
 
 class TestCacheManagerTask22:
@@ -37,8 +55,8 @@ class TestCacheManagerTask22:
             assert result is not None
             assert result["task_id"] == 123
 
-            # 等待 TTL 过期
-            time.sleep(1.5)
+            # 等待 TTL 过期（回填 expires_at，零等待）
+            _force_expire(db_path, 123)
 
             # 应该返回 None
             result = cache.get_task(123)
@@ -55,8 +73,8 @@ class TestCacheManagerTask22:
             cache.save_task(999, {"task_id": 999})
             assert cache.get_status(999) == CacheStatus.VALID
 
-            # 过期后：过期状态
-            time.sleep(1.5)
+            # 过期后：过期状态（回填 expires_at，零等待）
+            _force_expire(db_path, 999)
             assert cache.get_status(999) == CacheStatus.EXPIRED
 
     def test_ttl_independent_entries(self, tmp_path):
@@ -66,10 +84,7 @@ class TestCacheManagerTask22:
             # 先保存一个任务
             cache.save_task(1, {"task_id": 1, "title": "Task 1"})
 
-            # 等待一会儿
-            time.sleep(0.5)
-
-            # 再保存另一个任务
+            # 再保存另一个任务（两条目 TTL 独立、互不影响，无需间隔等待）
             cache.save_task(2, {"task_id": 2, "title": "Task 2"})
 
             # 两个都应该存在
@@ -149,8 +164,8 @@ class TestCacheManagerTask22:
             for i in range(num_tasks):
                 cache.save_task(i, {"task_id": i})
 
-            # 等待过期
-            time.sleep(1.5)
+            # 等待过期（回填 expires_at，零等待）
+            _force_expire(db_path)
 
             # 测试清理性能
             start_time = time.time()
@@ -198,8 +213,8 @@ class TestCacheManagerTask22:
             cache.save_task(1, {"task_id": 1, "title": "Expired Task"})
             cache.save_task(2, {"task_id": 2, "title": "Expired Task 2"})
 
-        # 等待过期
-        time.sleep(1.5)
+        # 等待过期（回填 expires_at，零等待；首个 manager 已关闭，直连 db 回填）
+        _force_expire(db_path)
 
         # 保存一个新的
         with CacheManager(db_path=db_path, ttl=3600) as cache3:

@@ -28,7 +28,13 @@ def runner():
 
 @pytest.fixture
 def cache_with_data(tmp_path: Path) -> Path:
-    """在临时路径创建缓存并写入测试数据。"""
+    """在临时路径创建缓存并写入测试数据。
+
+    #67 方案 A 后 report generate 读 analysis 表：只灌 save_task 的话命令走
+    v0.5.1 止血路径（basic 报告 + exit 1），本文件所有 report 断言都会红。
+    这里灌入与「analyze 已完成」等价的 analysis 载荷（结构同
+    tests/report/test_report_chain.py::ANALYSIS）。
+    """
     db_path = tmp_path / "cache.db"
     with CacheManager(db_path=db_path, ttl=3600) as manager:
         manager.save_task(
@@ -61,6 +67,14 @@ def cache_with_data(tmp_path: Path) -> Path:
                     "resolution": "修复命令参数",
                     "timeline": [],
                 },
+            },
+        )
+        manager.save_analysis(
+            50001,
+            {
+                "labels": [{"name": "系统稳定性", "confidence": 0.85}],
+                "root_causes": [{"description": "CLI命令缺少参数校验", "confidence": 0.9}],
+                "improvements": [{"action": "补参数校验"}],
             },
         )
     return db_path

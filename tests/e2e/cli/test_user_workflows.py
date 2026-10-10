@@ -96,10 +96,24 @@ def sample_task_data() -> dict:
 
 @pytest.fixture
 def populated_cache(tmp_path: Path, sample_task_data: dict) -> Path:
-    """创建预填充数据的缓存数据库，返回其路径。"""
+    """创建预填充数据的缓存数据库，返回其路径。
+
+    #67 方案 A 后 report generate 读 analysis 表：只灌 save_task 的话命令走
+    v0.5.1 止血路径（basic 报告 + exit 1），TestReportWorkflow 的成品断言会红。
+    预灌与「analyze 已完成」等价的 analysis 载荷（结构同
+    tests/report/test_report_chain.py::ANALYSIS）。
+    """
     db_path = tmp_path / "cache.db"
     with CacheManager(db_path=db_path, ttl=3600) as cache:
         cache.save_task(sample_task_data["task_id"], sample_task_data)
+        cache.save_analysis(
+            sample_task_data["task_id"],
+            {
+                "labels": [{"name": "系统稳定性", "confidence": 0.85}],
+                "root_causes": [{"description": "连接池上限未随流量扩容", "confidence": 0.9}],
+                "improvements": [{"action": "连接池上限与流量联动"}],
+            },
+        )
     return db_path
 
 
