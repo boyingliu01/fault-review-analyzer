@@ -517,7 +517,10 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         ".gitattributes",  # 909038e/d2e0ed9：锁 .secrets.baseline eol=lf，防平台漂移
         "code-review-checklist.md",  # fa2656c：覆盖率阈值改单一事实源（勿再传 --cov-fail-under）
         "docs/ARCHITECTURE.md",  # f519d73：#7 删除 PDFRuleParser，架构描述同步
-        "CONTRIBUTING.md",  # 2026-10-10 开源准备：自 docs/ 移至仓库根（GitHub 惯例位），沿用 fa2656c 口径
+        # 2026-10-10 销账：原登 `CONTRIBUTING.md`（开源准备自 docs/ 移至仓库根），误占本面——
+        # 本面语义是"两侧同路径都在、blob 不同"，而 oracle a0aedc7 无根路径 CONTRIBUTING.md
+        # （构建期 ledger 前提检查当场拦下）。根路径属 T' 新增（t_only，构建器自动带走、
+        # 残扫兜底），旧路径 docs/CONTRIBUTING.md 已移入 MAINLINE_DELETED。
         "docs/DEPLOYMENT.md",  # f890294/23e418b：日志三项由两入口装配，文档随 #12 校正
         "docs/DEVELOPMENT.md",  # 9a152bb：日志用法随 #12/#14 收尾校正
         "docs/FUNCTIONAL_GAP_ANALYSIS.md",  # d1f491a：#17 收窄 G10 表述并指向 #38
@@ -617,8 +620,9 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         "tests/rules/test_engine.py",
         "tests/test_api_client.py",
         "tests/test_clustering.py",
-        # 2026-10-10 子进程型测试按金字塔规范归位接口层（tests/test_sprint_gate.py 迁入）。
-        "tests/integration/test_sprint_gate.py",
+        # 2026-10-10 销账：`tests/integration/test_sprint_gate.py`（子进程型测试按金字塔
+        # 规范归位接口层后的主线**新**路径）不占本面——oracle 无此路径，属 t_only；
+        # 旧路径 tests/test_sprint_gate.py 已移入 MAINLINE_DELETED。
         "tests/utils/test_atomic_io.py",
         # #59 e2e 验收的环境文档。
         "tests/e2e/E2E_SETUP.md",
@@ -738,6 +742,12 @@ MAINLINE_DELETED: frozenset[str] = frozenset(
         # 但 A2 双向核对判陈旧——oracle a0aedc7（单次提交历史）从未含它们，
         # "oracle 有、主线已无"不成立；处置史以 output/issue-34-acceptance.md 与
         # git log（37353cc/4adf590）为准，不再占用比对面。
+        # 2026-10-10 移动类补账：开源准备把 CONTRIBUTING.md 自 docs/ 移至仓库根、
+        # 子进程型测试 test_sprint_gate.py 迁入 tests/integration/（金字塔规范归位）。
+        # 主线索引已只剩新路径（实测 git ls-files，满足本面"不在索引"反向锁），
+        # 旧路径按本面语义补登，对应 A2 的 o_only 差异；新路径为 t_only，无需登记。
+        "docs/CONTRIBUTING.md",
+        "tests/test_sprint_gate.py",
     }
 )
 

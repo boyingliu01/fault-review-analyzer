@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -18,6 +19,10 @@ import streamlit as st
 from loguru import logger
 from plotly import graph_objects as go
 
+from src.cache import CacheManager
+from src.config import ConfigManager
+from src.report import REPORT_FILE_EXTENSIONS, ReportFormat, parse_report_format
+from src.report.single_render import has_analysis, render_single_report, single_stem
 from src.ui.review_data import (
     add_annotation,
     build_cluster_scatter_data,
@@ -541,8 +546,19 @@ class FaultAnalysisUI:
             only_violation = st.checkbox("仅看有违规的", key="only_violation")
             hide_no_cause = st.checkbox("隐藏无根因", key="hide_no_cause")
 
-        # 应用筛选
+        # 应用筛选（掩码先初始化，搜索/联动/筛选逐层叠加）
         mask = pd.Series(True, index=detail_df.index)
+        # 文本搜索（#18a）：纯数字按 urId 精确匹配，否则按标题关键字子串（不区分大小写）
+        search_query = st.text_input(
+            "🔍 搜索（urId 或标题关键字）",
+            value="",
+            key="detail_search",
+            placeholder="如 11844486 或 数据库",
+        )
+        search_mask = self._search_mask(detail_df, search_query)
+        if search_mask is not None:
+            mask &= search_mask
+
         if cause_sel != "全部":
             mask &= detail_df["首要根因"] == cause_sel
         if measure_sel != "全部":
@@ -564,7 +580,13 @@ class FaultAnalysisUI:
         st.caption(f"筛选结果: {len(filtered)} 起")
 
         if filtered.empty:
-            st.info("无匹配记录")
+            if search_mask is not None:
+                st.info(
+                    f"没有匹配「{search_query.strip()}」的故障单——"
+                    "纯数字按 urId 精确匹配，请确认编号；或换个标题关键字"
+                )
+            else:
+                st.info("无匹配记录")
             return filtered, None
 
         # 明细表：研发云链接用 LinkColumn，单行选择用于联动详情
@@ -585,6 +607,21 @@ class FaultAnalysisUI:
             key="detail_table",
         )
         return filtered, selection
+
+    @staticmethod
+    def _search_mask(detail_df: pd.DataFrame, query: str) -> pd.Series | None:
+        """#18a 文本搜索判据：urId 或标题关键字 → 布尔掩码。
+
+        纯数字 ⇒ urId 精确匹配（避免 118 命中 11844486 的子串误伤）；
+        其他 ⇒ 标题子串、不区分大小写、字面匹配（regex=False）。
+        空查询返回 None 表示"未启用搜索"，调用方不应叠加任何条件。
+        """
+        q = (query or "").strip()
+        if not q:
+            return None
+        if q.isdigit():
+            return detail_df["urId"] == int(q)
+        return detail_df["标题"].str.contains(q, case=False, na=False, regex=False)
 
     @staticmethod
     def _pareto_selected_cause(pareto_event: Any) -> str | None:
@@ -839,6 +876,80 @@ class FaultAnalysisUI:
         if img_ev:
             with st.expander("📷 图片证据（截图提取内容）", expanded=False):
                 st.text(str(img_ev)[:4000])
+
+        # 分析报告预览/下载（#18b：与 CLI `report generate` 同一条渲染链）
+        self._render_report_section(selected_urid)
+
+    @staticmethod
+    def _render_report_section(urid: int) -> None:
+        """渲染单起缺陷的分析报告预览与下载（#18b）。
+
+        判据（issue #18 原文）：下载到的字节与
+        `fault-analyzer report --format <同一格式>` 落盘内容一致——
+        靠 `src/report/single_render.render_single_report` 同源保证，
+        UI 不写第二份渲染逻辑。无分析产物时按 CLI 同款语义提示基本信息版
+        （文件名 task_<id>_basic_report.*），不静默冒充完整报告。
+        """
+        st.markdown("---")
+        st.markdown("#### 📄 分析报告")
+        fmt_label = st.selectbox("报告格式", ["markdown", "html", "json"], key="report_fmt")
+        try:
+            fmt = parse_report_format(fmt_label)
+        except ValueError:  # pragma: no cover - selectbox 白名单内不会发生
+            st.warning(f"未知报告格式: {fmt_label}")
+            return
+
+        try:
+            config = ConfigManager(None).load(validate=False)
+            cache_path = Path(config.cache.db_path)
+        except Exception as e:
+            st.warning(f"报告生成需要读取配置（cache.db_path），当前环境不可用：{e}")
+            return
+
+        try:
+            with CacheManager(db_path=cache_path) as cache_manager:
+                content, analysis = render_single_report(cache_manager, urid, fmt)
+        except LookupError:
+            st.warning(
+                f"工单 {urid} 不在缓存（cache.task 表）——请先执行 "
+                f"`fault-analyzer fetch`/`analyze`，再回来生成报告"
+            )
+            return
+        except Exception as e:
+            st.warning(f"报告生成失败：{e}")
+            return
+
+        stem = single_stem(analysis, urid)
+        ext = REPORT_FILE_EXTENSIONS[fmt]
+        if not has_analysis(analysis):
+            st.caption(
+                "该任务无分析产物，以下为基本信息版报告（文件名含 basic_）；"
+                "执行 `analyze single <id>` 后可生成完整分析报告"
+            )
+        with st.expander("👁 报告预览", expanded=False):
+            if fmt == ReportFormat.MARKDOWN:
+                st.markdown(content)
+            elif fmt == ReportFormat.JSON:
+                import json
+
+                try:
+                    st.json(json.loads(content))
+                except json.JSONDecodeError:  # pragma: no cover - generate_single 恒产合法 JSON
+                    st.code(content, language="json")
+            else:
+                st.code(content, language="html")
+        mime = {
+            ReportFormat.MARKDOWN: "text/markdown",
+            ReportFormat.HTML: "text/html",
+            ReportFormat.JSON: "application/json",
+        }[fmt]
+        st.download_button(
+            "⬇️ 下载报告",
+            data=content.encode("utf-8"),
+            file_name=f"{stem}.{ext}",
+            mime=mime,
+            key=f"report_download_{urid}",
+        )
 
     @staticmethod
     def _get_selected_urid(filtered: pd.DataFrame, selection: Any) -> int | None:

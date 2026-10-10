@@ -1287,9 +1287,15 @@ class ReportGenerator:
         return md
 
     def save_report(self, content: str, output_path: Path) -> None:
-        """Save report to file."""
+        """Save report to file.
+
+        #18b：newline='' + 内容原样落盘（不做平台换行翻译）。默认文本模式在
+        Windows 会把 \n 写成 \r\n，导致"同一份内容"CLI 落盘与 UI download_button
+        的字节不一致——报告字节必须平台无关，跨机比对/校验和才有意义。
+        """
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(content, encoding="utf-8")
+        with output_path.open("w", encoding="utf-8", newline="") as f:
+            f.write(content)
 
     def get_template(
         self, template_name: str, format: ReportFormat = ReportFormat.MARKDOWN

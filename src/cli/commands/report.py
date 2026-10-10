@@ -10,40 +10,44 @@ from rich.table import Table
 from src.cache import CacheManager
 from src.cli.config_entry import load_config_or_exit
 from src.report import REPORT_FILE_EXTENSIONS, ReportFormat, ReportGenerator, parse_report_format
+from src.report.single_render import (
+    ANALYSIS_FIELDS as _ANALYSIS_FIELDS,
+)
+from src.report.single_render import (
+    ANALYSIS_SUBSTANCE_FIELDS as _ANALYSIS_SUBSTANCE_FIELDS,
+)
+from src.report.single_render import (
+    analysis_kwargs as _analysis_kwargs,
+)
+from src.report.single_render import (
+    has_analysis as _has_analysis,
+)
+from src.report.single_render import (
+    render_single_report,
+)
+from src.report.single_render import (
+    single_stem as _single_stem,
+)
 
 app = typer.Typer(help="生成分析报告")
 console = Console()
+
+# 供老测试运行时 import（tests/report/test_output_surface.py::TestAnalysisFieldAlignment
+# 取 _ANALYSIS_FIELDS 与 _ANALYSIS_SUBSTANCE_FIELDS 比对子集关系）；渲染链本体已上移
+# src/report/single_render.py（#18b：CLI 与 UI 同源）。
+__all__ = [
+    "app",
+    "generate",
+    "list_reports",
+    "_ANALYSIS_FIELDS",
+    "_ANALYSIS_SUBSTANCE_FIELDS",
+]
 
 # generate_single / generate_cluster 各自真正支持的格式。--format 过去只是被收下
 # 就丢掉（文件名恒定 .md），现在必须在入口就判定支持与否：不支持的格式要么明确
 # 拒绝，要么走到渲染层才抛英文 ValueError。
 _SINGLE_FORMATS = (ReportFormat.MARKDOWN, ReportFormat.HTML, ReportFormat.JSON)
 _CLUSTER_FORMATS = (ReportFormat.MARKDOWN, ReportFormat.JSON)
-
-# 缓存记录里可能存在的分析产物字段名 == generate_single 的参数名
-_ANALYSIS_FIELDS = (
-    "segments",
-    "labels",
-    "root_causes",
-    "violations",
-    "code_change_analysis",
-    "standard_matches",
-    # #64：缓存里存了成因才能渲染"为什么这一节是空的"；老缓存没这个键 ⇒ None ⇒ 整节不出现
-    "standards_match_mode",
-    "conclusion_review",
-    "delphi_review",
-    "improvements",
-)
-
-# 判"有没有分析产物"的实质键——必须是 _ANALYSIS_FIELDS 的子集（子集关系由
-# tests/report/test_output_surface.py::TestAnalysisFieldAlignment 锁住，防止
-# 渲染面与判据面各自演化后错位）。
-_ANALYSIS_SUBSTANCE_FIELDS = (
-    "labels",
-    "root_causes",
-    "violations",
-    "improvements",
-)
 
 
 def _resolve_format(value: str, allowed: tuple[ReportFormat, ...], command: str) -> ReportFormat:
@@ -62,36 +66,8 @@ def _resolve_format(value: str, allowed: tuple[ReportFormat, ...], command: str)
     return fmt
 
 
-def _analysis_kwargs(analysis: dict[str, Any]) -> dict[str, Any]:
-    """把分析产物里已有的字段全部传给渲染层（缺的键自然跳过）。
-
-    #67 起 `analysis` 来自 CacheManager.load_analysis（写侧：pipeline 收尾落库），
-    不再是原始工单记录——键契约不变（_ANALYSIS_FIELDS），值走 truthy 过滤与
-    写侧 analysis_payload 保持一致。
-    """
-    return {key: analysis.get(key) for key in _ANALYSIS_FIELDS if analysis.get(key)}
-
-
-def _has_analysis(analysis: dict[str, Any]) -> bool:
-    """分析产物是否含实质内容（_ANALYSIS_SUBSTANCE_FIELDS 任一非空）。
-
-    #67 写侧接通后此判据不再恒假：analyze 完成时 pipeline 会把产物落
-    analysis 表，report 命令读到的就是它；只有"从未 analyze 过"（或已过期/
-    被失效）才会为假。
-    """
-    return any(analysis.get(key) for key in _ANALYSIS_SUBSTANCE_FIELDS)
-
-
-def _single_stem(analysis: dict[str, Any], task_id: int) -> str:
-    """报告文件名主干（#67 止血，v0.5.1 行为原样保留）。
-
-    `analyze single <id> -o DIR` 与 `report generate <id> -o DIR` 曾写**同一个**
-    `task_<id>_report.md`：后者只在缓存里看到原始工单，于是把前者刚落盘的分析报告
-    覆盖成基本信息版（实测 5392 → 854 字节），且只警告、exit 0。
-    无分析产物时改用 `task_<id>_basic_report`——仍含 `report`，所以 `report list`
-    的 `*report*.md` 通配看得见它，不会把产物变成隐形文件。
-    """
-    return f"task_{task_id}_report" if _has_analysis(analysis) else f"task_{task_id}_basic_report"
+# _analysis_kwargs / _has_analysis / _single_stem 已上移 src/report/single_render.py
+# （#18b：CLI 与 UI 同源渲染链），此处按原私有名导入别名，老测试 import 不破。
 
 
 def _warn_if_no_analysis(analysis: dict[str, Any], task_id: int) -> None:
@@ -130,18 +106,15 @@ def generate(
         if task_id is not None:
             fmt = _resolve_format(format, _SINGLE_FORMATS, "单故障报告")
             console.print(f"[cyan]生成任务 {task_id} 的分析报告...[/cyan]")
-            task_data = cache_manager.load_task(task_id)
-            if not task_data:
+            # #18b：渲染走 src/report/single_render.py 共享链（与 UI 报告下载同源，
+            # 字节级一致是同源的结构性结果，不是靠两边对齐实现）
+            try:
+                report, analysis = render_single_report(cache_manager, task_id, fmt)
+            except LookupError:
                 console.print(f"[red]任务 {task_id} 不在缓存中[/red]")
                 console.print("[yellow]请先使用 fetch 命令获取任务数据[/yellow]")
                 return
-            # #67：分析产物从 analysis 表读（写侧 = pipeline 收尾 _persist_analysis）；
-            # 原始工单与产物分表，工单不在缓存时上面已 fail-fast，不会出现孤儿产物。
-            analysis = cache_manager.load_analysis(task_id) or {}
             _warn_if_no_analysis(analysis, task_id)
-            report = generator.generate_single(
-                task_data=task_data, format=fmt, **_analysis_kwargs(analysis)
-            )
             stem = _single_stem(analysis, task_id)
             output_path = _write_report(generator, output, stem, report, fmt)
             if not _has_analysis(analysis):

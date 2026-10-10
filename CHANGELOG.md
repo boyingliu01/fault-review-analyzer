@@ -6,6 +6,30 @@
 
 ## [Unreleased]
 
+### fix(#68): 对齐报告工具适配非 UI sprint
+
+- `generate_alignment_report.py` REQ 抽取兼容结构化 YAML（requirements[].id 优先，
+  `### REQ-*` markdown 标题兜底）——此前只认标题，真实 spec 全落空（reqs=0）。
+- 测试扫描范围：spec `test_scan_dirs` 显式声明 > `test_plan` 可解析 .py 路径 >
+  全 tests/ 递归——修复写死 tests/ui 导致非 UI sprint 永远落空。
+- 防跨 sprint REQ-ID 撞车假 PASS：test_plan 限定扫描范围后，旧 sprint 留在
+  tests/ui 的同名注解不再顶包（实测 #67 spec 曾被旧 UI 注解假 PASS）。
+- 新增 tests/scripts/test_generate_alignment_report.py（12 条：结构化/兜底/可配置/
+  撞车防护/JSON 形态）；真实 spec 端到端从假 PASS 修正为诚实 FAIL。
+
+### feat(#18): UI 文本搜索 + 报告预览/下载
+
+- 缺陷明细表新增搜索入口（#18a）：纯数字按 urId 精确匹配（防子串误伤），
+  其他按标题关键字不区分大小写子串；不存在的 urId 给出明确空态提示（issue 判据）。
+- 单起详情新增分析报告预览/下载（#18b）：新增 `src/report/single_render.py`
+  作为 CLI `report generate` 与 UI 的**同源渲染链**（同 task_data + 同 analysis +
+  同 generate_single ⇒ 字节级一致），UI 零渲染逻辑。
+- `ReportGenerator.save_report` 落盘改 `newline=''`（平台无关字节；修复 Windows
+  CRLF 翻译导致 CLI 文件与 UI 下载字节不一致）。
+- CLI 单任务分支改走共享链（私有名别名保留，老测试 import 不破）；
+  新增 tests/report/test_single_render.py（冻结时间戳后 markdown/html/json
+  三格式逐字节比对 CLI 落盘）与 tests/ui/test_search_and_report.py。
+
 ## [0.6.0] - 2026-10-10
 
 ### test(pyramid): 子进程型测试归位 + worksteal 并行策略 + 分层规范成文
