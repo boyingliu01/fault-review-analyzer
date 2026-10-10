@@ -517,7 +517,7 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         ".gitattributes",  # 909038e/d2e0ed9：锁 .secrets.baseline eol=lf，防平台漂移
         "code-review-checklist.md",  # fa2656c：覆盖率阈值改单一事实源（勿再传 --cov-fail-under）
         "docs/ARCHITECTURE.md",  # f519d73：#7 删除 PDFRuleParser，架构描述同步
-        "docs/CONTRIBUTING.md",  # fa2656c：覆盖率门禁口径（阈值归 pyproject）
+        "CONTRIBUTING.md",  # 2026-10-10 开源准备：自 docs/ 移至仓库根（GitHub 惯例位），沿用 fa2656c 口径
         "docs/DEPLOYMENT.md",  # f890294/23e418b：日志三项由两入口装配，文档随 #12 校正
         "docs/DEVELOPMENT.md",  # 9a152bb：日志用法随 #12/#14 收尾校正
         "docs/FUNCTIONAL_GAP_ANALYSIS.md",  # d1f491a：#17 收窄 G10 表述并指向 #38

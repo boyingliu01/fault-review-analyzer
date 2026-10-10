@@ -17,7 +17,9 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any
@@ -157,6 +159,12 @@ def generate(out_root: Path, specs: list[dict[str, Any]]) -> dict[str, Any]:
         p = cache_db.parent / name
         if p.exists():
             p.unlink()
+    # ⚠️ journal_mode 是**持久属性**：CacheManager 建库必为 WAL，不清掉的话，
+    # 之后任何打开（包括 tests/test_review_entry.py 的 mode=ro 只读）都会再生
+    # -shm/-wal 边车，把 sample_data 弄脏。样本库转回 DELETE 模式，回归单文件库。
+    with contextlib.closing(sqlite3.connect(cache_db)) as conn:
+        conn.execute("PRAGMA journal_mode=delete")
+    assert not (out_root / "cache.db-wal").exists(), "WAL 模式未转换干净"
 
     urids = [int(s["urId"]) for s in specs]
     (out_root / "all_urids.json").write_text(
