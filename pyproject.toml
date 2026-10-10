@@ -82,6 +82,9 @@ dev = [
     # tests/test_dependency_hygiene.py 的 dev 禁重复声明锁挡住。
     "fault-review-analyzer[clustering]",
     "pytest>=7.0.0",
+    # addopts 里的 `-n auto --dist loadfile`（并行门禁）依赖它；缺了 pytest 直接
+    # exit 4 (unrecognized arguments)，故必须是硬声明而非可选（2026-10-10）。
+    "pytest-xdist>=3.0.0",
     "pytest-cov>=4.0.0",
     "pytest-asyncio>=0.21.0",
     "pytest-mock>=3.10.0",
@@ -158,7 +161,13 @@ asyncio_mode = "auto"
 # 不在默认集合里排除，离线机器上 Gate 5 就会被两条网络失败恒拦（2026-09-30 实测
 # getaddrinfo failed ×2 → exit 1）。命令行传 `-m e2e` 会覆盖此默认值，CI 的显式
 # `-m "not e2e"` 同样幂等。
-addopts = "-v --tb=short --ignore=tests/e2e/ui -m \"not e2e\""
+# `-n auto --dist loadfile`（pytest-xdist，2026-10-10 实测固化）：全量 2555 条从
+# 串行 30-45 分钟降到 ~2.5 分钟（loadfile 按文件分组，规避跨文件共享状态冲突）。
+# 两轮验证（含 --cov=src 门禁等价调用）均 2555 passed / 3 skipped。
+# 注意：① pytest 启动时要清 --basetemp 遗留，若上一轮临时文件多会触发宿主
+# bulk-delete 守卫 INTERNALERROR——提交前照旧先 mv 走 .pytest-bt-gate；
+# ② 调试单条用例时可 `-n0` 关并行，省 worker 启动开销。
+addopts = "-v --tb=short --ignore=tests/e2e/ui -m \"not e2e\" -n auto --dist loadfile"
 filterwarnings = [
     "ignore::DeprecationWarning",
     # 这一条**不能**写成 `ignore::starlette.exceptions.StarletteDeprecationWarning`（2026-10-02 实测）：
