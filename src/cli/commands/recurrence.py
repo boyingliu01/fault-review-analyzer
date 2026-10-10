@@ -67,6 +67,12 @@ def detect(
         help="webhook 本地防抖窗口（分钟）：同一 pattern_id 窗口内只推一次；0=关闭",
         min=0.0,
     ),
+    exit_zero_on_no_patterns: bool = typer.Option(
+        False,
+        "--exit-zero-on-no-patterns",
+        help="未检出复发模式时也以 0 退出（CI 流水线里不想让'无复发'被当失败时用）；"
+        "默认未检出 exit 2（区分语义）",
+    ),
     output: Path = typer.Option(Path("./output/"), "--output", "-o", help="输出目录"),
     config_path: Path | None = typer.Option(None, "--config", help="配置文件路径"),
 ) -> None:
@@ -137,6 +143,7 @@ def detect(
     else:
         notify_recurrences(patterns)
 
-    # 退出码语义见模块 docstring：0=检出 / 2=未检出（非错误）
-    if not patterns:
+    # 退出码语义见模块 docstring：0=检出 / 2=未检出（非错误，--exit-zero-on-no-patterns
+    # 时也退 0，照顾把非零当失败的 CI 默认行为）
+    if not patterns and not exit_zero_on_no_patterns:
         raise typer.Exit(EXIT_NONE_FOUND) from None

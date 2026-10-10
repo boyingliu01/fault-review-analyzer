@@ -41,6 +41,15 @@
 - 退出码 2 的 CI 兼容性（MC-01）：保留区分语义（这是 R1 要求的），docstring/help
   明示"2=未检出非错误"，CI 使用方按需处理。
 
+#### 走查评审 R3 修复（可行性专家意见）
+
+- 防抖状态写入**原子化**（CI-02）：临时文件 + `Path.replace()`，多进程并发
+  不会写坏状态文件。
+- 缓存指纹改**逐条拼接哈希**（CI-01）：不再整体 JSON 序列化。
+- `--exit-zero-on-no-patterns`（MC-01）：CI 流水线不想让"无复发"被当失败时
+  显式启用；默认仍保留 2 的区分语义。
+- webhook 超时可用环境变量 `RECURRENCE_WEBHOOK_TIMEOUT` 覆盖（MIN-02）。
+
 ### fix(#68): 对齐报告工具适配非 UI sprint
 
 - `generate_alignment_report.py` REQ 抽取兼容结构化 YAML（requirements[].id 优先，
