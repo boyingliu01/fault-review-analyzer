@@ -47,6 +47,31 @@ st.set_page_config(
 )
 
 
+@st.cache_data
+def _detect_patterns_cached(
+    task_items: tuple[tuple[int, str, str, str], ...], threshold: float
+) -> list:
+    """复发检测的渲染级缓存（#17 评审 T1：避免每次 rerun 全量重算）。
+
+    缓存键 = 任务特征内容元组（urId/title/description/labels 序列化）+ 阈值，
+    同一批数据重渲染（联动筛选触发的 rerun）直接命中，不再重跑检测。
+    """
+    import json
+
+    from src.feedback.recurrence_detector import RecurrenceDetector
+
+    tasks = [
+        {
+            "task_id": urid,
+            "title": title,
+            "description": desc,
+            "labels": json.loads(labels_json),
+        }
+        for urid, title, desc, labels_json in task_items
+    ]
+    return RecurrenceDetector(similarity_threshold=threshold).detect(tasks)
+
+
 class FaultAnalysisUI:
     """复盘分析 UI 主类"""
 
@@ -478,22 +503,30 @@ class FaultAnalysisUI:
         """渲染复发模式统计面板（#17 AC4：哪些模式反复出现）。
 
         数据源是当前批次的复盘记录（title/description/labels 进特征文本），
-        关键词 Jaccard 相似度聚合出出现 ≥2 次的模式——与 API
-        `/recurrences` 同一条 RecurrenceDetector，阈值语义一致。
+        经 `_detect_patterns_cached` 做渲染级缓存（联动 rerun 不重算）；
+        阈值取 detector 的公开常量 DEFAULT_SIMILARITY_THRESHOLD（单一来源，
+        与 API /recurrences 的默认值同源，评审 F2）。
         embedding 相似度通道有 #38 记录的实现问题，修复前两边都走关键词。
         """
-        from src.feedback.recurrence_detector import RecurrenceDetector
+        import json
 
-        tasks = [
-            {"task_id": urid, **{k: v for k, v in rec.items() if k != "urId"}}
-            for urid, rec in batch_recs.items()
-        ]
-        if len(tasks) < 2:
+        from src.feedback.recurrence_detector import DEFAULT_SIMILARITY_THRESHOLD
+
+        if len(batch_recs) < 2:
             st.info("当前批次不足 2 起，无法检测复发模式")
             return
 
+        task_items = tuple(
+            (
+                urid,
+                str(rec.get("title", "")),
+                str(rec.get("description", "")),
+                json.dumps(rec.get("labels", []), ensure_ascii=False, sort_keys=True, default=str),
+            )
+            for urid, rec in sorted(batch_recs.items())
+        )
         try:
-            patterns = RecurrenceDetector().detect(tasks)
+            patterns = _detect_patterns_cached(task_items, DEFAULT_SIMILARITY_THRESHOLD)
         except Exception as e:
             st.warning(f"复发检测失败：{e}")
             return
@@ -503,7 +536,8 @@ class FaultAnalysisUI:
             return
 
         st.caption(
-            f"检测到 {len(patterns)} 个复发模式（阈值 0.7，关键词相似度）；"
+            f"检测到 {len(patterns)} 个复发模式"
+            f"（阈值 {DEFAULT_SIMILARITY_THRESHOLD}，关键词相似度）；"
             "命令行可用 fault-analyzer recurrence detect 推送告警"
         )
         panel_df = pd.DataFrame(

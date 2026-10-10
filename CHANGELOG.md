@@ -21,6 +21,16 @@
 - 新增 tests/feedback/test_notifier.py（8 条）、test_recurrence_command.py（4 条，
   真实 CacheManager + CliRunner）、tests/ui/test_recurrence_panel.py（3 条 AppTest）。
 
+#### 走查评审 R1 修复（技术/可行性两位 REQUEST_CHANGES 意见）
+
+- UI 面板性能：复发检测搬进 `st.cache_data` 渲染级缓存（键=特征内容元组+阈值），
+  联动筛选触发的 rerun 不再全量重算。
+- 通知异常面收窄：webhook 只捕 `httpx.HTTPError/TypeError/ValueError/OSError`，
+  编程错误穿透（补穿透测试钉住）。
+- CLI 阈值校验（0-1）+ **退出码语义**：0=检出 / 2=未检出（非错误）/ 1=缓存空或配置错。
+- 阈值单一来源：detector 公开 `DEFAULT_SIMILARITY_THRESHOLD`，UI 与文案同源。
+- webhook 去重语义：`pattern_id` 即内容指纹，接收方按它幂等去重（docstring 明示）。
+
 ### fix(#68): 对齐报告工具适配非 UI sprint
 
 - `generate_alignment_report.py` REQ 抽取兼容结构化 YAML（requirements[].id 优先，

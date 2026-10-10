@@ -17,6 +17,8 @@ from loguru import logger
 from src.feedback.models import RecurrencePattern, pattern_fingerprint
 
 _DEFAULT_SIMILARITY_THRESHOLD = 0.7
+#: 公开常量：UI/API 调用方从这里取默认阈值（单一来源，避免文案与行为漂移）
+DEFAULT_SIMILARITY_THRESHOLD = _DEFAULT_SIMILARITY_THRESHOLD
 
 
 def _in_running_loop() -> bool:
