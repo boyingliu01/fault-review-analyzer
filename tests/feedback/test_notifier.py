@@ -202,3 +202,17 @@ class TestNotifyRecurrences:
         monkeypatch.setattr("src.feedback.notifier.send_webhook_notification", fake_send)
         notify_recurrences([_pattern()], None)
         assert called == []
+
+
+class TestWebhookTimeoutEnv:
+    def test_timeout_from_env(self, monkeypatch):
+        import importlib
+
+        monkeypatch.setenv("RECURRENCE_WEBHOOK_TIMEOUT", "3.5")
+        import src.feedback.notifier as notifier
+
+        importlib.reload(notifier)
+        try:
+            assert notifier._WEBHOOK_TIMEOUT_SECONDS == 3.5
+        finally:
+            importlib.reload(notifier)  # 恢复环境默认，避免污染其他测试

@@ -70,9 +70,11 @@ def _detect_patterns_cached(
     from src.feedback.recurrence_detector import RecurrenceDetector
 
     fingerprint = hashlib.sha256(
-        json.dumps([list(task_items), threshold], ensure_ascii=False, sort_keys=True).encode(
-            "utf-8"
-        )
+        "\x1e".join(
+            f"{urid}\x00{title}\x00{desc}\x00{labels_json}"
+            for urid, title, desc, labels_json in task_items
+        ).encode("utf-8")
+        + f"\x1e{threshold}".encode()
     ).hexdigest()
     if fingerprint in _RECURRENCE_CACHE:
         # 命中：挪到队尾（最简单 LRU 语义）

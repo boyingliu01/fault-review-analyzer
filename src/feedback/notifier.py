@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
@@ -29,7 +30,8 @@ if TYPE_CHECKING:
 
     from src.feedback.models import RecurrencePattern
 
-_WEBHOOK_TIMEOUT_SECONDS = 10.0
+#: webhook 超时（秒）；内网慢环境可用环境变量 RECURRENCE_WEBHOOK_TIMEOUT 覆盖
+_WEBHOOK_TIMEOUT_SECONDS = float(os.environ.get("RECURRENCE_WEBHOOK_TIMEOUT", "10.0"))
 
 
 def log_notification(patterns: list[RecurrencePattern]) -> None:
@@ -63,10 +65,12 @@ def _load_debounce_state(state_file: Path) -> dict[str, float]:
 
 
 def _save_debounce_state(state_file: Path, state: dict[str, float]) -> None:
-    """写防抖状态；失败只记日志（防抖是优化，不是正确性依赖）。"""
+    """写防抖状态（原子替换：临时文件 + os.replace，防并发写坏文件）。"""
     try:
         state_file.parent.mkdir(parents=True, exist_ok=True)
-        state_file.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        tmp = state_file.with_suffix(state_file.suffix + f".tmp{os.getpid()}")
+        tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(state_file)
     except OSError as e:
         logger.warning("复发模式防抖状态写入失败（不影响本次推送）: {err}", err=type(e).__name__)
 
