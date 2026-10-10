@@ -71,7 +71,7 @@ clustering:
   min_samples: 2
   metric: "cosine"
 cache:
-  db_path: "{str(db_path).replace(chr(92), "/")}"
+  db_path: "{db_path.as_posix()}"
   ttl: 3600
   enabled: true
 """,
@@ -145,6 +145,62 @@ class TestDetectCommand:
         assert result.exit_code == 0, result.output
         assert received == ["https://env.example.test/hook"]
 
+    def test_no_patterns_exits_2(self, runner, tmp_path):
+        """退出码语义：正常执行但未检出 ⇒ 2（非错误，供 CI 区分）。"""
+        db_path = tmp_path / "nocluster.db"
+        with CacheManager(db_path=db_path, ttl=3600) as manager:
+            manager.save_task(8001, _task(8001, "前端页面按钮样式错位", "样式回归"))
+            manager.save_task(8002, _task(8002, "登录失败次数过多被锁定", "风控策略"))
+        config_path = tmp_path / "cfg2.yaml"
+        config_path.write_text(
+            f"""\
+api:
+  base_url: "https://example.com"
+  timeout: 30
+  retry: 3
+  api_key: "test-token"
+llm:
+  provider: "openai"
+  model: "gpt-4"
+  api_key: ""
+embedding:
+  provider: "openai"
+  model: "text-embedding-3-small"
+  api_key: ""
+clustering:
+  algorithm: "hdbscan"
+  min_cluster_size: 3
+  min_samples: 2
+  metric: "cosine"
+cache:
+  db_path: "{db_path.as_posix()}"
+  ttl: 3600
+  enabled: true
+""",
+            encoding="utf-8",
+        )
+        result = runner.invoke(
+            app,
+            [
+                "recurrence",
+                "detect",
+                "--config",
+                str(config_path),
+                "--output",
+                str(tmp_path / "o4"),
+            ],
+        )
+        assert result.exit_code == 2
+        assert "未发现复发模式" in result.output
+
+    def test_invalid_threshold_rejected(self, runner, config_file, tmp_path):
+        result = runner.invoke(
+            app,
+            ["recurrence", "detect", "--threshold", "1.5", "--config", str(config_file)],
+        )
+        assert result.exit_code != 0
+        assert "0-1" in result.output
+
     def test_empty_cache_exits_1(self, runner, tmp_path):
         db_path = tmp_path / "empty.db"
         with CacheManager(db_path=db_path, ttl=3600):
@@ -171,7 +227,7 @@ clustering:
   min_samples: 2
   metric: "cosine"
 cache:
-  db_path: "{str(db_path).replace(chr(92), "/")}"
+  db_path: "{db_path.as_posix()}"
   ttl: 3600
   enabled: true
 """,

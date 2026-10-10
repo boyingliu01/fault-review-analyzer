@@ -3,6 +3,11 @@
 从缓存里拉全部任务，跑 RecurrenceDetector 聚出复发模式（出现 ≥2 次的相似簇），
 落盘 JSON + 日志告警 + 可选 webhook 推送。
 
+**退出码语义**（供 CI/脚本区分状态）：
+- 0 = 检出到复发模式；
+- 2 = 正常执行完毕但未检出（不是错误）；
+- 1 = 缓存空 / 配置问题（真错误）。
+
 embedding 通道暂不接入：detect() 的向量相似度实现有 #38 记录的
 "每对样本单独 asyncio.run 一次 embedding"问题，修复前 keyword Jaccard 是
 唯一诚实可用的相似度（两阈值语义不可比，见 detector 模块 docstring）。
@@ -30,10 +35,27 @@ console = Console()
 
 _WEBHOOK_ENV = "RECURRENCE_WEBHOOK_URL"
 
+#: 退出码（与模块 docstring 同源）
+EXIT_PATTERNS_FOUND = 0
+EXIT_NONE_FOUND = 2
+EXIT_ERROR = 1
+
+
+def _validate_threshold(value: float) -> float:
+    if not 0.0 <= value <= 1.0:
+        raise typer.BadParameter(f"相似度阈值必须在 0-1 之间，收到 {value}")
+    return value
+
 
 @app.command()
 def detect(
-    threshold: float = typer.Option(0.7, "--threshold", "-t", help="相似度阈值（0-1）"),
+    threshold: float = typer.Option(
+        0.7,
+        "--threshold",
+        "-t",
+        help="相似度阈值（0-1）",
+        callback=_validate_threshold,
+    ),
     webhook_url: str | None = typer.Option(
         None,
         "--webhook-url",
@@ -50,19 +72,20 @@ def detect(
         tasks: list[dict[str, Any]] = cache_manager.get_all_tasks()
     if not tasks:
         console.print("[yellow]缓存中没有任务数据，先执行 fetch[/yellow]")
-        raise typer.Exit(1) from None
+        raise typer.Exit(EXIT_ERROR) from None
 
     detector = RecurrenceDetector(similarity_threshold=threshold)
     patterns = detector.detect(tasks)
 
     # 落盘（output 目录惯例：复用分析产物所在地，报告 list 的通配不认这个文件名）
+    detected_at = datetime.now(timezone.utc)
     output.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    stamp = detected_at.strftime("%Y%m%d_%H%M%S")
     out_path = output / f"recurrence_patterns_{stamp}.json"
     out_path.write_text(
         json.dumps(
             {
-                "detected_at": datetime.now(timezone.utc).isoformat(),
+                "detected_at": detected_at.isoformat(),
                 "threshold": threshold,
                 "scanned_tasks": len(tasks),
                 "total": len(patterns),
@@ -99,5 +122,6 @@ def detect(
         console.print(f"[cyan]推送 webhook: {effective_webhook}[/cyan]")
     notify_recurrences(patterns, effective_webhook)
 
-    if patterns:
-        raise typer.Exit(0) from None
+    # 退出码语义见模块 docstring：0=检出 / 2=未检出（非错误）
+    if not patterns:
+        raise typer.Exit(EXIT_NONE_FOUND) from None

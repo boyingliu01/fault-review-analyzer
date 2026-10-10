@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import pytest
 from loguru import logger
 
 from src.feedback.models import RecurrencePattern
@@ -76,11 +77,28 @@ class TestWebhook:
         assert captured["payload"]["patterns"][0]["name"] == "缓存击穿-DB过载"
 
     def test_http_error_returns_false_not_raise(self, monkeypatch):
-        monkeypatch.setattr(
-            "src.feedback.notifier.httpx.post",
-            lambda *_a, **_k: FakeResponse(500),
-        )
+        """5xx 走 httpx.HTTPStatusError（httpx.HTTPError 子类）⇒ 被收窄的捕获面接住。"""
+        import httpx
+
+        def _raise_500(*_a: object, **_k: object) -> FakeResponse:
+            resp = FakeResponse(500)
+            resp.raise_for_status = lambda: (_ for _ in ()).throw(
+                httpx.HTTPStatusError("server error", request=None, response=None)  # type: ignore[arg-type]
+            )
+            return resp
+
+        monkeypatch.setattr("src.feedback.notifier.httpx.post", _raise_500)
         assert send_webhook_notification([_pattern()], "https://example.test/hook") is False
+
+    def test_programming_error_not_swallowed(self, monkeypatch):
+        """编程错误（非通知路径异常）必须穿透——吞掉会把 bug 伪装成 webhook 挂了。"""
+
+        def boom(*_a: object, **_k: object) -> FakeResponse:
+            raise AttributeError("bug in payload building")
+
+        monkeypatch.setattr("src.feedback.notifier.httpx.post", boom)
+        with pytest.raises(AttributeError):
+            send_webhook_notification([_pattern()], "https://example.test/hook")
 
     def test_network_error_returns_false_not_raise(self, monkeypatch):
         def boom(*a: Any, **k: Any) -> None:
