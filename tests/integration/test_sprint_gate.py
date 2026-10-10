@@ -150,9 +150,7 @@ def _run_gate(
     scripts_dir = repo / "scripts"
     scripts_dir.mkdir()
     if include_alignment_script:
-        shutil.copy(
-            _REPO_ROOT / "scripts" / "check_alignment_evidence.py", scripts_dir
-        )
+        shutil.copy(_REPO_ROOT / "scripts" / "check_alignment_evidence.py", scripts_dir)
     isolation: dict[str, Any] = {"branch": branch}
     if include_merged:
         isolation["merged"] = merged
