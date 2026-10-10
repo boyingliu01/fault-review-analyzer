@@ -31,6 +31,16 @@
 - 阈值单一来源：detector 公开 `DEFAULT_SIMILARITY_THRESHOLD`，UI 与文案同源。
 - webhook 去重语义：`pattern_id` 即内容指纹，接收方按它幂等去重（docstring 明示）。
 
+#### 走查评审 R2 修复（可行性专家意见）
+
+- webhook **本地防抖**（CI-02）：同一 pattern_id 在窗口内（默认 60 分钟，`--debounce-minutes`
+  可调，0=关闭）只推一次，状态落盘 `output/.recurrence_webhook_state.json`；推送失败
+  不武装防抖（失败后下次仍重试）。
+- UI 检测缓存键改**内容 sha256**（CI-01/MC-03）：键稳定且不随批次体积膨胀，
+  有界存储（最多 8 个批次，LRU 语义）。
+- 退出码 2 的 CI 兼容性（MC-01）：保留区分语义（这是 R1 要求的），docstring/help
+  明示"2=未检出非错误"，CI 使用方按需处理。
+
 ### fix(#68): 对齐报告工具适配非 UI sprint
 
 - `generate_alignment_report.py` REQ 抽取兼容结构化 YAML（requirements[].id 优先，

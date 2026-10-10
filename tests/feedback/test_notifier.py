@@ -68,9 +68,9 @@ class TestWebhook:
             return FakeResponse(200)
 
         monkeypatch.setattr("src.feedback.notifier.httpx.post", fake_post)
-        ok = send_webhook_notification([_pattern()], "https://example.test/hook")
+        sent = send_webhook_notification([_pattern()], "https://example.test/hook")
 
-        assert ok is True
+        assert [p.name for p in sent] == ["缓存击穿-DB过载"]
         assert captured["url"] == "https://example.test/hook"
         assert captured["payload"]["type"] == "recurrence_patterns"
         assert captured["payload"]["total"] == 1
@@ -88,7 +88,7 @@ class TestWebhook:
             return resp
 
         monkeypatch.setattr("src.feedback.notifier.httpx.post", _raise_500)
-        assert send_webhook_notification([_pattern()], "https://example.test/hook") is False
+        assert send_webhook_notification([_pattern()], "https://example.test/hook") == []
 
     def test_programming_error_not_swallowed(self, monkeypatch):
         """编程错误（非通知路径异常）必须穿透——吞掉会把 bug 伪装成 webhook 挂了。"""
@@ -105,10 +105,73 @@ class TestWebhook:
             raise ConnectionError("network down")
 
         monkeypatch.setattr("src.feedback.notifier.httpx.post", boom)
-        assert send_webhook_notification([_pattern()], "https://example.test/hook") is False
+        assert send_webhook_notification([_pattern()], "https://example.test/hook") == []
 
     def test_empty_url_skipped(self):
-        assert send_webhook_notification([_pattern()], "") is False
+        assert send_webhook_notification([_pattern()], "") == []
+
+    def test_debounce_blocks_second_send_within_window(self, tmp_path, monkeypatch):
+        state_file = tmp_path / ".state.json"
+        calls: list[int] = []
+
+        def fake_post(*_a: object, **_k: object) -> FakeResponse:
+            calls.append(1)
+            return FakeResponse(200)
+
+        monkeypatch.setattr("src.feedback.notifier.httpx.post", fake_post)
+        first = send_webhook_notification(
+            [_pattern()], "https://example.test/hook", debounce_state_file=state_file
+        )
+        second = send_webhook_notification(
+            [_pattern()], "https://example.test/hook", debounce_state_file=state_file
+        )
+        assert len(first) == 1
+        assert second == []  # 窗口内被防抖
+        assert len(calls) == 1
+        assert state_file.exists()
+
+    def test_debounce_failed_send_does_not_arm(self, tmp_path, monkeypatch):
+        """推送失败不写防抖时间戳——下次运行仍会重试。"""
+        import httpx
+
+        state_file = tmp_path / ".state.json"
+
+        def _raise_500(*_a: object, **_k: object) -> FakeResponse:
+            resp = FakeResponse(500)
+            resp.raise_for_status = lambda: (_ for _ in ()).throw(
+                httpx.HTTPStatusError("server error", request=None, response=None)  # type: ignore[arg-type]
+            )
+            return resp
+
+        monkeypatch.setattr("src.feedback.notifier.httpx.post", _raise_500)
+        send_webhook_notification(
+            [_pattern()], "https://example.test/hook", debounce_state_file=state_file
+        )
+        assert (
+            send_webhook_notification(
+                [_pattern()], "https://example.test/hook", debounce_state_file=state_file
+            )
+            == []
+        )  # 仍会尝试（虽然又失败）——防抖未被失败武装
+        assert not state_file.exists()
+
+    def test_debounce_zero_window_disables(self, tmp_path, monkeypatch):
+        state_file = tmp_path / ".state.json"
+        calls: list[int] = []
+
+        def fake_post(*_a: object, **_k: object) -> FakeResponse:
+            calls.append(1)
+            return FakeResponse(200)
+
+        monkeypatch.setattr("src.feedback.notifier.httpx.post", fake_post)
+        for _ in range(2):
+            send_webhook_notification(
+                [_pattern()],
+                "https://example.test/hook",
+                debounce_state_file=state_file,
+                debounce_minutes=0,
+            )
+        assert len(calls) == 2
 
 
 class TestNotifyRecurrences:
@@ -117,9 +180,9 @@ class TestNotifyRecurrences:
         handler_id = logger.add(records.append, level="WARNING")
         called: list[str] = []
 
-        def fake_send(patterns: object, url: str, _timeout: float | None = None) -> bool:
+        def fake_send(patterns: object, url: str, **_k: object) -> list:
             called.append(url)
-            return True
+            return []
 
         monkeypatch.setattr("src.feedback.notifier.send_webhook_notification", fake_send)
         try:
@@ -132,9 +195,9 @@ class TestNotifyRecurrences:
     def test_no_url_log_only(self, monkeypatch):
         called: list[str] = []
 
-        def fake_send(patterns: object, url: str, _timeout: float | None = None) -> bool:
+        def fake_send(patterns: object, url: str, **_k: object) -> list:
             called.append(url)
-            return True
+            return []
 
         monkeypatch.setattr("src.feedback.notifier.send_webhook_notification", fake_send)
         notify_recurrences([_pattern()], None)

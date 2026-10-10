@@ -61,6 +61,12 @@ def detect(
         "--webhook-url",
         help="复发模式 webhook 推送地址；缺省读环境变量 RECURRENCE_WEBHOOK_URL",
     ),
+    debounce_minutes: float = typer.Option(
+        60.0,
+        "--debounce-minutes",
+        help="webhook 本地防抖窗口（分钟）：同一 pattern_id 窗口内只推一次；0=关闭",
+        min=0.0,
+    ),
     output: Path = typer.Option(Path("./output/"), "--output", "-o", help="输出目录"),
     config_path: Path | None = typer.Option(None, "--config", help="配置文件路径"),
 ) -> None:
@@ -116,11 +122,20 @@ def detect(
         console.print("[green]未发现复发模式（无 ≥2 次的相似簇）[/green]")
     console.print(f"[green]结果已落盘: {out_path}[/green]")
 
-    # 通知：日志恒发；webhook 解析顺序 显式参数 > 环境变量
+    # 通知：日志恒发；webhook 解析顺序 显式参数 > 环境变量。
+    # 防抖状态放 output 目录（.recurrence_webhook_state.json，同一次部署的
+    # 反复运行共享窗口），gitignore 由 output/ 整树规则覆盖。
     effective_webhook = webhook_url or os.environ.get(_WEBHOOK_ENV)
     if effective_webhook:
         console.print(f"[cyan]推送 webhook: {effective_webhook}[/cyan]")
-    notify_recurrences(patterns, effective_webhook)
+        notify_recurrences(
+            patterns,
+            effective_webhook,
+            debounce_state_file=output / ".recurrence_webhook_state.json",
+            debounce_minutes=debounce_minutes,
+        )
+    else:
+        notify_recurrences(patterns)
 
     # 退出码语义见模块 docstring：0=检出 / 2=未检出（非错误）
     if not patterns:

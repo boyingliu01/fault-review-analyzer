@@ -47,18 +47,38 @@ st.set_page_config(
 )
 
 
-@st.cache_data
+# 复发检测结果缓存（#17 评审：内容哈希为键，有界存储）
+# - 键 = sha256(特征内容+阈值)：键稳定且不随批次体积膨胀（评审 CI-01/MC-03）
+# - 模块级 dict 在同一 Streamlit 进程内跨 rerun 存活，联动筛选触发的
+#   rerun 直接命中，不重跑检测；容量有界（最多保留最近 8 个批次）
+_RECURRENCE_CACHE: dict[str, list] = {}
+_RECURRENCE_CACHE_MAX = 8
+
+
 def _detect_patterns_cached(
     task_items: tuple[tuple[int, str, str, str], ...], threshold: float
 ) -> list:
-    """复发检测的渲染级缓存（#17 评审 T1：避免每次 rerun 全量重算）。
+    """复发检测（带渲染级缓存）。
 
-    缓存键 = 任务特征内容元组（urId/title/description/labels 序列化）+ 阈值，
-    同一批数据重渲染（联动筛选触发的 rerun）直接命中，不再重跑检测。
+    task_items 形如 (urId, title, description, labels_json) 元组，labels 已
+    json.dumps 序列化保证可哈希可比较。命中判定基于内容哈希，同一批数据
+    重渲染（联动筛选触发的 rerun）直接命中。
     """
+    import hashlib
     import json
 
     from src.feedback.recurrence_detector import RecurrenceDetector
+
+    fingerprint = hashlib.sha256(
+        json.dumps([list(task_items), threshold], ensure_ascii=False, sort_keys=True).encode(
+            "utf-8"
+        )
+    ).hexdigest()
+    if fingerprint in _RECURRENCE_CACHE:
+        # 命中：挪到队尾（最简单 LRU 语义）
+        patterns = _RECURRENCE_CACHE.pop(fingerprint)
+        _RECURRENCE_CACHE[fingerprint] = patterns
+        return patterns
 
     tasks = [
         {
@@ -69,7 +89,11 @@ def _detect_patterns_cached(
         }
         for urid, title, desc, labels_json in task_items
     ]
-    return RecurrenceDetector(similarity_threshold=threshold).detect(tasks)
+    patterns = RecurrenceDetector(similarity_threshold=threshold).detect(tasks)
+    _RECURRENCE_CACHE[fingerprint] = patterns
+    while len(_RECURRENCE_CACHE) > _RECURRENCE_CACHE_MAX:
+        _RECURRENCE_CACHE.pop(next(iter(_RECURRENCE_CACHE)))
+    return patterns
 
 
 class FaultAnalysisUI:
