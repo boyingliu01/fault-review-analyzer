@@ -326,6 +326,9 @@ TICKET_MAP: dict[str, str] = {
     # ---- 无 oracle 证据的新增分配（分叉后主线新增内容里的真实单号；空闲槽 26/27/28/31/32/38）----
     "11743724": "90000026",  # CHANGELOG.md、tests/test_data_flow_validation.py（§1.1 🚨 3 文件 7 处之一）
     "11820145": "90000027",  # CHANGELOG.md（改进措施置空案例单）
+    # ---- 2026-10-10 #18/#68 UI 搜索功能（真实单号被用作 placeholder 示例文本；构建残扫当场拦下）----
+    "11844486": "90000028",  # src/ui/streamlit_app.py（输入框示例/子串匹配注释）、
+    # tests/ui/test_search_and_report.py（urId 夹具与非子串误伤断言）
     # ---- 2026-10-06 分发前校验补充（v0.5.0 的 #52 实测记录引用了单号本身，故障数据未入库）----
     "11802887": "90000038",  # 整文件假删除失真案例：src/api/client.py、src/analyzer/handlers/code_analysis.py、
     # tests/{analyzer/test_diff_provenance_reaches_product,analyzer/test_handlers_code_analysis,

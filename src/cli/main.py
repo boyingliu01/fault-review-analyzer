@@ -4,7 +4,7 @@ import typer
 from rich.console import Console
 
 from src import __version__
-from src.cli.commands import analyze, cache, config, fetch, report
+from src.cli.commands import analyze, cache, config, fetch, recurrence, report
 
 app = typer.Typer(
     name="fault-analyzer",
@@ -19,6 +19,7 @@ app.add_typer(analyze.app, name="analyze")
 app.add_typer(report.app, name="report")
 app.add_typer(config.app, name="config")
 app.add_typer(cache.app, name="cache")
+app.add_typer(recurrence.app, name="recurrence")
 
 
 @app.callback(invoke_without_command=True)
