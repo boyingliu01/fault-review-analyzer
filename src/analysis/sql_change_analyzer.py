@@ -65,13 +65,26 @@ _CLASSIFY_RULES: tuple[tuple[SqlStatementCategory, re.Pattern[str]], ...] = (
     (SqlStatementCategory.DROP_COLUMN, re.compile(r"\bDROP\s+COLUMN\b", re.I)),
     (
         SqlStatementCategory.ADD_CONSTRAINT,
-        re.compile(r"\bADD\s+(?:CONSTRAINT|PRIMARY\s+KEY|FOREIGN\s+KEY)\b", re.I),
+        # 走查修复（tech-R2）：UNIQUE/CHECK 也归约束，防被 ADD_COLUMN 兜底误吞；
+        # ALTER ... ADD INDEX/KEY 不在 11 类枚举内，落到 other（不强行归类）
+        re.compile(r"\bADD\s+(?:CONSTRAINT|PRIMARY\s+KEY|FOREIGN\s+KEY|UNIQUE|CHECK)\b", re.I),
     ),
     # PostgreSQL 形态：ALTER TABLE t ALTER COLUMN c TYPE <type>
     (SqlStatementCategory.ALTER_TYPE, re.compile(r"\bALTER\s+COLUMN\s+\S+\s+TYPE\b", re.I)),
     # Oracle/MySQL 形态：ALTER TABLE t MODIFY [COLUMN] c <type>
     (SqlStatementCategory.MODIFY_COLUMN, re.compile(r"\bMODIFY\s+(?:COLUMN\s+)?[`\"\[]?\w", re.I)),
-    (SqlStatementCategory.ADD_COLUMN, re.compile(r"\bADD\s+(?:COLUMN\s+)?[`\"\[]?\w", re.I)),
+    # 走查修复（tech-R2）：约束/索引关键词先于列兜底排除，防 ADD CHECK/UNIQUE/KEY
+    # 被误归 add_column 污染类别计数（applies_to 对齐的下游）
+    (
+        SqlStatementCategory.ADD_COLUMN,
+        # 走查修复（tech-R2）：COLUMN 关键字形态恒为加列（单列分支）；裸形态才
+        # 排除约束/索引关键词——防 ADD CHECK/UNIQUE/KEY 被兜底误吞污染类别计数
+        re.compile(
+            r"\bADD\s+(?:COLUMN\s+[`\"\[]?\w"
+            r"|(?!COLUMN\b|CONSTRAINT\b|PRIMARY\b|FOREIGN\b|UNIQUE\b|CHECK\b|INDEX\b|KEY\b)[`\"\[]?\w)",
+            re.I,
+        ),
+    ),
     (SqlStatementCategory.UPDATE_BACKFILL, re.compile(r"^UPDATE\s+\S+\s+SET\b", re.I)),
 )
 
@@ -114,6 +127,12 @@ def _strip_comments_and_mask_literals(sql: str) -> str:
         ch = sql[i]
         nxt = sql[i + 1] if i + 1 < n else ""
         if quote is not None:
+            if ch == "\\" and nxt:
+                # 走查修复（tech-R2）：MySQL 反斜杠转义（\'/\"）——转义对不闭合引号，
+                # 否则 'it\'s' 会提前闭合、其后的真实 DDL 被整体遮蔽成漏报
+                out.append("  ")
+                i += 2
+                continue
             if ch == quote:
                 out.append(ch)
                 quote = None
@@ -232,7 +251,7 @@ def parse_sql_scripts(scripts: list[SqlScript]) -> SqlChangeSummary:
 
 
 #: prompt 注入的每脚本原文截断预算（设计 R-8：每脚本原文头部 ≤2000 字符）
-SCRIPT_HEAD_CHARS = 2000
+SCRIPT_HEAD_CHARS = 1900  # 走查 arch-R2-2：脚本单段独立注入后仍留 ~100 字符余量给段头
 
 
 def build_sql_evidence_text(
