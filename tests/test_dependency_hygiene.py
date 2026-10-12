@@ -156,7 +156,7 @@ class TestSingleTaskDependencyBoundary:
 
         offenders = sorted(mod for mod in FORBIDDEN_ON_SINGLE_TASK_PATH if mod in loaded)
         assert not offenders, (
-            f"fault-review-single 的入口拉起了 {offenders}；"
+            f"fault-review 的入口拉起了 {offenders}；"
             "skill 只装核心依赖集，链路上任何一步都不该 require 聚类族"
         )
 
@@ -598,11 +598,20 @@ class TestDeclarationLayerMatchesRuntimeBoundary:
         )
 
     def test_review_single_entry_point_is_registered(self) -> None:
-        """#26 的交付形态是"pip 包 + 一个命令"，入口没注册就等于没分发面。"""
+        """#26 的交付形态是"pip 包 + 一个命令"，入口没注册就等于没分发面。
+
+        v0.7.0 命令名迁移（fault-review-single → fault-review）后主名断言换成
+        fault-review；旧名保留为 deprecated 别名（同一入口对象），别名断言留在
+        这里直到别名移除（独立 issue 追踪），防止"文档还在教旧名而脚本已消失"。
+        """
         scripts = _load_pyproject()["project"]["scripts"]
-        assert scripts.get("fault-review-single") == "src.cli.review_entry:app", (
-            f"fault-review-single 当前指向 {scripts.get('fault-review-single')!r}；"
+        assert scripts.get("fault-review") == "src.cli.review_entry:app", (
+            f"fault-review 当前指向 {scripts.get('fault-review')!r}；"
             "skill 的使用说明与 SKILL.md 都按这个命令名写，改指向得同步文档"
+        )
+        assert scripts.get("fault-review-single") == "src.cli.review_entry:app", (
+            "deprecated 别名 fault-review-single 提前消失：移除前需确认使用说明/"
+            "SKILL.md 不再引用旧名，并同步删除本断言"
         )
 
 

@@ -20,7 +20,7 @@ classifiers = [
 ]
 
 # 核心依赖 = 单故障复盘链路（issue #26 的 skill 分发面）真正需要装的东西。
-# 判据是**运行期 import 实测**，不是"代码里写了什么"：`fault-review-single` 从命令行
+# 判据是**运行期 import 实测**，不是"代码里写了什么"：`fault-review` 从命令行
 # 进到 run_single 全程不 import 向量化/聚类/降维，所以它们不进核心集
 # （torch 经 sentence-transformers 传递，实测单个故障复盘要白装 ~2GB）。
 # 聚类族（embedding 本地通道 + HDBSCAN + 降维 + 其 sklearn 后端）整体下沉到
@@ -147,7 +147,11 @@ fault-analyzer-api = "src.api.server:main"
 # 单故障复盘独立入口（issue #26 的 skill 分发面）：一条命令 → JSON + HTML。
 # 独立成一个脚本而不是让外部团队去拼 `analyze single` + `report generate`，
 # 理由见 src/cli/review_entry.py 模块 docstring。
-fault-review-single = "src.cli.review_entry:app"
+# v0.7.0 命令名迁移：fault-review-single → fault-review（issue #26 评审定名，
+# 与项目名对齐）；旧名保留一个过渡版本作 deprecated 别名（同一入口对象），
+# 移除动作由独立 issue 追踪，移除时同步 tests/test_dependency_hygiene.py 的别名断言。
+fault-review = "src.cli.review_entry:app"
+fault-review-single = "src.cli.review_entry:app"  # ⚠️ deprecated，将在下个大版本移除
 
 [build-system]
 requires = ["hatchling"]

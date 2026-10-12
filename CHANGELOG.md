@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+### breaking(#26): 命令名迁移 `fault-review-single` → `fault-review`（deprecated 别名过渡）
+
+- `[project.scripts]` 主入口更名为 `fault-review`（typer app name/`--help` 显示名同步）；
+  实现零改动（review_entry.py 单实现，preflight/退出码/降级注记全部保持）。
+- 旧名 `fault-review-single` 保留一个过渡版本作 deprecated 别名（同一入口对象），
+  下个大版本移除（移除动作以独立 issue 追踪；别名断言留在
+  test_dependency_hygiene，移除时同步删除）。
+- 同步锁面：skills 目录改名 `skills/fault-review/`（SKILL.md/使用说明 命令名 26 处
+  全量替换 + §1.3 命令名变更提示）、test_skill_docs_sync（SKILL_DIR/入口断言）、
+  test_dependency_hygiene（入口注册断言 + 主名/别名双断言）、
+  models.py/gen_sample_fixtures.py/skill_profile.yaml 的 docstring 与注释路径引用。
+
 ### breaking(#26): extra 更名 `[clustering]` → `[batch]`，UI 依赖迁出 dev 独立成 `[ui]`
 
 - `[project.optional-dependencies]` 中 `clustering` 改名 `batch`（四个重依赖
