@@ -45,6 +45,8 @@ def db_standards() -> dict[str, Any]:
 
 
 class TestFileStructure:
+    # @test REQ-51-6 数据库模型变更证据（#51/#69）
+    # @covers AC-51-7-1
     def test_category_aligns_with_core_constant(self, db_standards: dict[str, Any]) -> None:
         assert db_standards["category"] == "database_design"
         assert "database_design" in VIOLATION_CATEGORIES, (

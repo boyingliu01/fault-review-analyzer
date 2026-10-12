@@ -127,6 +127,8 @@ def _eagerly_imported_modules(path: Path) -> set[str]:
 class TestSingleTaskDependencyBoundary:
     """单任务分析入口不得引入聚类/embedding 重型依赖。"""
 
+    # @test REQ-69-1 数据库模型变更证据（#51/#69）
+    # @covers AC-69-1-1
     def test_import_analyzer_package_stays_light(self) -> None:
         loaded = _top_level_modules_after_import("import src.analyzer")
 

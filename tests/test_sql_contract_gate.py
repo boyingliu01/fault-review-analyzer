@@ -18,6 +18,8 @@ CONTRACT_PATH = (
 REQUIRED_FIELDS = ("sqlContent", "isRed", "isRollBack", "dbType", "scripTypeName")
 
 
+# @test REQ-51-1 数据库模型变更证据（#51/#69）
+# @covers AC-51-1-1
 def test_contract_file_exists() -> None:
     assert CONTRACT_PATH.is_file(), f"取数契约文件缺失: {CONTRACT_PATH}"
 

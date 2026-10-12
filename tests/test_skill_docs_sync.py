@@ -213,6 +213,8 @@ class TestDocumentedFlagsMatchEntry:
     """文档里的每个 flag 都必须真实存在，入口的每个 flag 都必须被手册写到。"""
 
     @pytest.mark.parametrize("doc", [SKILL_MD, MANUAL_MD], ids=["SKILL", "手册"])
+    # @test REQ-51-7 数据库模型变更证据（#51/#69）
+    # @covers AC-51-7-1
     def test_no_invented_flags(self, doc: Path) -> None:
         unknown = _documented_entry_flags(_read(doc)) - _entry_flags() - _check_entry_flags()
         assert not unknown, f"{doc.name} 写了入口不存在的 flag：{sorted(unknown)}"

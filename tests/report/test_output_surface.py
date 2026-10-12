@@ -174,6 +174,8 @@ def _frozen_generated_at(monkeypatch: pytest.MonkeyPatch) -> None:
 class TestSinglePayloadIsSingleSource:
     """四种格式共用一份载荷，任何格式都不可能再漏字段。"""
 
+    # @test REQ-51-2 数据库模型变更证据（#51/#69）
+    # @covers AC-51-2-1
     def test_payload_contains_every_field(self) -> None:
         payload = build_single_report_payload(_task_data(), **FULL_KWARGS)  # type: ignore[arg-type]
         assert set(payload) == SINGLE_PAYLOAD_KEYS

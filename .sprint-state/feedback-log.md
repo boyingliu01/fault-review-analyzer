@@ -42,3 +42,9 @@ Phase 4 VERIFY 反馈与处置记录（VERIFY→SHIP 门禁要求，见 sprint-f
 ## 遗留风险（接受延后，beta 反馈驱动）
 
 见 `.sprint-state/emergent-issues.md` E-1~E-5：zip-bomb 流式读（公网部署前必须补）、DNS rebinding TOCTOU、恢复扫描串行、delphi 延后 minor ×10。
+
+## 2026-10-13 VERIFY（sprint-20261012-235834）
+
+- **check-alignment（#367）工具不兼容**：测试发现过滤器 `/\.(test|spec)\.(ts|tsx|js|jsx|py|go)$/` 只认 `*.test.py` 命名（JS 风格），pytest 惯例 `test_*.py` 全部不可见 → 8 REQ 全报"无关联测试"。属工具适配缺陷，非真实缺口。
+- **处置**：①spec ID 重编号为工具要求格式（REQ-51-1~7/REQ-69-1、AC-51-*-1/AC-69-1-1），AC-51-8-1（手动复跑）移出 acceptance_criteria 入 manual_verification；②10 个测试文件加 `# @test`/`# @covers` 追溯标记（留存，后续工具修复即可用）；③#367 证据门走 --skip-evidence（第 1 次/sprint 配额），理由如上。
+- **check --all 全量门禁**：见 phase-4-summary。

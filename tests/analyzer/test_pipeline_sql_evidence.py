@@ -128,6 +128,8 @@ class TestSqlEvidenceStageThreeStates:
     @patch("src.analyzer.pipeline.AnalysisPipeline._generate_result_report")
     @patch("src.analyzer.pipeline.AnalysisPipeline._prepare_task_data")
     @patch("src.analyzer.pipeline.AnalysisPipeline._fetch_task_data")
+    # @test REQ-51-2 数据库模型变更证据（#51）
+    # @covers AC-51-2-1, AC-51-3-1
     async def test_hit_maps_success_and_payload_carries_summary(
         self, mock_fetch, mock_prepare, mock_report
     ):
