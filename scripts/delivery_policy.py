@@ -636,6 +636,15 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         # 取主线版（同上方裁定：T' 随包取主线新版，敏感面由构建器残扫兜底）。
         "src/rules/__init__.py",
         "tests/analysis/conftest.py",
+        # 2026-10-12 A1 重基线（#67/#68 批次）：verify A1 实测 7 条清单外 blob 不等，
+        # 全部为分叉后主线演进的正当差异（裁定 T' 随包取主线新版，残扫 A4 零命中兜底）：
+        "src/cache/manager.py",  # 00da6e5 #67 产物落库
+        "src/cli/commands/__init__.py",  # 220473f #17 复发通知 CLI
+        "scripts/generate_alignment_report.py",  # 3a1eb2a #68 非 UI sprint 适配
+        "tests/cache/test_manager_task22.py",  # 9a4ca7e 金字塔测试批次
+        "tests/e2e/cli/test_user_workflows.py",
+        "tests/test_cache.py",
+        "tests/utils/test_circuit_breaker.py",
     }
 )
 
