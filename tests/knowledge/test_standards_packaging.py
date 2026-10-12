@@ -34,6 +34,8 @@ PRODUCTION = REPO_ROOT / "data" / "standards" / "production"
 STANDARDS_JSONS = [
     "data/standards/production/java_coding_standards.json",
     "data/standards/production/security_standards.json",
+    # #51 REQ-6（v0.8.0）：数据库设计规范随 wheel 分发
+    "data/standards/production/database_design_standards.json",
 ]
 
 

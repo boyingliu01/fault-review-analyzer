@@ -259,6 +259,13 @@ class StandardRule(BaseModel):
     level: str = Field(..., description="强制 / 推荐")
     code: str = Field(default="", description="规则编号，如 J000001")
     examples: list[str] = Field(default_factory=list, description="示例列表")
+    applies_to: list[str] = Field(
+        default_factory=list,
+        description=(
+            "#51：适用的 DDL 语句类别（⊆ sql_change_analyzer 枚举全集）。"
+            "database_design 规则须声明，防装饰性规则（R-10）；检索消费为后续增量"
+        ),
+    )
 
     @field_validator("examples", mode="before")
     @classmethod
@@ -383,6 +390,24 @@ class DegradationNote(BaseModel):
     step: str = Field(..., description="登记点标识，如 preprocess.image_evidence")
     reason: str = Field(..., description="降级原因（人话；不含 URL/SQL/异常消息本体）")
     impact: str = Field(default="", description="丢了哪一类证据")
+
+
+# ---------------------------------------------------------------------------
+# sql_evidence 回退链留痕（#51）
+# ---------------------------------------------------------------------------
+
+
+class SqlProbeAttempt(BaseModel):
+    """sql_evidence 三级回退链的单次探查留痕（#51 设计 R-2）。
+
+    产物可断言字段：AC-3（三态映射）与 AC-9（缺口声明须含完整三级尝试）
+    都落在 `sql_probe_chain` 上，而不是日志——与 #32/#49 的"诚实降级"同构。
+    """
+
+    level: str = Field(..., description="探查级别：fault | introduce | relationship")
+    request: str = Field(..., description="本次探查的单号（不含敏感信息）")
+    outcome: str = Field(..., description="结果：hit | empty | error | skipped")
+    detail: str = Field(default="", description="补充说明（脚本条数/异常类别），不含异常消息本体")
 
 
 # ---------------------------------------------------------------------------

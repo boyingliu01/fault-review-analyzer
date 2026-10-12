@@ -265,6 +265,14 @@ def review(
         help="两处 Delphi 复审（结论域 + 违规域）；缺省按配置档=全开",
     ),
     fresh: bool = typer.Option(False, "--fresh", help="忽略本地缓存，强制重拉并重跑分析"),
+    sql_task_no: str | None = typer.Option(
+        None,
+        "--sql-task-no",
+        help=(
+            "SQL 脚本取数的单号覆盖（#51）：三级回退链（故障单号→引入单号→主从单关系）"
+            "全空时人工指定单号重查；缺省走默认回退链"
+        ),
+    ),
 ) -> None:
     """跑单个故障复盘并把产物落盘，成功返回 0。"""
     # typer 在"没给 --format"时传进来的可能是 None 也可能是 []，两种都按默认处理
@@ -298,7 +306,7 @@ def review(
 
     async def run() -> PipelineResult:
         try:
-            return await pipeline.run_single(task_id)
+            return await pipeline.run_single(task_id, sql_task_no=sql_task_no)
         finally:
             await pipeline.close()
 

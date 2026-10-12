@@ -80,6 +80,7 @@ class ReviewHandler:
         *,
         image_evidence: str = "",
         has_deep_conclusions: bool = False,
+        sql_evidence: str = "",
     ) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
         """结论域：多专家共识裁决复盘结论，并补齐人工甄别所需的标注。
 
@@ -93,9 +94,12 @@ class ReviewHandler:
             return None
 
         # 证据材料统一入口（rank 5）：结论域 code_snippet 含新增+删除行，并透传
-        # 截图 OCR（image_evidence）——INV-3 反证锚定面必须与脚本侧同源，否则
-        # 锚定面偏小会把 refuted 降级为 insufficient_evidence 而误撤有效结论
-        fault_info = build_conclusion_fault_info(task_data, image_evidence)
+        # 截图 OCR（image_evidence）与数据库脚本证据（sql_evidence，#51）——
+        # INV-3 反证锚定面必须与脚本侧同源，否则锚定面偏小会把 refuted 降级为
+        # insufficient_evidence 而误撤有效结论
+        fault_info = build_conclusion_fault_info(
+            task_data, image_evidence, sql_evidence=sql_evidence
+        )
         review = await reviewer.review(fault_info, conclusions)
         kept, revoked = apply_conclusion_review(conclusions, review)
         if revoked:

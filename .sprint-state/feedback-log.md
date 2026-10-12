@@ -42,3 +42,17 @@ Phase 4 VERIFY 反馈与处置记录（VERIFY→SHIP 门禁要求，见 sprint-f
 ## 遗留风险（接受延后，beta 反馈驱动）
 
 见 `.sprint-state/emergent-issues.md` E-1~E-5：zip-bomb 流式读（公网部署前必须补）、DNS rebinding TOCTOU、恢复扫描串行、delphi 延后 minor ×10。
+
+## 2026-10-13 VERIFY（sprint-20261012-235834）
+
+- **check-alignment（#367）工具不兼容**：测试发现过滤器 `/\.(test|spec)\.(ts|tsx|js|jsx|py|go)$/` 只认 `*.test.py` 命名（JS 风格），pytest 惯例 `test_*.py` 全部不可见 → 8 REQ 全报"无关联测试"。属工具适配缺陷，非真实缺口。
+- **处置**：①spec ID 重编号为工具要求格式（REQ-51-1~7/REQ-69-1、AC-51-*-1/AC-69-1-1），AC-51-8-1（手动复跑）移出 acceptance_criteria 入 manual_verification；②10 个测试文件加 `# @test`/`# @covers` 追溯标记（留存，后续工具修复即可用）；③#367 证据门走 --skip-evidence（第 1 次/sprint 配额），理由如上。
+- **check --all 全量门禁**：见 phase-4-summary。
+
+## 2026-10-13 code-walkthrough（三专家：deepseek-v4.1-flash/glm-5.3-flash/hy3，channel=external）
+
+- arch：1 blocker（第③级无差别探查关联单有错误归因风险）+ 2 major（2000 字符双重截断致第 2 条起脚本被淹没；命中路径三级留痕不完整）+ 2 minor（链序漂移、R-4 就绪信号条件不等价）。
+- tech：1 major（relationship 级网络异常只记 probe_chain 不登记降级 → success→no_material 掩蔽网络故障）+ 3 minor（ADD CHECK/UNIQUE/KEY 误归 add_column、MySQL 反斜杠转义漏报、命中后继续探查与回退链语义张力）+ 1 正面确认。
+- feas：1 major（applies_to 运行期被 pydantic 静默丢弃——StandardRule 无此字段）。
+- **处置**：①回退链改命中即止（跳过级补 skipped 留痕，链序恒定）——blocker/tech 张力/arch 留痕三题同解；②relationship 级异常与 _probe 同构登记降级；③证据注入改"摘要段+每脚本独立段"，各自吃满 2000 预算（SCRIPT_HEAD_CHARS→1900）；④ADD CONSTRAINT 扩 UNIQUE/CHECK、ADD_COLUMN 裸形态排除约束/索引词；⑤字面量状态机补反斜杠转义；⑥R-4 信号条件收紧为两分支；⑦StandardRule 补 applies_to 字段（检索消费为后续增量，CHANGELOG 已注明方向）。
+- 修复后：受影响 4 个测试文件 35 passed；ruff/mypy 全绿。

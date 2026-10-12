@@ -280,7 +280,7 @@ class TestReviewSingleArgumentGuardrails:
             def __init__(self, *args: Any, **kwargs: Any) -> None:
                 pass
 
-            async def run_single(self, task_id: int) -> PipelineResult:
+            async def run_single(self, task_id: int, **kwargs: Any) -> PipelineResult:
                 return PipelineResult(task_id=task_id, error="Task not found")
 
             async def close(self) -> None:

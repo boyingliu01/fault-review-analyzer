@@ -36,6 +36,9 @@ CAUSE_TYPES = [
     "接口问题",
     "第三方依赖",
     "配置错误",
+    # 数据库模型变更脚本引入的根因（#51，v0.8.0）：ALTER TABLE/CREATE TABLE 等
+    # DDL 类目由 sql_change_analyzer 确定性解析后进 LLM prompt，由该类目表达
+    "database_model_change",
     "环境差异",
     "测试不足",
     "测试遗漏",

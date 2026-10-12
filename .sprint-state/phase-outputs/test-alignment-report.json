@@ -1,11 +1,102 @@
 {
   "alignment_status": "FAIL",
-  "phase": 2,
-  "score": 0.0,
-  "head_commit": "00da6e5cb71f67cd6fbfcee993f58850ca4e71d8",
-  "spec_hash": "9852731b995849709da4eb3155f59349dda143dfc5b6fc0450a4c492ed2e937a",
-  "timestamp": "2026-10-09T11:47:35Z",
-  "misaligned_tests": [],
+  "phase": 1,
+  "score": 0,
+  "head_commit": "ffdc99296e71a8fdc521a5362efe615c9dad14eb",
+  "spec_hash": "ae52ca1af5b05eec1c3c654393abf6c081302a94691a818a649564c8b973814e",
+  "timestamp": "2026-10-12T17:59:39.552Z",
+  "misaligned_tests": [
+    {
+      "test_name": "unknown",
+      "spec_requirement": "REQ-51-1",
+      "gap": "Requirement REQ-51-1 has no associated test"
+    },
+    {
+      "test_name": "unknown",
+      "spec_requirement": "REQ-51-2",
+      "gap": "Requirement REQ-51-2 has no associated test"
+    },
+    {
+      "test_name": "unknown",
+      "spec_requirement": "REQ-51-3",
+      "gap": "Requirement REQ-51-3 has no associated test"
+    },
+    {
+      "test_name": "unknown",
+      "spec_requirement": "REQ-51-4",
+      "gap": "Requirement REQ-51-4 has no associated test"
+    },
+    {
+      "test_name": "unknown",
+      "spec_requirement": "REQ-51-5",
+      "gap": "Requirement REQ-51-5 has no associated test"
+    },
+    {
+      "test_name": "unknown",
+      "spec_requirement": "REQ-51-6",
+      "gap": "Requirement REQ-51-6 has no associated test"
+    },
+    {
+      "test_name": "unknown",
+      "spec_requirement": "REQ-69-1",
+      "gap": "Requirement REQ-69-1 has no associated test"
+    },
+    {
+      "test_name": "unknown",
+      "spec_requirement": "REQ-51-7",
+      "gap": "Requirement REQ-51-7 has no associated test"
+    },
+    {
+      "test_name": "unknown",
+      "spec_requirement": "REQ-51-7",
+      "gap": "Acceptance criterion AC-51-1-1 is not covered by any test"
+    },
+    {
+      "test_name": "unknown",
+      "spec_requirement": "REQ-51-7",
+      "gap": "Acceptance criterion AC-51-2-1 is not covered by any test"
+    },
+    {
+      "test_name": "unknown",
+      "spec_requirement": "REQ-51-7",
+      "gap": "Acceptance criterion AC-51-3-1 is not covered by any test"
+    },
+    {
+      "test_name": "unknown",
+      "spec_requirement": "REQ-51-7",
+      "gap": "Acceptance criterion AC-51-4-1 is not covered by any test"
+    },
+    {
+      "test_name": "unknown",
+      "spec_requirement": "REQ-51-7",
+      "gap": "Acceptance criterion AC-51-5-1 is not covered by any test"
+    },
+    {
+      "test_name": "unknown",
+      "spec_requirement": "REQ-51-7",
+      "gap": "Acceptance criterion AC-51-6-1 is not covered by any test"
+    },
+    {
+      "test_name": "unknown",
+      "spec_requirement": "REQ-51-7",
+      "gap": "Acceptance criterion AC-51-7-1 is not covered by any test"
+    },
+    {
+      "test_name": "unknown",
+      "spec_requirement": "REQ-51-7",
+      "gap": "Acceptance criterion AC-69-1-1 is not covered by any test"
+    },
+    {
+      "test_name": "unknown",
+      "spec_requirement": "REQ-51-7",
+      "gap": "Acceptance criterion AC-9 is not covered by any test"
+    },
+    {
+      "test_name": "unknown",
+      "spec_requirement": "REQ-51-7",
+      "gap": "Acceptance criterion AC-51-8-1 is not covered by any test"
+    }
+  ],
   "anti_pattern_detected": false,
   "errors": []
 }

@@ -122,13 +122,17 @@ def build_violation_fault_info(task_data: Any) -> dict[str, Any]:
     }
 
 
-def build_conclusion_fault_info(task_data: Any, image_evidence: str = "") -> dict[str, Any]:
-    """结论域复审上下文（code_snippet 含新增+删除行，image_evidence 透传）。
+def build_conclusion_fault_info(
+    task_data: Any, image_evidence: str = "", sql_evidence: str = ""
+) -> dict[str, Any]:
+    """结论域复审上下文（code_snippet 含新增+删除行，image_evidence/sql_evidence 透传）。
 
     Args:
         task_data: ``TaskInfo.model_dump(mode="json")`` 或缓存反序列化的 dict。
         image_evidence: 故障单截图 OCR（progress 顶层字段），辅助证据透传；
             缺失属常态，为空串时不污染锚定面。
+        sql_evidence: 数据库脚本证据段（#51，``build_sql_evidence_text`` 产物），
+            辅助证据透传；无脚本时为空串，不渲染空段。
     """
     return {
         "task_id": task_data.get("task_id", 0) if isinstance(task_data, dict) else 0,
@@ -140,4 +144,5 @@ def build_conclusion_fault_info(task_data: Any, image_evidence: str = "") -> dic
         ),
         "code_snippet": _build_code_snippet(task_data, include_removed=True),
         "image_evidence": image_evidence or "",
+        "sql_evidence": sql_evidence or "",
     }

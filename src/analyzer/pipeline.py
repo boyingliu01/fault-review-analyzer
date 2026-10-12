@@ -5,11 +5,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
+from pydantic import BaseModel
 
 from src.analysis.code_change_analyzer import CodeChangeAnalyzer
 from src.analysis.improvement_recommender import regenerate_improvements
 from src.analysis.root_cause import ExistingFaultAnalysis
 from src.analysis.root_cause import RootCauseAnalyzer as DeepRootCauseAnalyzer
+from src.analysis.sql_change_analyzer import (
+    SqlChangeSummary,
+    build_sql_evidence_text,
+    parse_sql_scripts,
+)
 from src.analysis.standards_matcher import StandardsMatcher
 from src.analysis.violation_detector import ViolationDetector
 from src.analyzer.handlers import (
@@ -28,14 +34,14 @@ from src.analyzer.labeling import LabelGenerator
 from src.analyzer.llm_provider import create_llm_provider
 from src.analyzer.review import ConclusionReviewer, DelphiViolationReviewer
 from src.api.client import APIClient
-from src.api.models import TaskInfo
+from src.api.models import SqlScript, TaskInfo
 from src.cache.manager import CacheManager
 from src.clustering.analyzer import ClusterAnalyzer
 from src.config.manager import ConfigManager
-from src.core.models import DegradationNote
+from src.core.models import DegradationNote, SqlProbeAttempt
 from src.embedding.generator import EmbeddingGenerator
 from src.knowledge.manager import StandardsManager
-from src.preprocessor.models import ProcessedTask
+from src.preprocessor.models import ProcessedTask, TextSegment
 from src.preprocessor.processor import DataPreprocessor
 from src.report.generator import ReportFormat, ReportGenerator
 from src.rules.engine import RulesEngine
@@ -125,6 +131,15 @@ class PipelineResult:
     #: 缺省必须是**空 dict**：老缓存/旧构造点读出来也是 `{}`（读侧 truthy 过滤后
     #: 键不存在，与"没有这个字段"同形，读的人不用处理两种空形状）。
     stage_status: dict[str, str] = field(default_factory=dict)
+    #: 数据库模型变更脚本证据（#51）。脱敏边界（设计 R-6）：**原始脚本
+    #: `sql_scripts` 只存在于内存态**（LLM prompt 与本地调试），刻意**不进**
+    #: `_ANALYSIS_PAYLOAD_RESULT_FIELDS`——对外载荷（JSON/HTML）只出
+    #: 确定性解析事实 `sql_change_summary` 与回退留痕 `sql_probe_chain`。
+    #:
+    #: 缺省空列表 / None：老缓存缺键时读侧 falsy 跳过，与"没有"同形。
+    sql_scripts: list[SqlScript] = field(default_factory=list)
+    sql_change_summary: SqlChangeSummary | None = None
+    sql_probe_chain: list[SqlProbeAttempt] = field(default_factory=list)
     processing_time: float = 0.0  # 处理耗时（秒，不含 LLM 调用延迟）
 
 
@@ -134,12 +149,13 @@ STAGE_NO_MATERIAL = "no_material"
 STAGE_DEGRADED = "degraded"
 STAGE_FAILED = "failed"
 
-#: run_single 的七个阶段键（#26 REQ-3 设计定稿）。improvements 归入 analysis，
-#: 结论域与违规域两处 Delphi 复审聚合为 delphi_review 一键。
+#: run_single 的八个阶段键（#26 REQ-3 七键 + #51 新增 sql_evidence）。
+#: improvements 归入 analysis，结论域与违规域两处 Delphi 复审聚合为 delphi_review。
 STAGE_FETCH = "fetch"
 STAGE_PREPROCESS = "preprocess"
 STAGE_RULES = "rules"
 STAGE_CODE_CHANGE = "code_change"
+STAGE_SQL_EVIDENCE = "sql_evidence"
 STAGE_ANALYSIS = "analysis"
 STAGE_DELPHI_REVIEW = "delphi_review"
 STAGE_STANDARDS_MATCH = "standards_match"
@@ -177,6 +193,10 @@ _ANALYSIS_PAYLOAD_RESULT_FIELDS = (
     # #26 REQ-3：六阶段执行状态元信息。空 dict 在写侧丢弃（truthy 过滤）——
     # 老缓存没有这个键，读侧同形。
     "stage_status",
+    # #51：数据库模型变更证据。脱敏边界（设计 R-6）：原始 sql_scripts 刻意
+    # 不进载荷；外发的是确定性解析事实与回退留痕。
+    "sql_change_summary",
+    "sql_probe_chain",
 )
 
 
@@ -194,6 +214,14 @@ def analysis_payload(result: PipelineResult) -> dict[str, Any]:
     for key in _ANALYSIS_PAYLOAD_RESULT_FIELDS:
         value = getattr(result, key, None)
         if value:
+            # #51：pydantic 值在写侧统一落成 JSON 安全 dict（缓存层 json.dumps
+            # 无自定义 encoder，pydantic 对象直塞会在落库处炸成降级）。
+            if isinstance(value, BaseModel):
+                value = value.model_dump(mode="json")
+            elif isinstance(value, list) and any(isinstance(v, BaseModel) for v in value):
+                value = [
+                    v.model_dump(mode="json") if isinstance(v, BaseModel) else v for v in value
+                ]
             payload[key] = value
     return payload
 
@@ -438,7 +466,11 @@ class AnalysisPipeline:
         return handler
 
     async def run_single(
-        self, task_id: int, *, incident_context: dict[str, Any] | None = None
+        self,
+        task_id: int,
+        *,
+        incident_context: dict[str, Any] | None = None,
+        sql_task_no: str | None = None,
     ) -> PipelineResult:
         """Run analysis pipeline for a single task.
 
@@ -447,6 +479,8 @@ class AnalysisPipeline:
 
         incident_context（S6, design.md §5）：复盘文件附带的关联 Incident
         信息（urId 单条元数据），双链路条件化注入；None 时分析行为不变。
+        sql_task_no（#51）：SQL 脚本取数的单号覆盖（CLI --sql-task-no），
+        三级回退链全空时人工指定单号重查；None 时走默认回退链。
         """
         import time
 
@@ -483,6 +517,33 @@ class AnalysisPipeline:
                     result.code_change_analysis is None
                 ):
                     result.stage_status[STAGE_CODE_CHANGE] = STAGE_NO_MATERIAL
+
+                # ---- sql_evidence（辅助阶段，#51）：三级回退取数 + 确定性解析。
+                # 编排在 code_change 之后、analysis 之前（设计 R-4）——analysis 的
+                # prompt 注入要吃 sql_change_summary / 脚本原文，必须先就绪。
+                await self._run_aux_stage(
+                    result,
+                    STAGE_SQL_EVIDENCE,
+                    lambda: self._collect_sql_evidence(task_data, result, sql_task_no),
+                )
+                if (
+                    result.stage_status[STAGE_SQL_EVIDENCE] == STAGE_SUCCESS
+                    and result.sql_change_summary is None
+                ):
+                    # R-3：三级全空（无异常）→ 产物空 ⇒ no_material；异常路径已
+                    # 落 degraded（degradations + probe_chain 留痕），保持不动。
+                    result.stage_status[STAGE_SQL_EVIDENCE] = STAGE_NO_MATERIAL
+                if result.sql_change_summary is None:
+                    # R-4 就绪信号（warning 级，走查 arch-R2-5 收紧条件）：
+                    # ①取到脚本但无解析产物——解析/装配缺陷；②链上无任何探查留痕——编排缺陷。
+                    if any(a.outcome == "hit" for a in result.sql_probe_chain):
+                        logger.bind(task_id=task_id).warning(
+                            "sql_evidence 命中脚本但解析产物缺失（解析/装配缺陷信号）"
+                        )
+                    elif not result.sql_probe_chain:
+                        logger.bind(task_id=task_id).warning(
+                            "sql_evidence 阶段既无解析产物也无探查留痕（编排异常信号）"
+                        )
 
                 # ---- analysis（必需阶段）：失败冒泡走既有 exit 1 路径 ----
                 before = len(result.degradations)
@@ -595,6 +656,155 @@ class AnalysisPipeline:
         result.stage_status[name] = (
             STAGE_DEGRADED if len(result.degradations) > before else STAGE_SUCCESS
         )
+
+    async def _collect_sql_evidence(
+        self,
+        task_data: TaskInfo,
+        result: PipelineResult,
+        sql_task_no_override: str | None,
+    ) -> None:
+        """sql_evidence 取数（#51）：三级回退链，全部异常在 step 内消化（设计 R-3）。
+
+        机制约定：取数异常在此**捕获并登记** DegradationNote + probe_chain(error)
+        后**正常返回**——借 `_run_aux_stage` 的 degradations 增量分支落 degraded，
+        绝不让异常穿透成 failed（AC-3 三态映射依赖此约定）。 Unexpected 非取数
+        异常（如解析器 bug）仍由 aux 边界兜成 failed，属编排缺陷信号。
+
+        三级链（走查定稿，命中即止）：①故障单号（CLI --sql-task-no 覆盖）
+        ②引入单号（introduce_task_no 可解析时）③主从单关系解析
+        （main-trunk-list → 关联单号再查 /sql，上限 3 个）。命中后跳过的后续级
+        补 `skipped` 留痕——probe_chain 恒保三级完整、顺序恒为探查顺序（审计可辨）。
+
+        第③级方向语义说明（R-1 遗留）：relatedTaskList 为主从单列表（排除自身），
+        契约未给可靠"引入向"字段——关联单逐一探查，脚本归属以 probe_chain 的
+        request 单号为准；方向字段以真实响应核验后再收窄（契约文档 _note 已声明）。
+        """
+        probed_levels: set[str] = set()
+
+        async def _probe(level: str, task_no: str) -> bool:
+            """单号级探查。返回是否命中；空/异常分别留痕，异常另登记降级。"""
+            probed_levels.add(level)
+            try:
+                scripts = await self._get_api_client().get_task_sql(task_no)
+            except Exception as error:  # noqa: BLE001 与顶层兜底同纪律：只记类别不透传消息
+                logger.bind(
+                    task_id=result.task_id,
+                    stage="sql_evidence",
+                    level=level,
+                    exception_type=type(error).__name__,
+                ).warning("SQL 取数异常 | level={} | 单号见 probe_chain", level)
+                result.sql_probe_chain.append(
+                    SqlProbeAttempt(
+                        level=level,
+                        request=task_no,
+                        outcome="error",
+                        detail=type(error).__name__,
+                    )
+                )
+                result.degradations.append(
+                    DegradationNote(
+                        step=f"sql_evidence.{level}",
+                        reason=(
+                            f"SQL 脚本取数通道异常（{level} 级，单号 {task_no}，"
+                            f"异常类别见 sql_probe_chain）"
+                        ),
+                        impact="数据库模型变更类证据缺失",
+                    )
+                )
+                return False
+            if scripts:
+                result.sql_probe_chain.append(
+                    SqlProbeAttempt(
+                        level=level,
+                        request=task_no,
+                        outcome="hit",
+                        detail=f"{len(scripts)} 条脚本",
+                    )
+                )
+                result.sql_scripts.extend(scripts)
+                return True
+            result.sql_probe_chain.append(
+                SqlProbeAttempt(level=level, request=task_no, outcome="empty")
+            )
+            return False
+
+        fault_no = sql_task_no_override or str(result.task_id)
+        introduce_no = (task_data.introduce_task_no or "").strip()
+
+        hit = await _probe("fault", fault_no)
+
+        if not hit:
+            if introduce_no and introduce_no != fault_no:
+                hit = await _probe("introduce", introduce_no)
+            else:
+                result.sql_probe_chain.append(
+                    SqlProbeAttempt(level="introduce", request="", outcome="skipped")
+                )
+                # 走查确认轮修复：skipped 也计入已处理级，防命中补痕循环重复追加
+                probed_levels.add("introduce")
+
+        if not hit:
+            hit = await self._probe_relationship_level(fault_no, introduce_no, result, _probe)
+
+        # 命中即止：为跳过的后续级补 skipped 留痕（顺序 = 探查顺序，审计可辨）
+        for level in ("introduce", "relationship"):
+            if hit and level not in probed_levels:
+                result.sql_probe_chain.append(
+                    SqlProbeAttempt(level=level, request="", outcome="skipped")
+                )
+
+        if not result.sql_scripts:
+            return
+        result.sql_change_summary = parse_sql_scripts(result.sql_scripts)
+
+    async def _probe_relationship_level(
+        self,
+        fault_no: str,
+        introduce_no: str,
+        result: PipelineResult,
+        _probe: Callable[[str, str], Any],
+    ) -> bool:
+        """回退链第③级：主从单关系解析（走查修复 tech-R2：异常与 _probe 同构降级）。"""
+        try:
+            trunk_items = await self._get_api_client().get_main_trunk_tasks(fault_no)
+        except Exception as error:  # noqa: BLE001 只记类别不透传消息
+            logger.bind(
+                task_id=result.task_id, stage="sql_evidence", exception_type=type(error).__name__
+            ).warning("主从单关系查询异常 | 单号 {} | 见 probe_chain", fault_no)
+            result.sql_probe_chain.append(
+                SqlProbeAttempt(
+                    level="relationship",
+                    request=fault_no,
+                    outcome="error",
+                    detail=type(error).__name__,
+                )
+            )
+            result.degradations.append(
+                DegradationNote(
+                    step="sql_evidence.relationship",
+                    reason="主从单关系查询异常（异常类别见 sql_probe_chain）",
+                    impact="数据库模型变更类证据缺失（回退链第③级不可用）",
+                )
+            )
+            return False
+        related_nos: list[str] = []
+        seen = {fault_no, introduce_no}
+        for item in trunk_items:
+            for related in item.get("relatedTaskList") or []:
+                api_task = related.get("apiTask") or {}
+                related_no = str(api_task.get("taskNo") or "").strip()
+                if related_no and related_no not in seen:
+                    seen.add(related_no)
+                    related_nos.append(related_no)
+        if not related_nos:
+            result.sql_probe_chain.append(
+                SqlProbeAttempt(level="relationship", request=fault_no, outcome="empty")
+            )
+            return False
+        for related_no in related_nos[:3]:  # 上限 3 个关联单，防批量拖慢
+            if await _probe("relationship", related_no):
+                return True
+        return False
 
     async def _run_conclusion_review_stage(
         self, task_data: TaskInfo, result: PipelineResult
@@ -721,6 +931,10 @@ class AnalysisPipeline:
         """Perform LLM-based analysis if configured."""
         if self._pipeline_config.use_llm:
             task_dict = task_data.model_dump()
+            # #51：脚本证据段注入 segments（R-8 注入点 = build_segment_details），
+            # reasoning 与 labeling 两条 prompt 链路经同一份 segments 吃到；
+            # sql_scripts 为空（含取数失败/全空）时为空串 → 不注入空段。
+            self._inject_sql_evidence_segment(preprocessed, result)
             # 引入单 diff 拉取一次，普通/深度两条根因链路共用
             # （无引入单号、API 不可用或拉取失败时为空串，不阻断主流程）
             introduce_diff = await self._fetch_introduce_task_diff(task_dict)
@@ -751,6 +965,43 @@ class AnalysisPipeline:
                     incident_context=incident_context,
                     degradations=result.degradations,
                 )
+
+    def _sql_evidence_text(self, result: PipelineResult) -> str:
+        """组装数据库脚本证据段文本（#51；空 = 无脚本证据，不注入）。
+
+        实现在 `build_sql_evidence_text`（与 Delphi 结论复审输入共用唯一一份）。
+        """
+        return build_sql_evidence_text(result.sql_scripts, result.sql_change_summary)
+
+    def _inject_sql_evidence_segment(
+        self, preprocessed: ProcessedTask, result: PipelineResult
+    ) -> None:
+        """把脚本证据段追加进 preprocessed.segments（#51 REQ-4，R-8 注入点）。
+
+        只影响本次 LLM prompt（reasoning/labeling 都从 `preprocessed.segments`
+        取段）；`result.preprocessed` 的对外快照在此之前已定型（脱敏边界 R-6：
+        脚本原文不进外发载荷），故追加不会泄漏进报告/缓存。
+
+        走查修复（arch-R2-2）：build_segment_details 对**每段**独立截
+        `_MAX_SEGMENT_CHARS`，整段塞会在多脚本时把第 2 条起的脚本截没
+        （正是 #51 指控的"证据被淹没"重现）——按"摘要一段 + 每脚本一段"拆分，
+        每段头部+原文各吃各的预算。
+        """
+        summary_text = self._sql_evidence_text(result)
+        if not summary_text:
+            return
+        parts = summary_text.split("\n【脚本")  # build_sql_evidence_text 的脚本分节符
+        preprocessed.segments.append(
+            TextSegment(task_id=preprocessed.task_id, type="sql_evidence", content=parts[0])
+        )
+        for chunk in parts[1:]:
+            preprocessed.segments.append(
+                TextSegment(
+                    task_id=preprocessed.task_id,
+                    type="sql_evidence",
+                    content="【脚本" + chunk,
+                )
+            )
 
     async def _try_reuse_related_conclusion(
         self, task_dict: dict[str, Any], result: PipelineResult
@@ -872,6 +1123,16 @@ class AnalysisPipeline:
                 degradations=result.degradations,
                 standards_match_mode=result.standards_match_mode,
                 stage_status=result.stage_status,
+                # #51：pydantic → dict 归一（与 analysis_payload 写侧同口径），
+                # 模板与 JSON 分支都吃 dict 形态。
+                sql_change_summary=(
+                    result.sql_change_summary.model_dump(mode="json")
+                    if result.sql_change_summary
+                    else None
+                ),
+                sql_probe_chain=[
+                    attempt.model_dump(mode="json") for attempt in result.sql_probe_chain
+                ],
                 format=fmt,
             )
 
@@ -929,6 +1190,8 @@ class AnalysisPipeline:
             conclusions,
             image_evidence=result.image_evidence,
             has_deep_conclusions=bool(result.deep_root_causes),
+            # #51：数据库脚本证据段透传进复审材料（无脚本时为空串=不注入空段）
+            sql_evidence=self._sql_evidence_text(result),
         )
         if outcome is None:  # 复审器未启用/无凭据：结论原样保留
             return
@@ -1322,6 +1585,8 @@ class AnalysisPipeline:
         degradations: list[Any] | None = None,
         standards_match_mode: str | None = None,
         stage_status: dict[str, str] | None = None,
+        sql_change_summary: dict[str, Any] | None = None,
+        sql_probe_chain: list[dict[str, Any]] | None = None,
         format: ReportFormat | None = None,
     ) -> str:
         """Generate report for task.
@@ -1346,5 +1611,7 @@ class AnalysisPipeline:
             degradations=degradations,
             standards_match_mode=standards_match_mode,
             stage_status=stage_status,
+            sql_change_summary=sql_change_summary,
+            sql_probe_chain=sql_probe_chain,
             format=format or self._pipeline_config.report_format,
         )

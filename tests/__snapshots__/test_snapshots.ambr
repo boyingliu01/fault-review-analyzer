@@ -555,6 +555,9 @@
         'type': 'introduce_task_diff',
       }),
     ]),
+    'sql_change_summary': None,
+    'sql_probe_chain': list([
+    ]),
     'stage_status': dict({
     }),
     'standard_matches': list([

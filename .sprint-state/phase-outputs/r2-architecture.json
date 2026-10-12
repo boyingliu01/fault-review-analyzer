@@ -1,0 +1,10 @@
+{
+  "role": "architecture",
+  "verdict": "APPROVED",
+  "round": 3,
+  "issues": [],
+  "closed_issue_ids": ["I1", "I2", "I3", "I4", "I5", "I6"],
+  "notes": "R-5 第12项补齐：single.md.j2（纯数据节）与 single.html.j2 内容体各新增「数据库脚本证据」节渲染 sql_change_summary，并配模板渲染红/绿断言。已核模板确为显式分节且 md 无徽标机制，覆盖我 I5 原意，静默漂移封堵。I1-I6 全关。",
+  "requested_model": "deepseek-v4.1-flash",
+  "timestamp": "2026-10-13T03:30:00+08:00"
+}
