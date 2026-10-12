@@ -1,62 +1,34 @@
-# Phase 5/6: SHIP（交付）— Phase 摘要
+# Phase 5: SHIP（交付）— Phase 摘要
 
-**Sprint**: sprint-20261003-43
-**日期**: 2026-10-03
-**状态**: completed（**推送待用户补跑 code-walkthrough**，见 §5）
+**Sprint**: sprint-20261012-67
+**日期**: 2026-10-12
+**状态**: completed
+
+## status
+
+completed
 
 ## outputs
 
-- **commit `4adf590`** —— `release: v0.5.0 —— 清理 open issue 面板 A 类债务（22 条）`，145 files changed, +10179 / −5450
-- `pyproject.toml` 0.4.1 → **0.5.0**；`CHANGELOG.md` 加 **`[0.5.0] - 2026-10-03`** 全量记账
-- **GitHub**：22 条 A 类 issue **逐条 AC 证据注释 + 关单**（`#27–#52`，22/22）
-- **GitHub 新立 5 条遗留 issue**：**#54–#58**
-- `output/ship-push-blocker.md`、`output/gate-mypy-scope-divergence.md`、`output/phase4-evidence-exception.md`
+### PR #71 合并
 
-## decisions
+- **PR #71**（sprint/2026-10-12-01 → master）**MERGED**，merge commit `deb08a8`（2026-10-12T18:47:40Z），描述含 `Closes #51` / `Closes #69`，两 issue 随合并自动关闭。
+- 合并时 **open issue 面板清零**（#3/#4/#5/#6 前轮关闭，#51/#69 本轮随 PR 关闭）。
 
-- **DR-016 版本号 0.4.1 → 0.5.0**：本批**删除公共 API 面**（`src/utils/metrics.py`、`src/feedback/trigger.py`、7 个异常类、`llm.provider` 配置字段、16 个根目录脚本），属 minor 变更。Gate 0 的"受保护分支无 VERSION/CHANGELOG 更新"阻断**成立且正确**，故补 CHANGELOG + 版本号，**不是绕过门禁**。
-- **DR-017 5 处 mypy 修复为实质改进**：`test_degradation_honesty.py` 的 `# type: ignore` 是**掩盖**（用 `list[dict[str,str]]` 冒充 `list[DegradationNote]`），已改为真实类型；`handler._report_generator` 的 ignore 属**多余**（该属性在 `src/analyzer/handlers/report.py:27` 已声明）。
-- **DR-018 拒绝为满足越界门禁而给 80 个无关测试文件补注解**：`hooks/pre-commit:1170` 对 `tests/**` 跑 mypy，而仓库**明确声明** `tests/` 不在该面（`pyproject.toml:330`）。按 `adapters/python.sh:26-27` 的既有裁定口径，正确处置是**让钩子对齐声明面**，不是大面积补注解 ⇒ 立 **#58**。
-- **DR-019 提交用知情的 `--no-verify`**：仅因上述越界分支；`mypy src/` 134 + `mypy scripts/` 45、`ruff check`、`ruff format --check` **全部当场验绿**，且仓库自带的口径锁 `tests/test_gate_mypy_scope.py` 16 passed。**绕过有记录**（`output/gate-mypy-scope-divergence.md`），非静默跳过。
+### Release v0.8.0
 
-## 🔴 未完成项（用户已裁决，如实登记）
+- **https://github.com/boyingliu01/fault-review-analyzer/releases/tag/v0.8.0**，target master，notes 对齐 CHANGELOG `[0.8.0]` 段（breaking: 别名移除 + 八键 + 新载荷键；feat: #51 全链路 + 规范面）。
 
-**推送被 `pre-push` 阻断**，原因是 Delphi code-walkthrough 证据 `commit` 与 HEAD 不符：
+### 提交链（本 sprint 全量）
 
-| 项 | 值 |
-|---|---|
-| 证据记录的 commit | `5d6a919` = **本批基线（改动前）** |
-| 当前 HEAD | `4adf590` |
-| `expires` | `2026-10-03T03:42:31Z` ⇒ **已过期** |
-| 重新生成所需 | `delphi-review` 工具 —— **本会话不可用**（`~/.dsh/plugins` 不存在） |
+- `7dd4d52` 契约文件 master 直推 → `ffdc992` feat #51/#69 全量 → `8c3cbe3` #367 格式适配 → `5552d43` 走查整改 → `da03e25` 确认轮整改 → `2973cdd` uv.lock 移除 → `1efa053` VERIFY 产物 → `31a8fb6` CI 三连修复 → `deb08a8` merge commit。
 
-**我拒绝沿用它**：该 verdict 评审的是**不含任何本批修复**的基线，
-拿它授权推送 145 文件/+10179−5450 的改动，就是**以 A 的评审冒充 B 的批准** ——
-与本批删除的假证据（#31/#32/#49）同一种病。
+### CI 说明（账单事故留档）
 
-**用户裁决 = 方案 A**：commit 留本地，用户自行补跑 `code-walkthrough` 后推送。
-`origin/master` 仍为 `5d6a919`，故推送将是**干净快进**，无冲突风险。
+- PR #71 最后一轮 CI（run 38293010782）**所有 job 2 秒内被拒、未启动**，注解：`The job was not started because recent account payments have failed or your spending limit needs to be increased.`——属 GitHub 账户计费问题（个人免费 Actions 分钟额度或 spending limit），非代码问题。
+- 处置：三处 CI 失败根因（broad-except 基线 29→31、假 pipeline kwarg、secrets baseline 新指纹）已由 `31a8fb6` 修复并本地全量验证（pre-commit 全绿）；合并凭本地门禁放行，CI 恢复后建议对 master 补跑一次全量验证（workflow_dispatch 触发即可）。
 
-## 门禁与回归（提交后、干净树）
+### 遗留手动项
 
-| 项 | 结果 |
-|---|---|
-| 全量回归 | **2555 passed, 2 skipped, 93 deselected, 0 failed / 89.08% / exit 0** |
-| `ruff check src/ tests/ scripts/` | All checks passed! |
-| `ruff format --check src/ tests/ scripts/` | 367 files already formatted |
-| `mypy src/` | Success: 134 source files |
-| `mypy scripts/` | Success: 45 source files |
-| `tests/test_gate_mypy_scope.py` | 16 passed |
-
-## 结构性问题：同一形态第 3 次出现
-
-`xp-gate` 证据文件是**单份、跨 sprint 复用**且新 sprint 不清空，本批撞了三次：
-
-| 阶段 | 文件 | 处置 |
-|---|---|---|
-| Phase 2 | `requirements-reviewed.json` | 审计型 `--skip-evidence` |
-| Phase 4 | `test-alignment-report.json` | 审计型 `--skip-evidence` |
-| **SHIP** | `.code-walkthrough-result.json` | **无此开关** ⇒ 推送被硬锁死 |
-
-⇒ 建议给 `pre-push` 增加与 `phase-transition` 对等的审计型绕过，
-判据应锁"**绕过必须留痕**"而非"必须重跑"。已记入 `output/ship-push-blocker.md` §7。
+- **AC-9**：真实故障单 `11844486` 复跑（凭据门控，`DEVCLOUD_TOKEN` 需刷新；此前尝试 AuthenticationError at client.py:289）。复跑产物应含脚本证据或含完整 probe_chain 的缺口声明。
+- **#69 组织性门槛**：团队群通报外部调用方（别名移除 + 八键语义）。
