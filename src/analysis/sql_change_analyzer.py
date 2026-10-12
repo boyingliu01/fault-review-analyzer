@@ -81,7 +81,7 @@ _CLASSIFY_RULES: tuple[tuple[SqlStatementCategory, re.Pattern[str]], ...] = (
         # 排除约束/索引关键词——防 ADD CHECK/UNIQUE/KEY 被兜底误吞污染类别计数
         re.compile(
             r"\bADD\s+(?:COLUMN\s+[`\"\[]?\w"
-            r"|(?!COLUMN\b|CONSTRAINT\b|PRIMARY\b|FOREIGN\b|UNIQUE\b|CHECK\b|INDEX\b|KEY\b)[`\"\[]?\w)",
+            r"|(?!COLUMN\b|CONSTRAINT\b|PRIMARY\b|FOREIGN\b|UNIQUE\b|CHECK\b|INDEX\b|KEY\b|FULLTEXT\b|SPATIAL\b)[`\"\[]?\w)",
             re.I,
         ),
     ),
