@@ -19,7 +19,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 from loguru import logger
 
-from src.analyzer.pipeline import AnalysisPipeline, PipelineConfig
+from src.analyzer.pipeline import (
+    STAGE_FETCH,
+    AnalysisPipeline,
+    PipelineConfig,
+)
 from src.api.models import TaskInfo
 from src.config.manager import ConfigManager
 
@@ -144,7 +148,12 @@ class TestPipelinePersistsAnalysis:
 
     @pytest.mark.asyncio
     async def test_empty_payload_skips_persist(self, tmp_path) -> None:
-        """分析步骤全被 mock ⇒ 无实质字段 ⇒ 空 payload 不得写空行。"""
+        """分析步骤全被 mock ⇒ 无实质字段 ⇒ 只落 stage_status（#26 REQ-3 执行元数据）。
+
+        #26 起 stage_status 是 run_single 必然产出的执行状态元信息，属于**应落库**
+        的产物（report generate 读侧按同名字段渲染徽标）——"空 payload 不写行"的
+        判据随之收窄为：除 stage_status 外无实质分析字段时，payload 只含 stage_status。
+        """
         with ExitStack() as stack:
             pipeline, cache_manager, mocks = self._enter_stack(stack, True, tmp_path)
             mocks["_fetch_task_data"].return_value = _task_info()
@@ -153,7 +162,10 @@ class TestPipelinePersistsAnalysis:
             result = await pipeline.run_single(12345)
 
             assert result.error == ""
-            cache_manager.save_analysis.assert_not_called()
+            cache_manager.save_analysis.assert_called_once()
+            payload = cache_manager.save_analysis.call_args.args[1]
+            assert set(payload) == {"stage_status"}, f"多落了非预期字段: {sorted(payload)}"
+            assert payload["stage_status"][STAGE_FETCH] == "success"
 
     @pytest.mark.asyncio
     async def test_write_failure_degrades_with_task_id_in_log(self, tmp_path) -> None:

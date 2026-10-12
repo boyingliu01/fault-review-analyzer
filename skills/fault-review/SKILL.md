@@ -38,9 +38,11 @@ fault-review <urId> --fresh              # 忽略本地缓存，强制重拉重�
 
 - `review_<urId>.json` — 单一渲染载荷，四种格式同源；顶层键
   `task_data / labels / root_causes / violations / standard_matches / code_change_analysis
-  / conclusion_review / delphi_review / improvements / degradations / metadata`
+  / conclusion_review / delphi_review / improvements / degradations / stage_status / metadata`
 - `review_<urId>.html` — 同一份内容的人读版本，顶部在**有降级时**渲染"证据缺口"区块，
-  页脚带边界声明
+  各章节头带阶段状态徽标（success/no_material/degraded/failed），页脚带边界声明
+- `stage_status`（六阶段执行状态，机器可判）：`failed` 的辅助阶段对应章节不可采信；
+  `degraded` = 在降级状态下得出；`no_material` = 该阶段无素材（非问题）。详见使用说明 §5.1
 - 退出码：`0` 成功 / `1` 配置校验未通过或分析失败 / `2` 参数用法错误或缺 LLM 凭据 /
   `3` 内部渲染缺失
 

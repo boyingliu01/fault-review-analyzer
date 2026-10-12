@@ -62,6 +62,8 @@ SINGLE_PAYLOAD_KEYS = {
     "delphi_review",
     # #32/#49：证据缺口清单（本次是在缺哪类证据的情况下得出结论）——四种格式同源。
     "degradations",
+    # #26 REQ-3：六阶段执行状态元信息（机器可判；空 dict = 老缓存）——四种格式同源。
+    "stage_status",
     "metadata",
 }
 
@@ -278,6 +280,25 @@ class TestSingleHtmlAndMarkdownSurface:
         assert "<script>alert" not in html
         assert "&lt;script&gt;" in html
         assert "A &amp; B" in html
+
+    def test_html_renders_stage_status_badges(self) -> None:
+        """阶段状态徽标（#26 REQ-3）：有状态时章节头渲染对应徽标；无状态时不渲染。
+
+        轻量断言（技术评审 R3 minor）：锁徽标类名与值出现即可，不锁整段布局。
+        """
+        html = ReportGenerator().generate_single(
+            _task_data(),
+            format=ReportFormat.HTML,
+            stage_status={"fetch": "success", "code_change": "degraded", "rules": "failed"},
+            **FULL_KWARGS,  # type: ignore[arg-type]
+        )
+        assert "badge badge-success" in html and ">success</span>" in html
+        assert "badge badge-degraded" in html and ">degraded</span>" in html
+        assert "badge badge-failed" in html and ">failed</span>" in html
+        assert ">no_material</span>" not in html, "未出现的取值不得渲染（CSS 类定义不算）"
+
+        bare = ReportGenerator().generate_single(_task_data(), format=ReportFormat.HTML)
+        assert '<span class="badge' not in bare, "stage_status 为空（老缓存）时不得渲染任何徽标"
 
     def test_markdown_does_not_escape(self) -> None:
         """Markdown 里 & < 必须原样出，被 HTML 转义就毁了报告可读性。"""

@@ -47,7 +47,9 @@ _NOQA_RE: Final = re.compile(
 _MIN_REASON_CHARS: Final = 8
 
 # 批次6 取证基线：analyzer 域 20 处 `except Exception` + 4 处 `except BaseException`。
-_EXPECTED_BLIND_EXCEPTS: Final = 25
+# #26 REQ-3（2026-10-12）+4：run_single 阶段边界新增——analysis 必需阶段标记后上抛
+# 1 处、辅助阶段/两域 Delphi 复审局部捕获 3 处（均有理由豁免且 logger 处置）。
+_EXPECTED_BLIND_EXCEPTS: Final = 29
 
 
 def _broad_except_lines(path: Path) -> list[int]:
@@ -134,7 +136,10 @@ class TestBlindExceptCarriesReason:
         silent: list[str] = []
         for path in _scoped_files():
             for lineno, body, name in _blind_except_sites(path):
-                if "logger." in body or "raise " in body:
+                # `raise\b` 而不是 `"raise "`：裸 `raise`（单独一行）后面没有空格，
+                # 旧判断把"就地裸上抛"这种 docstring 明列的合格处置漏判成 silent
+                # （#26 REQ-3 在 run_single 的 analysis 必需阶段边界首次踩中）。
+                if "logger." in body or re.search(r"\braise\b", body):
                     continue
                 if name and re.search(rf"\b{re.escape(name)}\b", body):
                     continue
