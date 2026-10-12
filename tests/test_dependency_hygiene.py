@@ -127,6 +127,8 @@ def _eagerly_imported_modules(path: Path) -> set[str]:
 class TestSingleTaskDependencyBoundary:
     """单任务分析入口不得引入聚类/embedding 重型依赖。"""
 
+    # @test REQ-69-1 数据库模型变更证据（#51/#69）
+    # @covers AC-69-1-1
     def test_import_analyzer_package_stays_light(self) -> None:
         loaded = _top_level_modules_after_import("import src.analyzer")
 
@@ -601,17 +603,16 @@ class TestDeclarationLayerMatchesRuntimeBoundary:
         """#26 的交付形态是"pip 包 + 一个命令"，入口没注册就等于没分发面。
 
         v0.7.0 命令名迁移（fault-review-single → fault-review）后主名断言换成
-        fault-review；旧名保留为 deprecated 别名（同一入口对象），别名断言留在
-        这里直到别名移除（独立 issue 追踪），防止"文档还在教旧名而脚本已消失"。
+        fault-review；v0.8.0（#69）起 deprecated 别名 fault-review-single 已移除，
+        只保主名与 fault-review-check 两个入口。
         """
         scripts = _load_pyproject()["project"]["scripts"]
         assert scripts.get("fault-review") == "src.cli.review_entry:app", (
             f"fault-review 当前指向 {scripts.get('fault-review')!r}；"
             "skill 的使用说明与 SKILL.md 都按这个命令名写，改指向得同步文档"
         )
-        assert scripts.get("fault-review-single") == "src.cli.review_entry:app", (
-            "deprecated 别名 fault-review-single 提前消失：移除前需确认使用说明/"
-            "SKILL.md 不再引用旧名，并同步删除本断言"
+        assert "fault-review-single" not in scripts, (
+            "deprecated 别名 fault-review-single 已在 v0.8.0（#69）移除，不得回潮"
         )
 
 

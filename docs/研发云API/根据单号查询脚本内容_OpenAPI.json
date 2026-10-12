@@ -1,6 +1,6 @@
 {
   "_source": "https://dev.iwhalecloud.com/openapi/doc.html (研发云开放API v0.1.0, 2026-10-12 提取)",
-  "_note": "issue #51 判据1 取数契约：数据库模型变更脚本（SQL 脚本）按单号/分支/关键词三条取数路径。鉴权同现有 client：Authorization 头。",
+  "_note": "issue #51 判据1 取数契约：数据库模型变更脚本（SQL 脚本）按单号/分支/关键词三条取数路径。鉴权同现有 client：Authorization 头；系统 Token 需另加 X-Operate-User-Code 头（个人 Token 不需要）。所有 $ref 已解引用内联。 回退链第③级补充 main-trunk-list（主从单关系）。",
   "endpoints": {
     "GET /devspace/rpc/v3/task/{taskNo}/sql": {
       "tags": [
@@ -35,7 +35,85 @@
                   "data": {
                     "type": "array",
                     "items": {
-                      "$ref": "#/components/schemas/ApiSqlDetailRespDto"
+                      "type": "object",
+                      "description": "脚本详情",
+                      "properties": {
+                        "dbType": {
+                          "type": "string",
+                          "description": "数据库类型"
+                        },
+                        "scripTypeName": {
+                          "type": "string",
+                          "description": "脚本分类"
+                        },
+                        "isRed": {
+                          "type": "string",
+                          "description": "是否红标脚本：Y-是，N-否"
+                        },
+                        "isRollBack": {
+                          "type": "string",
+                          "description": "是否回滚脚本：Y-是，N-否"
+                        },
+                        "sqlContent": {
+                          "type": "string",
+                          "description": "脚本内容"
+                        },
+                        "comments": {
+                          "type": "string",
+                          "description": "脚本备注"
+                        },
+                        "updateDate": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "最新更新时间"
+                        },
+                        "createUserDto": {
+                          "type": "object",
+                          "description": "用户信息",
+                          "properties": {
+                            "userId": {
+                              "type": "integer",
+                              "format": "int32",
+                              "description": "用户ID"
+                            },
+                            "userName": {
+                              "type": "string",
+                              "description": "姓名"
+                            },
+                            "userCode": {
+                              "type": "string",
+                              "description": "工号"
+                            },
+                            "state": {
+                              "type": "string",
+                              "description": "状态"
+                            }
+                          }
+                        },
+                        "updateUserDto": {
+                          "type": "object",
+                          "description": "用户信息",
+                          "properties": {
+                            "userId": {
+                              "type": "integer",
+                              "format": "int32",
+                              "description": "用户ID"
+                            },
+                            "userName": {
+                              "type": "string",
+                              "description": "姓名"
+                            },
+                            "userCode": {
+                              "type": "string",
+                              "description": "工号"
+                            },
+                            "state": {
+                              "type": "string",
+                              "description": "状态"
+                            }
+                          }
+                        }
+                      }
                     }
                   },
                   "code": {
@@ -181,7 +259,103 @@
                   "data": {
                     "type": "array",
                     "items": {
-                      "$ref": "#/components/schemas/ApiTaskSqlRespDto"
+                      "type": "object",
+                      "description": "任务单脚本详情对象",
+                      "properties": {
+                        "taskNo": {
+                          "type": "string",
+                          "description": "单号"
+                        },
+                        "taskTitle": {
+                          "type": "string",
+                          "description": "标题"
+                        },
+                        "sqlDetailRespDtoList": {
+                          "type": "array",
+                          "description": "脚本列表",
+                          "items": {
+                            "type": "object",
+                            "description": "脚本详情",
+                            "properties": {
+                              "dbType": {
+                                "type": "string",
+                                "description": "数据库类型"
+                              },
+                              "scripTypeName": {
+                                "type": "string",
+                                "description": "脚本分类"
+                              },
+                              "isRed": {
+                                "type": "string",
+                                "description": "是否红标脚本：Y-是，N-否"
+                              },
+                              "isRollBack": {
+                                "type": "string",
+                                "description": "是否回滚脚本：Y-是，N-否"
+                              },
+                              "sqlContent": {
+                                "type": "string",
+                                "description": "脚本内容"
+                              },
+                              "comments": {
+                                "type": "string",
+                                "description": "脚本备注"
+                              },
+                              "updateDate": {
+                                "type": "string",
+                                "format": "date-time",
+                                "description": "最新更新时间"
+                              },
+                              "createUserDto": {
+                                "type": "object",
+                                "description": "用户信息",
+                                "properties": {
+                                  "userId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "用户ID"
+                                  },
+                                  "userName": {
+                                    "type": "string",
+                                    "description": "姓名"
+                                  },
+                                  "userCode": {
+                                    "type": "string",
+                                    "description": "工号"
+                                  },
+                                  "state": {
+                                    "type": "string",
+                                    "description": "状态"
+                                  }
+                                }
+                              },
+                              "updateUserDto": {
+                                "type": "object",
+                                "description": "用户信息",
+                                "properties": {
+                                  "userId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "用户ID"
+                                  },
+                                  "userName": {
+                                    "type": "string",
+                                    "description": "姓名"
+                                  },
+                                  "userCode": {
+                                    "type": "string",
+                                    "description": "工号"
+                                  },
+                                  "state": {
+                                    "type": "string",
+                                    "description": "状态"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
                     }
                   },
                   "code": {
@@ -310,7 +484,103 @@
                   "data": {
                     "type": "array",
                     "items": {
-                      "$ref": "#/components/schemas/ApiTaskSqlRespDto"
+                      "type": "object",
+                      "description": "任务单脚本详情对象",
+                      "properties": {
+                        "taskNo": {
+                          "type": "string",
+                          "description": "单号"
+                        },
+                        "taskTitle": {
+                          "type": "string",
+                          "description": "标题"
+                        },
+                        "sqlDetailRespDtoList": {
+                          "type": "array",
+                          "description": "脚本列表",
+                          "items": {
+                            "type": "object",
+                            "description": "脚本详情",
+                            "properties": {
+                              "dbType": {
+                                "type": "string",
+                                "description": "数据库类型"
+                              },
+                              "scripTypeName": {
+                                "type": "string",
+                                "description": "脚本分类"
+                              },
+                              "isRed": {
+                                "type": "string",
+                                "description": "是否红标脚本：Y-是，N-否"
+                              },
+                              "isRollBack": {
+                                "type": "string",
+                                "description": "是否回滚脚本：Y-是，N-否"
+                              },
+                              "sqlContent": {
+                                "type": "string",
+                                "description": "脚本内容"
+                              },
+                              "comments": {
+                                "type": "string",
+                                "description": "脚本备注"
+                              },
+                              "updateDate": {
+                                "type": "string",
+                                "format": "date-time",
+                                "description": "最新更新时间"
+                              },
+                              "createUserDto": {
+                                "type": "object",
+                                "description": "用户信息",
+                                "properties": {
+                                  "userId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "用户ID"
+                                  },
+                                  "userName": {
+                                    "type": "string",
+                                    "description": "姓名"
+                                  },
+                                  "userCode": {
+                                    "type": "string",
+                                    "description": "工号"
+                                  },
+                                  "state": {
+                                    "type": "string",
+                                    "description": "状态"
+                                  }
+                                }
+                              },
+                              "updateUserDto": {
+                                "type": "object",
+                                "description": "用户信息",
+                                "properties": {
+                                  "userId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "用户ID"
+                                  },
+                                  "userName": {
+                                    "type": "string",
+                                    "description": "姓名"
+                                  },
+                                  "userCode": {
+                                    "type": "string",
+                                    "description": "工号"
+                                  },
+                                  "state": {
+                                    "type": "string",
+                                    "description": "状态"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
                     }
                   },
                   "code": {
@@ -388,6 +658,1735 @@
       ],
       "x-order": {
         "order": "2"
+      },
+      "parameters": [
+        {
+          "name": "X-Operate-User-Code",
+          "in": "header",
+          "description": "使用系统Token需要添加调用接口的操作人工号，个人Token不需要添加"
+        }
+      ]
+    },
+    "POST /devspace/rpc/v3/task/main-trunk-list": {
+      "tags": [
+        "事务单管理"
+      ],
+      "summary": "批量查询主从单关系",
+      "description": "根据任务单号列表批量查询每个单的主从单（排除自身），包含任务基本信息/任务类型/产品分支信息; 最多返回300条数据,超过会做截断处理",
+      "operationId": "queryMainTrunkList",
+      "requestBody": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "description": "批量查询主从单关系请求",
+              "properties": {
+                "taskNoList": {
+                  "type": "array",
+                  "description": "任务单号列表，最大300条，超过会做截断处理",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "taskNoList"
+              ]
+            }
+          }
+        },
+        "required": true
+      },
+      "responses": {
+        "200": {
+          "description": "OK",
+          "content": {
+            "*/*": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "data": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "description": "主从单查询结果",
+                      "properties": {
+                        "taskNo": {
+                          "type": "string",
+                          "description": "入参任务单号"
+                        },
+                        "relatedTaskList": {
+                          "type": "array",
+                          "description": "该任务的主从单列表（排除自身），包含任务基本信息/任务类型/产品分支信息",
+                          "items": {
+                            "type": "object",
+                            "description": "单子详情对象",
+                            "properties": {
+                              "apiTask": {
+                                "type": "object",
+                                "description": "单子基本信息",
+                                "properties": {
+                                  "taskId": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "单子ID：主键"
+                                  },
+                                  "taskNo": {
+                                    "type": "string",
+                                    "description": "编号"
+                                  },
+                                  "taskTitle": {
+                                    "type": "string",
+                                    "description": "标题"
+                                  },
+                                  "projectId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "项目空间"
+                                  },
+                                  "taskFlowStageId": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "状态ID"
+                                  },
+                                  "taskPriId": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "优先级"
+                                  },
+                                  "patchId": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "版本ID"
+                                  },
+                                  "parentTaskId": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "父单ID"
+                                  },
+                                  "beginDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "开始时间"
+                                  },
+                                  "endDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "结束时间"
+                                  },
+                                  "ownerUserId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "当前处理人ID"
+                                  },
+                                  "createUserId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "创建人ID"
+                                  },
+                                  "createdDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "创建时间"
+                                  },
+                                  "comments": {
+                                    "type": "string",
+                                    "description": "描述"
+                                  },
+                                  "finishFlag": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "是否完成：0-在途，1-正常关闭，2-异常关闭"
+                                  },
+                                  "finishDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "关闭时间"
+                                  },
+                                  "productModuleId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "应用模块ID"
+                                  },
+                                  "taskSrc": {
+                                    "type": "string",
+                                    "description": "单子类型"
+                                  },
+                                  "taskClassification": {
+                                    "type": "string",
+                                    "description": "领域"
+                                  },
+                                  "zmpProjectId": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "项目"
+                                  },
+                                  "expectWorkMinutes": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "预估工时（分钟）"
+                                  },
+                                  "regressionCount": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "回退次数"
+                                  },
+                                  "expectPublishDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "计划发布时间"
+                                  },
+                                  "expectOnlineDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "计划上线时间（SP Date）"
+                                  },
+                                  "productVersionId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "产品版本ID"
+                                  },
+                                  "contractProjectId": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "合同项目"
+                                  },
+                                  "sccbWorkMinutes": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "SSC预估工时（分钟）"
+                                  },
+                                  "branchVersionId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "产品分支ID"
+                                  },
+                                  "storyPoint": {
+                                    "type": "string",
+                                    "description": "故事点"
+                                  },
+                                  "frontWorkMinutes": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "预估前端工时（分钟）"
+                                  },
+                                  "isCommitCode": {
+                                    "type": "string",
+                                    "description": "是否提交代码：Y-是，N/空-否"
+                                  }
+                                }
+                              },
+                              "parentTask": {
+                                "type": "object",
+                                "description": "单子基本信息",
+                                "properties": {
+                                  "taskId": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "单子ID：主键"
+                                  },
+                                  "taskNo": {
+                                    "type": "string",
+                                    "description": "编号"
+                                  },
+                                  "taskTitle": {
+                                    "type": "string",
+                                    "description": "标题"
+                                  },
+                                  "projectId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "项目空间"
+                                  },
+                                  "taskFlowStageId": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "状态ID"
+                                  },
+                                  "taskPriId": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "优先级"
+                                  },
+                                  "patchId": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "版本ID"
+                                  },
+                                  "parentTaskId": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "父单ID"
+                                  },
+                                  "beginDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "开始时间"
+                                  },
+                                  "endDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "结束时间"
+                                  },
+                                  "ownerUserId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "当前处理人ID"
+                                  },
+                                  "createUserId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "创建人ID"
+                                  },
+                                  "createdDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "创建时间"
+                                  },
+                                  "comments": {
+                                    "type": "string",
+                                    "description": "描述"
+                                  },
+                                  "finishFlag": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "是否完成：0-在途，1-正常关闭，2-异常关闭"
+                                  },
+                                  "finishDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "关闭时间"
+                                  },
+                                  "productModuleId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "应用模块ID"
+                                  },
+                                  "taskSrc": {
+                                    "type": "string",
+                                    "description": "单子类型"
+                                  },
+                                  "taskClassification": {
+                                    "type": "string",
+                                    "description": "领域"
+                                  },
+                                  "zmpProjectId": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "项目"
+                                  },
+                                  "expectWorkMinutes": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "预估工时（分钟）"
+                                  },
+                                  "regressionCount": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "回退次数"
+                                  },
+                                  "expectPublishDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "计划发布时间"
+                                  },
+                                  "expectOnlineDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "计划上线时间（SP Date）"
+                                  },
+                                  "productVersionId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "产品版本ID"
+                                  },
+                                  "contractProjectId": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "合同项目"
+                                  },
+                                  "sccbWorkMinutes": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "SSC预估工时（分钟）"
+                                  },
+                                  "branchVersionId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "产品分支ID"
+                                  },
+                                  "storyPoint": {
+                                    "type": "string",
+                                    "description": "故事点"
+                                  },
+                                  "frontWorkMinutes": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "预估前端工时（分钟）"
+                                  },
+                                  "isCommitCode": {
+                                    "type": "string",
+                                    "description": "是否提交代码：Y-是，N/空-否"
+                                  }
+                                }
+                              },
+                              "taskTypeDto": {
+                                "type": "object",
+                                "description": "单子类型：需求，任务，缺陷，跟踪单等各个类型",
+                                "properties": {
+                                  "code": {
+                                    "type": "string",
+                                    "description": "类型编码"
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "description": "类型名称"
+                                  }
+                                }
+                              },
+                              "apiTaskFlowStage": {
+                                "type": "object",
+                                "description": "单子状态信息",
+                                "properties": {
+                                  "taskFlowStageId": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "状态标识：主键"
+                                  },
+                                  "stageName": {
+                                    "type": "string",
+                                    "description": "状态名称"
+                                  },
+                                  "stageType": {
+                                    "type": "string",
+                                    "description": "状态类型"
+                                  },
+                                  "stageCode": {
+                                    "type": "string",
+                                    "description": "状态编码"
+                                  },
+                                  "isRegression": {
+                                    "type": "string",
+                                    "description": "是否返工状态：Y-是，其他值-否"
+                                  }
+                                }
+                              },
+                              "ownerUserDto": {
+                                "type": "object",
+                                "description": "用户信息",
+                                "properties": {
+                                  "userId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "用户ID"
+                                  },
+                                  "userName": {
+                                    "type": "string",
+                                    "description": "姓名"
+                                  },
+                                  "userCode": {
+                                    "type": "string",
+                                    "description": "工号"
+                                  },
+                                  "state": {
+                                    "type": "string",
+                                    "description": "状态"
+                                  }
+                                }
+                              },
+                              "apiProductVersionDto": {
+                                "type": "object",
+                                "description": "产品版本/发布包对象",
+                                "properties": {
+                                  "productVersionId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "产品版本/发布包Id"
+                                  },
+                                  "productVersionCode": {
+                                    "type": "string",
+                                    "description": "产品版本/发布包名称"
+                                  },
+                                  "classType": {
+                                    "type": "string",
+                                    "description": "产品版本/发布包类型，V-代表产品版本，D-代表发布包"
+                                  },
+                                  "productDto": {
+                                    "type": "object",
+                                    "description": "产品/解决方案对象",
+                                    "properties": {
+                                      "productId": {
+                                        "type": "integer",
+                                        "format": "int64",
+                                        "description": "产品/解决方案id"
+                                      },
+                                      "productName": {
+                                        "type": "string",
+                                        "description": "产品/解决方案名称"
+                                      },
+                                      "classType": {
+                                        "type": "string",
+                                        "description": "产品/解决方案类型， P-代表产品，D-代表解决方案"
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "apiBranchVersionDto": {
+                                "type": "object",
+                                "description": "产品分支信息",
+                                "properties": {
+                                  "branchVersionId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "产品分支标志"
+                                  },
+                                  "branchName": {
+                                    "type": "string",
+                                    "description": "产品分支名称"
+                                  },
+                                  "isMain": {
+                                    "type": "string",
+                                    "description": "是否主分支：Y是，其他值：否"
+                                  },
+                                  "productVersionId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "归属产品版本标志"
+                                  },
+                                  "cmoCode": {
+                                    "type": "string",
+                                    "description": "CMO工号"
+                                  },
+                                  "devUserCode": {
+                                    "type": "string",
+                                    "description": "分支负责人工号"
+                                  },
+                                  "mainBranchId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "所属主产品分支标志：Trunk产品分支才有该属性值"
+                                  }
+                                }
+                              },
+                              "productModuleDto": {
+                                "type": "object",
+                                "description": "应用模块",
+                                "properties": {
+                                  "projectId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "项目标志"
+                                  },
+                                  "productModuleId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "应用模块标志"
+                                  },
+                                  "productModuleName": {
+                                    "type": "string",
+                                    "description": "应用模块名称"
+                                  },
+                                  "repoId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "应用模块归属仓库标志"
+                                  },
+                                  "repoName": {
+                                    "type": "string",
+                                    "description": "应用模块归属仓库名称"
+                                  },
+                                  "repoOwner": {
+                                    "type": "string",
+                                    "description": "应用模块归属仓库组织"
+                                  },
+                                  "repoUrl": {
+                                    "type": "string",
+                                    "description": "应用模块归属仓库URL"
+                                  },
+                                  "branchVersionId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "所属产品分支标识"
+                                  },
+                                  "branchVersionName": {
+                                    "type": "string",
+                                    "description": "所属产品分支名称"
+                                  },
+                                  "productVersionId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "所属产品版本标识"
+                                  }
+                                }
+                              },
+                              "apiUserStoryEdoDto": {
+                                "type": "object",
+                                "description": "需求eDo扩展信息",
+                                "properties": {
+                                  "background": {
+                                    "type": "string",
+                                    "description": "需求背景"
+                                  },
+                                  "keyPoints": {
+                                    "type": "string",
+                                    "description": "需求要点"
+                                  },
+                                  "review": {
+                                    "type": "string",
+                                    "description": "会议纪要"
+                                  }
+                                }
+                              },
+                              "taskActionDtoList": {
+                                "type": "array",
+                                "description": "操作历史",
+                                "items": {
+                                  "type": "object",
+                                  "description": "操作历史对象",
+                                  "properties": {
+                                    "comment": {
+                                      "type": "boolean",
+                                      "description": "是否评论"
+                                    },
+                                    "adTaskAction": {
+                                      "type": "object",
+                                      "description": "操作历史明细",
+                                      "properties": {
+                                        "taskId": {
+                                          "type": "integer",
+                                          "format": "int64",
+                                          "description": "任务标识"
+                                        },
+                                        "actionId": {
+                                          "type": "integer",
+                                          "format": "int32",
+                                          "description": "操作类型"
+                                        },
+                                        "fieldName": {
+                                          "type": "string",
+                                          "description": "操作类型为2的时候，设置具体的修改字段名称"
+                                        },
+                                        "oldValue": {
+                                          "type": "string",
+                                          "description": "修改之前的旧值标识"
+                                        },
+                                        "oldValueDesc": {
+                                          "type": "string",
+                                          "description": "修改之前的旧值描述：如果oldValue是某个外键标识，这里是翻译名称"
+                                        },
+                                        "newValue": {
+                                          "type": "string",
+                                          "description": "修改之后的新值标识"
+                                        },
+                                        "newValueDesc": {
+                                          "type": "string",
+                                          "description": "修改之前的新值描述：如果newValue是某个外键标识，这里是翻译名称"
+                                        },
+                                        "createUserId": {
+                                          "type": "integer",
+                                          "format": "int32",
+                                          "description": "操作人标识：可以参考父对象中的createUserDto"
+                                        },
+                                        "createdDate": {
+                                          "type": "string",
+                                          "format": "date-time",
+                                          "description": "操作时间"
+                                        },
+                                        "comments": {
+                                          "type": "string",
+                                          "description": "操作描述"
+                                        }
+                                      }
+                                    },
+                                    "createUserDto": {
+                                      "type": "object",
+                                      "description": "用户信息",
+                                      "properties": {
+                                        "userId": {
+                                          "type": "integer",
+                                          "format": "int32",
+                                          "description": "用户ID"
+                                        },
+                                        "userName": {
+                                          "type": "string",
+                                          "description": "姓名"
+                                        },
+                                        "userCode": {
+                                          "type": "string",
+                                          "description": "工号"
+                                        },
+                                        "state": {
+                                          "type": "string",
+                                          "description": "状态"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "devCaseDtoList": {
+                                "type": "array",
+                                "description": "自测说明列表",
+                                "items": {
+                                  "type": "object",
+                                  "description": "单子用例详情：自测说明和测试用例",
+                                  "properties": {
+                                    "taskRelaId": {
+                                      "type": "integer",
+                                      "format": "int64",
+                                      "description": "单子与用例的关联标识：主键"
+                                    },
+                                    "testCaseDto": {
+                                      "type": "object",
+                                      "properties": {
+                                        "testCaseId": {
+                                          "type": "integer",
+                                          "format": "int64"
+                                        },
+                                        "testCaseTitle": {
+                                          "type": "string"
+                                        },
+                                        "caseType": {
+                                          "type": "integer",
+                                          "format": "int32"
+                                        },
+                                        "caseLevel": {
+                                          "type": "integer",
+                                          "format": "int32"
+                                        },
+                                        "enterType": {
+                                          "type": "string"
+                                        },
+                                        "editorType": {
+                                          "type": "string"
+                                        },
+                                        "caseCode": {
+                                          "type": "string"
+                                        },
+                                        "planName": {
+                                          "type": "string"
+                                        },
+                                        "groupId": {
+                                          "type": "integer",
+                                          "format": "int32"
+                                        },
+                                        "state": {
+                                          "type": "integer",
+                                          "format": "int32"
+                                        },
+                                        "tmCaseAuditState": {
+                                          "type": "integer",
+                                          "format": "int32"
+                                        },
+                                        "precondition": {
+                                          "type": "string"
+                                        },
+                                        "stepList": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "stepId": {
+                                                "type": "integer",
+                                                "format": "int64"
+                                              },
+                                              "caseId": {
+                                                "type": "integer",
+                                                "format": "int32"
+                                              },
+                                              "seqId": {
+                                                "type": "integer",
+                                                "format": "int32"
+                                              },
+                                              "setpDesc": {
+                                                "type": "string"
+                                              },
+                                              "result": {
+                                                "type": "string"
+                                              },
+                                              "actualResult": {
+                                                "type": "string"
+                                              },
+                                              "status": {
+                                                "type": "integer",
+                                                "format": "int32"
+                                              }
+                                            }
+                                          }
+                                        },
+                                        "note": {
+                                          "type": "string"
+                                        },
+                                        "testerUserDto": {
+                                          "type": "object",
+                                          "description": "用户信息",
+                                          "properties": {
+                                            "userId": {
+                                              "type": "integer",
+                                              "format": "int32",
+                                              "description": "用户ID"
+                                            },
+                                            "userName": {
+                                              "type": "string",
+                                              "description": "姓名"
+                                            },
+                                            "userCode": {
+                                              "type": "string",
+                                              "description": "工号"
+                                            },
+                                            "state": {
+                                              "type": "string",
+                                              "description": "状态"
+                                            }
+                                          }
+                                        },
+                                        "commonFileDtoList": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "description": "文件对象",
+                                            "properties": {
+                                              "fileName": {
+                                                "type": "string",
+                                                "description": "文件名称:xx.jar，包含后缀名"
+                                              },
+                                              "filePath": {
+                                                "type": "string",
+                                                "description": "文件路径：/xx/xx/xx.jar，相对路径，前面需要拼接研发云域名才能访问"
+                                              },
+                                              "fileSize": {
+                                                "type": "integer",
+                                                "format": "int64",
+                                                "description": "文件大小:bytes"
+                                              }
+                                            }
+                                          }
+                                        },
+                                        "angle": {
+                                          "type": "integer",
+                                          "format": "int32"
+                                        },
+                                        "belong": {
+                                          "type": "boolean"
+                                        },
+                                        "tagList": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "tagId": {
+                                                "type": "integer",
+                                                "format": "int64"
+                                              },
+                                              "tagName": {
+                                                "type": "string"
+                                              },
+                                              "color": {
+                                                "type": "string"
+                                              },
+                                              "comments": {
+                                                "type": "string"
+                                              },
+                                              "state": {
+                                                "type": "string"
+                                              },
+                                              "moduleType": {
+                                                "type": "string"
+                                              },
+                                              "createUserId": {
+                                                "type": "integer",
+                                                "format": "int32"
+                                              },
+                                              "createdDate": {
+                                                "type": "string",
+                                                "format": "date-time"
+                                              },
+                                              "tagType": {
+                                                "type": "string"
+                                              },
+                                              "relaId": {
+                                                "type": "integer",
+                                                "format": "int64"
+                                              }
+                                            }
+                                          }
+                                        },
+                                        "autotestCaseList": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "projectCaseId": {
+                                                "type": "integer",
+                                                "format": "int32"
+                                              },
+                                              "autotestCaseInstanceId": {
+                                                "type": "integer",
+                                                "format": "int32"
+                                              },
+                                              "planCaseId": {
+                                                "type": "integer",
+                                                "format": "int32"
+                                              },
+                                              "caseName": {
+                                                "type": "string"
+                                              },
+                                              "casePath": {
+                                                "type": "string"
+                                              },
+                                              "autotestProjectId": {
+                                                "type": "integer",
+                                                "format": "int32"
+                                              },
+                                              "projectName": {
+                                                "type": "string"
+                                              },
+                                              "autotestCaseInstanceState": {
+                                                "type": "integer",
+                                                "format": "int32"
+                                              },
+                                              "caseCreateDate": {
+                                                "type": "string",
+                                                "format": "date-time"
+                                              }
+                                            }
+                                          }
+                                        },
+                                        "influenceScope": {
+                                          "type": "string"
+                                        },
+                                        "enInfluenceScope": {
+                                          "type": "string"
+                                        },
+                                        "change": {
+                                          "type": "string"
+                                        },
+                                        "enChange": {
+                                          "type": "string"
+                                        },
+                                        "updateTime": {
+                                          "type": "string",
+                                          "format": "date-time"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "testCaseDtoList": {
+                                "type": "array",
+                                "description": "测试用例列表",
+                                "items": {
+                                  "type": "object",
+                                  "description": "单子用例详情：自测说明和测试用例",
+                                  "properties": {
+                                    "taskRelaId": {
+                                      "type": "integer",
+                                      "format": "int64",
+                                      "description": "单子与用例的关联标识：主键"
+                                    },
+                                    "testCaseDto": {
+                                      "type": "object",
+                                      "properties": {
+                                        "testCaseId": {
+                                          "type": "integer",
+                                          "format": "int64"
+                                        },
+                                        "testCaseTitle": {
+                                          "type": "string"
+                                        },
+                                        "caseType": {
+                                          "type": "integer",
+                                          "format": "int32"
+                                        },
+                                        "caseLevel": {
+                                          "type": "integer",
+                                          "format": "int32"
+                                        },
+                                        "enterType": {
+                                          "type": "string"
+                                        },
+                                        "editorType": {
+                                          "type": "string"
+                                        },
+                                        "caseCode": {
+                                          "type": "string"
+                                        },
+                                        "planName": {
+                                          "type": "string"
+                                        },
+                                        "groupId": {
+                                          "type": "integer",
+                                          "format": "int32"
+                                        },
+                                        "state": {
+                                          "type": "integer",
+                                          "format": "int32"
+                                        },
+                                        "tmCaseAuditState": {
+                                          "type": "integer",
+                                          "format": "int32"
+                                        },
+                                        "precondition": {
+                                          "type": "string"
+                                        },
+                                        "stepList": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "stepId": {
+                                                "type": "integer",
+                                                "format": "int64"
+                                              },
+                                              "caseId": {
+                                                "type": "integer",
+                                                "format": "int32"
+                                              },
+                                              "seqId": {
+                                                "type": "integer",
+                                                "format": "int32"
+                                              },
+                                              "setpDesc": {
+                                                "type": "string"
+                                              },
+                                              "result": {
+                                                "type": "string"
+                                              },
+                                              "actualResult": {
+                                                "type": "string"
+                                              },
+                                              "status": {
+                                                "type": "integer",
+                                                "format": "int32"
+                                              }
+                                            }
+                                          }
+                                        },
+                                        "note": {
+                                          "type": "string"
+                                        },
+                                        "testerUserDto": {
+                                          "type": "object",
+                                          "description": "用户信息",
+                                          "properties": {
+                                            "userId": {
+                                              "type": "integer",
+                                              "format": "int32",
+                                              "description": "用户ID"
+                                            },
+                                            "userName": {
+                                              "type": "string",
+                                              "description": "姓名"
+                                            },
+                                            "userCode": {
+                                              "type": "string",
+                                              "description": "工号"
+                                            },
+                                            "state": {
+                                              "type": "string",
+                                              "description": "状态"
+                                            }
+                                          }
+                                        },
+                                        "commonFileDtoList": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "description": "文件对象",
+                                            "properties": {
+                                              "fileName": {
+                                                "type": "string",
+                                                "description": "文件名称:xx.jar，包含后缀名"
+                                              },
+                                              "filePath": {
+                                                "type": "string",
+                                                "description": "文件路径：/xx/xx/xx.jar，相对路径，前面需要拼接研发云域名才能访问"
+                                              },
+                                              "fileSize": {
+                                                "type": "integer",
+                                                "format": "int64",
+                                                "description": "文件大小:bytes"
+                                              }
+                                            }
+                                          }
+                                        },
+                                        "angle": {
+                                          "type": "integer",
+                                          "format": "int32"
+                                        },
+                                        "belong": {
+                                          "type": "boolean"
+                                        },
+                                        "tagList": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "tagId": {
+                                                "type": "integer",
+                                                "format": "int64"
+                                              },
+                                              "tagName": {
+                                                "type": "string"
+                                              },
+                                              "color": {
+                                                "type": "string"
+                                              },
+                                              "comments": {
+                                                "type": "string"
+                                              },
+                                              "state": {
+                                                "type": "string"
+                                              },
+                                              "moduleType": {
+                                                "type": "string"
+                                              },
+                                              "createUserId": {
+                                                "type": "integer",
+                                                "format": "int32"
+                                              },
+                                              "createdDate": {
+                                                "type": "string",
+                                                "format": "date-time"
+                                              },
+                                              "tagType": {
+                                                "type": "string"
+                                              },
+                                              "relaId": {
+                                                "type": "integer",
+                                                "format": "int64"
+                                              }
+                                            }
+                                          }
+                                        },
+                                        "autotestCaseList": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "projectCaseId": {
+                                                "type": "integer",
+                                                "format": "int32"
+                                              },
+                                              "autotestCaseInstanceId": {
+                                                "type": "integer",
+                                                "format": "int32"
+                                              },
+                                              "planCaseId": {
+                                                "type": "integer",
+                                                "format": "int32"
+                                              },
+                                              "caseName": {
+                                                "type": "string"
+                                              },
+                                              "casePath": {
+                                                "type": "string"
+                                              },
+                                              "autotestProjectId": {
+                                                "type": "integer",
+                                                "format": "int32"
+                                              },
+                                              "projectName": {
+                                                "type": "string"
+                                              },
+                                              "autotestCaseInstanceState": {
+                                                "type": "integer",
+                                                "format": "int32"
+                                              },
+                                              "caseCreateDate": {
+                                                "type": "string",
+                                                "format": "date-time"
+                                              }
+                                            }
+                                          }
+                                        },
+                                        "influenceScope": {
+                                          "type": "string"
+                                        },
+                                        "enInfluenceScope": {
+                                          "type": "string"
+                                        },
+                                        "change": {
+                                          "type": "string"
+                                        },
+                                        "enChange": {
+                                          "type": "string"
+                                        },
+                                        "updateTime": {
+                                          "type": "string",
+                                          "format": "date-time"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "taskDocDtoList": {
+                                "type": "array",
+                                "description": "HLD&LLD文档",
+                                "items": {
+                                  "type": "object",
+                                  "description": "任务文档返回对象",
+                                  "properties": {
+                                    "adTaskDoc": {
+                                      "type": "object",
+                                      "description": "文档明细",
+                                      "properties": {
+                                        "taskDocId": {
+                                          "type": "integer",
+                                          "format": "int64",
+                                          "description": "主键"
+                                        },
+                                        "taskId": {
+                                          "type": "integer",
+                                          "format": "int64",
+                                          "description": "任务标识"
+                                        },
+                                        "docType": {
+                                          "type": "string",
+                                          "description": "文档类型：HLD，LLD"
+                                        },
+                                        "content": {
+                                          "type": "string",
+                                          "description": "文档内容"
+                                        },
+                                        "createUserId": {
+                                          "type": "integer",
+                                          "format": "int32",
+                                          "description": "创建人"
+                                        },
+                                        "createdDate": {
+                                          "type": "string",
+                                          "format": "date-time",
+                                          "description": "创建时间"
+                                        },
+                                        "updateUserId": {
+                                          "type": "integer",
+                                          "format": "int32",
+                                          "description": "更新人"
+                                        },
+                                        "updateDate": {
+                                          "type": "string",
+                                          "format": "date-time",
+                                          "description": "更新时间"
+                                        },
+                                        "source": {
+                                          "type": "string",
+                                          "description": "内容来源，AI表示AI生成"
+                                        }
+                                      }
+                                    },
+                                    "createUserDto": {
+                                      "type": "object",
+                                      "description": "用户信息",
+                                      "properties": {
+                                        "userId": {
+                                          "type": "integer",
+                                          "format": "int32",
+                                          "description": "用户ID"
+                                        },
+                                        "userName": {
+                                          "type": "string",
+                                          "description": "姓名"
+                                        },
+                                        "userCode": {
+                                          "type": "string",
+                                          "description": "工号"
+                                        },
+                                        "state": {
+                                          "type": "string",
+                                          "description": "状态"
+                                        }
+                                      }
+                                    },
+                                    "sourceTaskInfo": {
+                                      "type": "object",
+                                      "properties": {
+                                        "taskId": {
+                                          "type": "integer",
+                                          "format": "int64",
+                                          "description": "任务ID"
+                                        },
+                                        "taskNo": {
+                                          "type": "string",
+                                          "description": "任务单号"
+                                        },
+                                        "taskTitle": {
+                                          "type": "string",
+                                          "description": "任务标题"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "apiAttachDtoList": {
+                                "type": "array",
+                                "description": "HLD&LLD文档",
+                                "items": {
+                                  "type": "object",
+                                  "description": "附件信息",
+                                  "properties": {
+                                    "fileName": {
+                                      "type": "string",
+                                      "description": "文件名称"
+                                    },
+                                    "fileSize": {
+                                      "type": "integer",
+                                      "format": "int64",
+                                      "description": "文件大小：单位是Byte"
+                                    },
+                                    "filePath": {
+                                      "type": "string",
+                                      "description": "文件相对路径：绝对路径请自己添加域名前缀https://dev.iwhalecloud.com/"
+                                    },
+                                    "createdDate": {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "description": "创建时间"
+                                    }
+                                  }
+                                }
+                              },
+                              "createUserDto": {
+                                "type": "object",
+                                "description": "用户信息",
+                                "properties": {
+                                  "userId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "用户ID"
+                                  },
+                                  "userName": {
+                                    "type": "string",
+                                    "description": "姓名"
+                                  },
+                                  "userCode": {
+                                    "type": "string",
+                                    "description": "工号"
+                                  },
+                                  "state": {
+                                    "type": "string",
+                                    "description": "状态"
+                                  }
+                                }
+                              },
+                              "apiTaskImpactDto": {
+                                "type": "object",
+                                "description": "影响说明",
+                                "properties": {
+                                  "changeContent": {
+                                    "type": "string",
+                                    "description": "修改内容"
+                                  },
+                                  "changeContentEn": {
+                                    "type": "string",
+                                    "description": "修改内容(英文)"
+                                  },
+                                  "bizImpact": {
+                                    "type": "string",
+                                    "description": "业务影响说明"
+                                  },
+                                  "bizImpactEn": {
+                                    "type": "string",
+                                    "description": "业务影响说明(英文)"
+                                  },
+                                  "projectImpact": {
+                                    "type": "string",
+                                    "description": "其他项目影响说明"
+                                  },
+                                  "projectImpactEn": {
+                                    "type": "string",
+                                    "description": "其他项目影响说明(英文)"
+                                  }
+                                }
+                              },
+                              "apiTaskConfigDto": {
+                                "type": "object",
+                                "description": "变更说明",
+                                "properties": {
+                                  "comments": {
+                                    "type": "string",
+                                    "description": "业务配置变更"
+                                  },
+                                  "menuComments": {
+                                    "type": "string",
+                                    "description": "菜单项变更"
+                                  },
+                                  "apigComments": {
+                                    "type": "string",
+                                    "description": "网管接口变更"
+                                  },
+                                  "webuiComments": {
+                                    "type": "string",
+                                    "description": "界面元素变更"
+                                  },
+                                  "flowComments": {
+                                    "type": "string",
+                                    "description": "构建流程变更"
+                                  }
+                                }
+                              },
+                              "featureBuildHisList": {
+                                "type": "array",
+                                "description": "特性分支构建历史列表",
+                                "items": {
+                                  "type": "object",
+                                  "description": "代码分支构建历史",
+                                  "properties": {
+                                    "ciFlowInstId": {
+                                      "type": "integer",
+                                      "format": "int32",
+                                      "description": "流程实例Id"
+                                    },
+                                    "ciFlowId": {
+                                      "type": "integer",
+                                      "format": "int32",
+                                      "description": "流程Id"
+                                    },
+                                    "ciFlowName": {
+                                      "type": "string",
+                                      "description": "流程名称"
+                                    },
+                                    "ciFlowInstBeginDate": {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "description": "构建开始时间"
+                                    },
+                                    "ciFlowInstEndDate": {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "description": "构建结束时间"
+                                    },
+                                    "ciFlowInstRunState": {
+                                      "type": "string",
+                                      "description": "构建结果。RUNNING-运行中，SUCCESS-成功，FAILED-失败"
+                                    }
+                                  }
+                                }
+                              },
+                              "apiTaskFieldDtoList": {
+                                "type": "array",
+                                "description": "自定义属性",
+                                "items": {
+                                  "type": "object",
+                                  "description": "任务自定义属性",
+                                  "properties": {
+                                    "customFieldId": {
+                                      "type": "integer",
+                                      "format": "int64",
+                                      "description": "自定义属性id"
+                                    },
+                                    "projectFieldId": {
+                                      "type": "integer",
+                                      "format": "int64",
+                                      "description": "自定义属性项目化后id"
+                                    },
+                                    "taskFieldId": {
+                                      "type": "integer",
+                                      "format": "int64",
+                                      "description": "自定义属性task取值id"
+                                    },
+                                    "fieldName": {
+                                      "type": "string",
+                                      "description": "自定义属性名称"
+                                    },
+                                    "fieldValue": {
+                                      "type": "string",
+                                      "description": "自定义属性值"
+                                    }
+                                  }
+                                }
+                              },
+                              "apiProjectDto": {
+                                "type": "object",
+                                "description": "项目空间信息",
+                                "properties": {
+                                  "projectId": {
+                                    "type": "integer",
+                                    "format": "int32",
+                                    "description": "项目空间ID"
+                                  },
+                                  "projectName": {
+                                    "type": "string",
+                                    "description": "项目空间名称"
+                                  }
+                                }
+                              },
+                              "zmpProject": {
+                                "type": "object",
+                                "description": "项目信息",
+                                "properties": {
+                                  "zmpProjectId": {
+                                    "type": "integer",
+                                    "format": "int64",
+                                    "description": "项目ID"
+                                  },
+                                  "zmpProjectName": {
+                                    "type": "string",
+                                    "description": "项目名称"
+                                  }
+                                }
+                              },
+                              "apiTaskPlanDto": {
+                                "type": "object",
+                                "description": "处理计划",
+                                "properties": {
+                                  "designEndDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "设计截止时间"
+                                  },
+                                  "auditEndDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "评审截止时间"
+                                  },
+                                  "devEndDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "开发截止时间"
+                                  },
+                                  "testEndDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "测试截止时间"
+                                  },
+                                  "designFinishDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "设计完成时间"
+                                  },
+                                  "auditFinishDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "评审完成时间"
+                                  },
+                                  "devFinishDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "开发完成时间"
+                                  },
+                                  "testFinishDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "测试完成时间"
+                                  },
+                                  "designUserDto": {
+                                    "type": "object",
+                                    "description": "用户信息",
+                                    "properties": {
+                                      "userId": {
+                                        "type": "integer",
+                                        "format": "int32",
+                                        "description": "用户ID"
+                                      },
+                                      "userName": {
+                                        "type": "string",
+                                        "description": "姓名"
+                                      },
+                                      "userCode": {
+                                        "type": "string",
+                                        "description": "工号"
+                                      },
+                                      "state": {
+                                        "type": "string",
+                                        "description": "状态"
+                                      }
+                                    }
+                                  },
+                                  "auditUserDto": {
+                                    "type": "object",
+                                    "description": "用户信息",
+                                    "properties": {
+                                      "userId": {
+                                        "type": "integer",
+                                        "format": "int32",
+                                        "description": "用户ID"
+                                      },
+                                      "userName": {
+                                        "type": "string",
+                                        "description": "姓名"
+                                      },
+                                      "userCode": {
+                                        "type": "string",
+                                        "description": "工号"
+                                      },
+                                      "state": {
+                                        "type": "string",
+                                        "description": "状态"
+                                      }
+                                    }
+                                  },
+                                  "devUserDto": {
+                                    "type": "object",
+                                    "description": "用户信息",
+                                    "properties": {
+                                      "userId": {
+                                        "type": "integer",
+                                        "format": "int32",
+                                        "description": "用户ID"
+                                      },
+                                      "userName": {
+                                        "type": "string",
+                                        "description": "姓名"
+                                      },
+                                      "userCode": {
+                                        "type": "string",
+                                        "description": "工号"
+                                      },
+                                      "state": {
+                                        "type": "string",
+                                        "description": "状态"
+                                      }
+                                    }
+                                  },
+                                  "testUserDto": {
+                                    "type": "object",
+                                    "description": "用户信息",
+                                    "properties": {
+                                      "userId": {
+                                        "type": "integer",
+                                        "format": "int32",
+                                        "description": "用户ID"
+                                      },
+                                      "userName": {
+                                        "type": "string",
+                                        "description": "姓名"
+                                      },
+                                      "userCode": {
+                                        "type": "string",
+                                        "description": "工号"
+                                      },
+                                      "state": {
+                                        "type": "string",
+                                        "description": "状态"
+                                      }
+                                    }
+                                  },
+                                  "codeViewUserDto": {
+                                    "type": "object",
+                                    "description": "用户信息",
+                                    "properties": {
+                                      "userId": {
+                                        "type": "integer",
+                                        "format": "int32",
+                                        "description": "用户ID"
+                                      },
+                                      "userName": {
+                                        "type": "string",
+                                        "description": "姓名"
+                                      },
+                                      "userCode": {
+                                        "type": "string",
+                                        "description": "工号"
+                                      },
+                                      "state": {
+                                        "type": "string",
+                                        "description": "状态"
+                                      }
+                                    }
+                                  },
+                                  "expectPublishDate": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "计划发布时间"
+                                  }
+                                }
+                              },
+                              "apiProjectSettingDto": {
+                                "type": "object",
+                                "description": "项目空间设置信息",
+                                "properties": {
+                                  "isTesterCase": {
+                                    "type": "string",
+                                    "description": "是否区分自测说明和测试用例:Y区分，N不区分"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "msg": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "finalMessage": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "429": {
+          "description": "Too Many Requests",
+          "content": {
+            "*/*": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "data": {},
+                  "code": {
+                    "type": "string"
+                  },
+                  "msg": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "finalMessage": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "503": {
+          "description": "Service Unavailable",
+          "content": {
+            "*/*": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "data": {},
+                  "code": {
+                    "type": "string"
+                  },
+                  "msg": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "finalMessage": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "security": [
+        {
+          "Authorization": []
+        }
+      ],
+      "x-order": {
+        "order": "39"
       },
       "parameters": [
         {

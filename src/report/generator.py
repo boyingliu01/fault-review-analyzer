@@ -208,6 +208,41 @@ DEFAULT_TEMPLATE = """# 故障复盘分析报告
 {% endif %}
 {% endif %}
 
+{%- if sql_change_summary %}
+## 数据库脚本证据
+
+数据库模型变更脚本的确定性解析结果（不含脚本原文，脱敏口径见使用说明 §5.1）：
+
+{% if sql_change_summary.category_counts %}
+### 语句类别
+
+| 类别 | 语句数 |
+| --- | --- |
+{% for category, count in sql_change_summary.category_counts.items() %}
+| {{ category }} | {{ count }} |
+{% endfor %}
+{% endif %}
+
+{% if sql_change_summary.tables %}
+- 涉及表: {{ sql_change_summary.tables | join(', ') }}
+{% endif %}
+{% if sql_change_summary.columns %}
+- 涉及列: {{ sql_change_summary.columns | join(', ') }}
+{% endif %}
+- 回滚脚本数: {{ sql_change_summary.rollback_count }}
+- 语句总数: {{ sql_change_summary.statement_count }}
+
+{% if sql_probe_chain %}
+### 取数回退链
+
+| 级别 | 单号 | 结果 | 说明 |
+| --- | --- | --- | --- |
+{% for attempt in sql_probe_chain %}
+| {{ attempt.level }} | {{ attempt.request }} | {{ attempt.outcome }} | {{ attempt.detail }} |
+{% endfor %}
+{% endif %}
+{% endif %}
+
 {% if violations %}
 ## 规范违规检测
 
@@ -543,6 +578,45 @@ h3 { color: #4a5568; }
 {% endif %}</div>
 {% endif %}
 
+{%- if sql_change_summary %}
+<div class="section">
+<h2>数据库脚本证据{{ stage_badge('sql_evidence') }}</h2>
+<p class="meta">数据库模型变更脚本的确定性解析结果（不含脚本原文，脱敏口径见使用说明 §5.1）：</p>
+{% if sql_change_summary.category_counts %}
+<h3>语句类别</h3>
+<table>
+<thead><tr><th>类别</th><th>语句数</th></tr></thead>
+<tbody>
+{% for category, count in sql_change_summary.category_counts.items() %}
+<tr><td>{{ category }}</td><td>{{ count }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+<ul>
+{% if sql_change_summary.tables %}
+<li>涉及表: {{ sql_change_summary.tables | join(', ') }}</li>
+{% endif %}
+{% if sql_change_summary.columns %}
+<li>涉及列: {{ sql_change_summary.columns | join(', ') }}</li>
+{% endif %}
+<li>回滚脚本数: {{ sql_change_summary.rollback_count }}</li>
+<li>语句总数: {{ sql_change_summary.statement_count }}</li>
+</ul>
+{% if sql_probe_chain %}
+<h3>取数回退链</h3>
+<table>
+<thead><tr><th>级别</th><th>单号</th><th>结果</th><th>说明</th></tr></thead>
+<tbody>
+{% for attempt in sql_probe_chain %}
+<tr><td>{{ attempt.level }}</td><td>{{ attempt.request }}</td><td>{{ attempt.outcome }}</td><td>{{ attempt.detail }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+</div>
+{% endif %}
+
 {% if violations %}
 <div class="section">
 <h2>规范违规检测{{ stage_badge('rules') }}</h2>
@@ -765,6 +839,8 @@ def build_single_report_payload(
     degradations: Iterable[Any] | None = None,
     standards_match_mode: str | None = None,
     stage_status: dict[str, str] | None = None,
+    sql_change_summary: dict[str, Any] | None = None,
+    sql_probe_chain: list[dict[str, Any]] | None = None,
     generated_at: str = "",
 ) -> dict[str, Any]:
     """单故障报告的唯一渲染载荷。
@@ -791,6 +867,12 @@ def build_single_report_payload(
     `success | no_material | degraded | failed`），机器可判——Agent 按它决定产物
     可不可直接采信；与 `degradations`（人读注记）互补。缺省 `{}`：老缓存/旧调用点
     读出来没有这个字段，HTML 徽标与 JSON 键都按空处理。
+
+    `sql_change_summary` / `sql_probe_chain`（#51）是数据库脚本证据的两块：前者是
+    确定性解析事实（类别计数/涉及表/列/回滚脚本计数/语句总数），后者是三级回退链
+    的逐级留痕。脱敏边界（设计 R-6）：原始 `sql_content` 只进内网 LLM 通道与
+    `--debug` 日志，**不进任何渲染载荷**。缺省 None/[]：老缓存读出来没有键，
+    「数据库脚本证据」整节不出现。
     """
     normalized_causes = [
         {**rc, "evidence": normalize_evidence(rc.get("evidence"))} for rc in (root_causes or [])
@@ -828,6 +910,8 @@ def build_single_report_payload(
         "delphi_review": delphi_review,
         "degradations": normalize_degradations(degradations),
         "stage_status": stage_status or {},
+        "sql_change_summary": sql_change_summary,
+        "sql_probe_chain": sql_probe_chain or [],
         "metadata": {"generated_at": generated_at, "disclaimer": REVIEW_DISCLAIMER},
     }
 
@@ -883,6 +967,8 @@ class ReportGenerator:
         degradations: Iterable[Any] | None = None,
         standards_match_mode: str | None = None,
         stage_status: dict[str, str] | None = None,
+        sql_change_summary: dict[str, Any] | None = None,
+        sql_probe_chain: list[dict[str, Any]] | None = None,
     ) -> str:
         """Generate a single task analysis report."""
         payload = build_single_report_payload(
@@ -900,6 +986,8 @@ class ReportGenerator:
             degradations=degradations,
             standards_match_mode=standards_match_mode,
             stage_status=stage_status,
+            sql_change_summary=sql_change_summary,
+            sql_probe_chain=sql_probe_chain,
             generated_at=self._get_timestamp(),
         )
 

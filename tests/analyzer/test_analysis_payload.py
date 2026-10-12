@@ -13,11 +13,15 @@
 
 from __future__ import annotations
 
+from src.analysis.sql_change_analyzer import SqlChangeSummary
 from src.analyzer.pipeline import PipelineResult, analysis_payload
 from src.cli.commands.report import _ANALYSIS_FIELDS
+from src.core.models import SqlProbeAttempt
 
 
 class TestPayloadMapping:
+    # @test REQ-51-2 数据库模型变更证据（#51/#69）
+    # @covers AC-51-2-1
     def test_full_result_maps_every_result_side_field(self) -> None:
         result = PipelineResult(
             task_id=50001,
@@ -32,6 +36,8 @@ class TestPayloadMapping:
             delphi_review={"rounds": 1},
             improvements=[{"action": "a"}],
             stage_status={"fetch": "success", "analysis": "success"},
+            sql_change_summary=SqlChangeSummary(statement_count=2),
+            sql_probe_chain=[SqlProbeAttempt(level="fault", request="50001", outcome="hit")],
         )
         payload = analysis_payload(result)
         expected = {"segments"} | {k for k in _ANALYSIS_FIELDS if k != "segments"}

@@ -112,6 +112,45 @@ h3 { color: #4a5568; }
 {% endif %}</div>
 {% endif %}
 
+{%- if sql_change_summary %}
+<div class="section">
+<h2>数据库脚本证据{{ stage_badge('sql_evidence') }}</h2>
+<p class="meta">数据库模型变更脚本的确定性解析结果（不含脚本原文，脱敏口径见使用说明 §5.1）：</p>
+{% if sql_change_summary.category_counts %}
+<h3>语句类别</h3>
+<table>
+<thead><tr><th>类别</th><th>语句数</th></tr></thead>
+<tbody>
+{% for category, count in sql_change_summary.category_counts.items() %}
+<tr><td>{{ category }}</td><td>{{ count }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+<ul>
+{% if sql_change_summary.tables %}
+<li>涉及表: {{ sql_change_summary.tables | join(', ') }}</li>
+{% endif %}
+{% if sql_change_summary.columns %}
+<li>涉及列: {{ sql_change_summary.columns | join(', ') }}</li>
+{% endif %}
+<li>回滚脚本数: {{ sql_change_summary.rollback_count }}</li>
+<li>语句总数: {{ sql_change_summary.statement_count }}</li>
+</ul>
+{% if sql_probe_chain %}
+<h3>取数回退链</h3>
+<table>
+<thead><tr><th>级别</th><th>单号</th><th>结果</th><th>说明</th></tr></thead>
+<tbody>
+{% for attempt in sql_probe_chain %}
+<tr><td>{{ attempt.level }}</td><td>{{ attempt.request }}</td><td>{{ attempt.outcome }}</td><td>{{ attempt.detail }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+</div>
+{% endif %}
+
 {% if violations %}
 <div class="section">
 <h2>规范违规检测{{ stage_badge('rules') }}</h2>
