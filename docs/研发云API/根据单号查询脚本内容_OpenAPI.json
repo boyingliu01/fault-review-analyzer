@@ -1,0 +1,401 @@
+{
+  "_source": "https://dev.iwhalecloud.com/openapi/doc.html (研发云开放API v0.1.0, 2026-10-12 提取)",
+  "_note": "issue #51 判据1 取数契约：数据库模型变更脚本（SQL 脚本）按单号/分支/关键词三条取数路径。鉴权同现有 client：Authorization 头。",
+  "endpoints": {
+    "GET /devspace/rpc/v3/task/{taskNo}/sql": {
+      "tags": [
+        "任务脚本"
+      ],
+      "summary": "根据单号查询脚本内容",
+      "description": "查询任务特性分支上提交的所有SQL脚本（含回滚脚本），包括脚本文件名、脚本内容、提交信息",
+      "operationId": "qryApiSqlDetailRespDtoListByTaskNo",
+      "parameters": [
+        {
+          "name": "taskNo",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "X-Operate-User-Code",
+          "in": "header",
+          "description": "使用系统Token需要添加调用接口的操作人工号，个人Token不需要添加"
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "OK",
+          "content": {
+            "*/*": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "data": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ApiSqlDetailRespDto"
+                    }
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "msg": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "finalMessage": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "429": {
+          "description": "Too Many Requests",
+          "content": {
+            "*/*": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "data": {},
+                  "code": {
+                    "type": "string"
+                  },
+                  "msg": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "finalMessage": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "503": {
+          "description": "Service Unavailable",
+          "content": {
+            "*/*": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "data": {},
+                  "code": {
+                    "type": "string"
+                  },
+                  "msg": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "finalMessage": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "security": [
+        {
+          "Authorization": []
+        }
+      ],
+      "x-order": {
+        "order": "1"
+      }
+    },
+    "POST /devspace/rpc/v3/task/branch-version-sql": {
+      "tags": [
+        "任务脚本"
+      ],
+      "summary": "查询产品分支任务单的脚本内容",
+      "description": "查询产品分支下指定时间范围内变更过的脚本内容。支持指定脚本更新时间范围，支持任务单关闭时间范围。指定产品分支名称必须唯一，不包含回滚脚本;最多只返回300条数据",
+      "operationId": "qryApiSqlQueryRespDtoListByBranchVersion",
+      "requestBody": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "description": "查询指定产品分支列表下指定时间范围内有变更的脚本列表",
+              "properties": {
+                "productVersionName": {
+                  "type": "string",
+                  "description": "产品版本名称：如果产品分支名称不唯一，可以同时传入产品版本名称用来配合确认唯一的产品分支"
+                },
+                "branchVersionName": {
+                  "type": "string",
+                  "description": "产品分支名称"
+                },
+                "startTime": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "脚本更新的开始时间:与任务关闭的开始时间两个参数至少传递一个。日期格式yyyy-MM-dd HH:mm:ss",
+                  "example": "2025-01-01 12:50:50"
+                },
+                "endTime": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "脚本更新的截止时间：不传默认为当前时间。日期格式yyyy-MM-dd HH:mm:ss",
+                  "example": "2025-01-01 12:50:50"
+                },
+                "taskCloseStartTime": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "任务关闭的开始时间:与脚本更新的开始时间两个参数至少传递一个。日期格式yyyy-MM-dd HH:mm:ss",
+                  "example": "2025-01-01 00:00:00"
+                },
+                "taskCloseEndTime": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "任务关闭的截止时间：不传默认为当前时间。日期格式yyyy-MM-dd HH:mm:ss",
+                  "example": "2025-02-01 00:00:00"
+                }
+              },
+              "required": [
+                "branchVersionName"
+              ]
+            }
+          }
+        },
+        "required": true
+      },
+      "responses": {
+        "200": {
+          "description": "OK",
+          "content": {
+            "*/*": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "data": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ApiTaskSqlRespDto"
+                    }
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "msg": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "finalMessage": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "429": {
+          "description": "Too Many Requests",
+          "content": {
+            "*/*": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "data": {},
+                  "code": {
+                    "type": "string"
+                  },
+                  "msg": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "finalMessage": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "503": {
+          "description": "Service Unavailable",
+          "content": {
+            "*/*": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "data": {},
+                  "code": {
+                    "type": "string"
+                  },
+                  "msg": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "finalMessage": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "security": [
+        {
+          "Authorization": []
+        }
+      ],
+      "x-order": {
+        "order": "3"
+      },
+      "parameters": [
+        {
+          "name": "X-Operate-User-Code",
+          "in": "header",
+          "description": "使用系统Token需要添加调用接口的操作人工号，个人Token不需要添加"
+        }
+      ]
+    },
+    "POST /devspace/rpc/v3/task/task-sql/search": {
+      "tags": [
+        "任务脚本"
+      ],
+      "summary": "根据脚本内容关键词搜索脚本",
+      "description": "支持模糊匹配脚本内容，返回匹配到的任务单及其下所有有效脚本（含回滚脚本），最多返回300个任务单的脚本数据列表",
+      "operationId": "searchApiTaskSqlListByKeyword",
+      "requestBody": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "description": "脚本关键词搜索请求",
+              "properties": {
+                "keyword": {
+                  "type": "string",
+                  "description": "搜索关键词"
+                },
+                "advancedSearch": {
+                  "type": "boolean",
+                  "description": "是否启用表达式搜索，不传递时默认 true"
+                }
+              },
+              "required": [
+                "keyword"
+              ]
+            }
+          }
+        },
+        "required": true
+      },
+      "responses": {
+        "200": {
+          "description": "OK",
+          "content": {
+            "*/*": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "data": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ApiTaskSqlRespDto"
+                    }
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "msg": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "finalMessage": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "429": {
+          "description": "Too Many Requests",
+          "content": {
+            "*/*": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "data": {},
+                  "code": {
+                    "type": "string"
+                  },
+                  "msg": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "finalMessage": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "503": {
+          "description": "Service Unavailable",
+          "content": {
+            "*/*": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "data": {},
+                  "code": {
+                    "type": "string"
+                  },
+                  "msg": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "finalMessage": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "security": [
+        {
+          "Authorization": []
+        }
+      ],
+      "x-order": {
+        "order": "2"
+      },
+      "parameters": [
+        {
+          "name": "X-Operate-User-Code",
+          "in": "header",
+          "description": "使用系统Token需要添加调用接口的操作人工号，个人Token不需要添加"
+        }
+      ]
+    }
+  }
+}
