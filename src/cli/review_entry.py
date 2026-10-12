@@ -15,7 +15,7 @@
    本模块只做参数、落盘和措辞。
 
 依赖面：本模块只 import 核心依赖集，不碰 `sentence-transformers` / `hdbscan` /
-`umap`（它们属 `[clustering]` extra，单故障复盘链路运行期不加载）。
+`umap`（它们属 `[batch]` extra，单故障复盘链路运行期不加载）。
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from src.config import ConfigManager
 
 app = typer.Typer(
-    name="fault-review-single",
+    name="fault-review",
     help="单个故障复盘分析：输入研发云单号，产出 JSON（给 LLM 读）+ HTML（给人读）",
     add_completion=False,
 )
@@ -167,7 +167,7 @@ def _skill_degradations(
 
     这里只陈述**执行事实**（本次走了哪条通道、跳过了哪一步），**不评价结论质量**：
     不给降级打分、不引入"产物可信度"字段（根因结论刻意不携带模型自评置信度，
-    见 `skills/fault-review-single/使用说明.md` §6.2）。
+    见 `skills/fault-review/使用说明.md` §6.2）。
 
     三处对应 issue #49 实测的三条降级路径：
 
@@ -369,6 +369,6 @@ def review(
 
 
 if __name__ == "__main__":
-    # 控制台脚本 `fault-review-single` 指向 `app`（typer 负责退出码），这里只是
+    # 控制台脚本 `fault-review` 指向 `app`（typer 负责退出码），这里只是
     # 让 `python -m src.cli.review_entry` 也能跑，不再多一个 `main()` 包装。
     app()

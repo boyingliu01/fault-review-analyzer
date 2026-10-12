@@ -1,14 +1,14 @@
-# Phase 1/6 PREP Summary — Sprint #67
+# Phase 1/6 PREP Summary — issue #26
 
-- **Sprint**: `sprint-20261009-01`（worktree 内 sprint-state 已由 sprint-init 重建）
-- **Worktree**: `.worktrees/sprint-20261009-01`（base = 6bac33d，master 已推送）
-- **Branch**: `sprint/2026-10-09-67`
-- **Task**: #67 analyze 产物不落库——写侧接线 + report generate 行为修正 + 双向锁测试 + 文档同步
-- **规模评估**: standard —— 跨 3 个模块（analyzer/cache 写侧、cli/commands/report 读侧行为、docs），不涉及 API 侧行为变更；4 条 AC。
-- **陈旧状态处理**: 归档 2026-10-03 遗留活跃 sprint `sprint-20261003-43`（--force，备份至 .sprint-history/）。
-- **待裁定（强制决策点）**: AC1 写侧方案 A vs B，见 decisions.md DR-001。
+- **Sprint**: `sprint-20261010-54`（sprint-init --force 已归档 #67 陈旧状态至 .sprint-history/）
+- **Worktree**: `.worktrees/sprint-20261010-201331`（base = e0fb9c5，master 已推送）
+- **Branch**: `sprint/2026-10-10-01`
+- **Task**: #26 单故障复盘能力封装为 skill（pip CLI 包 + SKILL.md 薄壳 + 依赖瘦身 + 全链路输出增强）
+- **规模评估**: complex —— 改动面跨依赖结构（langchain 删除 / analysis __init__ 懒加载 / sklearn 显式声明）、CLI 新入口（whalecloud/local_ 预设 + 双凭据）、报告输出链增强（现有 JSON/HTML 仅 5 字段，需补 Delphi 复核/违规/规范匹配/图片/diff）、SKILL.md + 使用手册。
+- **复用约束**: 直接复用 Orchestrator + 6 Handlers，禁止复制分析逻辑。
+- **明确不做**: 批量复盘/HDBSCAN；独立部署+研发云集成（M3 延后）；LLM 自评置信度。
 
 status: completed
 outputs: [worktree, branch, sprint-state.json]
-decisions: [归档陈旧 sprint 状态]
-next_phase_context: [AC1 方案裁定为 DESIGN 前置；#2 冒烟实测现象与建议判据在 issue 正文]
+decisions: [complex 分级走完整流水线；worktree 隔离；归档陈旧 sprint 状态]
+next_phase_context: [issue #26 预研事实 5 条可直接依赖；验收要点 5 条为 AC 草案来源]

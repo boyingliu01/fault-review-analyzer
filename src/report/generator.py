@@ -456,9 +456,20 @@ h3 { color: #4a5568; }
 .gap h2 { border-bottom: none; margin-top: 0; color: #8a6100; }
 .gap ul { margin: 8px 0 0 0; }
 .gap li { margin-bottom: 6px; }
+/* 阶段状态徽标（#26 REQ-3）：六阶段执行状态的机器可判枚举，同源呈现给人看。
+   degraded ≠ failed：前者是"在降级状态下得出"，后者是"这一步没有产出"。 */
+.badge { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 10px; margin-left: 8px; vertical-align: middle; border: 1px solid; }
+.badge-success { background: #e6f6e6; color: #1a7f37; border-color: #1a7f37; }
+.badge-no_material { background: #eef2f7; color: #57606a; border-color: #57606a; }
+.badge-degraded { background: #fff8e1; color: #9a6700; border-color: #9a6700; }
+.badge-failed { background: #ffebe9; color: #cf222e; border-color: #cf222e; }
 </style>
 </head>
 <body>
+{%- macro stage_badge(stage) -%}
+{%- set st = stage_status.get(stage) if stage_status else none -%}
+{%- if st -%}<span class="badge badge-{{ st }}">{{ st }}</span>{%- endif -%}
+{%- endmacro -%}
 <h1>故障复盘分析报告</h1>
 {% if degradations %}
 <div class="section">
@@ -474,7 +485,7 @@ h3 { color: #4a5568; }
 </div>
 {%- endif %}
 <div class="section">
-<h2>基本信息</h2>
+<h2>基本信息{{ stage_badge('fetch') }}</h2>
 <p><strong>任务ID:</strong> {{ task_id }}</p>
 <p><strong>标题:</strong> {{ title }}</p>
 <p><strong>概要:</strong> {{ summary }}</p>
@@ -482,7 +493,7 @@ h3 { color: #4a5568; }
 
 {% if segments %}
 <div class="section">
-<h2>故障详情</h2>
+<h2>故障详情{{ stage_badge('preprocess') }}</h2>
 {% for segment in segments %}
 <h3>{{ segment.type }}</h3>
 <p>{{ segment.content[:500] }}</p>
@@ -492,7 +503,7 @@ h3 { color: #4a5568; }
 
 {% if code_change_analysis %}
 <div class="section">
-<h2>代码变更分析</h2>
+<h2>代码变更分析{{ stage_badge('code_change') }}</h2>
 {% if code_change_analysis.summary %}
 <h3>变更概览</h3>
 <ul>
@@ -534,7 +545,7 @@ h3 { color: #4a5568; }
 
 {% if violations %}
 <div class="section">
-<h2>规范违规检测</h2>
+<h2>规范违规检测{{ stage_badge('rules') }}</h2>
 {% for violation in violations %}
 <div class="violation">
 <p><strong>[{{ violation.severity }}] {{ violation.rule_name }}{{ ' (' + violation.rule_id + ')' if violation.rule_id }}</strong>: {{ violation.message }}</p>
@@ -554,7 +565,7 @@ h3 { color: #4a5568; }
 
 {% if standards_section_visible %}
 <div class="section">
-<h2>规范匹配</h2>
+<h2>规范匹配{{ stage_badge('standards_match') }}</h2>
 <p>故障分析结论与研发规范库的语义匹配结果：</p>
 {% if standards_match_note %}
 <p class="violation">{{ standards_match_note }}</p>
@@ -575,7 +586,7 @@ h3 { color: #4a5568; }
 
 {% if labels %}
 <div class="section">
-<h2>分类标签</h2>
+<h2>分类标签{{ stage_badge('analysis') }}</h2>
 {% for label in labels %}
 <span class="label"><strong>{{ label.name }}</strong> ({{ label.category }}) - 置信度: {{ "%.0f%%"|format(label.confidence * 100) }}{% if label.description %} - {{ label.description }}{% endif %}</span>
 {% endfor %}
@@ -584,7 +595,7 @@ h3 { color: #4a5568; }
 
 {% if root_causes %}
 <div class="section">
-<h2>根因分析</h2>
+<h2>根因分析{{ stage_badge('analysis') }}</h2>
 {% for group in root_cause_groups %}
 <h3>{{ group.cause_type }}</h3>
 {% for cause in group.causes %}
@@ -609,7 +620,7 @@ h3 { color: #4a5568; }
 
 {% if conclusion_review %}
 <div class="section">
-<h2>结论域复审</h2>
+<h2>结论域复审{{ stage_badge('delphi_review') }}</h2>
 <p>多专家匿名共识裁决复盘结论（Delphi）：</p>
 {% if conclusion_review.conclusion_status == 'pending_rebuild' %}
 <p class="violation">⚠️ 本单复盘结论已全部被复审撤销，标记<strong>待人工重建</strong>（不自动重算）。</p>
@@ -628,7 +639,7 @@ h3 { color: #4a5568; }
 
 {% if delphi_review %}
 <div class="section">
-<h2>违规复审审计（Delphi）</h2>
+<h2>违规复审审计（Delphi）{{ stage_badge('delphi_review') }}</h2>
 <p class="meta">复审时间: {{ delphi_review.reviewed_at }} ｜ 方法: {{ delphi_review.method }} ｜ 专家: {{ delphi_review.reviewers | join(', ') }} ｜ 轮次上限: {{ delphi_review.max_rounds }}</p>
 {% for item in delphi_review.revoked or [] %}
 <div class="review"><p><strong>撤销 {{ item.rule_name or item.rule_id }}{{ ' (' + item.rule_id + ')' if item.rule_id and item.rule_name }}</strong>: {{ item.message }} — {{ item.delphi_verdict }}{% if item.delphi_reason %} ｜ {{ item.delphi_reason | truncate(200) }}{% endif %}</p></div>
@@ -641,7 +652,7 @@ h3 { color: #4a5568; }
 
 {% if improvements %}
 <div class="section">
-<h2>改进建议与行动项</h2>
+<h2>改进建议与行动项{{ stage_badge('analysis') }}</h2>
 {% for imp in improvements %}
 <div class="improvement">
 <p><strong>{{ loop.index }}. [{{ imp.priority }}] {{ imp.measure }}</strong></p>
@@ -753,6 +764,7 @@ def build_single_report_payload(
     improvements: list[dict[str, Any]] | None = None,
     degradations: Iterable[Any] | None = None,
     standards_match_mode: str | None = None,
+    stage_status: dict[str, str] | None = None,
     generated_at: str = "",
 ) -> dict[str, Any]:
     """单故障报告的唯一渲染载荷。
@@ -774,6 +786,11 @@ def build_single_report_payload(
     它决定"规范匹配"这一节**是否渲染**与**如何解释空结果**：
     `None` = 匹配阶段没跑（开关关闭或老缓存）⇒ 整节不出现；非 `None` ⇒ 节必须在，
     即使 `standard_matches` 为空。说明文案取自 `standards_wording`，模板只渲染变量。
+
+    `stage_status`（#26 REQ-3）是六阶段执行状态元信息（键 = 阶段名，值 =
+    `success | no_material | degraded | failed`），机器可判——Agent 按它决定产物
+    可不可直接采信；与 `degradations`（人读注记）互补。缺省 `{}`：老缓存/旧调用点
+    读出来没有这个字段，HTML 徽标与 JSON 键都按空处理。
     """
     normalized_causes = [
         {**rc, "evidence": normalize_evidence(rc.get("evidence"))} for rc in (root_causes or [])
@@ -810,6 +827,7 @@ def build_single_report_payload(
         "conclusion_review": conclusion_review,
         "delphi_review": delphi_review,
         "degradations": normalize_degradations(degradations),
+        "stage_status": stage_status or {},
         "metadata": {"generated_at": generated_at, "disclaimer": REVIEW_DISCLAIMER},
     }
 
@@ -864,6 +882,7 @@ class ReportGenerator:
         improvements: list[dict[str, Any]] | None = None,
         degradations: Iterable[Any] | None = None,
         standards_match_mode: str | None = None,
+        stage_status: dict[str, str] | None = None,
     ) -> str:
         """Generate a single task analysis report."""
         payload = build_single_report_payload(
@@ -880,6 +899,7 @@ class ReportGenerator:
             improvements=improvements,
             degradations=degradations,
             standards_match_mode=standards_match_mode,
+            stage_status=stage_status,
             generated_at=self._get_timestamp(),
         )
 

@@ -1,38 +1,56 @@
 {
- "mode": "requirements",
- "verdict": "APPROVED",
- "consensus_ratio": 1.0,
- "timestamp": "2026-10-09T05:30:00Z",
- "requirements_hash": "e6c90cdd11e83c812675b2d8cc60419ed706448f0256ceab06a7fb6c67e2557c",
- "head_commit": "6bac33d47aa9197223102b3951626eea575694fb",
- "context_file_used": ".sprint-state/decisions.md",
- "round": 2,
- "expert_verdicts": [
-  {
-   "role": "architecture",
-   "verdict": "APPROVED",
-   "confidence": 8,
-   "result_type": "delphi_expert_result",
-   "requested_model": "g-deepseek-v4-pro"
+  "mode": "requirements",
+  "verdict": "APPROVED",
+  "consensus_ratio": 1.0,
+  "timestamp": "2026-10-10T12:19:46Z",
+  "requirements_hash": "5cc784f285ccb7cbbeabf989cbe6c2d0d894795ec72c89dbaba7b8e10aac5c6d",
+  "head_commit": "e0fb9c5e36e19bd4df23581dda4b2aad51fdb79f",
+  "context_file_used": "CONTEXT.md",
+  "round": 2,
+  "expert_verdicts": [
+    {
+      "role": "architecture",
+      "verdict": "APPROVED",
+      "confidence": 9,
+      "result_type": "delphi_expert_result",
+      "requested_model": "deepseek-v4.1-flash"
+    },
+    {
+      "role": "technical",
+      "verdict": "APPROVED",
+      "confidence": 9,
+      "result_type": "delphi_expert_result",
+      "requested_model": "glm-5.3-flash"
+    },
+    {
+      "role": "feasibility",
+      "verdict": "APPROVED",
+      "confidence": 9,
+      "result_type": "delphi_expert_result",
+      "requested_model": "hy3"
+    }
+  ],
+  "requirements_statement": "issue#26 单故障复盘能力封装为 skill：pip CLI 包 + SKILL.md 薄壳，输入研发云任务单号，输出 JSON+HTML（字段级验收），分析链路全保留，依赖瘦身（删 langchain/懒加载 clustering），fail-fast 失败语义 + --check 自检，AC1-AC5 可程序化判定",
+  "gaps_found": [],
+  "rounds_used": 2,
+  "escalation_needed": false,
+  "round1_summary": {
+    "verdict": "GAPS_FOUND",
+    "consensus_gaps": [
+      "G1(critical): 失败路径未定义，Agent 会把空产物当结论发出",
+      "G2(critical): AC2 '内容不少于手工markdown' 不可程序化判定",
+      "G3(major): 用户画像/环境假设不全（Python版本/内网可达性/凭据渠道）"
+    ],
+    "resolution": "CONTEXT.md 增补：修订后 AC1-AC5 字段级断言、失败与降级语义（fail-fast/--check/无素材标注/嵌入降级/可观测性）、交付边界（同仓库/内网git直装/落盘约定/职责划分）、用户画像环境假设"
   },
-  {
-   "role": "technical",
-   "verdict": "APPROVED",
-   "confidence": 9,
-   "result_type": "delphi_expert_result",
-   "requested_model": "doubao-seed-2.0-pro"
-  },
-  {
-   "role": "feasibility",
-   "verdict": "APPROVED",
-   "confidence": 9,
-   "result_type": "delphi_expert_result",
-   "requested_model": "g-qwen3.7-plus"
-  }
- ],
- "requirements_statement": "#67 analyze→report 链路接通（方案 A，DR-001 用户裁定）：analyze 的分析产物经 pipeline 写侧落 cache.db 的 analysis 表（save_analysis/load_analysis，生命周期与工单行强绑定）；report generate 读侧改吃 analysis 记录，无分析产物保持 v0.5.1 止血行为（*_basic_report 另名落盘 + exit 1，批量默认严格 --allow-partial 宽松）；文档同步 AGENTS.md/report 提示语/ARCHITECTURE.md。需求来源：issue 正文即完整 AC 规格（现象/根因/4 条 AC/复现命令），AC1 二选一强制裁定点经用户显式决策（DR-001 方案 A）；专家 verdict 引用外部 Delphi 设计评审（3 专家 2 轮，A/B APPROVED + C 于 Round 2 意见交换后翻转 APPROVED，CI-01 升级为孤儿 GC 强绑定、CI-02 经核实为事实误报）。",
- "gaps_found": [],
- "rounds_used": 2,
- "escalation_needed": false,
- "notes": "证据重写于 2026-10-09（sprint-20261009-01），覆盖 sprint-20261003-43 旧残留。专家证据取自 .delphi-work/outcome-DESIGN67-r2-{A,B}.json 与 outcome-DESIGN67-r2-C2.json（whalecloud 网关，external channel）。R1 首轮 C 为 REQUEST_CHANGES，经设计升级（孤儿 GC）+ 事实 rebuttal（exit 1 行为系 v0.5.1 既有）后 Round 2 翻转。"
+  "remaining_minor_gaps_for_design": [
+    "退出码与部分产物交互：任一必需阶段失败时整体退出码与是否落盘部分产物的规则（建议：所需阶段全部成功或无素材→0；必需阶段失败→1）",
+    "嵌入服务 KEY 应标注为可选第三项（必需=DEVCLOUD_TOKEN+LLM API_KEY）",
+    "SKILL.md 须含消费侧契约：非零退出码即失败、不得转交产物",
+    "AC2 的②③④需显式声明复用现有单故障复盘能力（非新增分析维度）",
+    "--check 对嵌入服务探测失败输出警告而非错误退出",
+    "AC5 可预留本地使用日志最小钩子"
+  ],
+  "execution_verification": "参数级校准：三 model ID（deepseek-v4.1-flash / glm-5.3-flash / hy3）均被 WorkBuddy Agent 工具接受且子代理成功执行；专家 requested_model 自述如实。执行层验证待平台日志支持（WorkBuddy 审计日志无 per-request 模型路由记录），已按 delphi-review 技能 WorkBuddy 过渡验证标准注明。",
+  "notes": "证据重写于 2026-10-10（sprint-20261010-54，issue #26），覆盖 sprint-20261009-01（#67）旧残留。R1 三专家 GAPS_FOUND → CONTEXT.md 增补 → R2 三专家全 APPROVED（consensus 1.0）。"
 }
