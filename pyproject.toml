@@ -1,6 +1,6 @@
 [project]
 name = "fault-review-analyzer"
-version = "0.6.0"
+version = "0.7.0"
 description = "AI驱动的故障复盘分析工具"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -24,7 +24,8 @@ classifiers = [
 # 进到 run_single 全程不 import 向量化/聚类/降维，所以它们不进核心集
 # （torch 经 sentence-transformers 传递，实测单个故障复盘要白装 ~2GB）。
 # 聚类族（embedding 本地通道 + HDBSCAN + 降维 + 其 sklearn 后端）整体下沉到
-# extra `clustering`：批量分析、聚类、Streamlit 视图装它，单故障复盘不装。
+# extra `batch`（issue #26 评审定名：与"批量分析"语义对齐，替代旧名 `clustering`）：
+# 批量分析、聚类、Streamlit 视图装它，单故障复盘不装。
 # ⚠️ 这些包在 src/ 内一律是函数内懒加载，从不在模块顶层 import——加回核心集
 # 不会让任何功能"突然变好"，只会让每次 `pip install` 都背上 torch。
 # 由 tests/test_dependency_hygiene.py 双向锁住（核心集禁入 + 懒加载不许变顶层）。
@@ -67,7 +68,9 @@ dependencies = [
 
 [project.optional-dependencies]
 # 聚类与本地向量通道：从核心集下沉而来，版本区间原样保留，一处声明。
-clustering = [
+# 旧名 `clustering` → `batch`（#26 评审定名）：语义是"批量分析才需要"，不做兼容别名
+# （两套语义重叠的 extra 长期并存比一次明确迁移更糟），CHANGELOG 已声明破坏性变更。
+batch = [
     "sentence-transformers>=2.2.0",
     "hdbscan>=0.8.0",
     # src/clustering/analyzer.py 直接 import sklearn（另一处调用点 `src/analysis/clustering.py`
@@ -76,11 +79,20 @@ clustering = [
     "scikit-learn>=1.3.0",
     "umap-learn>=0.5.0",
 ]
+# Streamlit 视图：单故障复盘 CLI 与批量分析都不 import 它，只有本地 UI 需要。
+# 自 dev 迁出（dev 经下面的 [ui] 自查引用拿到），版本区间原样保留。
+ui = [
+    "streamlit>=1.30.0",
+    "plotly>=5.0.0",
+]
 dev = [
-    # 自查引用：dev 必须能跑聚类和向量的测试，但版本区间只有一份事实源（上面的 clustering extra）。
-    # 在这里再手抄一遍就是下次升级只改一边的那条漂移，已由
-    # tests/test_dependency_hygiene.py 的 dev 禁重复声明锁挡住。
-    "fault-review-analyzer[clustering]",
+    # 自查引用 ×2：dev 必须能跑聚类与 UI 的测试，但版本区间只有一份事实源
+    # （上面的 batch / ui extra）。在这里再手抄一遍就是下次升级只改一边的那条漂移，
+    # 已由 tests/test_dependency_hygiene.py 的 dev 禁重复声明锁挡住。
+    # （[ui] 自查引用是 CI 的硬前提：tests/ui/ 顶层 `from streamlit.testing.v1 import
+    #  AppTest`，dev 丢了它 CI 收集期就 ImportError——架构评审 R2 critical。）
+    "fault-review-analyzer[batch]",
+    "fault-review-analyzer[ui]",
     "pytest>=7.0.0",
     # addopts 里的 `-n auto --dist loadfile`（并行门禁）依赖它；缺了 pytest 直接
     # exit 4 (unrecognized arguments)，故必须是硬声明而非可选（2026-10-10）。
@@ -106,8 +118,6 @@ dev = [
     #    谁生成基线就得谁校验——本机那份已记为待清（见 issue #46）。
     "detect-secrets==1.5.0",
     "types-PyYAML>=6.0.0",
-    "streamlit>=1.30.0",
-    "plotly>=5.0.0",
 ]
 e2e = [
     "pytest>=7.0.0",

@@ -15,7 +15,7 @@
    本模块只做参数、落盘和措辞。
 
 依赖面：本模块只 import 核心依赖集，不碰 `sentence-transformers` / `hdbscan` /
-`umap`（它们属 `[clustering]` extra，单故障复盘链路运行期不加载）。
+`umap`（它们属 `[batch]` extra，单故障复盘链路运行期不加载）。
 """
 
 from __future__ import annotations
