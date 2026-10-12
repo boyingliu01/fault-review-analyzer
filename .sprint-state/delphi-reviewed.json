@@ -1,17 +1,41 @@
 {
-  "mode": "code-walkthrough",
-  "commit": "f865bbbcd6f145cb23db9095f8117d354921b95b",
-  "timestamp": "2026-10-06T10:58:01Z",
+  "mode": "design",
+  "timestamp": "2026-10-10T20:55:00+08:00",
   "verdict": "APPROVED",
   "consensus_ratio": 1.0,
-  "batches": {
-    "A": {
-      "rounds": 2,
-      "ratio": 1
+  "specification_path": ".sprint-state/phase-outputs/specification.yaml",
+  "design_doc": "docs/plans/2026-10-10-skill-packaging-design.md",
+  "rounds_completed": 3,
+  "expert_verdicts": [
+    {
+      "role": "architecture",
+      "verdict": "APPROVED",
+      "confidence": 8,
+      "result_type": "delphi_expert_result",
+      "requested_model": "deepseek-v4.1-flash",
+      "history": ["R1 REQUEST_CHANGES（3 critical：设计基线过期/review_entry 重叠/载荷重复）", "R2 REQUEST_CHANGES（2 critical：check 子命令翻转 typer 形态/dev 丢 streamlit 致 CI tests/ui 收集红）", "R3 APPROVED（附带条件：REQ-2 同步 src/ui 提示串+optional_deps 默认 extra；REQ-3 同步 SINGLE_PAYLOAD_KEYS/analysis_payload fixture/快照基线——均已并入设计锁面）"]
     },
-    "B": {
-      "rounds": 2,
-      "ratio": 1
+    {
+      "role": "technical",
+      "verdict": "APPROVED",
+      "confidence": 9,
+      "result_type": "delphi_expert_result",
+      "requested_model": "glm-5.3-flash",
+      "history": ["R1 REQUEST_CHANGES（3 critical：载荷已全字段/skill_entry 与 review_entry 重叠/LLM_PROVIDER 与 #28 冲突）", "R2 APPROVED（3 majors 全部消解）", "R3 APPROVED（minor：check 探测端点留实现切片、HTML 徽标补轻量断言、delphi_review 局部捕获与聚合规则次序）"]
+    },
+    {
+      "role": "feasibility",
+      "verdict": "APPROVED",
+      "confidence": 9,
+      "result_type": "delphi_expert_result",
+      "requested_model": "hy3",
+      "history": ["R1 REQUEST_CHANGES（2 critical：唯一权威形态缺失/依赖瘦身清单过时）", "R2 APPROVED（3 majors 全部消解）", "R3 APPROVED（minor：--basetemp 目录 .gitignore 落实项）"]
     }
-  }
+  ],
+  "execution_verification": "参数级校准：三 model ID（deepseek-v4.1-flash / glm-5.3-flash / hy3）均被 WorkBuddy Agent 工具接受且子代理成功执行，专家可读 worktree 源码自行查证（多轮引用具体行号/测试名）。执行层验证待平台日志支持（WorkBuddy 过渡验证标准）。",
+  "key_revisions": [
+    "v1→v2：设计基线从 2026-09-14 预研快照对账到 HEAD e0fb9c5（#60/#67/#28 已落地），从'新建'转为'对齐+增量'",
+    "v2→v2.1：check 从 review app 子命令改为独立 console script fault-review-check（保住 typer 单命令直呼契约）；dev 双自引用 [batch]+[ui] 保 CI tests/ui 收集；全部锁面清单补全"
+  ],
+  "notes": "证据重写于 2026-10-10（sprint-20261010-54，issue #26），覆盖 sprint-20261006（code-walkthrough）旧残留。"
 }
