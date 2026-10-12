@@ -449,202 +449,50 @@ MUST_INCLUDE: frozenset[str] = frozenset(
 #     `githooks/adapters/python.sh`（旧版硬编码假阈值 --cov-fail-under=79.9）。
 INTENTIONAL_DIFF: frozenset[str] = frozenset(
     {
-        # ---- 2026-09-17 M2/lint 新增（3）：这些路径原先被 OVERRIDE 或"与 oracle 恰好等值"
-        #      遮住，主线演进后必须显式记账 ----
-        # ci.yml：五 job 拆分 + security 改用 gen_secrets_baseline --check（pre-share 版的
-        #   detect-secrets 步骤恒退出 0，是摆设）。随 M2 在主线演进，故取消覆盖、取主线版本。
-        ".github/workflows/ci.yml",
-        # .secrets.baseline：**由构建器在 T' 内容上重生成**（2026-09-29 #41 实测后落地）。
-        #   主线副本与 pre-share 副本都不对：交付侧 token 改写会改变 finding 的哈希
-        #   （同一条误报、不同占位文本，实测 4 处），任何现成副本都会让交付仓 CI 的
-        #   security job 开盒即红。清单此条仍记"T' 与 oracle 内容不同"这一事实。
-        ".secrets.baseline",
-        # sanitize_output.py：仅 ruff format 重排（此前该文件不在 ruff 检查面内），内容语义不变。
-        "scripts/sanitize_output.py",
-        # ---- 交付侧结构性重构未回并主线（19；2026-09-29 #41 重基线从 21 删 2 条已回等：
-        #      tests/analyzer/test_delphi_reviewer.py、test_review_base.py——主线版本已与
-        #      oracle 内容一致，条目属陈旧记账，删除）——master 版自洽，强行取交付版会造
-        #      调用方/被调方错配（config 治理 rank-1/3/7、URL 模板 env 化、e2e env 化）----
-        "README.md",
-        "config/config.yaml.example",
-        "src/analyzer/image_evidence.py",
-        "src/analyzer/llm_provider.py",
-        "src/config/manager.py",
-        "src/config/models.py",
-        "src/ui/review_data.py",
-        "src/ui/streamlit_app.py",
-        "tests/analyzer/test_image_evidence.py",
-        "tests/config/test_manager.py",
-        "tests/conftest.py",
-        "tests/e2e/conftest.py",
-        "tests/e2e/fixtures/test_data.py",
-        "tests/e2e/test_smoke.py",
-        "tests/test_0_e2e.py",
-        "tests/test_config.py",
-        "tests/test_llm_provider.py",
-        "tests/ui/test_review_data.py",
-        "tests/ui/test_streamlit_app.py",
-        # ---- master 分叉（145fbf0）后演进（27）——锁"规则能改写演进后内容"，
-        #      不复现手工脱敏时的旧字节；敏感面由残扫兜底 ----
+        # 2026-10-13 oracle 重基线：交付分支已重建为 f3232de（tree 38937d0，昨日
+        # verify A1-A6 全绿产物），oracle 随之上移。旧基线（对 a0aedc7）的登记全部
+        # 两侧皆无 → 按脚本口径销账，处置史见 git log 本文件。本面重登为实测差集
+        # （git diff-tree -r 38937d0 0cb21b8，39 条，与 verify 报告 diff 计数一致）。
+        # 裁定沿用：T' 随包取主线新版（master@185863d），敏感面由构建器残扫兜底。
         ".env.example",
         ".gitignore",
+        ".secrets.baseline",
         "CHANGELOG.md",
-        "docs/release-runbook.md",
-        "githooks/adapters/java.sh",
+        "data/standards/production/standards_provenance.json",
         "pyproject.toml",
-        "scripts/rerun_conclusions.py",
-        "src/analysis/improvement_recommender.py",
-        "src/analysis/root_cause/analyzer.py",
-        "src/analysis/root_cause/models.py",
-        "src/analysis/root_cause/prompts.py",
-        "src/analyzer/duplicate/reuser.py",
+        "scripts/gen_sample_fixtures.py",
+        "scripts/gen_standards_provenance.py",
+        "src/analyzer/handlers/report.py",
+        "src/analyzer/handlers/review.py",
         "src/analyzer/pipeline.py",
         "src/analyzer/reasoning/generator.py",
-        "src/api/middleware.py",
-        "src/api/routes/health.py",
-        "src/api/server.py",
-        "src/api/server_models.py",
-        "src/report/generator.py",
-        "src/report/models.py",
-        "tests/analysis/test_improvement_recommender.py",
-        "tests/analyzer/duplicate/test_reuser.py",
-        "tests/api/test_middleware.py",
-        "tests/e2e/api/test_server_lifecycle.py",
-        "tests/scripts/test_align_duplicate_conclusions.py",
-        "tests/scripts/test_rerun_conclusions.py",
-        "tests/scripts/test_sanitize_output.py",
-        # ---- 2026-09-29 #41 重基线新增（61）：全部是「主线前进、交付清单没跟上」的正当演进
-        #      （分叉点 145fbf0 之后的批次提交），裁定「T' 随包取主线新版」。每条尾注 =
-        #      定性依据（批次主题；实测自 `git log 145fbf0..HEAD -- <路径>` 与逐块 diff）。
-        #      敏感面由构建器残扫兜底（本次重基线残扫 0 命中）。----
-        ".gitattributes",  # 909038e/d2e0ed9：锁 .secrets.baseline eol=lf，防平台漂移
-        "code-review-checklist.md",  # fa2656c：覆盖率阈值改单一事实源（勿再传 --cov-fail-under）
-        "docs/ARCHITECTURE.md",  # f519d73：#7 删除 PDFRuleParser，架构描述同步
-        # 2026-10-10 销账：原登 `CONTRIBUTING.md`（开源准备自 docs/ 移至仓库根），误占本面——
-        # 本面语义是"两侧同路径都在、blob 不同"，而 oracle a0aedc7 无根路径 CONTRIBUTING.md
-        # （构建期 ledger 前提检查当场拦下）。根路径属 T' 新增（t_only，构建器自动带走、
-        # 残扫兜底），旧路径 docs/CONTRIBUTING.md 已移入 MAINLINE_DELETED。
-        "docs/DEPLOYMENT.md",  # f890294/23e418b：日志三项由两入口装配，文档随 #12 校正
-        "docs/DEVELOPMENT.md",  # 9a152bb：日志用法随 #12/#14 收尾校正
-        "docs/FUNCTIONAL_GAP_ANALYSIS.md",  # d1f491a：#17 收窄 G10 表述并指向 #38
-        "docs/TROUBLESHOOTING.md",  # f890294/fa2656c：日志排障与覆盖率口径按实测改准
-        "docs/observability_guide.md",  # f890294：#12 接线现状（指标面未接入产线的如实声明）
-        "githooks/adapters/python.sh",  # fa2656c：删硬编码假阈值 79.9（取 oracle 旧版=带回假配置）
-        "scripts/gen_sample_fixtures.py",  # 4c37c30：commits 补齐 CommitInfo 必填三件
-        "scripts/gen_secrets_baseline.py",  # abefebe/d2e0ed9：新增 --check 门禁（取 oracle 旧版=门禁退回摆设）
-        "scripts/rerun_improvements.py",  # d6313a3：改走 regenerate_improvements 单一口径
-        "scripts/test_api_server.py",  # abefebe：冒烟去脆（不再枚举硬编码路由表）
-        "src/analyzer/handlers/__init__.py",  # d6313a3/c8d2ed8/ab504dc：#13 收口②③④
-        "src/analyzer/handlers/analyze.py",  # 7be7e7d/bbcf2ff：#9 异常交代 + #13 收口①
-        "src/analyzer/handlers/fetch.py",  # bbcf2ff：#13 收口①（步骤实现只留一份）
-        "src/analyzer/handlers/report.py",  # bbcf2ff：#13 收口①（ReportFormat 入口判定）
-        "src/analyzer/introduce_diff.py",  # 7be7e7d：#9 blind except 逐个交代去处
-        "src/analyzer/requirement_context.py",  # 7be7e7d：#9 同上（失败如实进 data_gaps）
-        "src/analyzer/review/__init__.py",  # c8d2ed8：导出 build_violation_diff_content
-        "src/analyzer/review/base.py",  # 9a152bb：normalize_evidence 迁出（收口重复实现）
-        "src/analyzer/review/conclusion_reviewer.py",  # 9a152bb：import 跟随迁移
-        "src/analyzer/review/delphi_reviewer.py",  # 9a152bb：同上
-        "src/analyzer/review/material.py",  # c8d2ed8：violation diff 证据与违规域同源
-        "src/api/routes/feedback.py",  # d1f491a：#17 修路由遮蔽 + asyncio 化
-        "src/cli/commands/analyze.py",  # 23e418b/9a747b6：输出面补全 + 配置加载收口
-        "src/cli/commands/cache.py",  # 9a747b6：load(validate=False)（纯本地命令不该要凭据）
-        "src/cli/commands/config.py",  # 9a747b6：config set 拒绝写 *_api_key
-        "src/cli/commands/fetch.py",  # 9a747b6：load_config_or_exit 统一入口
-        "src/cli/commands/report.py",  # 23e418b/9a747b6：--format 入口判定 + 单故障三格式
-        "src/clustering/analyzer.py",  # 4c37c30：hdbscan 走 import_optional
-        "src/config/validator.py",  # 9a747b6：必填/跨字段校验接进 load（区间归 pydantic）
-        "src/core/exceptions.py",  # 7be7e7d：#9 异常体系唯一事实源（不建第二份）
-        "src/embedding/generator.py",  # 4c37c30：sentence_transformers 走 import_optional
-        "src/feedback/recurrence_detector.py",  # d1f491a：#17 事件循环阻塞修复
-        "src/knowledge/manager.py",  # 4c37c30：STANDARDS_DATA_DIR / data_dir 只读属性
-        "src/report/__init__.py",  # 23e418b：导出 REPORT_FILE_EXTENSIONS 等公开面
-        "src/report/templates/batch.md.j2",  # 23e418b：overall_summary 段
-        "src/report/templates/cluster.md.j2",  # 23e418b：成员故障单表
-        "src/report/templates/single.md.j2",  # 4c37c30/23e418b：代码变更分析等段
-        "src/utils/__init__.py",  # f890294/f7faf2d：日志装配 API 改名（setup_logger→setup_logging）
-        "src/utils/helpers.py",  # 9a152bb：normalize_evidence 迁入（utils 层单一实现）
-        "src/utils/logger.py",  # f890294/9a152bb：#12 重写（contextvar + 单一装配入口）
-        "src/visualization/cluster_scatter.py",  # 4c37c30：umap 走 import_optional
-        "tests/__snapshots__/test_snapshots.ambr",  # 4c37c30/9a152bb/23e418b：快照随报告面更新
-        "tests/analyzer/test_handlers.py",  # bbcf2ff：删 PipelineOrchestrator 用例（实现已删）
-        "tests/analyzer/test_material_parity.py",  # c8d2ed8：+第 5 条同源断言
-        "tests/analyzer/test_pipeline_refactored.py",  # f890294：correlation_id 贯穿断言
-        "tests/api/routes/test_feedback.py",  # d1f491a：端点可达性回归（防再遮蔽）
-        "tests/config/test_validator.py",  # 9a747b6：区间检查委派 pydantic 的契约测试
-        "tests/e2e/cli/test_cli_workflow.py",  # 9a747b6：config set 落盘与回显用例
-        "tests/feedback/test_gap_fixes_g10_g13.py",  # d1f491a：复发检测用例
-        "tests/test_exceptions.py",  # 7be7e7d：LLMError 语义用例
-        "tests/test_report_generator.py",  # 23e418b：改走公开入口 generate_single
-        "tests/test_report_generator_enhanced.py",  # 23e418b：ReportType 导入面
-        "tests/test_snapshots.py",  # 9a152bb/d1f491a：快照测试重写
-        "tests/test_utils.py",  # f890294：删日志旧用例（迁往 tests/utils/test_logger.py）
-        "tests/utils/test_logger.py",  # f890294/9a152bb/97816a8：logger 契约测试重写
-        # ---- 2026-10-06 分发前重基线（a0aedc7 之后 master 一个月演进；A1 实测清单外 40 条）----
-        # 裁定同 2026-09-29 #41 重基线：T' 随包取主线新版，敏感面由构建器残扫兜底
-        # （重基线时残扫 0 命中）。逐路径对应批次实测自 git log。
-        # 密钥门禁线（#40/#45/M4）：allowlist 收紧 + gitleaks --staged 旗标修复。
-        ".gitleaks.toml",
-        "githooks/gate-8.sh",
-        # sprint-gate 平台路径修复（pathsep 劈碎夹具，838aca6）。
-        "githooks/sprint-gate.sh",
-        # scripts 演进（#63 规范库重解析 / #52 diff 口径实测）。
-        "scripts/analyze_faults_v2.py",
-        "scripts/extract_product_line_map.py",
-        "scripts/parse_standards.py",
-        "scripts/test_llm.py",
-        # src/ 演进（#27 端点分级校验、#28 llm.provider 删除、#36 规则装载接线、
-        # #62 温度警告、#64 报告缺件修复、#60 atomic_io 接线保留）。
-        "src/__init__.py",
-        "src/analysis/__init__.py",
-        "src/analysis/standards_matcher.py",
-        "src/api/__init__.py",
+        "src/analyzer/review/conclusion_reviewer.py",
+        "src/analyzer/review/material.py",
         "src/api/client.py",
-        "src/api/dependencies.py",
         "src/api/models.py",
-        "src/api/routes/analyze.py",
-        "src/api/routes/clusters.py",
-        "src/cli/main.py",
+        "src/cli/review_entry.py",
+        "src/cli/skill_profile.yaml",
         "src/core/models.py",
-        "src/feedback/__init__.py",
-        "src/feedback/models.py",
-        "src/rules/engine.py",
-        "src/rules/models.py",
-        "src/utils/atomic_io.py",
-        # tests/ 演进（对应上面各批次的锁面测试）。
-        "tests/api/routes/test_analyze.py",
-        "tests/api/test_gap_fixes.py",
-        "tests/api/test_server.py",
-        "tests/clustering/test_analyzer_extended.py",
-        "tests/e2e/api/test_user_workflows.py",
-        "tests/e2e/run_e2e_tests.py",
-        "tests/embedding/test_generator_extended.py",
-        "tests/integration/test_clustering_real_data.py",
-        "tests/report/test_generator.py",
-        "tests/rules/test_engine.py",
-        "tests/test_api_client.py",
-        "tests/test_clustering.py",
-        # 2026-10-10 销账：`tests/integration/test_sprint_gate.py`（子进程型测试按金字塔
-        # 规范归位接口层后的主线**新**路径）不占本面——oracle 无此路径，属 t_only；
-        # 旧路径 tests/test_sprint_gate.py 已移入 MAINLINE_DELETED。
-        "tests/utils/test_atomic_io.py",
-        # #59 e2e 验收的环境文档。
-        "tests/e2e/E2E_SETUP.md",
-        # ---- 2026-10-08 #65 零读者清面（A1 实测清单外 2 条）----
-        # 两条都是"簇删了、包门面还写着簇的事"：`src/rules/__init__.py` 的 docstring 记下
-        # engine_enhanced 三件套为何退场，`tests/analysis/conftest.py` 删掉了唯一读者是
-        # fixture 的 `root_cause_validator`（连带 `mock_llm_provider`）。内容与 oracle 不同，
-        # 取主线版（同上方裁定：T' 随包取主线新版，敏感面由构建器残扫兜底）。
-        "src/rules/__init__.py",
-        "tests/analysis/conftest.py",
-        # 2026-10-12 A1 重基线（#67/#68 批次）：verify A1 实测 7 条清单外 blob 不等，
-        # 全部为分叉后主线演进的正当差异（裁定 T' 随包取主线新版，残扫 A4 零命中兜底）：
-        "src/cache/manager.py",  # 00da6e5 #67 产物落库
-        "src/cli/commands/__init__.py",  # 220473f #17 复发通知 CLI
-        "scripts/generate_alignment_report.py",  # 3a1eb2a #68 非 UI sprint 适配
-        "tests/cache/test_manager_task22.py",  # 9a4ca7e 金字塔测试批次
-        "tests/e2e/cli/test_user_workflows.py",
-        "tests/test_cache.py",
-        "tests/utils/test_circuit_breaker.py",
+        "src/report/generator.py",
+        "src/report/single_render.py",
+        "src/report/templates/single.html.j2",
+        "src/report/templates/single.md.j2",
+        "src/rules/categories.py",
+        "src/ui/streamlit_app.py",
+        "src/utils/optional_deps.py",
+        "src/visualization/cluster_scatter.py",
+        "tests/__snapshots__/test_snapshots.ambr",
+        "tests/analyzer/test_analysis_payload.py",
+        "tests/analyzer/test_pipeline_persist_analysis.py",
+        "tests/knowledge/standards_fixtures.py",
+        "tests/knowledge/test_standards_packaging.py",
+        "tests/report/test_output_surface.py",
+        "tests/test_broad_except_hygiene.py",
+        "tests/test_dependency_hygiene.py",
+        "tests/test_pipeline.py",
+        "tests/test_review_entry.py",
+        "tests/test_skill_docs_sync.py",
+        "tests/ui/test_cluster_scatter_wiring.py",
     }
 )
 
@@ -653,10 +501,10 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
 # 而 MAINLINE_DELETED 是"主线已删除"。两者合集才是 A2 的完整允许面。
 ORACLE_ONLY_ALLOWED: frozenset[str] = frozenset(
     {
-        "AGENTS.md",  # 按脱敏清单 §2 裁定排除（见 EXCLUDE_FILES 注）
-        "review/code-walkthrough.md",  # master 无此路径（oracle 侧内部评审文档）
-        "review/code_review.md",  # 同上
-        "sample_data/cache.db",  # EXCLUDE_PATTERNS *.db 防御排除
+        # 2026-10-13 oracle 重基线销账：旧 4 条（AGENTS.md、review/code-walkthrough.md、
+        # review/code_review.md、sample_data/cache.db）在新 oracle 38937d0 与 T' 两侧皆无。
+        # 本轮 o_only 实测 2 条（skills/fault-review-single/*）全部属主线删除，
+        # 归 MAINLINE_DELETED，本面暂空。
     }
 )
 
@@ -668,98 +516,12 @@ ORACLE_ONLY_ALLOWED: frozenset[str] = frozenset(
 # 2026-09-29 #41 重基线登记（工程债清理批次实测，逐条依据 git log 145fbf0..HEAD）。
 MAINLINE_DELETED: frozenset[str] = frozenset(
     {
-        # 2026-10-06 分发前重基线销账：以下 22 条原登记于此（#34 的 18 个根目录一次性
-        # 脚本 + 2 个寄生测试 + `.code-walkthrough-result.json`，处置史见 output/issue-34-acceptance.md
-        # 与各面注释），但 A2 双向核对判它们陈旧——当前 oracle a0aedc7（单次提交历史）
-        # 根本不含这些路径，"oracle 有、主线已无"不成立（两侧都无），留在账上
-        # 只会让下次核对多一堆看不出原因的假差异。逐条依据：
-        # `git ls-tree -r a0aedc7` 对本面做集合差。
-        "src/analyzer/orchestrator.py",  # bbcf2ff：#13 收口①删除死实现（handlers 步骤化取代）
-        "src/rules/pdf_parser.py",  # f519d73：#7 删除 PDFRuleParser（无调用方）
-        "tests/test_logger_enhanced.py",  # f890294：#12 随 logger 重写删旧用例（契约迁往 tests/utils/test_logger.py）
-        "tests/test_pdf_parser.py",  # f519d73：与实现同批删除
-        # 2026-10-03 规则装载面清账（#36）：内置规则唯一事实源改回
-        # `src/rules/engine.py::BUILTIN_RULES` 常量，下列三份零读者 YAML 随批删除。
-        # ⚠️ 它们此前登记在 INTENTIONAL_DIFF（"如实注明现不会被自动加载"），
-        # 但那份清单的语义是"两边都存在、T' 侧主动取不同内容"——文件已删，
-        # 留在那里就是 AGENTS.md 点名的"陈旧记账"（清单条目回等/消失须判红），
-        # 故按 docstring 口径移入 MAINLINE_DELETED。
-        "src/rules/custom/example_custom_rules.yaml",  # #36 删（承诺自动加载但从不生效）
-        "src/rules/builtin/java_rules.yaml",  # #36 删（9 条已并入 BUILTIN_RULES 常量）
-        "src/rules/builtin/database_rules.yaml",  # #36 删（同上）
-        # #36 的同批残留：YAML 删完后这两个目录只剩一行 docstring 的 `__init__.py`，
-        # 于是"内置规范住在 src/rules/builtin/"这个形状在目录树上继续成立，而事实源是
-        # `engine.py::BUILTIN_RULES`。扫描器按设计排除 `__init__.py`（re-export 不算读者，
-        # 空包也就无人查），所以这条只能靠手工核——#65 清面时逐目录 `ls` 才看见。
-        "src/rules/builtin/__init__.py",  # #65 删（空包壳，无任何 import 引用）
-        "src/rules/custom/__init__.py",  # #65 删（同上；外部规则目录实为 data/rules/custom/）
-        # 2026-10-02 零读者资产清面（#33/#39/#34）：
-        # ⚠️ 这些原本登记在 EXCLUDE_FILES（"存在但不放行"），现文件已从主线删除 ⇒
-        # 按上一条同源教训移入 MAINLINE_DELETED——留在排除面就是"陈旧记账"，
-        # 且 EXCLUDE_FILES 被锁"必须在 git 索引里"，主线删除后会直接判红。
-        "src/utils/metrics.py",  # #33 删（MetricsCollector 全族零读者，无 collector）
-        "src/feedback/trigger.py",  # #39 删（RetrainingTrigger 零读者，无重训触发入口）
-        "tests/utils/test_metrics.py",  # #33 与实现同批删除
-        "tests/feedback/test_retraining_trigger.py",  # #39 与实现同批删除
-        # 2026-10-06 零读者模块清面（#60）：6 条账全部销掉，5 个模块删除、1 个
-        # （src/utils/atomic_io.py）**接线保留**，故不在此列。原登记在 INTENTIONAL_DIFF
-        # 的 `src/analysis/clustering.py` 随删除迁入本面——留在 INTENTIONAL_DIFF 就是
-        # "清单条目消失而未清理"，A1 会当场判红（2026-09-29 #41 起双向）。
-        # ⚠️ 逐条对应测试同批删除（#33/#39 同口径），否则 fresh checkout 上
-        # `pytest tests/` 会因 import 不存在的模块而集合期崩。
-        "src/analysis/clustering.py",  # #60 删（与 src/clustering/analyzer.py 重复实现，src/ 零读者）
-        "src/analysis/explainability.py",  # #60 删（SHAP 归因无入口可达，shap/matplotlib 从未安装）
-        "src/visualization/charts.py",  # #60 删（9 符号零读者；报告侧另有在用的 chart 数据面）
-        "src/security/input_validator.py",  # #60 删（规则未对研发云真实格式核实，无调用方）
-        "src/security/token_manager.py",  # #60 删（需要本仓从不记录的 token 创建时间）
-        "tests/analysis/test_clustering.py",  # #60 与实现同批删除
-        "tests/analysis/test_explainability.py",  # #60 同上
-        # tests/analysis/test_explainability_optional_deps.py 同批删除，但 2026-10-06
-        # 重基线销账：oracle a0aedc7 不含该路径（两侧都无，非"主线删了 oracle 还留着"）。
-        "tests/visualization/test_charts.py",  # #60 同上
-        "tests/security/test_input_validator.py",  # #60 同上
-        "tests/security/test_token_manager.py",  # #60 同上
-        # 2026-10-08 零读者清面（#65）：扫描器的读者判定从"名字 token 撞上了"改成
-        # "可归因证据（import 语句 / 唯一定义面 / 进程入口）"后，实测暴露 5 簇从未被
-        # src/ 使用的实现——它们过去靠 `validate`/`get`/`language`/`check`/`analyze`
-        # 这类全仓高频名维持"有人用"的外观。处置口径按 #60 先例（用户裁定：全删），
-        # 重启条件写在 docs/ROADMAP.md（根因验证器见 §1，统计图表与归因见 §9）；
-        # `[rules-watch]` extra 与 watchdog 的 mypy override 同批退场（与 `[explain]`
-        # 同因：为不存在的调用点声明依赖）。
-        # ⚠️ tests/analysis/test_watchdog_extra_hint.py 同批删除但**不登记**——oracle
-        # a0aedc7 不含该路径（两侧都无），登记进本面会被 A2 双向核对判陈旧。
-        "src/analysis/enhanced_llm_analyzer.py",  # #65 删（在产 LLM 链路是 src/analyzer/）
-        "src/i18n/__init__.py",  # #65 删（国际化整包从未接线）
-        "src/i18n/manager.py",  # #65 同上
-        "src/i18n/translations.py",  # #65 同上（唯一"读者"是 manager 自己）
-        "src/rules/engine_enhanced.py",  # #65 删（增强规则引擎不在产链，见 ARCHITECTURE §规则）
-        "src/rules/advanced_models.py",  # #65 同上（唯一读者是 engine_enhanced，簇内互相顶命）
-        "src/rules/condition_evaluator.py",  # #65 同上
-        "src/security/__init__.py",  # #65 删（整包只剩 prompt_guard 的 re-export）
-        "src/security/prompt_guard.py",  # #65 删（注入正则未对研发云真实载荷标定，无调用方）
-        # 第 5 簇：`RootCauseValidator` 的唯一读者是 tests/analysis/conftest.py 的 fixture，
-        # 在产的建议生成是 `src/analysis/improvement_recommender.py`（经
-        # `src/analyzer/pipeline.py` 接线）。它与 `src/core/models.py` 里同批删掉的
-        # `RootCauseValidation` / `LLMAnalysisResult` 一起，是 v4 设计稿从未接线的三件套。
-        "src/analysis/root_cause_validator.py",
-        "tests/analysis/test_enhanced_llm_analyzer.py",  # #65 与实现同批删除
-        "tests/analysis/test_root_cause_validator.py",  # #65 同上
-        "tests/i18n/test_i18n.py",  # #65 同上
-        "tests/rules/test_advanced_rules.py",  # #65 同上
-        "tests/rules/test_condition_evaluator.py",  # #65 同上
-        "tests/security/test_prompt_guard.py",  # #65 同上
-        # #34：18 个根目录一次性脚本的逐条处置（判据见 output/issue-34-acceptance.md）。
-        # 16 个删除，1 个（run_cli.py）收编进 scripts/run_cli.py（新路径在 MUST_INCLUDE）。
-        # ⚠️ 2026-10-06 分发前重基线销账：这 18 条 + 下方 2 个寄生测试原登记在本面，
-        # 但 A2 双向核对判陈旧——oracle a0aedc7（单次提交历史）从未含它们，
-        # "oracle 有、主线已无"不成立；处置史以 output/issue-34-acceptance.md 与
-        # git log（37353cc/4adf590）为准，不再占用比对面。
-        # 2026-10-10 移动类补账：开源准备把 CONTRIBUTING.md 自 docs/ 移至仓库根、
-        # 子进程型测试 test_sprint_gate.py 迁入 tests/integration/（金字塔规范归位）。
-        # 主线索引已只剩新路径（实测 git ls-files，满足本面"不在索引"反向锁），
-        # 旧路径按本面语义补登，对应 A2 的 o_only 差异；新路径为 t_only，无需登记。
-        "docs/CONTRIBUTING.md",
-        "tests/test_sprint_gate.py",
+        # 2026-10-13 oracle 重基线销账：旧 41 条相对 a0aedc7 登记，其「主线删除/移动」
+        # 均已被重建后的 oracle 38937d0 吸收（新树即新结构），两侧皆无 → 销账。
+        # 本轮仅存 2 条：#26 命令名迁移（aa82f67 fault-review-single→fault-review）
+        # 在 oracle 侧留下的旧路径，master 索引已无（语义相符：oracle 有、主线已无）。
+        "skills/fault-review-single/SKILL.md",
+        "skills/fault-review-single/使用说明.md",
     }
 )
 
