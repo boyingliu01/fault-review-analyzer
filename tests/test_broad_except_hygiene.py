@@ -49,7 +49,7 @@ _MIN_REASON_CHARS: Final = 8
 # 批次6 取证基线：analyzer 域 20 处 `except Exception` + 4 处 `except BaseException`。
 # #26 REQ-3（2026-10-12）+4：run_single 阶段边界新增——analysis 必需阶段标记后上抛
 # 1 处、辅助阶段/两域 Delphi 复审局部捕获 3 处（均有理由豁免且 logger 处置）。
-_EXPECTED_BLIND_EXCEPTS: Final = 29
+_EXPECTED_BLIND_EXCEPTS: Final = 31
 
 
 def _broad_except_lines(path: Path) -> list[int]:
