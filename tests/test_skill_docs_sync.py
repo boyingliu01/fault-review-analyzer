@@ -1,7 +1,7 @@
 """skill 文档与代码的同源锁（issue #26 的交付面）。
 
-为什么单独一个文件：`fault-review-single` 是**分发给别的团队**的东西，他们唯一的事实源
-是 `skills/fault-review-single/` 下这两份 md。测试（tests/test_review_entry.py）证明的
+为什么单独一个文件：`fault-review` 是**分发给别的团队**的东西，他们唯一的事实源
+是 `skills/fault-review/` 下这两份 md。测试（tests/test_review_entry.py）证明的
 是"代码能做到什么"，证明不了"文档说的做得到"。文档里一条写错的参数名、一个漏掉的退出码、
 一句"缓存的是分析结果"式的错误口径，都会以工单的形式回到我们手上。
 
@@ -25,7 +25,7 @@ from src.config import AppConfig
 from src.report.generator import REPORT_FILE_EXTENSIONS, ReportFormat, build_single_report_payload
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SKILL_DIR = REPO_ROOT / "skills" / "fault-review-single"
+SKILL_DIR = REPO_ROOT / "skills" / "fault-review"
 SKILL_MD = SKILL_DIR / "SKILL.md"
 MANUAL_MD = SKILL_DIR / "使用说明.md"
 
@@ -176,7 +176,7 @@ def _documented_entry_flags(text: str) -> set[str]:
     flags: set[str] = set()
     for line in text.splitlines():
         in_parameter_table = line.startswith("|") and "--" in line
-        if "fault-review-single" in line or "review_entry" in line or in_parameter_table:
+        if "fault-review" in line or "review_entry" in line or in_parameter_table:
             flags.update(_LONG_FLAG.findall(line))
     return flags
 
@@ -358,7 +358,7 @@ class TestOfflineSelfCheckSnippetIsExecutable:
             (REPO_ROOT / "sample_data" / "all_urids.json").read_text(encoding="utf-8")
         )["urids"]
         mentioned = {
-            int(n) for n in re.findall(r"(?:fault-review-single|review_entry) (\d+)", manual)
+            int(n) for n in re.findall(r"(?:fault-review|review_entry) (\d+)", manual)
         }
         assert mentioned, "手册里的自检命令没出现单号"
         assert mentioned <= set(urids), (
@@ -430,6 +430,6 @@ class TestDependencyFaceClaimsAreTrue:
 
         data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         scripts: dict[str, str] = data["project"]["scripts"]
-        assert "fault-review-single" in scripts
+        assert "fault-review" in scripts
         for doc in (SKILL_MD, MANUAL_MD):
-            assert "fault-review-single" in _read(doc)
+            assert "fault-review" in _read(doc)

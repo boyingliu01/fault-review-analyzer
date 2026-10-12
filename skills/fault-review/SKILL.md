@@ -1,9 +1,9 @@
 ---
-name: fault-review-single
+name: fault-review
 description: 单个故障复盘分析。输入一个研发云故障单号，产出一份给 LLM 读的 JSON 和一份给人读的 HTML，内容含智能标签、根因结论、规范匹配、违规初筛与 Delphi 复审、代码变更分析与改进建议。Use when 用户要求"复盘某一个故障单/分析单个缺陷/给这份故障做根因分析"，或提供一个 urId 单号要你出复盘材料。NOT for: 批量故障聚类与模式发现（那需要聚类链路，走 fault-analyzer analyze batch）、以及替人工做出复盘结论。
 ---
 
-# 单个故障复盘（fault-review-single）
+# 单个故障复盘（fault-review）
 
 一条命令把**一个**故障单跑完整复盘链路，产出两份文件：JSON 给 LLM 读，HTML 给人读。
 
@@ -25,14 +25,14 @@ description: 单个故障复盘分析。输入一个研发云故障单号，产�
 ## 用法
 
 ```bash
-fault-review-single <urId>                      # 默认：产出 JSON + HTML 到 ./output/review
-fault-review-single <urId> -o ./out -f markdown # 换目录、加一种格式
-fault-review-single <urId> --no-llm             # 只要规则初筛（不调 LLM）
-fault-review-single <urId> --fresh              # 忽略本地缓存，强制重拉重跑
+fault-review <urId>                      # 默认：产出 JSON + HTML 到 ./output/review
+fault-review <urId> -o ./out -f markdown # 换目录、加一种格式
+fault-review <urId> --no-llm             # 只要规则初筛（不调 LLM）
+fault-review <urId> --fresh              # 忽略本地缓存，强制重拉重跑
 ```
 
-完整参数以 `fault-review-single --help` 为准。给人看的详细说明（含产物解读与排障）：
-`skills/fault-review-single/使用说明.md`。
+完整参数以 `fault-review --help` 为准。给人看的详细说明（含产物解读与排障）：
+`skills/fault-review/使用说明.md`。
 
 ## 产物
 

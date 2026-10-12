@@ -80,7 +80,7 @@ def _build_task(spec: dict[str, Any]) -> dict[str, Any]:
 
     ⚠️ commits 必须同时满足 `CommitInfo` 的必填三件（commit_id / message / time）：
     本库过去只写 `diff`，align 脚本裸 SELECT 能用，但任何经 `TaskInfo(**cached)`
-    的读取（分析链路、`fault-review-single` 的离线冒烟）都会在 pydantic 校验上炸，
+    的读取（分析链路、`fault-review` 的离线冒烟）都会在 pydantic 校验上炸，
     于是"无凭据也能验证安装"这条路径一直是断的。由
     tests/test_review_entry.py::TestOfflineSmokeFixture 锁住。
     """

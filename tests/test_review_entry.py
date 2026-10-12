@@ -1,4 +1,4 @@
-"""`fault-review-single`（issue #26：单故障复盘 skill 入口）的功能测试。
+"""`fault-review`（issue #26：单故障复盘 skill 入口）的功能测试。
 
 口径：全程离线——故障单预置进临时 SQLite 缓存、分析走 `--no-llm`、配置用 tmp 里
 现写的一份 yaml。所以这里断言的是**入口有没有把链路接对、产物有没有落对**，

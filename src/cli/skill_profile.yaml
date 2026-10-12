@@ -1,4 +1,4 @@
-# 单故障复盘 skill 的配置档（issue #26），随包分发，`fault-review-single` 默认加载。
+# 单故障复盘 skill 的配置档（issue #26），随包分发，`fault-review` 默认加载。
 #
 # 这里只回答一件事：**复盘链路该开哪些能力**。
 # 凭据一律不写在本文件里——api/llm/embedding 的 base_url 与 key 全部来自环境变量
