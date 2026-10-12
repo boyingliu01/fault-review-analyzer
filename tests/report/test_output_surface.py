@@ -64,6 +64,9 @@ SINGLE_PAYLOAD_KEYS = {
     "degradations",
     # #26 REQ-3：六阶段执行状态元信息（机器可判；空 dict = 老缓存）——四种格式同源。
     "stage_status",
+    # #51：数据库脚本证据（解析事实 + 回退留痕；脱敏边界见 R-6）——四种格式同源。
+    "sql_change_summary",
+    "sql_probe_chain",
     "metadata",
 }
 
@@ -318,6 +321,64 @@ class TestSingleHtmlAndMarkdownSurface:
         assert "关联规范: R-001" in md
         assert "## 违规复审审计（Delphi）" in md
         assert "误报规则" in md
+
+
+class TestSqlEvidenceSection:
+    """#51 R-5 第 12 项：payload 带 sql_change_summary 时报告必须出现
+    「数据库脚本证据」节（禁止"有键不渲染"的静默漂移）；summary 缺席
+    （老缓存/未取到）时整节不出现。"""
+
+    SQL_EVIDENCE_KWARGS: dict[str, object] = {
+        "sql_change_summary": {
+            "category_counts": {"add_column": 2, "modify_column": 1},
+            "tables": ["t_order"],
+            "columns": ["status"],
+            "rollback_count": 1,
+            "statement_count": 3,
+        },
+        "sql_probe_chain": [
+            {"level": "fault", "request": "900001", "outcome": "hit", "detail": "2 条脚本"},
+            {"level": "introduce", "request": "", "outcome": "skipped", "detail": ""},
+        ],
+    }
+
+    def test_markdown_renders_sql_evidence_section(self) -> None:
+        md = ReportGenerator().generate_single(
+            _task_data(),
+            format=ReportFormat.MARKDOWN,
+            **self.SQL_EVIDENCE_KWARGS,  # type: ignore[arg-type]
+        )
+        assert "## 数据库脚本证据" in md
+        assert "add_column" in md and "modify_column" in md
+        assert "涉及表: t_order" in md
+        assert "涉及列: status" in md
+        assert "回滚脚本数: 1" in md and "语句总数: 3" in md
+        assert "取数回退链" in md and "hit" in md and "skipped" in md
+
+    def test_html_renders_sql_evidence_section(self) -> None:
+        html = ReportGenerator().generate_single(
+            _task_data(),
+            format=ReportFormat.HTML,
+            **self.SQL_EVIDENCE_KWARGS,  # type: ignore[arg-type]
+        )
+        assert "数据库脚本证据" in html
+        assert "涉及表: t_order" in html
+        assert "取数回退链" in html
+        assert "t_order" in html
+
+    def test_html_renders_sql_evidence_stage_badge(self) -> None:
+        """sql_evidence 徽标：判定参照 test_html_renders_stage_status_badges——
+        CSS 类定义不算渲染，徽标文本必须真实出现。"""
+        html = ReportGenerator().generate_single(
+            _task_data(),
+            format=ReportFormat.HTML,
+            stage_status={"sql_evidence": "degraded"},
+            **self.SQL_EVIDENCE_KWARGS,  # type: ignore[arg-type]
+        )
+        assert "badge badge-degraded" in html and ">degraded</span>" in html
+
+        bare = ReportGenerator().generate_single(_task_data(), format=ReportFormat.HTML)
+        assert "数据库脚本证据" not in bare, "summary 为 None（老缓存）时整节不出现"
 
 
 class TestCacheRenderFieldList:

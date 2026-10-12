@@ -386,6 +386,24 @@ class DegradationNote(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# sql_evidence 回退链留痕（#51）
+# ---------------------------------------------------------------------------
+
+
+class SqlProbeAttempt(BaseModel):
+    """sql_evidence 三级回退链的单次探查留痕（#51 设计 R-2）。
+
+    产物可断言字段：AC-3（三态映射）与 AC-9（缺口声明须含完整三级尝试）
+    都落在 `sql_probe_chain` 上，而不是日志——与 #32/#49 的"诚实降级"同构。
+    """
+
+    level: str = Field(..., description="探查级别：fault | introduce | relationship")
+    request: str = Field(..., description="本次探查的单号（不含敏感信息）")
+    outcome: str = Field(..., description="结果：hit | empty | error | skipped")
+    detail: str = Field(default="", description="补充说明（脚本条数/异常类别），不含异常消息本体")
+
+
+# ---------------------------------------------------------------------------
 # 统计 & 推荐
 # ---------------------------------------------------------------------------
 

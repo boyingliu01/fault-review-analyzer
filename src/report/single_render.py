@@ -33,6 +33,11 @@ ANALYSIS_FIELDS = (
     # #26 REQ-3：六阶段执行状态元信息（机器可判）。老缓存没有这个键 ⇒ falsy ⇒ 不传，
     # 渲染层按空处理；与写侧 analysis_payload 的 truthy 过滤同语义。
     "stage_status",
+    # #51：数据库脚本证据（解析事实 + 回退留痕）。老缓存缺键 falsy 跳过——
+    # summary 为 None 时「数据库脚本证据」整节不出现；脱敏边界（R-6）：
+    # 原始 sql_scripts 不在此列，也不该进任何渲染面。
+    "sql_change_summary",
+    "sql_probe_chain",
 )
 
 # 判"有没有分析产物"的实质键——必须是 ANALYSIS_FIELDS 的子集（子集关系由

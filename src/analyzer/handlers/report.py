@@ -71,6 +71,8 @@ class ReportHandler:
         degradations: list[Any] | None = None,
         standards_match_mode: str | None = None,
         stage_status: dict[str, str] | None = None,
+        sql_change_summary: dict[str, Any] | None = None,
+        sql_probe_chain: list[dict[str, Any]] | None = None,
         format: ReportFormat = ReportFormat.MARKDOWN,
     ) -> str:
         """Generate a report for a task.
@@ -130,4 +132,6 @@ class ReportHandler:
             degradations=degradations,
             standards_match_mode=standards_match_mode,
             stage_status=stage_status,
+            sql_change_summary=sql_change_summary,
+            sql_probe_chain=sql_probe_chain,
         )
