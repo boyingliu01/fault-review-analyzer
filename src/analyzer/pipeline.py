@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from inspect import isawaitable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -114,7 +115,49 @@ class PipelineResult:
     #: （批次4 已立"缺字段以确定性空值表达"的先例），否则读产物的人要同时处理
     #: "没有降级"与"字段缺失"两种空形状。
     degradations: list[DegradationNote] = field(default_factory=list)
+    #: 六阶段执行状态元信息（#26 REQ-3）：键 = 阶段名（七键，见 STAGE_FETCH 等常量），
+    #: 值 = `success | no_material | degraded | failed`。
+    #:
+    #: 与 `degradations` 互补不重复：stage_status 是**机器可判**的枚举（Agent 按它
+    #: 决定产物可不可直接采信），degradations 是**人读**的降级注记。degraded 的判定
+    #: 通道就是"该阶段边界内新增了 degradations"，二者天然一致。
+    #:
+    #: 缺省必须是**空 dict**：老缓存/旧构造点读出来也是 `{}`（读侧 truthy 过滤后
+    #: 键不存在，与"没有这个字段"同形，读的人不用处理两种空形状）。
+    stage_status: dict[str, str] = field(default_factory=dict)
     processing_time: float = 0.0  # 处理耗时（秒，不含 LLM 调用延迟）
+
+
+#: stage_status 的合法取值（#26 REQ-3）。
+STAGE_SUCCESS = "success"
+STAGE_NO_MATERIAL = "no_material"
+STAGE_DEGRADED = "degraded"
+STAGE_FAILED = "failed"
+
+#: run_single 的七个阶段键（#26 REQ-3 设计定稿）。improvements 归入 analysis，
+#: 结论域与违规域两处 Delphi 复审聚合为 delphi_review 一键。
+STAGE_FETCH = "fetch"
+STAGE_PREPROCESS = "preprocess"
+STAGE_RULES = "rules"
+STAGE_CODE_CHANGE = "code_change"
+STAGE_ANALYSIS = "analysis"
+STAGE_DELPHI_REVIEW = "delphi_review"
+STAGE_STANDARDS_MATCH = "standards_match"
+
+
+def aggregate_stage_status(statuses: list[str]) -> str:
+    """聚合子阶段状态为 delphi_review 一键的取值（#26 REQ-3 定稿规则）。
+
+    任一 failed → failed；均 no_material → no_material；任一 degraded → degraded；
+    否则 success。
+    """
+    if STAGE_FAILED in statuses:
+        return STAGE_FAILED
+    if statuses and all(s == STAGE_NO_MATERIAL for s in statuses):
+        return STAGE_NO_MATERIAL
+    if STAGE_DEGRADED in statuses:
+        return STAGE_DEGRADED
+    return STAGE_SUCCESS
 
 
 #: PipelineResult → 分析产物的字段清单（#67 方案 A）。
@@ -131,6 +174,9 @@ _ANALYSIS_PAYLOAD_RESULT_FIELDS = (
     "conclusion_review",
     "delphi_review",
     "improvements",
+    # #26 REQ-3：六阶段执行状态元信息。空 dict 在写侧丢弃（truthy 过滤）——
+    # 老缓存没有这个键，读侧同形。
+    "stage_status",
 )
 
 
@@ -412,28 +458,77 @@ class AnalysisPipeline:
         # run_batch / job worker 才是"一次执行"的所有者，内层自造 id 会把链路切碎。
         with use_correlation_id():
             try:
+                # ---- fetch（必需阶段）：失败走既有 exit 1/2 路径，不落盘产物 ----
                 task_data = await self._fetch_task_data(task_id)
                 if not task_data:
                     result.error = f"Task {task_id} not found"
+                    result.stage_status[STAGE_FETCH] = STAGE_FAILED
                     return result
+                result.stage_status[STAGE_FETCH] = STAGE_SUCCESS
 
+                # ---- preprocess（必需阶段）：异常不局部吞（下游全依赖它），
+                # 降级（如图片读图失败）经 degradations 通道在这里映射为 degraded ----
+                before = len(result.degradations)
                 preprocessed = await self._prepare_task_data(task_data, result)
-
-                # 代码变更分析（新增）
-                await self._analyze_code_changes(task_data, result)
-
-                await self._analyze_with_llm(
-                    task_data, preprocessed, result, incident_context=incident_context
+                result.stage_status[STAGE_PREPROCESS] = (
+                    STAGE_DEGRADED if len(result.degradations) > before else STAGE_SUCCESS
                 )
-                # 结论域 Delphi 复审：紧跟根因生成、先于规范匹配——被撤销的复盘
-                # 结论不再传导至规范匹配与改进建议（两者读 result.root_causes）
-                await self._review_conclusions_with_delphi(task_data, result)
-                await self._match_standards(task_data, result)
+
+                # ---- 辅助阶段：异常在边界局部捕获只记 failed，不冒泡至顶层兜底
+                # （否则整个 run_single 变 error、产物不落盘——#26 REQ-3 验收断言）----
+                await self._run_aux_stage(
+                    result, STAGE_CODE_CHANGE, lambda: self._analyze_code_changes(task_data, result)
+                )
+                if result.stage_status[STAGE_CODE_CHANGE] != STAGE_FAILED and (
+                    result.code_change_analysis is None
+                ):
+                    result.stage_status[STAGE_CODE_CHANGE] = STAGE_NO_MATERIAL
+
+                # ---- analysis（必需阶段）：失败冒泡走既有 exit 1 路径 ----
+                before = len(result.degradations)
+                try:
+                    await self._analyze_with_llm(
+                        task_data, preprocessed, result, incident_context=incident_context
+                    )
+                except Exception:  # noqa: BLE001 必需阶段仅标记 failed 后原样上抛，掩蔽与定位仍由顶层兜底负责
+                    result.stage_status[STAGE_ANALYSIS] = STAGE_FAILED
+                    raise
+                result.stage_status[STAGE_ANALYSIS] = (
+                    STAGE_DEGRADED if len(result.degradations) > before else STAGE_SUCCESS
+                )
+
+                # ---- delphi_review（可选降级）：结论域复审在前——被撤销的复盘
+                # 结论不再传导至规范匹配与改进建议（两者读 result.root_causes）；
+                # 违规域复审在后——它要吃规则初筛的候选。两域状态最后聚合。
+                conclusion_stage = await self._run_conclusion_review_stage(task_data, result)
+
+                # ---- standards_match（辅助阶段）----
+                if not self._pipeline_config.match_standards:
+                    result.stage_status[STAGE_STANDARDS_MATCH] = STAGE_NO_MATERIAL
+                else:
+                    await self._run_aux_stage(
+                        result,
+                        STAGE_STANDARDS_MATCH,
+                        lambda: self._match_standards(task_data, result),
+                    )
+
                 self._generate_improvements(result)
-                self._apply_rule_checks(task_data, result)
-                # Delphi 复审：对全部初筛候选（规则引擎+违规检测器）做多专家共识裁决，
-                # 共识误报撤销、共识成立保留附依据、专家分歧保留并标记待人工
-                await self._review_violations_with_delphi(task_data, result)
+
+                # ---- rules（辅助阶段）----
+                if not self._pipeline_config.check_rules:
+                    result.stage_status[STAGE_RULES] = STAGE_NO_MATERIAL
+                else:
+                    await self._run_aux_stage(
+                        result, STAGE_RULES, lambda: self._apply_rule_checks(task_data, result)
+                    )
+
+                # ---- 违规域复审：对全部初筛候选（规则引擎+违规检测器）做多专家共识裁决，
+                # 共识误报撤销、共识成立保留附依据、专家分歧保留并标记待人工 ----
+                violation_stage = await self._run_violation_review_stage(task_data, result)
+                result.stage_status[STAGE_DELPHI_REVIEW] = aggregate_stage_status(
+                    [conclusion_stage, violation_stage]
+                )
+
                 self._generate_result_report(task_data, preprocessed, result)
                 # #67 写侧落库：run_single 是 single/batch/reuse 的共同收尾点，
                 # 分析产物在这里进 cache.db 的 analysis 表，report generate 才有得读。
@@ -472,6 +567,86 @@ class AnalysisPipeline:
                 result.processing_time = time.perf_counter() - start_time
 
         return result
+
+    async def _run_aux_stage(
+        self, result: PipelineResult, name: str, step: Callable[[], Any]
+    ) -> None:
+        """辅助阶段（rules/code_change/standards_match）的边界采集（#26 REQ-3）。
+
+        约束（技术评审 R2 major）：异常在边界**局部捕获**只记 `failed`，不得冒泡至
+        run_single 顶层兜底——否则整个 run_single 变 error、产物不落盘，而辅助阶段
+        缺席本应只是"产物照出 + 状态标注 + exit 0"。
+        成功路径按"边界内是否新增 degradations"映射 degraded/success，与降级登记
+        通道（#32）天然一致。
+        """
+        before = len(result.degradations)
+        try:
+            outcome = step()
+            if isawaitable(outcome):
+                await outcome
+        except Exception as error:  # noqa: BLE001 与顶层兜底同纪律：只记类别不透传消息
+            logger.bind(
+                task_id=result.task_id,
+                stage=name,
+                exception_type=type(error).__name__,
+            ).warning("Aux stage failed | stage={}", name)
+            result.stage_status[name] = STAGE_FAILED
+            return
+        result.stage_status[name] = (
+            STAGE_DEGRADED if len(result.degradations) > before else STAGE_SUCCESS
+        )
+
+    async def _run_conclusion_review_stage(
+        self, task_data: TaskInfo, result: PipelineResult
+    ) -> str:
+        """结论域 Delphi 复审的阶段状态（#26 REQ-3）。取值映射：
+
+        - 结论复用自主单（reused_from 在案）⇒ no_material（本次未消耗复审，
+          复审状态已随复用继承）；
+        - 无结论 ⇒ no_material；复审器未启用/无凭据（outcome None）⇒ degraded；
+        - 正常跑完按 degradations 增量映射；异常 ⇒ failed（局部捕获不冒泡）。
+        """
+        if (result.conclusion_review or {}).get("reused_from"):
+            return STAGE_NO_MATERIAL
+        has_conclusions = bool(result.root_causes)
+        before = len(result.degradations)
+        try:
+            await self._review_conclusions_with_delphi(task_data, result)
+        except Exception as error:  # noqa: BLE001 可选降级：复审缺席只记 failed，产物照出由 stage_status 说话
+            logger.bind(
+                task_id=result.task_id,
+                stage=f"{STAGE_DELPHI_REVIEW}.conclusions",
+                exception_type=type(error).__name__,
+            ).warning("Aux stage failed | stage={}", f"{STAGE_DELPHI_REVIEW}.conclusions")
+            return STAGE_FAILED
+        if not has_conclusions:
+            return STAGE_NO_MATERIAL
+        if result.conclusion_review is None:
+            return STAGE_DEGRADED
+        return STAGE_DEGRADED if len(result.degradations) > before else STAGE_SUCCESS
+
+    async def _run_violation_review_stage(self, task_data: TaskInfo, result: PipelineResult) -> str:
+        """违规域 Delphi 复审的阶段状态（#26 REQ-3）。取值映射与结论域对称：
+
+        无初筛候选 ⇒ no_material；复审器未启用/无凭据 ⇒ degraded；
+        正常跑完按 degradations 增量映射；异常 ⇒ failed（局部捕获不冒泡）。
+        """
+        has_candidates = bool(result.violations)
+        before = len(result.degradations)
+        try:
+            await self._review_violations_with_delphi(task_data, result)
+        except Exception as error:  # noqa: BLE001 可选降级：复审缺席只记 failed，产物照出由 stage_status 说话
+            logger.bind(
+                task_id=result.task_id,
+                stage=f"{STAGE_DELPHI_REVIEW}.violations",
+                exception_type=type(error).__name__,
+            ).warning("Aux stage failed | stage={}", f"{STAGE_DELPHI_REVIEW}.violations")
+            return STAGE_FAILED
+        if not has_candidates:
+            return STAGE_NO_MATERIAL
+        if result.delphi_review is None:
+            return STAGE_DEGRADED
+        return STAGE_DEGRADED if len(result.degradations) > before else STAGE_SUCCESS
 
     async def _fetch_task_data(self, task_id: int) -> TaskInfo | None:
         """Fetch task data from API or cache."""
@@ -696,6 +871,7 @@ class AnalysisPipeline:
                 improvements=result.improvements,
                 degradations=result.degradations,
                 standards_match_mode=result.standards_match_mode,
+                stage_status=result.stage_status,
                 format=fmt,
             )
 
@@ -1145,6 +1321,7 @@ class AnalysisPipeline:
         improvements: list[dict[str, Any]] | None = None,
         degradations: list[Any] | None = None,
         standards_match_mode: str | None = None,
+        stage_status: dict[str, str] | None = None,
         format: ReportFormat | None = None,
     ) -> str:
         """Generate report for task.
@@ -1168,5 +1345,6 @@ class AnalysisPipeline:
             improvements=improvements,
             degradations=degradations,
             standards_match_mode=standards_match_mode,
+            stage_status=stage_status,
             format=format or self._pipeline_config.report_format,
         )

@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+### feat(#26 REQ-3): stage_status 六阶段执行状态元信息进产物（JSON + HTML 徽标）
+
+- `PipelineResult` 新增 `stage_status: dict[str, str]`：七键 `fetch / preprocess /
+  rules / code_change / analysis / delphi_review / standards_match`，值 = `success /
+  no_material / degraded / failed`（improvements 归 analysis，两处 Delphi 复审按
+  "任一 failed→failed；均 no_material→no_material；任一 degraded→degraded；否则
+  success"聚合为一键）。
+- **采集点**：run_single 内各 Handler 调用边界 + 异常分支；辅助阶段（rules/
+  code_change/standards_match 及两域 Delphi 复审）异常在边界**局部捕获只记
+  failed**，不冒泡至顶层兜底——辅助阶段失败仍是"产物照出 + 标注 + exit 0"；
+  degraded 的判定通道 = 该阶段边界内新增的 degradations（与降级登记 #32 同源）。
+- stage_status 进唯一载荷 `build_single_report_payload`（JSON 同源携带）+ #67 写侧
+  analysis_payload / 读侧 ANALYSIS_FIELDS（同一执行单一口径）；HTML 各章节头渲染
+  阶段状态徽标（文件模板与内联兜底逐字节同步）。
+- 锁面：SINGLE_PAYLOAD_KEYS 精确等值锁、manual §5.1 键表（test_section_table_
+  equals_payload_keys）、analysis_payload 读写两侧映射测试、新增
+  tests/analyzer/test_pipeline_stage_status.py（辅助阶段局部捕获/聚合规则/取值映射
+  共 10 条）、HTML 徽标轻量渲染断言、快照基线重生。
+
 ### breaking(#26): 命令名迁移 `fault-review-single` → `fault-review`（deprecated 别名过渡）
 
 - `[project.scripts]` 主入口更名为 `fault-review`（typer app name/`--help` 显示名同步）；

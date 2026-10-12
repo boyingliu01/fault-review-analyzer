@@ -166,10 +166,16 @@
   .gap h2 { border-bottom: none; margin-top: 0; color: #8a6100; }
   .gap ul { margin: 8px 0 0 0; }
   .gap li { margin-bottom: 6px; }
+  /* 阶段状态徽标（#26 REQ-3）：六阶段执行状态的机器可判枚举，同源呈现给人看。
+     degraded ≠ failed：前者是"在降级状态下得出"，后者是"这一步没有产出"。 */
+  .badge { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 10px; margin-left: 8px; vertical-align: middle; border: 1px solid; }
+  .badge-success { background: #e6f6e6; color: #1a7f37; border-color: #1a7f37; }
+  .badge-no_material { background: #eef2f7; color: #57606a; border-color: #57606a; }
+  .badge-degraded { background: #fff8e1; color: #9a6700; border-color: #9a6700; }
+  .badge-failed { background: #ffebe9; color: #cf222e; border-color: #cf222e; }
   </style>
   </head>
-  <body>
-  <h1>故障复盘分析报告</h1>
+  <body><h1>故障复盘分析报告</h1>
   
   <div class="section">
   <h2>基本信息</h2>
@@ -549,6 +555,8 @@
         'type': 'introduce_task_diff',
       }),
     ]),
+    'stage_status': dict({
+    }),
     'standard_matches': list([
       dict({
         'confidence': 0.91,

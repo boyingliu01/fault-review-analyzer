@@ -838,7 +838,12 @@ class TestAnalysisPipeline:
 
     @pytest.mark.asyncio
     async def test_run_single_exception_mid_pipeline(self, mock_config, pipeline_config):
-        """Exception during check_rules → caught, internal details redacted."""
+        """Rules engine crash at aux boundary → caught locally, stage marked failed.
+
+        #26 REQ-3 起规则初筛属辅助阶段：异常在边界局部捕获只记 stage_status=failed，
+        不再冒泡至顶层兜底（旧契约 result.error 掩蔽断言移至 fetch/analysis 必需
+        阶段路径，见 test_run_single_redacts_unexpected_exception）。
+        """
         from datetime import datetime
 
         from src.api.models import TaskInfo
@@ -870,5 +875,6 @@ class TestAnalysisPipeline:
                     result = await pipeline.run_single(12345)
 
         assert result.task_id == 12345
-        # 意外异常详情被安全掩蔽，不对外泄露
-        assert result.error == "Analysis failed due to an internal error"
+        # #26 REQ-3：辅助阶段失败不置 error、不触发顶层掩蔽，产物照出
+        assert result.error == ""
+        assert result.stage_status["rules"] == "failed"
