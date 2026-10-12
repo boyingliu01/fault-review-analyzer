@@ -118,3 +118,4 @@ review/*.png
 .delphi-work/
 .verify-tmp/
 .workbuddy/
+uv.lock
