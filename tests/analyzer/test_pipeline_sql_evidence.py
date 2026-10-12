@@ -255,3 +255,33 @@ class TestSqlEvidenceOrchestrationAndRedaction:
         payload = analysis_payload(result)
         assert "sql_scripts" not in payload, "原始脚本内容不得进外发载荷"
         assert "sql_content" not in str(payload), "脚本原文不得经任何嵌套结构泄漏"
+
+
+class TestProbeChainIntegrity:
+    """走查确认轮回归：probe_chain 三级各一条、顺序恒定、无重复留痕。"""
+
+    @pytest.mark.asyncio
+    @patch("src.analyzer.pipeline.AnalysisPipeline._generate_result_report")
+    @patch("src.analyzer.pipeline.AnalysisPipeline._prepare_task_data")
+    @patch("src.analyzer.pipeline.AnalysisPipeline._fetch_task_data")
+    # @test REQ-51-2 数据库模型变更证据（#51）
+    # @covers AC-51-3-1
+    async def test_relationship_hit_no_duplicate_levels(
+        self, mock_fetch, mock_prepare, mock_report
+    ):
+        """fault empty + 无引入单 + 第③级命中 ⇒ [fault, introduce, relationship]
+        各恰好一条（skipped 补痕与探查留痕不得重复）。"""
+        _stage_patches(mock_fetch, mock_prepare)
+        pipeline = AnalysisPipeline(_config_manager(), _pipeline_config())
+        trunk = [{"taskNo": "12345", "relatedTaskList": [{"apiTask": {"taskNo": "67890"}}]}]
+        script = SqlScript(sql_content="ALTER TABLE t_order ADD COLUMN c INT;", db_type="MySQL")
+        client = _mock_api_client([], trunk=trunk)
+        client.get_task_sql = AsyncMock(side_effect=[[], [script]])  # fault 空，relationship 命中
+        with patch.object(pipeline, "_get_api_client", return_value=client):
+            result = await pipeline.run_single(12345)
+
+        assert result.stage_status[STAGE_SQL_EVIDENCE] == "success"
+        levels = [a.level for a in result.sql_probe_chain]
+        assert levels == ["fault", "introduce", "relationship"]
+        assert [a.outcome for a in result.sql_probe_chain] == ["empty", "skipped", "hit"]
+        assert result.sql_change_summary is not None

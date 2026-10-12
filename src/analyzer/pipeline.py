@@ -734,9 +734,11 @@ class AnalysisPipeline:
                 result.sql_probe_chain.append(
                     SqlProbeAttempt(level="introduce", request="", outcome="skipped")
                 )
+                # 走查确认轮修复：skipped 也计入已处理级，防命中补痕循环重复追加
+                probed_levels.add("introduce")
 
         if not hit:
-            hit = await self._probe_relationship_level(fault_no, result, _probe)
+            hit = await self._probe_relationship_level(fault_no, introduce_no, result, _probe)
 
         # 命中即止：为跳过的后续级补 skipped 留痕（顺序 = 探查顺序，审计可辨）
         for level in ("introduce", "relationship"):
@@ -752,6 +754,7 @@ class AnalysisPipeline:
     async def _probe_relationship_level(
         self,
         fault_no: str,
+        introduce_no: str,
         result: PipelineResult,
         _probe: Callable[[str, str], Any],
     ) -> bool:
@@ -776,7 +779,7 @@ class AnalysisPipeline:
             )
             return False
         related_nos: list[str] = []
-        seen = {fault_no}
+        seen = {fault_no, introduce_no}
         for item in trunk_items:
             for related in item.get("relatedTaskList") or []:
                 api_task = related.get("apiTask") or {}
