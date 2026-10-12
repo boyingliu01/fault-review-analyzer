@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+### feat(#26 REQ-4/5/6): 独立自检入口 `fault-review-check` + whalecloud 预设 + 手册补全
+
+- 新增 console script `fault-review-check`（独立 typer app，与 review 入口零耦合，
+  不破坏 `fault-review <单号>` 的单命令直呼形态）：逐项探测 config 可加载 /
+  DEVCLOUD_TOKEN 可拉数（复用 `verify_token()` 的凭据-连通异常分类）/ LLM 网关连通
+  （GET /models，401/403=凭据类、5xx/超时=连通类、404 算可达）/ 嵌入端点（失败仅
+  WARN 不阻断）。输出机器可读行 `ok/FAIL/WARN/skip <项> <子因> <详情>`；全部必需项
+  通过退出码 0，任一失败退出码 2（同 review 的前置失败语义），失败时 stderr 附排查指引。
+- whalecloud 预设：随包 `skill_profile.yaml` 内置公司网关缺省端点
+  `llm.base_url`（内网地址、非凭据、可随 wheel 分发；`LLM_BASE_URL` 显式设置时
+  按 env > 本档 > pydantic 默认的既有顺序覆盖，零新机制）。
+- 手册补全（REQ-6）：§2.0 环境前置与凭据渠道表、§2.3 预设说明（local_ 前缀模型名）、
+  §4.1 `fault-review-check` 用法（探测项/退出码表）、§5.1 键表加 stage_status、
+  §7.1 配置档片段同步 llm 段。
+- 锁面：tests/cli/test_review_check.py（分类判定表 6 条 + 集成契约 7 条 + 预设
+  3 条，端点探针全程打桩不发真实请求）；test_skill_docs_sync 的 flag 锁扩展为
+  双入口集合、参数表判据收紧（`| \`--` 起头）、配置档 snippet 锚定词改用 persona。
+
 ### feat(#26 REQ-3): stage_status 六阶段执行状态元信息进产物（JSON + HTML 徽标）
 
 - `PipelineResult` 新增 `stage_status: dict[str, str]`：七键 `fetch / preprocess /

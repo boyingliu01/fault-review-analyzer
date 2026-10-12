@@ -1,11 +1,19 @@
 # 单故障复盘 skill 的配置档（issue #26），随包分发，`fault-review` 默认加载。
 #
-# 这里只回答一件事：**复盘链路该开哪些能力**。
-# 凭据一律不写在本文件里——api/llm/embedding 的 base_url 与 key 全部来自环境变量
-# （当前目录 `.env`）。写进这里的后果是被提交、被打进 wheel 分发给别人。
+# 这里只回答两件事：**复盘链路该开哪些能力**，以及 **whalecloud 预设的公司网关缺省值**。
+# **key 永不落档**——LLM/DEVCLOUD 的凭据只走环境变量（当前目录 `.env`），写进这里
+# 会被提交、被打进 wheel 分发给别人。`llm.base_url` 是内网地址、**不是凭据**，
+# 作为 whalecloud 预设的缺省值随包分发是安全的（#26 REQ-5 评审定稿）；团队自建网关
+# 或地址迁移时，用环境变量 `LLM_BASE_URL` 覆盖（env > 本档 > pydantic 默认 的既有
+# 解析顺序，零新机制）。
 #
 # 生效范围：显式传 `-c` 时，仓库根的 `config/config.yaml` **不再参与**（ConfigManager
 # 只读一个 yaml，再用 env 覆盖），所以本文件没写的段落取 pydantic 默认值 + env。
+
+# whalecloud 预设：公司 LLM 网关缺省端点（OpenAI 兼容）。LLM_BASE_URL 未设时生效，
+# 显式设置 env 时被覆盖。模型名用 local_ 前缀的公司本地模型（凭据小节见使用说明）。
+llm:
+  base_url: "https://lab.iwhalecloud.com/gpt-proxy"
 
 review:
   # 违规域 Delphi 复审：规则引擎 + 违规检测器的初筛召回高、精确率有限，

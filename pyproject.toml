@@ -152,6 +152,10 @@ fault-analyzer-api = "src.api.server:main"
 # 移除动作由独立 issue 追踪，移除时同步 tests/test_dependency_hygiene.py 的别名断言。
 fault-review = "src.cli.review_entry:app"
 fault-review-single = "src.cli.review_entry:app"  # ⚠️ deprecated，将在下个大版本移除
+# 自检独立入口（issue #26 REQ-4）：前置探测凭据与连通性。独立成脚本而不是 review
+# app 的子命令——`fault-review <单号>` 的单命令直呼形态不能被命令组翻转，
+# 理由见 src/cli/review_check.py 模块 docstring。
+fault-review-check = "src.cli.review_check:app"
 
 [build-system]
 requires = ["hatchling"]
