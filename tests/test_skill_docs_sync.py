@@ -56,6 +56,24 @@ def _entry_flags() -> set[str]:
     return flags
 
 
+def _check_entry_flags() -> set[str]:
+    """自检独立入口 `fault-review-check` 的 flag（REQ-4）。
+
+    `_documented_entry_flags` 的行判据是 `"fault-review" in line`，而
+    `fault-review-check` 含该子串——§4.1 的 `fault-review-check --config ...`
+    会被抓进同一集合，所以这里把 check 的真实 flag 一并算作合法。
+    """
+    from src.cli.review_check import app as check_app
+
+    command = typer.main.get_command(check_app)
+    flags: set[str] = set()
+    for param in command.params:
+        flags.update(param.opts)
+        flags.update(getattr(param, "secondary_opts", []))
+    flags.add("--help")
+    return flags
+
+
 def _env_map_keys() -> set[str]:
     """`ConfigManager._apply_env_overrides` 里那张映射表的键。
 
@@ -171,11 +189,13 @@ def _documented_entry_flags(text: str) -> set[str]:
 
     不能整篇扫：手册还写了 `git status --short`、`gen_sample_fixtures.py --out`
     这类别的工具的 flag，拿入口的参数表去卡它们只会得到假失败。判据是"这一行
-    在讲本入口（出现命令名），或者是 §3.1 参数表的行"。
+    在讲本入口（出现命令名），或者是 §3.1 参数表的行"。参数表行以 `` | `-- ``
+    起头（flag 名在第一列）——不能放宽到"以 | 开头且含 --"，否则 §2.0 环境表
+    的 `python --version` 这类行会被误伤（REQ-6 新增该表时踩过）。
     """
     flags: set[str] = set()
     for line in text.splitlines():
-        in_parameter_table = line.startswith("|") and "--" in line
+        in_parameter_table = line.startswith("| `--")
         if "fault-review" in line or "review_entry" in line or in_parameter_table:
             flags.update(_LONG_FLAG.findall(line))
     return flags
@@ -194,7 +214,7 @@ class TestDocumentedFlagsMatchEntry:
 
     @pytest.mark.parametrize("doc", [SKILL_MD, MANUAL_MD], ids=["SKILL", "手册"])
     def test_no_invented_flags(self, doc: Path) -> None:
-        unknown = _documented_entry_flags(_read(doc)) - _entry_flags()
+        unknown = _documented_entry_flags(_read(doc)) - _entry_flags() - _check_entry_flags()
         assert not unknown, f"{doc.name} 写了入口不存在的 flag：{sorted(unknown)}"
 
     def test_manual_covers_every_entry_flag(self) -> None:
@@ -357,9 +377,7 @@ class TestOfflineSelfCheckSnippetIsExecutable:
         urids: list[int] = json.loads(
             (REPO_ROOT / "sample_data" / "all_urids.json").read_text(encoding="utf-8")
         )["urids"]
-        mentioned = {
-            int(n) for n in re.findall(r"(?:fault-review|review_entry) (\d+)", manual)
-        }
+        mentioned = {int(n) for n in re.findall(r"(?:fault-review|review_entry) (\d+)", manual)}
         assert mentioned, "手册里的自检命令没出现单号"
         assert mentioned <= set(urids), (
             f"手册用的单号不在 sample_data 里：{sorted(mentioned - set(urids))}；"
@@ -379,7 +397,9 @@ class TestOfflineSelfCheckSnippetIsExecutable:
     def test_config_snippet_keys_exist_in_app_config(self) -> None:
         import yaml
 
-        snippet = _fenced_yaml(_read(MANUAL_MD), must_contain="base_url")
+        # 注意 must_contain 必须唯一命中 §7.1 的配置档片段：§4 的 offline-smoke
+        # 示例也含 base_url（REQ-5 后手册有两块含该词的 yaml fence），用 persona 锚定。
+        snippet = _fenced_yaml(_read(MANUAL_MD), must_contain="persona")
         loaded: dict[str, Any] = yaml.safe_load(snippet)
         defaults = AppConfig().model_dump()
         for section, values in loaded.items():
