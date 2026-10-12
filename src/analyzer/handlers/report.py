@@ -70,6 +70,7 @@ class ReportHandler:
         improvements: list[dict[str, Any]] | None = None,
         degradations: list[Any] | None = None,
         standards_match_mode: str | None = None,
+        stage_status: dict[str, str] | None = None,
         format: ReportFormat = ReportFormat.MARKDOWN,
     ) -> str:
         """Generate a report for a task.
@@ -128,4 +129,5 @@ class ReportHandler:
             improvements=improvements,
             degradations=degradations,
             standards_match_mode=standards_match_mode,
+            stage_status=stage_status,
         )

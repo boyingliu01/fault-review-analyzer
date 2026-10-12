@@ -377,7 +377,7 @@ class DegradationNote(BaseModel):
     - `impact`：丢了**哪一类证据**，说清读者因此看不到什么。
 
     刻意**不含**任何评分/置信度：降级清单只陈述执行事实，不陈述结论质量
-    （根因结论也不携带模型自评置信度，见 `skills/fault-review-single/使用说明.md` §6.2）。
+    （根因结论也不携带模型自评置信度，见 `skills/fault-review/使用说明.md` §6.2）。
     """
 
     step: str = Field(..., description="登记点标识，如 preprocess.image_evidence")

@@ -2,7 +2,7 @@
 
 为什么需要它：issue #26 要求"新团队 `pip install` 一次即可跑单故障复盘"，判据是
 **装得少**——核心依赖集不能再带上 `sentence-transformers`（传递拖入 torch）、
-`hdbscan`、`umap-learn`、`scikit-learn`。它们下沉进 `[clustering]` extra 之后，
+`hdbscan`、`umap-learn`、`scikit-learn`。它们下沉进 `[batch]` extra 之后，
 只跑批量聚类的人如果忘了装 extra，原来收到的是裸 `ModuleNotFoundError: No module
 named 'hdbscan'`——那等于把"该装什么"这道题丢回给用户猜，而且报错点距离真正的
 配置动作（选哪个 extra）隔了好几层调用栈。
@@ -41,7 +41,7 @@ class OptionalDependencyError(ImportError):
         )
 
 
-def import_optional(module: str, *, extra: str = "clustering", feature: str = "") -> ModuleType:
+def import_optional(module: str, *, extra: str = "batch", feature: str = "") -> ModuleType:
     """导入属于某个可选 extra 的模块，缺件时给出可执行的安装指令。
 
     Args:

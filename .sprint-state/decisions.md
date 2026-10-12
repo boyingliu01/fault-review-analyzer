@@ -31,3 +31,11 @@
 - **Choice**: ②回主仓提交；同时落地可携带的脚本级免疫（check_alignment_evidence/gen_secrets_baseline/测试 helper 剥离 GIT_*），上游钩子缺口另案
 - **Rationale**: 主仓场景 git 不向 hook 导出 GIT_DIR（今日 8733646/1b4a7cd/91f37de/6bac33d 四次 40 分钟全链门禁零事故）；脚本级免疫让任何环境（含将来上游修好后）都 fail-closed；污染已用 reflog 溯源并 reset 6bac33d 完整恢复，工作区内容零丢失。
 - **Timestamp**: 2026-10-09
+
+## Decision DR-101
+- **Phase**: 2/6 DESIGN
+- **Question**: 设计文档审批 + batch-grill-me 前置决策（4 项合并一轮）
+- **Options**: 方案A 同仓库独立入口+extras 分层 / 方案B 独立薄仓库 vendor（否决：违反零复制约束）/ 方案C 主CLI子命令（否决：import 链重依赖）
+- **Choice**: 全部批准——① 方案 A 进入 R2 评审与构建 ② 接受安装语义变化（hdbscan/umap/st/torch→[batch]，streamlit→[ui]，CHANGELOG+文档同步）③ whalecloud base_url 代码内置默认值（env 可覆盖）④ 命令名 fault-review
+- **Rationale**: 方案 A 是唯一同时满足「pip CLI 包+最小依赖集」与「不复制分析逻辑」两条已拍板约束的路径；安装语义变化有 CHANGELOG/CI 兜底
+- **Timestamp**: 2026-10-10T20:25+08:00

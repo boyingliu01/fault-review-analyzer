@@ -1,133 +1,160 @@
-# Specification: 三场景复盘 API 适配 (sprint-20260904-37)
-# 设计依据: .sprint-state/design.md (v5, Delphi APPROVED 3/3)
+# Specification: 单故障复盘 skill 收口 (sprint-20261010-54, issue #26)
+# 设计依据: docs/plans/2026-10-10-skill-packaging-design.md (v2.1, Delphi APPROVED 3/3 R3)
 # 切片原则: 垂直切片，slice 内 TDD（RED→GREEN→REFACTOR），slice 间按依赖排序
 
 version: 1
-sprint: sprint-20260904-37
-branch: sprint/2026-09-04-beta-api
-design_doc: .sprint-state/design.md
+sprint: sprint-20261010-54
+branch: sprint/2026-10-10-01
+design_doc: docs/plans/2026-10-10-skill-packaging-design.md
 
 requirements:
   - id: REQ-1
-    title: 异步任务基础设施与 reviews 端点族（场景一异步模式）
+    title: 命令名迁移 fault-review-single → fault-review
     description: >
-      SQLite 任务存储（jobs/job_tasks，idempotency_key 部分唯一索引幂等）、
-      worker-pool 执行器（Queue+Semaphore+cancel 三态+惰性 pipeline 实例）、
-      回调 notifier（SSRF 校验+持久化重试+give_up）、
-      REST 端点（POST /api/v1/reviews/jobs、GET jobs、GET job、POST cancel、GET result、GET files）。
+      pyproject [project.scripts] 改名 fault-review（deprecated 别名保留一版）；
+      review_entry.py typer name/docstring 同步；锁面全清单同步
+      （test_review_entry/test_skill_docs_sync/test_dependency_hygiene 入口断言、
+      skills 目录改名、models.py:380 与 gen_sample_fixtures.py:83 docstring、
+      skill_profile.yaml 注释、DEPLOYMENT.md、AGENTS.md、CHANGELOG）。
+      零逻辑改动。
     acceptance:
-      - AC-1.1 受理返回 202+job_id；同幂等键进行中重复受理返回既有 job_id
-      - AC-1.2 任务状态两层进度可查询；四终态语义正确
-      - AC-1.3 cancel 后未领取/已领取单置 skipped，在途单跑完正常入库
-      - AC-1.4 回调仅在 http(s)+非私网地址时发起；失败 3 次退避后 give_up
-      - AC-1.5 测试默认 enable_job_worker=False，db_path 可注入
-    slices: [S1, S2, S3]
+      - AC-1.1 pip 安装后 fault-review --help 可用且显示新名；fault-review <单号> 单命令直呼契约不变
+      - AC-1.2 test_review_entry / test_skill_docs_sync / test_dependency_hygiene 全绿
+    slices: [S2]
 
   - id: REQ-2
-    title: 结论持久化与 conclusion_mode 双模式
-    description: conclusions 表（task_id 单版本覆盖）、质量闸（error==""+report 非空+root_causes/deepRootCauses 非空）、reuse 命中规则（options_digest 一致）、2MB 降级（同步落盘单条 report）。
+    title: extras 命名对账 [clustering]→[batch] + 新增 [ui]
+    description: >
+      pyproject optional-dependencies：clustering 改名 batch（四重依赖原样）；
+      新增 ui（streamlit+plotly 自 dev 迁出）；dev 双自引用 [batch]+[ui]；
+      不建 [base] 空壳、不做 [clustering] 兼容别名。
+      锁面：test_dependency_hygiene（extra 名+自引用）、test_skill_docs_sync
+      TestDependencyFaceClaimsAreTrue、CI setup-env 安装命令、README/使用说明安装命令与正文
+      [clustering] 提及、src/ui/streamlit_app.py:358/383 提示串、
+      tests/ui/test_cluster_scatter_wiring.py:186、src/utils/optional_deps.py:44 默认 extra、
+      CHANGELOG 破坏性变更 + version bump。
     acceptance:
-      - AC-2.1 force 重算后旧结论被覆盖；reuse 命中不产生 LLM 调用（source=reused）
-      - AC-2.2 质量闸不过的空结论不入库（conclusion_quality=empty）
-      - AC-2.3 options_digest 不一致视为未命中
-      - AC-2.4 >2MB 降级后 result_json 含 truncated 标记且 report 已落盘
-    slices: [S4]
+      - AC-2.1 test_dependency_hygiene 与 TestDependencyFaceClaimsAreTrue 全绿（extra 名与自引用断言同步）
+      - AC-2.2 CI 口径 pip install -e ".[dev]" 后 tests/ui 收集不破（dev 双自引用生效）
+      - AC-2.3 用户可见提示面零残留旧 extra 名（ui 提示串/optional_deps/文档正文）
+    slices: [S1]
 
   - id: REQ-3
-    title: Excel 解析器（模板 A 简单单号表 + 模板 B eDo）
+    title: stage_status 元信息（唯一代码增量）
     description: >
-      file_parsers 纯函数模块：模板 B 先探测（urId+Issue No 同现）；表头定位、合并单元格防御、
-      to_numeric 逐格转换、skipped_rows 不抛异常；复用 issue_map 常量；column_mapping 显式兜底。
+      PipelineResult 新增 stage_status: dict[str, str]，七键（fetch/preprocess/rules/
+      code_change/analysis/delphi_review/standards_match）四态（success/no_material/
+      degraded/failed）。采集点=run_single 内 Handler 调用边界+异常分支；辅助阶段
+      （rules/code_change/standards_match 及 delphi_review 可选降级）异常局部捕获不冒泡至
+      pipeline.py:442 顶层兜底（验收断言：辅助阶段抛异常仍 exit 0 且产物带标注）；
+      delphi_review 聚合规则：任一 failed→failed；均 no_material→no_material；
+      任一 degraded→degraded；否则 success。进 build_single_report_payload 唯一载荷
+      （JSON/HTML 同源，HTML 章节头阶段徽标）；同步进 #67 写侧 _ANALYSIS_PAYLOAD_RESULT_FIELDS
+      与读侧 _ANALYSIS_FIELDS（单一口径）。必需阶段（fetch/analysis）失败走既有 exit 1/2
+      不落盘。锁面：test_section_table_equals_payload_keys（§5.1 键表）、
+      SINGLE_PAYLOAD_KEYS 等值锁、test_analysis_payload 映射 fixture、快照基线重生。
     acceptance:
-      - AC-3.1 单列"缺陷单号"xlsx 解析出有序去重单号列表
-      - AC-3.2 eDo 结构（defect-*/Incident sheet）解析出 task_ids+incident_meta+skipped_rows
-      - AC-3.3 urId 空白/非数字行入 skipped_rows；整文件无有效 urId 时 422
-      - AC-3.4 恶意/超大/空 sheet 防御（上限校验在路由层）
-    slices: [S5]
+      - AC-3.1 产物 JSON 含 stage_status 七键且值域合法（schema 断言）
+      - AC-3.2 辅助阶段抛异常仍 exit 0 且产物标注 failed（不落空产物语义不回退）
+      - AC-3.3 必需阶段失败仍走既有 exit 1/2 不落盘路径
+      - AC-3.4 HTML 各章节阶段徽标可见（渲染测试轻量断言）
+    slices: [S3]
 
   - id: REQ-4
-    title: upload 端点（场景二/三受理）
-    description: multipart .xlsx 上传（≤10MB/5000 行/100 列），解析→受理→202；有效单>1000 → 422。
+    title: 独立自检脚本 fault-review-check
+    description: >
+      新模块 src/cli/review_check.py + console script 注册（不挂 review app，保持
+      fault-review <单号> 单命令直呼）。检测项：DEVCLOUD_TOKEN 轻量拉数探测、LLM 端点连通
+      （配了 API_KEY 才探测）、嵌入服务探测失败仅警告不阻断。退出码 0=通过/2=必需项失败
+      （复用前置失败语义）；机器可读行输出并区分凭据类/连通类子因；探测超时 10s 常量；
+      内网不可达给排查指引。锁面：scripts 注册断言、手册 check 小节。
     acceptance:
-      - AC-4.1 上传简单单号表/eDo 文件均创建 job 并解析 incident_meta 透传
-      - AC-4.2 非法文件类型/超大文件/行数超限返回 4xx 明确错误
-    slices: [S5]
+      - AC-4.1 check 全通过 exit 0；token 无效/LLM 不可达 exit 2 且输出区分子因
+      - AC-4.2 嵌入探测失败仅警告行，不影响退出码
+      - AC-4.3 fault-review <单号> 顶层契约不受影响（test_review_entry 全绿）
+    slices: [S4]
 
   - id: REQ-5
-    title: Incident 信息注入分析链路（场景三增强，D2）
+    title: whalecloud 预设（profile 缺省档，不恢复 LLM_PROVIDER）
     description: >
-      run_single(incident_context)；普通链路 segments 注入（introduce_task_diff 同款）、
-      深度链路 FaultAnalysisInput 字段 + prompts.py USER 模板 {incident_block} 占位符；
-      incident_block 变量值承载标题+纪律条款+元数据；通道互斥+注入唯一性+字节级不变单测。
+      src/cli/skill_profile.yaml 写入 llm.base_url 公司默认端点作缺省档（env LLM_BASE_URL
+      未设时生效、显式设置覆盖，复用既有 env>profile>default 解析）；文件头注释改写为
+      "key 永不落档；base_url 为内网缺省值（非凭据，可随 wheel 分发），env 可覆盖"；
+      显式引用 #28 裁决不恢复 provider 字段；模型名 local_ 前缀约定只进手册。
+      锁面：test_skill_profile_snippet_matches_shipped_file（使用说明 §7.1 逐字同步）。
     acceptance:
-      - AC-5.1 context=None 时两链路 prompt 字节级不变（单测断言）
-      - AC-5.2 context!=null 时 incident 文本在 prompt 恰好出现一次（防双通道重复）
-      - AC-5.3 深度链路 FaultAnalysisInput.incident_context 透传至 prompt
-    slices: [S6]
+      - AC-5.1 LLM_BASE_URL 未设 + whalecloud 档 → create_llm_provider 收到公司端点；设 env 后被覆盖（单测断言）
+    slices: [S5]
 
   - id: REQ-6
-    title: 基础设施加固（限流加权/文件锁租约/重启恢复/健康暴露）
-    description: RateLimiter 加权计数（GET ×5 记账）；data/jobs-worker.lock 文件锁租约（flock/msvcrt 双路径）；lifespan 恢复三态（抢锁→enable→恢复）；health 暴露 job_worker/lease 状态。
+    title: 手册补全（使用说明.md + SKILL.md）
+    description: >
+      补：环境前置（Python ≥3.10/内网可达/凭据获取渠道；EMBEDDING_API_KEY 标注可选第三项）、
+      退出码 0/1/2/3 全表+排查动作、fault-review-check 用法小节（机器可读输出解读，
+      写法规避 test_no_invented_flags 假红）、§5.1 产物键表补 stage_status、
+      §7.1 配置档片段同步、安装命令按 [batch]/[ui] 更新、正文 [clustering] 提及清理、
+      边界声明保留（仅供参考/无 self-reported confidence；schema 白名单同步防误伤）。
     acceptance:
-      - AC-6.1 GET 不挤占 POST 配额；remaining/Limit 头语义符合设计
-      - AC-6.2 双进程启动时仅一个获得租约执行 worker；health 可观测
-      - AC-6.3 重启恢复覆盖 pending/running/终态导出窗口三态，无删除副作用
-    slices: [S7, S8]
+      - AC-6.1 test_skill_docs_sync 全绿（键表等值/入口参数覆盖/片段一致性/extra 声明为真）
+      - AC-6.2 手册含"仅供参考、以人工复盘为准"边界与凭据获取渠道（文档评审）
+    slices: [S5]
 
-  - id: REQ-7
-    title: 批量输出物（summary.json + BatchReviewReport + xlsx）
-    description: 终态导出（temp+os.replace 原子）；BatchReviewReport 模型（src/report/models.py，与聚类 BatchReport 并存）；HTML/MD 渲染 + xlsx 导出；Incident 区块 + 人工结论透传标注。
-    acceptance:
-      - AC-7.1 终态后 output/jobs/{job_id}/ 含 summary.json + 三种报告；GET result/files 可下载
-      - AC-7.2 结论摘要与透传列（含人工结论列标注"来自复盘文件"）正确呈现
-    slices: [S8]
+acceptance_criteria:
+  - id: AC-001
+    requirement: REQ-3
+    criteria: 产物 JSON 含 stage_status 七键四态，schema 断言锁定
+    test_type: unit
+  - id: AC-002
+    requirement: REQ-3
+    criteria: 辅助阶段异常局部捕获→exit 0 带标注；必需阶段失败→exit 1/2 不落盘
+    test_type: unit
+  - id: AC-003
+    requirement: REQ-1
+    criteria: fault-review 脚本注册 + deprecated 别名 + 入口/文档/hygiene 锁面全绿
+    test_type: unit
+  - id: AC-004
+    requirement: REQ-2
+    criteria: extras 改名后 hygiene/docs_sync/ui 提示面零残留，dev 双自引用保 CI 收集
+    test_type: unit
+  - id: AC-005
+    requirement: REQ-4
+    criteria: fault-review-check 退出码 0/2 与机器可读输出断言
+    test_type: unit
+  - id: AC-006
+    requirement: REQ-5
+    criteria: whalecloud profile 缺省档 env 覆盖语义单测断言
+    test_type: unit
+  - id: AC-007
+    requirement: REQ-6
+    criteria: test_skill_docs_sync 全绿 + 文档边界声明评审
+    test_type: integration
+  - id: AC-008
+    requirement: REQ-1
+    criteria: 新 venv 按手册实操（--basetemp 指仓内；安装后 pip list 断言无 torch/hdbscan/umap/langchain）
+    test_type: manual
 
-slices:
-  - id: S1
-    title: job_store（SQLite 存储+幂等索引+预插）
-    req: REQ-1
-    files: [src/api/job_store.py, tests/api/test_job_store.py]
-  - id: S2
-    title: job_runner（worker-pool+cancel 三态+惰性实例）
-    req: REQ-1
-    files: [src/api/job_runner.py, tests/api/test_job_runner.py]
-    depends_on: [S1]
-  - id: S3
-    title: reviews 路由 + notifier + server 注册 + models
-    req: REQ-1
-    files: [src/api/routes/reviews.py, src/api/job_notifier.py, src/api/server_models.py, src/api/server.py, tests/api/routes/test_reviews.py, tests/api/test_job_notifier.py]
-    depends_on: [S1, S2]
-  - id: S4
-    title: conclusions 表 + conclusion_mode + 质量闸 + 降级
-    req: REQ-2
-    files: [src/api/job_store.py, src/api/job_runner.py, tests/api/test_job_store.py, tests/api/test_job_runner.py]
-    depends_on: [S2]
-  - id: S5
-    title: file_parsers（模板 A/B）+ upload 端点
-    req: REQ-3, REQ-4
-    files: [src/api/file_parsers.py, src/api/routes/reviews.py, tests/api/test_file_parsers.py, tests/api/routes/test_reviews.py]
-    depends_on: [S3]
-  - id: S6
-    title: Incident 注入两链路（pipeline+reasoning+root_cause）
-    req: REQ-5
-    files: [src/analyzer/pipeline.py, src/analyzer/reasoning/generator.py, src/analysis/root_cause/models.py, src/analysis/root_cause/prompts.py, tests/analyzer/test_incident_injection.py, tests/analysis/root_cause/test_prompts.py]
-    depends_on: [S1]
-  - id: S7
-    title: RateLimiter 加权 + 文件锁租约
-    req: REQ-6
-    files: [src/api/middleware.py, src/api/worker_lease.py, tests/api/test_middleware_weighting.py, tests/api/test_worker_lease.py]
-    depends_on: [S1]
-  - id: S8
-    title: lifespan 恢复三态 + health 暴露 + 批量输出物
-    req: REQ-6, REQ-7
-    files: [src/api/server.py, src/report/models.py, src/report/generator.py, tests/api/test_server_recovery.py, tests/report/test_batch_review_report.py]
-    depends_on: [S3, S4, S7]
-
-build_order: [S1, S2, S3, S4, S5, S6, S7, S8]
-
-constraints:
-  - 现有 /analyze、/analyze/batch、/tasks/{id}/result 契约零改动
-  - context=None 时 prompt 字节级不变（单测断言）
-  - 测试禁连真实 data/jobs.db；enable_job_worker 默认 False
-  - mypy strict + ruff 通过；覆盖率 ≥80%
-  - LLM prompt 温度 ≤0.2 既有约束不变
+design_decisions:
+  - id: DD-001
+    decision: 方案 A 同仓库独立入口 + extras 分层，复用 review_entry.py 单实现
+    rationale: 唯一同时满足「pip CLI 包+最小依赖集」与「零分析逻辑复制」两条已拍板约束
+    alternatives_considered: 独立薄仓库 vendor（违反零复制，否决）；主 CLI 子命令（import 链传染，否决）
+  - id: DD-002
+    decision: extras 改名 [clustering]→[batch] + 新增 [ui]，不做兼容别名
+    rationale: 用户拍板 base/batch/ui 命名；两套语义重叠 extra 长期并存是漂移源；内部工具用户少，CHANGELOG 声明即可
+    alternatives_considered: 保留 [clustering]（与拍板命名不一致）；加兼容别名（双语义并存）
+  - id: DD-003
+    decision: check 实现为独立 console script fault-review-check
+    rationale: review app 当前单命令直呼（fault-review <单号>），追加 @app.command 会强制翻转为命令组破坏顶层契约（架构专家 R2 critical）
+    alternatives_considered: review app 子命令形态（破坏契约+大范围锁面红，否决）
+  - id: DD-004
+    decision: whalecloud 预设走 skill_profile.yaml 缺省档 base_url
+    rationale: #28 已刻意删除 LLMConfig.provider 字段（"少一个能骗人的配置面比留着更诚实"）；env>profile 解析已有，零新配置面
+    alternatives_considered: 恢复 LLM_PROVIDER 分发（与 #28 裁决冲突，否决）
+  - id: DD-005
+    decision: stage_status 七键映射 + 与 DegradationNote 互补 + 同步写侧 analysis_payload
+    rationale: 机器可判 enum 供 Agent 判定，人读注记不重复；单一口径防 report 读侧漂移
+    alternatives_considered: 独立聚合模块 full_single.py（与唯一载荷机制重复，否决）
+  - id: DD-006
+    decision: 退出码全量对齐既有 0/1/2/3 契约
+    rationale: SKILL.md 已锁定四值表，另立二值表制造第二契约
+    alternatives_considered: 设计 v1 的 0/1 二值表（与已发布实现冲突，否决）

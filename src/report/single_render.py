@@ -30,6 +30,9 @@ ANALYSIS_FIELDS = (
     "conclusion_review",
     "delphi_review",
     "improvements",
+    # #26 REQ-3：六阶段执行状态元信息（机器可判）。老缓存没有这个键 ⇒ falsy ⇒ 不传，
+    # 渲染层按空处理；与写侧 analysis_payload 的 truthy 过滤同语义。
+    "stage_status",
 )
 
 # 判"有没有分析产物"的实质键——必须是 ANALYSIS_FIELDS 的子集（子集关系由

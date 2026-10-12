@@ -1,0 +1,104 @@
+{
+  "sprint": "sprint-20261010-54",
+  "mode": "ralph-loop",
+  "slices": [
+    {
+      "id": "SLICE-1",
+      "title": "extras 命名对账：[clustering]→[batch] + 新增 [ui]（先行：CI 安装链是其余切片前提）",
+      "requirements": ["REQ-2"],
+      "invariants": [],
+      "files": [
+        "pyproject.toml（optional-dependencies：clustering→batch 四依赖原样；新增 ui=streamlit+plotly；dev 双自引用 [batch]+[ui]；version bump）",
+        "src/ui/streamlit_app.py（:358/:383 提示串 [clustering]→[batch]）",
+        "tests/ui/test_cluster_scatter_wiring.py（:186 自造 error 的 extra 同步改 batch）",
+        "src/utils/optional_deps.py（:44 默认 extra='clustering'→'batch'）",
+        ".github/actions/setup-env + .github/workflows/ci.yml（安装命令口径核对，[dev] 自引用保持语义）",
+        "README + CHANGELOG（破坏性变更条目）"
+      ],
+      "tests": [
+        "tests/test_dependency_hygiene.py（extra 名与 dev 自引用断言同步改 batch/[ui]）",
+        "tests/test_skill_docs_sync.py::TestDependencyFaceClaimsAreTrue（读 extra 名同步）"
+      ],
+      "acceptance": "hygiene + docs_sync 全绿；dev 双自引用后 tests/ui 收集不破；用户可见面零残留旧 extra 名"
+    },
+    {
+      "id": "SLICE-2",
+      "title": "命令名迁移 fault-review-single → fault-review（deprecated 别名保留）",
+      "requirements": ["REQ-1"],
+      "invariants": [],
+      "files": [
+        "pyproject.toml（[project.scripts]：fault-review 新增指向 src.cli.review_entry:app；fault-review-single 保留作 deprecated 别名）",
+        "src/cli/review_entry.py（typer name/docstring 改 fault-review）",
+        "skills/fault-review-single/ 目录改名 skills/fault-review/（SKILL.md + 使用说明 命令名全量替换）",
+        "src/core/models.py（:380 docstring 旧路径）",
+        "scripts/gen_sample_fixtures.py（:83 注释）",
+        "src/cli/skill_profile.yaml（头注释旧命令名）",
+        "docs/DEPLOYMENT.md + AGENTS.md + CHANGELOG"
+      ],
+      "tests": [
+        "tests/test_review_entry.py（顶层直呼契约不变）",
+        "tests/test_skill_docs_sync.py（test_entry_point_name_matches_script + SKILL_DIR 路径同步）",
+        "tests/test_dependency_hygiene.py::test_review_single_entry_point_is_registered（别名保留期断言更新）"
+      ],
+      "acceptance": "fault-review --help 显示新名；单命令直呼契约不变；全部锁面绿；deprecated 别名移除登记独立 issue"
+    },
+    {
+      "id": "SLICE-3",
+      "title": "stage_status 元信息（唯一代码增量：字段+采集点+局部异常捕获+聚合规则+写读侧同步）",
+      "requirements": ["REQ-3"],
+      "invariants": ["INV-STAGE-1 辅助阶段异常局部捕获不冒泡 pipeline.py:442", "INV-STAGE-2 必需阶段失败走既有 exit 1/2 不落盘"],
+      "files": [
+        "src/core/models.py（PipelineResult.stage_status 字段）",
+        "src/analyzer/pipeline.py（run_single 七键采集：Handler 调用边界+异常分支；辅助阶段局部捕获；delphi_review 双域聚合规则）",
+        "src/report/generator.py（build_single_report_payload 增 stage_status；HTML 章节头阶段徽标）",
+        "src/analyzer/pipeline.py 写侧 _ANALYSIS_PAYLOAD_RESULT_FIELDS + 读侧 _ANALYSIS_FIELDS（同步加键，单一口径）"
+      ],
+      "tests": [
+        "tests/ 新增 schema 断言：JSON stage_status 七键四态",
+        "辅助阶段抛异常仍 exit 0 且产物标注 failed（验收断言）",
+        "必需阶段失败 exit 1/2 不落盘（既有路径回归）",
+        "tests/report/test_output_surface.py::SINGLE_PAYLOAD_KEYS 等值锁同步",
+        "tests/analyzer/test_analysis_payload.py 映射 fixture 补键",
+        "tests/test_skill_docs_sync.py::test_section_table_equals_payload_keys（§5.1 键表同步在 SLICE-5）",
+        "tests/test_snapshots.py 快照基线重生",
+        "HTML 徽标渲染轻量断言"
+      ],
+      "acceptance": "AC-3.1~3.4 全绿；单一执行单一口径（写读侧同键）"
+    },
+    {
+      "id": "SLICE-4",
+      "title": "独立自检脚本 fault-review-check",
+      "requirements": ["REQ-4"],
+      "invariants": [],
+      "files": [
+        "src/cli/review_check.py（新增小模块：token 拉数探测/LLM 连通/嵌入仅警告；退出码 0/2；机器可读行区分凭据类/连通类；10s 超时常量）",
+        "pyproject.toml（[project.scripts] 注册 fault-review-check）",
+        "使用说明.md（check 用法小节，写法规避 test_no_invented_flags 假红）"
+      ],
+      "tests": [
+        "tests/cli/test_review_check.py（全通过 exit 0；token 无效/LLM 不可达 exit 2 且区分子因；嵌入失败仅警告）",
+        "scripts 注册断言（hygiene 或 docs_sync）",
+        "tests/test_review_entry.py 回归（顶层契约不受影响）"
+      ],
+      "acceptance": "AC-4.1~4.3 全绿"
+    },
+    {
+      "id": "SLICE-5",
+      "title": "whalecloud 预设 + 手册补全（文档/配置密集）",
+      "requirements": ["REQ-5", "REQ-6"],
+      "invariants": [],
+      "files": [
+        "src/cli/skill_profile.yaml（llm.base_url 内网缺省档 + 头注释改写：key 永不落档/base_url 内网缺省可随 wheel 分发/env 可覆盖）",
+        "skills/fault-review/使用说明.md（环境前置+凭据获取渠道+EMBEDDING_API_KEY 可选第三项；退出码 0-3 全表+排查动作；check 小节；§5.1 键表补 stage_status；§7.1 片段同步；安装命令 [batch]/[ui]；正文 [clustering] 清理；边界声明保留）",
+        "skills/fault-review/SKILL.md（产物键清单同步 stage_status；消费侧契约复核）",
+        "CHANGELOG"
+      ],
+      "tests": [
+        "tests/test_skill_docs_sync.py 全绿（键表等值/入口参数覆盖/§7.1 片段一致性/extra 声明为真）",
+        "单测：LLM_BASE_URL 未设→公司端点；设 env→覆盖",
+        "产物 schema 白名单同步（无 self-reported confidence 防误伤）"
+      ],
+      "acceptance": "AC-5.1 + AC-6.1 + AC-6.2 全绿"
+    }
+  ]
+}

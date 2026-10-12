@@ -31,13 +31,19 @@ class TestPayloadMapping:
             conclusion_review={"verdict": "APPROVED"},
             delphi_review={"rounds": 1},
             improvements=[{"action": "a"}],
+            stage_status={"fetch": "success", "analysis": "success"},
         )
         payload = analysis_payload(result)
         expected = {"segments"} | {k for k in _ANALYSIS_FIELDS if k != "segments"}
         assert expected <= set(payload), f"payload 缺键: {expected - set(payload)}"
+        assert payload["stage_status"] == {"fetch": "success", "analysis": "success"}
 
     def test_empty_result_yields_empty_payload(self) -> None:
         assert analysis_payload(PipelineResult(task_id=50001)) == {}
+
+    def test_empty_stage_status_dropped(self) -> None:
+        """空 stage_status（老缓存/未跑 run_single）在写侧丢弃，与 truthy 语义一致。"""
+        assert "stage_status" not in analysis_payload(PipelineResult(task_id=50001))
 
     def test_empty_list_dropped_but_match_mode_survives(self) -> None:
         """空列表可丢（读写两侧 truthy 语义一致）；match_mode 非空字符串恒存活。"""

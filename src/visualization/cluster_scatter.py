@@ -11,7 +11,7 @@ from loguru import logger
 
 from src.utils.optional_deps import import_optional
 
-# `umap` 属可选组 `[clustering]`，不能在顶层 import：顶层导入会让"只装核心集跑单故障
+# `umap` 属可选组 `[batch]`，不能在顶层 import：顶层导入会让"只装核心集跑单故障
 # 复盘"的人一 import 本模块就崩，而缺件时报的是裸 ModuleNotFoundError，看不出该装什么。
 # 改由 __init__ 内经 import_optional 懒加载。
 

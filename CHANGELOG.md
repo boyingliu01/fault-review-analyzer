@@ -6,6 +6,72 @@
 
 ## [Unreleased]
 
+### feat(#26 REQ-4/5/6): 独立自检入口 `fault-review-check` + whalecloud 预设 + 手册补全
+
+- 新增 console script `fault-review-check`（独立 typer app，与 review 入口零耦合，
+  不破坏 `fault-review <单号>` 的单命令直呼形态）：逐项探测 config 可加载 /
+  DEVCLOUD_TOKEN 可拉数（复用 `verify_token()` 的凭据-连通异常分类）/ LLM 网关连通
+  （GET /models，401/403=凭据类、5xx/超时=连通类、404 算可达）/ 嵌入端点（失败仅
+  WARN 不阻断）。输出机器可读行 `ok/FAIL/WARN/skip <项> <子因> <详情>`；全部必需项
+  通过退出码 0，任一失败退出码 2（同 review 的前置失败语义），失败时 stderr 附排查指引。
+- whalecloud 预设：随包 `skill_profile.yaml` 内置公司网关缺省端点
+  `llm.base_url`（内网地址、非凭据、可随 wheel 分发；`LLM_BASE_URL` 显式设置时
+  按 env > 本档 > pydantic 默认的既有顺序覆盖，零新机制）。
+- 手册补全（REQ-6）：§2.0 环境前置与凭据渠道表、§2.3 预设说明（local_ 前缀模型名）、
+  §4.1 `fault-review-check` 用法（探测项/退出码表）、§5.1 键表加 stage_status、
+  §7.1 配置档片段同步 llm 段。
+- 锁面：tests/cli/test_review_check.py（分类判定表 6 条 + 集成契约 7 条 + 预设
+  3 条，端点探针全程打桩不发真实请求）；test_skill_docs_sync 的 flag 锁扩展为
+  双入口集合、参数表判据收紧（`| \`--` 起头）、配置档 snippet 锚定词改用 persona。
+
+### feat(#26 REQ-3): stage_status 六阶段执行状态元信息进产物（JSON + HTML 徽标）
+
+- `PipelineResult` 新增 `stage_status: dict[str, str]`：七键 `fetch / preprocess /
+  rules / code_change / analysis / delphi_review / standards_match`，值 = `success /
+  no_material / degraded / failed`（improvements 归 analysis，两处 Delphi 复审按
+  "任一 failed→failed；均 no_material→no_material；任一 degraded→degraded；否则
+  success"聚合为一键）。
+- **采集点**：run_single 内各 Handler 调用边界 + 异常分支；辅助阶段（rules/
+  code_change/standards_match 及两域 Delphi 复审）异常在边界**局部捕获只记
+  failed**，不冒泡至顶层兜底——辅助阶段失败仍是"产物照出 + 标注 + exit 0"；
+  degraded 的判定通道 = 该阶段边界内新增的 degradations（与降级登记 #32 同源）。
+- stage_status 进唯一载荷 `build_single_report_payload`（JSON 同源携带）+ #67 写侧
+  analysis_payload / 读侧 ANALYSIS_FIELDS（同一执行单一口径）；HTML 各章节头渲染
+  阶段状态徽标（文件模板与内联兜底逐字节同步）。
+- 锁面：SINGLE_PAYLOAD_KEYS 精确等值锁、manual §5.1 键表（test_section_table_
+  equals_payload_keys）、analysis_payload 读写两侧映射测试、新增
+  tests/analyzer/test_pipeline_stage_status.py（辅助阶段局部捕获/聚合规则/取值映射
+  共 10 条）、HTML 徽标轻量渲染断言、快照基线重生。
+
+### breaking(#26): 命令名迁移 `fault-review-single` → `fault-review`（deprecated 别名过渡）
+
+- `[project.scripts]` 主入口更名为 `fault-review`（typer app name/`--help` 显示名同步）；
+  实现零改动（review_entry.py 单实现，preflight/退出码/降级注记全部保持）。
+- 旧名 `fault-review-single` 保留一个过渡版本作 deprecated 别名（同一入口对象），
+  下个大版本移除（移除动作以独立 issue 追踪；别名断言留在
+  test_dependency_hygiene，移除时同步删除）。
+- 同步锁面：skills 目录改名 `skills/fault-review/`（SKILL.md/使用说明 命令名 26 处
+  全量替换 + §1.3 命令名变更提示）、test_skill_docs_sync（SKILL_DIR/入口断言）、
+  test_dependency_hygiene（入口注册断言 + 主名/别名双断言）、
+  models.py/gen_sample_fixtures.py/skill_profile.yaml 的 docstring 与注释路径引用。
+
+### breaking(#26): extra 更名 `[clustering]` → `[batch]`，UI 依赖迁出 dev 独立成 `[ui]`
+
+- `[project.optional-dependencies]` 中 `clustering` 改名 `batch`（四个重依赖
+  sentence-transformers/hdbscan/scikit-learn/umap-learn 原样保留，版本区间不动）——
+  语义对齐"批量分析才需要"，不做兼容别名（两套语义重叠的 extra 长期并存比一次
+  明确迁移更糟；内部工具早期用户少）。
+- 新增 `ui` extra（streamlit + plotly，自 dev 迁出）：单故障复盘 CLI 与批量分析都
+  不 import 它，只有本地 UI 需要。
+- dev 改为双自查引用 `fault-review-analyzer[batch]` + `fault-review-analyzer[ui]`，
+  CI `pip install -e ".[dev]"` 语义经自引用保持不变。
+- **安装命令变更**：跑批量聚类改用 `pip install "fault-review-analyzer[batch]"`；
+  跑 Streamlit 视图改用 `pip install "fault-review-analyzer[ui]"`；老写法
+  `[clustering]` 将得到 `does not provide the extra 'clustering'`。
+- 同步锁面：test_dependency_hygiene（extra 名断言 + dev 双自引用断言）、
+  test_skill_docs_sync 依赖面断言、UI 提示串（streamlit_app/optional_deps 默认值）、
+  使用说明 §1.2/§8/§10。
+
 ### feat(#17): 复发模式通知 + CLI 检测命令 + UI 统计面板
 
 - `src/feedback/notifier.py`（AC3）：日志通知恒发（每模式一条 WARNING，含名称/次数/

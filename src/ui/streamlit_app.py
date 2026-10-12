@@ -355,7 +355,7 @@ class FaultAnalysisUI:
         真实视图，并让 `on_select` 与帕累托图同源（选择事件 → 明细表联动）。
 
         三种**明确不渲染**的情形，各自给出原因而不是画一张空图（空图等于用一张图
-        冒充一次降维）：数据无 embedding/簇分配、样本不足、可选组 `[clustering]` 未装。
+        冒充一次降维）：数据无 embedding/簇分配、样本不足、可选组 `[batch]` 未装。
         """
         scatter_data = build_cluster_scatter_data(batch_recs)
         if scatter_data is None:
@@ -380,7 +380,7 @@ class FaultAnalysisUI:
             # 可选组缺件是可预期状态（核心安装不含 umap-learn），给安装指令而不是崩页面。
             # 这里**有意**透出 e 的原文：它是本仓 `optional_deps` 精心构造的安装指引，
             # 不含 URL/密钥/内网地址，与下面那个泛化兜底不同类。
-            st.info(f"聚类散点图需要可选组 `[clustering]`：{e}")
+            st.info(f"聚类散点图需要可选组 `[batch]`：{e}")
             return None
         except Exception as e:  # noqa: BLE001 图表是增强项，失败不应崩整页
             # #31 掩蔽不变量（Delphi B1 实测）：泛化异常的原文可能含 URL/密钥/内网地址，

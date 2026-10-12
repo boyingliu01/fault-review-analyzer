@@ -1,9 +1,9 @@
 ---
-name: fault-review-single
+name: fault-review
 description: 单个故障复盘分析。输入一个研发云故障单号，产出一份给 LLM 读的 JSON 和一份给人读的 HTML，内容含智能标签、根因结论、规范匹配、违规初筛与 Delphi 复审、代码变更分析与改进建议。Use when 用户要求"复盘某一个故障单/分析单个缺陷/给这份故障做根因分析"，或提供一个 urId 单号要你出复盘材料。NOT for: 批量故障聚类与模式发现（那需要聚类链路，走 fault-analyzer analyze batch）、以及替人工做出复盘结论。
 ---
 
-# 单个故障复盘（fault-review-single）
+# 单个故障复盘（fault-review）
 
 一条命令把**一个**故障单跑完整复盘链路，产出两份文件：JSON 给 LLM 读，HTML 给人读。
 
@@ -25,22 +25,24 @@ description: 单个故障复盘分析。输入一个研发云故障单号，产�
 ## 用法
 
 ```bash
-fault-review-single <urId>                      # 默认：产出 JSON + HTML 到 ./output/review
-fault-review-single <urId> -o ./out -f markdown # 换目录、加一种格式
-fault-review-single <urId> --no-llm             # 只要规则初筛（不调 LLM）
-fault-review-single <urId> --fresh              # 忽略本地缓存，强制重拉重跑
+fault-review <urId>                      # 默认：产出 JSON + HTML 到 ./output/review
+fault-review <urId> -o ./out -f markdown # 换目录、加一种格式
+fault-review <urId> --no-llm             # 只要规则初筛（不调 LLM）
+fault-review <urId> --fresh              # 忽略本地缓存，强制重拉重跑
 ```
 
-完整参数以 `fault-review-single --help` 为准。给人看的详细说明（含产物解读与排障）：
-`skills/fault-review-single/使用说明.md`。
+完整参数以 `fault-review --help` 为准。给人看的详细说明（含产物解读与排障）：
+`skills/fault-review/使用说明.md`。
 
 ## 产物
 
 - `review_<urId>.json` — 单一渲染载荷，四种格式同源；顶层键
   `task_data / labels / root_causes / violations / standard_matches / code_change_analysis
-  / conclusion_review / delphi_review / improvements / degradations / metadata`
+  / conclusion_review / delphi_review / improvements / degradations / stage_status / metadata`
 - `review_<urId>.html` — 同一份内容的人读版本，顶部在**有降级时**渲染"证据缺口"区块，
-  页脚带边界声明
+  各章节头带阶段状态徽标（success/no_material/degraded/failed），页脚带边界声明
+- `stage_status`（六阶段执行状态，机器可判）：`failed` 的辅助阶段对应章节不可采信；
+  `degraded` = 在降级状态下得出；`no_material` = 该阶段无素材（非问题）。详见使用说明 §5.1
 - 退出码：`0` 成功 / `1` 配置校验未通过或分析失败 / `2` 参数用法错误或缺 LLM 凭据 /
   `3` 内部渲染缺失
 
