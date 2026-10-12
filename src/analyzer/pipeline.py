@@ -687,6 +687,12 @@ class AnalysisPipeline:
             try:
                 scripts = await self._get_api_client().get_task_sql(task_no)
             except Exception as error:  # noqa: BLE001 与顶层兜底同纪律：只记类别不透传消息
+                logger.bind(
+                    task_id=result.task_id,
+                    stage="sql_evidence",
+                    level=level,
+                    exception_type=type(error).__name__,
+                ).warning("SQL 取数异常 | level={} | 单号见 probe_chain", level)
                 result.sql_probe_chain.append(
                     SqlProbeAttempt(
                         level=level,
@@ -762,6 +768,9 @@ class AnalysisPipeline:
         try:
             trunk_items = await self._get_api_client().get_main_trunk_tasks(fault_no)
         except Exception as error:  # noqa: BLE001 只记类别不透传消息
+            logger.bind(
+                task_id=result.task_id, stage="sql_evidence", exception_type=type(error).__name__
+            ).warning("主从单关系查询异常 | 单号 {} | 见 probe_chain", fault_no)
             result.sql_probe_chain.append(
                 SqlProbeAttempt(
                     level="relationship",
