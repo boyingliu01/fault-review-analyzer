@@ -10,7 +10,7 @@
 ① 带 embedding + cluster_label 的数据会让 UI 层去构造 `ClusterScatterVisualizer` 并
    调用 `prepare_data` / `create_figure`（用 `sys.modules` 上的 spy 观测真实调用）；
 ② 缺向量/簇分配时**不**渲染，且给出可见提示（不画空图冒充降维）；
-③ 可选组 `[clustering]` 缺件（`umap` 缺失）时页面不炸、给安装指令；
+③ 可选组 `[batch]` 缺件（`umap` 缺失）时页面不炸、给安装指令；
 ④ `on_select` 联动：散点图选中点位 → 明细表只剩该 urId。
 
 ⚠️ 别把 `streamlit_app.py` 里帕累托图的 `go.Scatter` 当成聚类散点图：那是
@@ -172,18 +172,18 @@ class TestScatterIsWiredFromUiLayer:
     def test_missing_optional_extra_degrades_gracefully(
         self, tmp_path, monkeypatch, spy_visualizer
     ):
-        """可选组 `[clustering]` 缺件（rendered 侧抛 OptionalDependencyError）⇒ 页面不炸。"""
+        """可选组 `[batch]` 缺件（rendered 侧抛 OptionalDependencyError）⇒ 页面不炸。"""
         from src.utils.optional_deps import OptionalDependencyError
 
         spy_visualizer.fail_with = OptionalDependencyError(
-            "umap", "clustering", feature="聚类散点图降维"
+            "umap", "batch", feature="聚类散点图降维"
         )
         app = _make_app(tmp_path, monkeypatch, _RECS_WITH_CLUSTER)
         app.run()
 
         assert not app.exception, app.exception
         infos = [i.value for i in app.info]
-        assert any("[clustering]" in text for text in infos), infos
+        assert any("[batch]" in text for text in infos), infos
 
     def test_render_failure_does_not_break_page(self, tmp_path, monkeypatch, spy_visualizer):
         """渲染期任意异常 ⇒ 降级为 warning，不把整页打成 exception。"""

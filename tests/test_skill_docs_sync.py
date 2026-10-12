@@ -418,7 +418,7 @@ class TestDependencyFaceClaimsAreTrue:
         }
         extra = {
             re.split(r"[<>=;\[ ]", spec)[0].strip().lower().replace("_", "-")
-            for spec in project["optional-dependencies"]["clustering"]
+            for spec in project["optional-dependencies"]["batch"]
         }
         manual = _read(MANUAL_MD)
         for name in extra:

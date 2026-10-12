@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+### breaking(#26): extra 更名 `[clustering]` → `[batch]`，UI 依赖迁出 dev 独立成 `[ui]`
+
+- `[project.optional-dependencies]` 中 `clustering` 改名 `batch`（四个重依赖
+  sentence-transformers/hdbscan/scikit-learn/umap-learn 原样保留，版本区间不动）——
+  语义对齐"批量分析才需要"，不做兼容别名（两套语义重叠的 extra 长期并存比一次
+  明确迁移更糟；内部工具早期用户少）。
+- 新增 `ui` extra（streamlit + plotly，自 dev 迁出）：单故障复盘 CLI 与批量分析都
+  不 import 它，只有本地 UI 需要。
+- dev 改为双自查引用 `fault-review-analyzer[batch]` + `fault-review-analyzer[ui]`，
+  CI `pip install -e ".[dev]"` 语义经自引用保持不变。
+- **安装命令变更**：跑批量聚类改用 `pip install "fault-review-analyzer[batch]"`；
+  跑 Streamlit 视图改用 `pip install "fault-review-analyzer[ui]"`；老写法
+  `[clustering]` 将得到 `does not provide the extra 'clustering'`。
+- 同步锁面：test_dependency_hygiene（extra 名断言 + dev 双自引用断言）、
+  test_skill_docs_sync 依赖面断言、UI 提示串（streamlit_app/optional_deps 默认值）、
+  使用说明 §1.2/§8/§10。
+
 ### feat(#17): 复发模式通知 + CLI 检测命令 + UI 统计面板
 
 - `src/feedback/notifier.py`（AC3）：日志通知恒发（每模式一条 WARNING，含名称/次数/

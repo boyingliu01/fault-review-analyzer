@@ -211,7 +211,7 @@ class TestNoDeadDeclaredDependencies:
     def test_sklearn_still_referenced_and_declared(self) -> None:
         """sklearn 被直接引用，就必须在 pyproject 中显式声明而非依赖传递。
 
-        ⚠️ 它的正确归属是 `[clustering]` extra，不是核心 `dependencies`
+        ⚠️ 它的正确归属是 `[batch]` extra，不是核心 `dependencies`
         （单故障复盘运行期不 import sklearn，判据见下面
         `TestDeclarationLayerMatchesRuntimeBoundary`）。修这条失败时**不要**把它
         加回核心集——那等于让每次 `pip install` 重新背上 torch。
@@ -222,12 +222,12 @@ class TestNoDeadDeclaredDependencies:
             if self._SKLEARN_REF.search(path.read_text(encoding="utf-8"))
         ]
         assert hits, (
-            "前提失效：src/ 已不引用 sklearn，本测试与 [clustering] 里的 scikit-learn 可一并删除"
+            "前提失效：src/ 已不引用 sklearn，本测试与 [batch] 里的 scikit-learn 可一并删除"
         )
 
-        clustering = _load_pyproject()["project"]["optional-dependencies"]["clustering"]
-        assert "scikit-learn" in _distribution_names(clustering), (
-            f"{hits} 引用 sklearn，但 [clustering] 未声明 scikit-learn"
+        batch = _load_pyproject()["project"]["optional-dependencies"]["batch"]
+        assert "scikit-learn" in _distribution_names(batch), (
+            f"{hits} 引用 sklearn，但 [batch] 未声明 scikit-learn"
         )
 
 
@@ -539,36 +539,43 @@ class TestDeclarationLayerMatchesRuntimeBoundary:
         assert not offenders, (
             f"核心 dependencies 又出现了 {offenders}。单个故障复盘运行期不 import 它们，"
             "留在核心集等于让每个安装方白装 torch（实测 ~2GB）。"
-            "需要聚类/本地向量通道请装 [clustering]，不要加回这里。"
+            "需要聚类/本地向量通道请装 [batch]，不要加回这里。"
         )
 
-    def test_clustering_extra_is_exactly_the_heavy_four(self) -> None:
+    def test_batch_extra_is_exactly_the_heavy_four(self) -> None:
         extras = _load_pyproject()["project"]["optional-dependencies"]
-        declared = _distribution_names(extras["clustering"])
+        declared = _distribution_names(extras["batch"])
         assert declared == self._HEAVY, (
-            f"[clustering] 现为 {sorted(declared)}，期望 {sorted(self._HEAVY)}。"
+            f"[batch] 现为 {sorted(declared)}，期望 {sorted(self._HEAVY)}。"
             "多了会把无关包绑在聚类组上，少了会在某个懒加载点缺件"
             "（缺件时报错文案里的 extra 名也会失真）。"
         )
 
-    def test_dev_extras_inherit_versions_from_clustering_extra(self) -> None:
-        """dev 要能跑聚类测试，但版本区间只能有一份事实源。
+    def test_dev_extras_inherit_versions_from_batch_and_ui_extras(self) -> None:
+        """dev 要能跑聚类与 UI 测试，但版本区间只能各有一份事实源。
 
-        CI 用 `pip install -e ".[dev]"`，所以 dev 必须拿到这四件；同时 dev 里不许
-        再逐条写一遍——两处各锁一个区间，就是下次升级只改一边的那条漂移。
+        CI 用 `pip install -e ".[dev]"`，所以 dev 必须拿到 batch 四件 + streamlit/plotly
+        （tests/ui/ 顶层 `from streamlit.testing.v1 import AppTest`，缺了 CI 收集期就红）；
+        同时 dev 里不许再逐条写一遍——两处各锁一个区间，就是下次升级只改一边的那条漂移。
         """
         extras = _load_pyproject()["project"]["optional-dependencies"]
         dev: list[str] = extras["dev"]
         self_referencing = [
             spec
             for spec in dev
-            if spec.lower().replace("_", "-").startswith("fault-review-analyzer[clustering]")
+            if spec.lower()
+            .replace("_", "-")
+            .startswith(("fault-review-analyzer[batch]", "fault-review-analyzer[ui]"))
         ]
-        assert self_referencing, (
-            "dev 未通过 `fault-review-analyzer[clustering]` 自查引用聚类组；"
-            "改用手抄四行会让版本区间出现第二份事实源"
+        assert {s.lower() for s in self_referencing} >= {
+            "fault-review-analyzer[batch]",
+            "fault-review-analyzer[ui]",
+        }, (
+            "dev 未同时通过 `fault-review-analyzer[batch]` 与 `fault-review-analyzer[ui]` "
+            "自查引用两组；改用手抄会让版本区间出现第二份事实源，"
+            "丢 [ui] 则 CI 的 tests/ui 收集期直接 ImportError"
         )
-        dup = sorted(self._HEAVY & _distribution_names(dev))
+        dup = sorted((self._HEAVY | {"streamlit", "plotly"}) & _distribution_names(dev))
         assert not dup, f"dev 里又逐条声明了 {dup}，请删掉并依赖上面的自查引用"
 
     def test_optional_stack_is_never_imported_at_module_top_level(self) -> None:
@@ -585,7 +592,7 @@ class TestDeclarationLayerMatchesRuntimeBoundary:
         assert not offenders, (
             "以下文件在模块顶层 require 了可选组：\n  "
             + "\n  ".join(offenders)
-            + "\n顶层 import 会让未装 [clustering] 的安装直接崩在 import 上；"
+            + "\n顶层 import 会让未装 [batch] 的安装直接崩在 import 上；"
             "请改用 `src.utils.optional_deps.import_optional(...)`，"
             "它会在缺件时给出该跑哪条 pip 命令。"
         )
