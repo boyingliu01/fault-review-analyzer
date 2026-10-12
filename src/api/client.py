@@ -1,4 +1,5 @@
 import asyncio
+import os
 import re
 from datetime import datetime
 from typing import Any
@@ -19,6 +20,7 @@ from src.api.models import (
     CommitInfo,
     DevelopmentInfo,
     ProductionInfo,
+    SqlScript,
     TaskInfo,
 )
 from src.utils.circuit_breaker import CircuitBreaker, CircuitBreakerError
@@ -643,6 +645,56 @@ class APIClient:
                     }
                 )
         return result
+
+    async def get_task_sql(self, task_no: str | int) -> list[SqlScript]:
+        """获取任务单的数据库模型变更脚本（#51，契约锚定）。
+
+        接口: GET /portal/ai-gateway/devspace/rpc/v3/task/{taskNo}/sql
+        （契约：docs/研发云API/根据单号查询脚本内容_OpenAPI.json）
+
+        系统令牌需要 `X-Operate-User-Code` 头（操作人工号），个人令牌不需要。
+        该头**逐请求**在请求时从 env `DEVCLOUD_OPERATE_USER_CODE` 读取，
+        非空才注入——不在构造期固化，env 变更即生效。
+
+        Args:
+            task_no: 任务/故障单号。
+
+        Returns:
+            脚本列表；`data` 为空/None 或结构异常时为空列表（失败语义由
+            `_unwrap_envelope`/`_classify_business_failure` 与状态码分支负责）。
+        """
+        endpoint = f"{self.code_api_prefix}/task/{task_no}/sql"
+        operate_user_code = os.environ.get("DEVCLOUD_OPERATE_USER_CODE", "").strip()
+        kwargs: dict[str, Any] = {}
+        if operate_user_code:
+            kwargs["headers"] = {"X-Operate-User-Code": operate_user_code}
+        response = await self._request("GET", endpoint, **kwargs)
+
+        data = response.get("data") if isinstance(response, dict) else None
+        if not data or not isinstance(data, list):
+            return []
+        scripts: list[SqlScript] = []
+        for item in data:
+            if isinstance(item, dict):
+                scripts.append(SqlScript.model_validate(item))
+        return scripts
+
+    async def get_main_trunk_tasks(self, task_no: str | int) -> list[dict[str, Any]]:
+        """查询任务单的主从单关系（#51 sql_evidence 回退链第③级，契约锚定）。
+
+        接口: POST /portal/ai-gateway/devspace/rpc/v3/task/main-trunk-list
+        （契约：docs/研发云API/根据单号查询脚本内容_OpenAPI.json，已解引用内联）。
+
+        Returns:
+            关联单列表，每项含 taskNo 与 relatedTaskList（含 apiTask.taskNo 等）；
+            data 为空/None 或结构异常时为空列表。
+        """
+        endpoint = f"{self.code_api_prefix}/task/main-trunk-list"
+        response = await self._request("POST", endpoint, json={"taskNoList": [str(task_no)]})
+        data = response.get("data") if isinstance(response, dict) else None
+        if not data or not isinstance(data, list):
+            return []
+        return [item for item in data if isinstance(item, dict)]
 
     async def get_commit_diff(self, task_id: int, commit_id: str) -> str:  # noqa: ARG002
         """获取单个 commit 的 diff —— **能力缺口，不是"待实现"**。

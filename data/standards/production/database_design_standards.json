@@ -1,0 +1,141 @@
+{
+  "version": "1.0",
+  "category": "database_design",
+  "name": "数据库设计规范",
+  "description": "数据库模型变更（DDL/DML）设计规范，覆盖字段类型/长度变更、非空约束、默认值、索引、升级回滚配对、存量数据兼容等类目。每条规则的 applies_to 引用 src/analysis/sql_change_analyzer.py 的 SqlStatementCategory 11 枚举（add_column/modify_column/alter_type/drop_column/create_index/drop_index/add_constraint/update_backfill/create_table/drop_table/other），供证据↔规范对齐与防装饰性规则断言使用。",
+  "source": "研发云开放API文档 + 人工拟定（#51 REQ-6，v0.8.0 入库）",
+  "rules": [
+    {
+      "id": "DB-00001",
+      "category": "数据库设计规范",
+      "subcategory": "字段类型变更",
+      "title": "字段类型变更前必须评估存量数据兼容性",
+      "content": "ALTER TABLE 修改字段类型前，必须评估存量数据的兼容性（能否隐式转换、是否截断、精度是否丢失），并在变更说明中记录评估结论。禁止在未评估的情况下直接变更类型。",
+      "level": "强制",
+      "code": "DB-00001",
+      "examples": [],
+      "applies_to": ["alter_type", "modify_column"]
+    },
+    {
+      "id": "DB-00002",
+      "category": "数据库设计规范",
+      "subcategory": "字段类型变更",
+      "title": "禁止字段类型收窄的直接变更",
+      "content": "禁止把大类型直接收窄为小类型（如 bigint→int、varchar(64)→varchar(16)、decimal(18,2)→decimal(10,2)）。确需收窄时必须走「新增列-双写-回填-切换-清理」的在线变更流程，不得单条 ALTER 完成。",
+      "level": "强制",
+      "code": "DB-00002",
+      "examples": [],
+      "applies_to": ["alter_type", "modify_column"]
+    },
+    {
+      "id": "DB-00003",
+      "category": "数据库设计规范",
+      "subcategory": "字段类型变更",
+      "title": "字段长度收缩前必须核查存量数据最大长度",
+      "content": "收缩 varchar/char 字段长度前，必须先核查存量数据在该列的最大实际长度，确认收缩后无截断风险；有风险的必须先清理或迁移超长数据。",
+      "level": "强制",
+      "code": "DB-00003",
+      "examples": [],
+      "applies_to": ["modify_column"]
+    },
+    {
+      "id": "DB-00004",
+      "category": "数据库设计规范",
+      "subcategory": "非空约束与默认值",
+      "title": "新增列必须允许 NULL 或提供默认值",
+      "content": "向已有数据的表 ADD COLUMN 时，新列必须允许 NULL 或提供 DEFAULT 默认值；否则存量行在该列上无合法取值，写入与历史读路径都会受影响。",
+      "level": "强制",
+      "code": "DB-00004",
+      "examples": [],
+      "applies_to": ["add_column"]
+    },
+    {
+      "id": "DB-00005",
+      "category": "数据库设计规范",
+      "subcategory": "非空约束与默认值",
+      "title": "新增 NOT NULL 列必须配套默认值与存量回填",
+      "content": "新增 NOT NULL 且无默认值的列时，必须同批提供 UPDATE 回填脚本，把存量行补齐到合法取值；只发 DDL 不发回填的升级脚本不得上线。",
+      "level": "强制",
+      "code": "DB-00005",
+      "examples": [],
+      "applies_to": ["add_column", "update_backfill"]
+    },
+    {
+      "id": "DB-00006",
+      "category": "数据库设计规范",
+      "subcategory": "删除与下线",
+      "title": "生产环境禁止直接 DROP COLUMN",
+      "content": "生产环境禁止用 DROP COLUMN 直接删除仍有读写路径的字段。下线字段必须走「停写-观察-改 NULL/默认-再删除」的多版本流程，确保旧版本实例回滚后仍可运行。",
+      "level": "强制",
+      "code": "DB-00006",
+      "examples": [],
+      "applies_to": ["drop_column"]
+    },
+    {
+      "id": "DB-00007",
+      "category": "数据库设计规范",
+      "subcategory": "索引设计",
+      "title": "索引变更必须评估在线写入影响并安排低峰执行",
+      "content": "CREATE INDEX / DROP INDEX 前必须评估表的数据量与写入 QPS：大表建索引会长时间占用写锁或大量 IO，必须安排在业务低峰执行，必要时使用在线 DDL 工具。",
+      "level": "推荐",
+      "code": "DB-00007",
+      "examples": [],
+      "applies_to": ["create_index", "drop_index"]
+    },
+    {
+      "id": "DB-00008",
+      "category": "数据库设计规范",
+      "subcategory": "索引设计",
+      "title": "大表加索引必须使用在线变更方式",
+      "content": "对超过既定阈值（如百万行级）的大表执行 CREATE INDEX 时，必须使用 ONLINE DDL 或 gh-ost/pt-osc 类在线变更工具，禁止长时间阻塞业务写入的原生 DDL 直发。",
+      "level": "强制",
+      "code": "DB-00008",
+      "examples": [],
+      "applies_to": ["create_index"]
+    },
+    {
+      "id": "DB-00009",
+      "category": "数据库设计规范",
+      "subcategory": "升级回滚配对",
+      "title": "升级脚本必须配套回滚脚本",
+      "content": "每个数据库升级脚本必须配套可执行的回滚脚本（isRollBack=Y），且回滚脚本必须经过演练验证。只升级不回滚的变更，故障时无法快速恢复到上一版本状态。",
+      "level": "强制",
+      "code": "DB-00009",
+      "examples": [],
+      "applies_to": ["add_column", "modify_column", "alter_type", "create_table", "create_index", "add_constraint"]
+    },
+    {
+      "id": "DB-00010",
+      "category": "数据库设计规范",
+      "subcategory": "存量数据兼容",
+      "title": "存量数据批量回填必须分批执行",
+      "content": "UPDATE 回填存量数据必须分批（限定主键范围或 LIMIT）执行，单批行数与批间隔要评估从库延迟与锁影响；禁止对大表执行无 WHERE 条件的全表 UPDATE。",
+      "level": "强制",
+      "code": "DB-00010",
+      "examples": [],
+      "applies_to": ["update_backfill"]
+    },
+    {
+      "id": "DB-00011",
+      "category": "数据库设计规范",
+      "subcategory": "删除与下线",
+      "title": "DROP TABLE 前必须完成备份与依赖确认",
+      "content": "执行 DROP TABLE 前必须：①完成表级备份并记录恢复步骤；②确认无视图/存储过程/外键/应用代码仍依赖该表。未满足两条的 DROP TABLE 不得在生产执行。",
+      "level": "强制",
+      "code": "DB-00011",
+      "examples": [],
+      "applies_to": ["drop_table"]
+    },
+    {
+      "id": "DB-00012",
+      "category": "数据库设计规范",
+      "subcategory": "表结构设计",
+      "title": "新建表必须显式定义主键",
+      "content": "CREATE TABLE 必须显式定义主键（或经由 ADD CONSTRAINT 补齐主键约束）。无主键表在主从复制、行级定位与在线变更工具下都会产生不可控风险。",
+      "level": "强制",
+      "code": "DB-00012",
+      "examples": [],
+      "applies_to": ["create_table", "add_constraint"]
+    }
+  ]
+}

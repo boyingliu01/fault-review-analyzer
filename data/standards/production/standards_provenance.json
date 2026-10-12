@@ -11,6 +11,17 @@
     "whitespace": "去掉全部空白后相等（PDF 硬换行/空格差异）"
   },
   "files": {
+    "database_design_standards.json": {
+      "drift": {},
+      "identical_ids": [],
+      "missing_reasons": [],
+      "origin": "hand_authored",
+      "reparse_only": [],
+      "shipped_count": 12,
+      "shipped_only": {},
+      "source": "研发云开放API文档 + 人工拟定（#51 REQ-6，v0.8.0 入库）；每条规则的 applies_to 引用 sql_change_analyzer 的 SqlStatementCategory 枚举",
+      "unverified_ids": []
+    },
     "java_coding_standards.json": {
       "drift": {
         "J000000": {

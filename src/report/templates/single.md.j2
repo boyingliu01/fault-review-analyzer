@@ -68,6 +68,41 @@
 {% endif %}
 {% endif %}
 
+{%- if sql_change_summary %}
+## 数据库脚本证据
+
+数据库模型变更脚本的确定性解析结果（不含脚本原文，脱敏口径见使用说明 §5.1）：
+
+{% if sql_change_summary.category_counts %}
+### 语句类别
+
+| 类别 | 语句数 |
+| --- | --- |
+{% for category, count in sql_change_summary.category_counts.items() %}
+| {{ category }} | {{ count }} |
+{% endfor %}
+{% endif %}
+
+{% if sql_change_summary.tables %}
+- 涉及表: {{ sql_change_summary.tables | join(', ') }}
+{% endif %}
+{% if sql_change_summary.columns %}
+- 涉及列: {{ sql_change_summary.columns | join(', ') }}
+{% endif %}
+- 回滚脚本数: {{ sql_change_summary.rollback_count }}
+- 语句总数: {{ sql_change_summary.statement_count }}
+
+{% if sql_probe_chain %}
+### 取数回退链
+
+| 级别 | 单号 | 结果 | 说明 |
+| --- | --- | --- | --- |
+{% for attempt in sql_probe_chain %}
+| {{ attempt.level }} | {{ attempt.request }} | {{ attempt.outcome }} | {{ attempt.detail }} |
+{% endfor %}
+{% endif %}
+{% endif %}
+
 {% if violations %}
 ## 规范违规检测
 

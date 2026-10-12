@@ -1,7 +1,43 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class SqlScript(BaseModel):
+    """数据库模型变更脚本（#51，契约：docs/研发云API/根据单号查询脚本内容_OpenAPI.json）。
+
+    字段 alias 对齐契约键（sqlContent/dbType/scripTypeName/isRed/isRollBack/comments/updateDate）。
+    契约未承诺字段非空，服务端回 null 时按缺省值处理（字符串归空串、时间归 None）。
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    sql_content: str = Field(default="", alias="sqlContent", description="脚本内容")
+    db_type: str = Field(default="", alias="dbType", description="数据库类型")
+    script_type_name: str = Field(default="", alias="scripTypeName", description="脚本分类")
+    is_red: str = Field(default="N", alias="isRed", description="是否红标脚本: Y-是, N-否")
+    is_rollback: str = Field(
+        default="N", alias="isRollBack", description="是否回滚脚本: Y-是, N-否"
+    )
+    comments: str = Field(default="", alias="comments", description="脚本备注")
+    update_date: datetime | None = Field(
+        default=None, alias="updateDate", description="最新更新时间"
+    )
+
+    @field_validator(
+        "sql_content",
+        "db_type",
+        "script_type_name",
+        "is_red",
+        "is_rollback",
+        "comments",
+        mode="before",
+    )
+    @classmethod
+    def _none_to_default(cls, value: Any) -> Any:
+        """契约对可空字段回 null 时归一为缺省（与"字段未给出"同义）。"""
+        return "" if value is None else value
 
 
 class CodeChange(BaseModel):

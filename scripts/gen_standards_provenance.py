@@ -105,6 +105,17 @@ _UNVERIFIED_EVIDENCE = (
 #: 字符串前缀匹配 —— 这里是唯一登记点，manifest 会在 files[name] 下展开同名键。
 UNVERIFIED_IDS: frozenset[str] = frozenset({"J000129", "J000131", "J000134"})
 
+#: **人工拟定**的规范文件（来源不是解析管道）：不做 reparse 比对，只登记出处声明。
+#: #51 REQ-6（v0.8.0）起 database_design 规则由「研发云开放API文档 + 人工拟定」入库，
+#: 登记输入（docs/规范库内容.txt）复现不出它们——走 reparse 比对只会把整份文件
+#: 判成 shipped_only。此处声明出处后按 hand_authored 语义生成清单条目。
+HAND_AUTHORED_FILES: dict[str, str] = {
+    "database_design_standards.json": (
+        "研发云开放API文档 + 人工拟定（#51 REQ-6，v0.8.0 入库）；"
+        "每条规则的 applies_to 引用 sql_change_analyzer 的 SqlStatementCategory 枚举"
+    ),
+}
+
 #: **人工登记表**：入库有、但登记输入复现不出来的每一条，都必须在这里有一条理由。
 #: 没登记就 `--write` 会被拒绝（fail-closed）——这正是 AC4 要的"哪些进了、哪些没进"的可审计面。
 #: ⚠️ 表里只允许写**当场复核得出的事实**；复核不了的（如未入库 PDF 的正文）一律写明复核不了。
@@ -261,6 +272,25 @@ def build_manifest(
             },
         }
 
+    # 人工拟定文件（#51 REQ-6）：不做 reparse 比对，只登记出处声明与条数。
+    # 文件缺席时跳过（其"必须在场"由 tests/knowledge 的跟踪面测试锁，不由清单锁）。
+    for name, source_decl in sorted(HAND_AUTHORED_FILES.items()):
+        shipped_path = standards_dir / name
+        if not shipped_path.is_file():
+            continue
+        shipped = _rules_by_id(shipped_path)
+        files[name] = {
+            "origin": "hand_authored",
+            "source": source_decl,
+            "shipped_count": len(shipped),
+            "identical_ids": [],
+            "drift": {},
+            "shipped_only": {},
+            "unverified_ids": [],
+            "reparse_only": [],
+            "missing_reasons": [],
+        }
+
     return {
         "schema": SCHEMA,
         "generator": GENERATOR,
@@ -415,7 +445,12 @@ def main(argv: list[str] | None = None) -> int:
     problems = collect_problems(manifest)
     payload = serialize(manifest)
     counts = {
-        name: (e["shipped_count"], e["reparse_count"], len(e["drift"]), len(e["shipped_only"]))
+        name: (
+            e["shipped_count"],
+            e.get("reparse_count", 0),
+            len(e["drift"]),
+            len(e["shipped_only"]),
+        )
         for name, e in manifest["files"].items()
     }
     for name, (shipped, reparsed, drifted, only) in counts.items():

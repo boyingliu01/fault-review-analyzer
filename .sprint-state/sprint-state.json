@@ -1,36 +1,30 @@
 {
   "_schema_version": 1,
   "evidence_schema_version": 2,
-  "id": "sprint-20261010-54",
-  "task_description": "issue#26 单故障复盘能力封装为 skill（pip CLI 包 + SKILL.md 薄壳 + 依赖瘦身 + 全链路输出增强）",
-  "phase": 3,
+  "id": "sprint-20261012-67",
+  "task_description": "#51 数据库模型变更脚本进链路（取数/DDL分析/类目/fixture/规范面）+ #69 deprecated 别名移除，目标 v0.8.0",
+  "phase": 2,
   "status": "in_progress",
-  "started_at": "2026-10-10T12:14:00.582Z",
+  "started_at": "2026-10-12T15:59:16.285Z",
   "phase_history": [
     {
       "phase": 1,
       "name": "PREP",
       "status": "completed",
-      "started_at": "2026-10-10T12:14:00.582Z",
-      "completed_at": "2026-10-10T12:14:05.042Z",
-      "duration_seconds": 4
+      "started_at": "2026-10-12T15:59:16.285Z",
+      "completed_at": "2026-10-12T15:59:21.252Z",
+      "duration_seconds": 5
     },
     {
       "phase": 2,
       "phase_name": "DESIGN",
       "status": "completed",
-      "completed_at": "2026-10-11T14:44:14.249Z"
-    },
-    {
-      "phase": 3,
-      "phase_name": "BUILD",
-      "status": "in_progress",
-      "started_at": "2026-10-12T08:19:32.341Z"
+      "completed_at": "2026-10-12T16:31:15.670Z"
     }
   ],
   "isolation": {
-    "worktree_path": "D:\\Study\\LLM\\Bug聚类分析\\.worktrees\\sprint-20261010-201331",
-    "branch": "unknown"
+    "worktree_path": "D:\\Study\\LLM\\Bug聚类分析\\.worktrees\\sprint-20261012-235834",
+    "branch": "sprint/2026-10-12-01"
   },
   "outputs": {},
   "metrics": {}

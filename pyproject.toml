@@ -1,6 +1,6 @@
 [project]
 name = "fault-review-analyzer"
-version = "0.7.0"
+version = "0.8.0"
 description = "AI驱动的故障复盘分析工具"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -148,10 +148,8 @@ fault-analyzer-api = "src.api.server:main"
 # 独立成一个脚本而不是让外部团队去拼 `analyze single` + `report generate`，
 # 理由见 src/cli/review_entry.py 模块 docstring。
 # v0.7.0 命令名迁移：fault-review-single → fault-review（issue #26 评审定名，
-# 与项目名对齐）；旧名保留一个过渡版本作 deprecated 别名（同一入口对象），
-# 移除动作由独立 issue 追踪，移除时同步 tests/test_dependency_hygiene.py 的别名断言。
+# 与项目名对齐）；v0.8.0（#69）移除 deprecated 别名 fault-review-single。
 fault-review = "src.cli.review_entry:app"
-fault-review-single = "src.cli.review_entry:app"  # ⚠️ deprecated，将在下个大版本移除
 # 自检独立入口（issue #26 REQ-4）：前置探测凭据与连通性。独立成脚本而不是 review
 # app 的子命令——`fault-review <单号>` 的单命令直呼形态不能被命令组翻转，
 # 理由见 src/cli/review_check.py 模块 docstring。
@@ -165,11 +163,11 @@ build-backend = "hatchling.build"
 packages = ["src"]
 # ⚠️ #48 方案 A：规范库随 wheel 分发。`packages = ["src"]` 原本意味着 wheel 里没有 data/，
 # pip 装完按包位置推出的 <site-packages>/data/standards 必然不存在 ⇒ 规范匹配整块静默为空
-# （只有 manager.py 一行 WARNING）。这里把 production 的两份 *_standards.json 打进
+# （只有 manager.py 一行 WARNING）。这里把 production 的三份 *_standards.json 打进
 # src/data/standards/production/，并由 knowledge.manager._get_default_data_dir() 在安装态
 # 优先探测该路径（源码检出仍走仓库根 data/standards/production）。
-# 判据：tests/knowledge/test_standards_packaging.py（wheel 内含这两份 + 安装态能装载非空）。
-force-include = { "data/standards/production/java_coding_standards.json" = "src/data/standards/production/java_coding_standards.json", "data/standards/production/security_standards.json" = "src/data/standards/production/security_standards.json" }
+# 判据：tests/knowledge/test_standards_packaging.py（wheel 内含这三份 + 安装态能装载非空）。
+force-include = { "data/standards/production/java_coding_standards.json" = "src/data/standards/production/java_coding_standards.json", "data/standards/production/security_standards.json" = "src/data/standards/production/security_standards.json", "data/standards/production/database_design_standards.json" = "src/data/standards/production/database_design_standards.json" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

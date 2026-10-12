@@ -13,8 +13,10 @@
 
 from __future__ import annotations
 
+from src.analysis.sql_change_analyzer import SqlChangeSummary
 from src.analyzer.pipeline import PipelineResult, analysis_payload
 from src.cli.commands.report import _ANALYSIS_FIELDS
+from src.core.models import SqlProbeAttempt
 
 
 class TestPayloadMapping:
@@ -32,6 +34,8 @@ class TestPayloadMapping:
             delphi_review={"rounds": 1},
             improvements=[{"action": "a"}],
             stage_status={"fetch": "success", "analysis": "success"},
+            sql_change_summary=SqlChangeSummary(statement_count=2),
+            sql_probe_chain=[SqlProbeAttempt(level="fault", request="50001", outcome="hit")],
         )
         payload = analysis_payload(result)
         expected = {"segments"} | {k for k in _ANALYSIS_FIELDS if k != "segments"}

@@ -32,6 +32,9 @@ _STEP_NAMES = (
     "_fetch_task_data",
     "_prepare_task_data",
     "_analyze_code_changes",
+    # #51：sql_evidence 阶段与其它重量级步骤同批 mock——不 mock 会真实构造
+    # APIClient 并发起取数（probe_chain 落 error 留痕），payload 就不再是"空"形态
+    "_collect_sql_evidence",
     "_analyze_with_llm",
     "_review_conclusions_with_delphi",
     "_match_standards",

@@ -49,6 +49,8 @@ PRODUCTION_DIR = REPO_ROOT / "data" / "standards" / "production"
 MIN_RULES: dict[str, int] = {
     "java_coding_standards.json": 143,
     "security_standards.json": 40,
+    # #51 REQ-6（v0.8.0）：人工拟定的数据库设计规范，实测入库条数（非余量）。
+    "database_design_standards.json": 12,
 }
 
 #: #63 的出处清单（由 `scripts/gen_standards_provenance.py --write` 生成）。

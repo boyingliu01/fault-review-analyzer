@@ -73,6 +73,7 @@ def build_segment_details(segments: list[dict]) -> str:
         "image_evidence": "故障单截图证据",
         "introduce_task_diff": "引入缺陷任务单的代码变更",
         "incident": "关联 Incident 信息",
+        "sql_evidence": "数据库脚本证据",  # #51：SQL 脚本证据段（无脚本时不注入）
     }
     for seg in segments:
         seg_type = seg.get("type", "")

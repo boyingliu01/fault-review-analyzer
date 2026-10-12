@@ -125,8 +125,7 @@ _CONCLUSION_MATERIAL_TEMPLATE = """
 ```
 {context}
 ```
-{image_section}
-## 故障背景（仅供参考，证据原文优先）
+{image_section}{sql_section}## 故障背景（仅供参考，证据原文优先）
 标题: {title}
 描述: {fault_description}
 
@@ -141,6 +140,13 @@ _CONCLUSION_MATERIAL_TEMPLATE = """
 _IMAGE_SECTION_TEMPLATE = """
 ## 图片/截图证据（故障单截图 OCR，辅助信息）
 {image_evidence}
+"""
+
+# 数据库脚本证据段（#51）：仅 sql_evidence 非空时渲染（同纪律：无脚本是常态，
+# 空段会诱导「脚本未提供」类裁决）。脚本原文头部已按 R-8 截断到 2000 字符。
+_SQL_SECTION_TEMPLATE = """
+## 数据库脚本证据（故障单关联 SQL 脚本，辅助信息）
+{sql_evidence}
 """
 
 
@@ -159,16 +165,20 @@ class ConclusionReviewer(DelphiReviewerBase):
         diff_text = fault_info.get("code_snippet", "") or ""
         context = build_context_window(diff_text, evidence_lines, self._config.context_lines)
         image_evidence = (fault_info.get("image_evidence", "") or "").strip()
-        # 反证门槛锚定面：结论引用证据 + diff 原文窗口 + 截图 OCR 原文
-        # （图片证据客观存在，属故障单自身信息）；标题/描述仍不在锚定面
+        sql_evidence = (fault_info.get("sql_evidence", "") or "").strip()
+        # 反证门槛锚定面：结论引用证据 + diff 原文窗口 + 截图 OCR 原文 + 脚本证据原文
+        # （图片/脚本证据客观存在，属故障单自身信息）；标题/描述仍不在锚定面
         evidence_raw = "\n".join(
-            part for part in (*evidence_lines, context, image_evidence) if part
+            part for part in (*evidence_lines, context, image_evidence, sql_evidence) if part
         )
-        # 截图缺失属常态：不渲染空段，避免诱导「截图未提供」类裁决
+        # 截图/脚本缺失属常态：不渲染空段，避免诱导「未提供」类裁决
         image_section = (
             _IMAGE_SECTION_TEMPLATE.format(image_evidence=image_evidence[:1500])
             if image_evidence
             else ""
+        )
+        sql_section = (
+            _SQL_SECTION_TEMPLATE.format(sql_evidence=sql_evidence) if sql_evidence else ""
         )
         material_common = _CONCLUSION_MATERIAL_TEMPLATE.format(
             cause_type=candidate.get("cause_type", ""),
@@ -176,6 +186,7 @@ class ConclusionReviewer(DelphiReviewerBase):
             evidence="\n".join(f"- {ln}" for ln in evidence_lines) or "-（无）",
             context=context,
             image_section=image_section,
+            sql_section=sql_section,
             title=fault_info.get("title", ""),
             fault_description=(fault_info.get("description", "") or "")[:200],
         )
