@@ -62,6 +62,8 @@ def _make_client(
 
 
 class TestGetTaskSql:
+    # @test REQ-51-1 数据库模型变更证据（#51）
+    # @covers AC-51-1-1
     async def test_success_maps_fields_and_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("DEVCLOUD_OPERATE_USER_CODE", raising=False)
         client, calls = _make_client(lambda _: _json_response(SUCCESS_ENVELOPE))

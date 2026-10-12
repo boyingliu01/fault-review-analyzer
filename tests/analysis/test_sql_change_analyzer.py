@@ -37,6 +37,8 @@ class TestElevenCategories:
     TRUNCATE TABLE t_cache;
     """
 
+    # @test REQ-51-3 数据库模型变更证据（#51/#69）
+    # @covers AC-51-4-1
     def test_each_category_counted_once(self) -> None:
         summary = parse_sql_scripts([_script(self.ALL_CATEGORIES_SQL)])
 

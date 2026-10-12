@@ -259,6 +259,8 @@ async def _run(pipeline: AnalysisPipeline, scripts: list[SqlScript], with_java: 
 class TestCauseTypeRegistry:
     """类目表达：CAUSE_TYPES 含 database_model_change（#51 REQ-4）。"""
 
+    # @test REQ-51-4 数据库模型变更证据（#51/#69）
+    # @covers AC-51-5-1, AC-51-6-1
     def test_cause_types_contains_database_model_change(self) -> None:
         assert "database_model_change" in CAUSE_TYPES, (
             "CAUSE_TYPES 缺 database_model_change 类目——数据库模型变更根因"

@@ -20,6 +20,8 @@ from src.core.models import SqlProbeAttempt
 
 
 class TestPayloadMapping:
+    # @test REQ-51-2 数据库模型变更证据（#51/#69）
+    # @covers AC-51-2-1
     def test_full_result_maps_every_result_side_field(self) -> None:
         result = PipelineResult(
             task_id=50001,
