@@ -259,6 +259,13 @@ class StandardRule(BaseModel):
     level: str = Field(..., description="强制 / 推荐")
     code: str = Field(default="", description="规则编号，如 J000001")
     examples: list[str] = Field(default_factory=list, description="示例列表")
+    applies_to: list[str] = Field(
+        default_factory=list,
+        description=(
+            "#51：适用的 DDL 语句类别（⊆ sql_change_analyzer 枚举全集）。"
+            "database_design 规则须声明，防装饰性规则（R-10）；检索消费为后续增量"
+        ),
+    )
 
     @field_validator("examples", mode="before")
     @classmethod
