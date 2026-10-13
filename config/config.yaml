@@ -8,19 +8,22 @@ api:
 llm:
   # 无 provider 项（#28）：LLMConfig.provider 已删——create_llm_provider() 从不读它，
   # 端点完全由下面的 base_url 决定。配 provider 只会让人以为换供应商只要改这一行。
-  model: "doubao-seed-1-8-251228"
+  # 信息安全性定案（2026-10-13）：全链路只走 whalecloud 本地网关，不接任何外部
+  # provider（火山方舟等已从默认配置移除）。base_url 写死内网，防止 .env 缺配时
+  # 静默回落公网。
+  model: "local-deepseek-v4-flash"
   api_key: ""  # Set via LLM_API_KEY env var
-  base_url: "https://ark.cn-beijing.volces.com/api/v3"
+  base_url: "https://lab.iwhalecloud.com/gpt-proxy"
   # 根因分析等结论生成场景需要稳定的输出，高温会放大幻觉（0.7 曾导致
   # 11757372 把修复动作脑补成设计缺陷），默认 0.1，可经 LLM_TEMPERATURE 覆盖
   temperature: 0.1
   max_tokens: 4096
 
 embedding:
-  provider: "volcengine"
-  model: "doubao-embedding-vision-251215"
+  provider: "whalecloud"
+  model: "local-bge-m3"
   api_key: ""  # Set via EMBEDDING_API_KEY env var
-  base_url: "https://ark.cn-beijing.volces.com/api/v3"
+  base_url: "https://lab.iwhalecloud.com/gpt-proxy/v1"
 
 clustering:
   algorithm: "hdbscan"
@@ -40,20 +43,31 @@ rules:
 
 # Delphi 式违规复审（多专家匿名多轮共识，类似代码走查）：
 # 对正则初筛的全部违规候选做语义复核，共识误报撤销、共识成立附依据、
-# 专家分歧保留并标记待人工裁决。评审温度默认 0.1（低温保证稳定输出）
+# 专家分歧保留并标记待人工裁决。评审温度默认 0.1（低温保证稳定输出）。
+# 信息安全性定案（2026-10-13）：评审专家统一走 whalecloud 本地三模型
+# （local-deepseek-v4-flash / local-qwen3.8-flash / local-qwen3.8-27b），
+# 均为内网 vLLM，不接任何外部 provider。model 显式写出，不继承主 llm 段。
 review:
   enabled: true
   max_rounds: 2
   context_lines: 12
   reviewers:
     - persona: "strict_rule_checker"      # 逐字对照条款构成要件
+      model: "local-deepseek-v4-flash"
     - persona: "runtime_behavior_analyst" # 分析真实运行行为（线程/数据流）
+      model: "local-qwen3.8-flash"
   conclusion_review:
     # 结论域复审（复盘结论 confirmed/refuted 复核）——独立灰度开关，
     # 默认关闭；批量重审走 scripts/rerun_conclusions.py 编程传参启用。
-    # 未配置 reviewers 时 base_url/api_key 继承主 llm 段凭据；模型名为
-    # 内置默认（g-deepseek-v4-flash/g-qwen3.8-flash），生产建议显式配置
+    # 三专家统一走 whalecloud 本地三模型。
     enabled: false
+    reviewers:
+      - persona: "fact_evidence_auditor"
+        model: "local-deepseek-v4-flash"
+      - persona: "fix_vs_intro_discriminator"
+        model: "local-qwen3.8-flash"
+      - persona: "severity_scope_adjudicator"
+        model: "local-qwen3.8-27b"
 
 output:
   format: "markdown"

@@ -268,7 +268,7 @@ DEFAULT_TEMPLATE = """# 故障复盘分析报告
 > {{ standards_match_note }}
 {% endif %}
 {% for match in standard_matches %}
-- **{{ match.rule_id }} {{ match.rule_title }}** [{{ '违反' if match.relation == 'violated' else '相关' }}] ({{ match.level }}) - 置信度: {{ "%.0f%%"|format(match.confidence * 100) }} - 相似度: {{ "%.2f"|format(match.similarity) }}
+- **{{ match.rule_id }} {{ match.rule_title }}** [{{ '违反' if match.relation == 'violated' else '相关' }}] ({{ match.level }}) - 相似度: {{ "%.2f"|format(match.similarity) }}
   {% if match.evidence %}证据: {{ match.evidence }}{% endif %}
 
 {% endfor %}
@@ -281,7 +281,7 @@ DEFAULT_TEMPLATE = """# 故障复盘分析报告
 ## 分类标签
 
 {% for label in labels %}
-- **{{ label.name }}** ({{ label.category }}) - 置信度: {{ "%.0f%%"|format(label.confidence * 100) }}
+- **{{ label.name }}** ({{ label.category }})
   {% if label.description %}{{ label.description }}{% endif %}
 
 {% endfor %}
@@ -646,7 +646,7 @@ h3 { color: #4a5568; }
 {% endif %}
 {% for match in standard_matches %}
 <div class="match">
-<p><strong>{{ match.rule_id }} {{ match.rule_title }}</strong> [{{ '违反' if match.relation == 'violated' else '相关' }}] ({{ match.level }}) - 置信度: {{ "%.0f%%"|format(match.confidence * 100) }} - 相似度: {{ "%.2f"|format(match.similarity) }}</p>
+<p><strong>{{ match.rule_id }} {{ match.rule_title }}</strong> [{{ '违反' if match.relation == 'violated' else '相关' }}] ({{ match.level }}) - 相似度: {{ "%.2f"|format(match.similarity) }}</p>
 {% if match.evidence %}
 <p class="meta">证据: {{ match.evidence }}</p>
 {% endif %}
@@ -662,7 +662,7 @@ h3 { color: #4a5568; }
 <div class="section">
 <h2>分类标签{{ stage_badge('analysis') }}</h2>
 {% for label in labels %}
-<span class="label"><strong>{{ label.name }}</strong> ({{ label.category }}) - 置信度: {{ "%.0f%%"|format(label.confidence * 100) }}{% if label.description %} - {{ label.description }}{% endif %}</span>
+<span class="label"><strong>{{ label.name }}</strong> ({{ label.category }}){% if label.description %} - {{ label.description }}{% endif %}</span>
 {% endfor %}
 </div>
 {% endif %}

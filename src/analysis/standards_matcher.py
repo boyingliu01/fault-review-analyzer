@@ -41,7 +41,10 @@ MAX_RULES_FOR_LLM = 8  # 送LLM精排的候选上限
 
 @dataclass
 class StandardMatch:
-    """单条规范匹配结果"""
+    """单条规范匹配结果
+
+    不含 confidence：LLM 精排自评置信度未校准，不值得参考（同 #67 删根因置信度）。
+    """
 
     rule_id: str
     rule_title: str
@@ -49,7 +52,6 @@ class StandardMatch:
     subcategory: str = ""
     level: str = ""
     relation: str = RELATION_RELATED  # violated / related
-    confidence: float = 0.0
     similarity: float = 0.0
     evidence: str = ""
 
@@ -363,7 +365,6 @@ class StandardsMatcher:
   {{
     "rule_id": "规范ID",
     "relation": "violated|related|unrelated",
-    "confidence": 0.0-1.0,
     "evidence": "判定依据（引用故障结论中的具体证据，50字以内）"
   }}
 ]
@@ -397,12 +398,11 @@ class StandardsMatcher:
             candidate.relation = (
                 RELATION_VIOLATED if relation == RELATION_VIOLATED else RELATION_RELATED
             )
-            candidate.confidence = float(item.get("confidence", 0.5))
             candidate.evidence = str(item.get("evidence", ""))
             matches.append(candidate)
 
-        # violated在前，其后按confidence排序
-        matches.sort(key=lambda m: (m.relation != RELATION_VIOLATED, -m.confidence))
+        # violated 在前，其后保持 LLM 返回顺序（已不再使用 LLM 自评 confidence 排序）
+        matches.sort(key=lambda m: m.relation != RELATION_VIOLATED)
         return matches
 
     # ------------------------------------------------------------------
