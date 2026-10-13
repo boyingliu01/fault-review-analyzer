@@ -1,982 +1,407 @@
 # 部署指南
 
-本指南介绍如何部署故障复盘分析工具到不同的环境中。
+本指南说明如何安装、配置、运行 **Fault Review Analyzer（故障复盘分析工具）**。
+
+> **版本**：本文档对应 v0.8.0。配置口径、命令形态、依赖分层均以本文档与
+> `.env.example` / `config/config.yaml` 为准，与实现逐项对齐（#28 删 `LLM_PROVIDER`、
+> #36 规则装载接线、#48 规范库随 wheel 分发、#51 数据库脚本证据均已落地）。
 
 ## 目录
 
-- [部署方式](#部署方式)
+- [三种使用形态](#三种使用形态)
 - [环境要求](#环境要求)
-- [配置说明](#配置说明)
-- [本地部署](#本地部署)
-- [Docker 部署](#docker-部署)
-- [Kubernetes 部署](#kubernetes-部署)
+- [安装](#安装)
+  - [源码检出（开发/验证）](#源码检出开发验证)
+  - [wheel 分发（交付/生产）](#wheel-分发交付生产)
+  - [依赖分层 extras](#依赖分层-extras)
+- [配置](#配置)
+  - [凭据与 fail-closed](#凭据与-fail-closed)
+  - [环境变量总表](#环境变量总表)
+  - [配置解析顺序](#配置解析顺序)
+- [CLI 使用](#cli-使用)
+  - [fault-analyzer 多子命令](#fault-analyzer-多子命令)
+  - [fault-review 单命令（skill 入口）](#fault-review-单命令skill-入口)
+  - [fault-review-check 自检](#fault-review-check-自检)
 - [API 服务部署](#api-服务部署)
-- [数据备份与恢复](#数据备份与恢复)
-- [监控与日志](#监控与日志)
+- [规范库说明](#规范库说明)
+- [数据与缓存](#数据与缓存)
+- [日志](#日志)
 - [常见问题](#常见问题)
 
-## 部署方式
+## 三种使用形态
 
-故障复盘分析工具支持多种部署方式：
+工具按用途分三条使用路径，部署前置条件略有差异：
 
-1. **本地部署**: 适合开发和测试环境
-2. **Docker 部署**: 适合容器化部署
-3. **Kubernetes 部署**: 适合生产环境和高可用场景
-4. **API 服务部署**: 适合作为独立服务提供 API
+| 形态 | 入口 | 用途 | 需要 |
+| --- | --- | --- | --- |
+| **本地 CLI 全量** | `fault-analyzer` | 单/批量复盘、聚类、报告、缓存管理 | `DEVCLOUD_TOKEN`；走 LLM 再加 `LLM_API_KEY`+`LLM_BASE_URL` |
+| **单故障复盘（skill 分发面）** | `fault-review` | 一条命令复盘单个故障单，产出 JSON+HTML | `DEVCLOUD_TOKEN`；走 LLM 再加 `LLM_API_KEY`+`LLM_BASE_URL` |
+| **REST API 服务** | `fault-analyzer-api` | 以服务形式暴露分析能力 | `DEVCLOUD_TOKEN`；`API_VALID_TOKENS` 认证开关 |
+
+三者共用同一套配置解析（`.env` + 环境变量 + `config/config.yaml`）与同一套分析链路。
 
 ## 环境要求
 
 ### 系统要求
 
-- **操作系统**: Linux、macOS 或 Windows
-- **Python 版本**: 3.10 或更高
-- **内存**: 至少 4GB（推荐 8GB 或更多）
-- **磁盘空间**: 至少 10GB 可用空间
+- **操作系统**：Linux、macOS 或 Windows
+- **Python 版本**：**3.10 或更高**
+- **内存**：核心依赖集 ≥2GB；安装 `[batch]` 聚类族（含 torch 约 2GB）建议 ≥8GB
+- **网络**：能访问研发云 API（`API_BASE_URL`）与内网 LLM 网关（`LLM_BASE_URL`，走 LLM 时）
 
 ### 依赖软件
 
-- **Git**: 用于代码版本管理
-- **Docker**: 用于容器化部署（可选）
-- **Kubernetes**: 用于 Kubernetes 部署（可选）
-- **Nginx**: 用于反向代理（可选）
+- **Git**：源码检出方式需要
+- **pip**：安装 Python 包需要
 
-## 配置说明
+> 项目**不依赖** Docker / Kubernetes / Gunicorn / Nginx。它是一组 Python CLI 命令与一个
+> FastAPI 服务；如需容器化或反向代理，请自行按通用 Python 应用方式封装（本文档不提供
+> 虚构的现成清单）。
 
-### 环境变量
+## 安装
 
-故障复盘分析工具使用环境变量进行配置。可以通过 `.env` 文件或直接设置环境变量来配置。
-
-#### API 配置
-
-| 变量名 | 描述 | 默认值 | 必填 |
-|-------|------|-------|------|
-| `API_BASE_URL` | 研发管理系统 API 地址 | - | 是 |
-| `DEVCLOUD_TOKEN` | 研发云访问令牌 | - | 是 |
-| `API_TIMEOUT` | API 请求超时时间（秒） | 30 | 否 |
-| `API_RETRY` | API 请求重试次数 | 3 | 否 |
-
-#### LLM 配置
-
-| 变量名 | 描述 | 默认值 | 必填 |
-|-------|------|-------|------|
-| `LLM_PROVIDER` | LLM 服务提供商 | openai | 是 |
-| `LLM_MODEL` | LLM 模型名称 | gpt-4 | 是 |
-| `LLM_API_KEY` | LLM API 密钥 | - | 是 |
-| `LLM_TEMPERATURE` | LLM 温度参数 | 0.7 | 否 |
-| `LLM_MAX_TOKENS` | LLM 最大生成 Token 数 | 4096 | 否 |
-| `LLM_BASE_URL` | LLM 基础 URL | - | 否 |
-
-#### Embedding 配置
-
-| 变量名 | 描述 | 默认值 | 必填 |
-|-------|------|-------|------|
-| `EMBEDDING_PROVIDER` | Embedding 服务提供商 | openai | 是 |
-| `EMBEDDING_MODEL` | Embedding 模型名称 | text-embedding-3-small | 是 |
-| `EMBEDDING_API_KEY` | Embedding API 密钥 | - | 是 |
-| `EMBEDDING_BASE_URL` | Embedding 基础 URL | - | 否 |
-| `EMBEDDING_BATCH_SIZE` | Embedding 批量大小 | 100 | 否 |
-
-#### 聚类配置
-
-| 变量名 | 描述 | 默认值 | 必填 |
-|-------|------|-------|------|
-| `CLUSTERING_ALGORITHM` | 聚类算法 | hdbscan | 否 |
-| `CLUSTERING_MIN_CLUSTER_SIZE` | 最小聚类大小 | 5 | 否 |
-| `CLUSTERING_MIN_SAMPLES` | 最小样本数 | 3 | 否 |
-| `CLUSTERING_METRIC` | 距离度量 | cosine | 否 |
-
-#### 缓存配置
-
-| 变量名 | 描述 | 默认值 | 必填 |
-|-------|------|-------|------|
-| `CACHE_ENABLED` | 是否启用缓存 | true | 否 |
-| `CACHE_TTL` | 缓存 TTL（秒） | 86400 | 否 |
-| `CACHE_STORAGE` | 缓存存储方式 | sqlite | 否 |
-
-#### 规范配置
-
-| 变量名 | 描述 | 默认值 | 必填 |
-|-------|------|-------|------|
-| `RULES_BUILTIN_ENABLED` | 是否启用内置规范 | true | 否 |
-| `RULES_CUSTOM_PATH` | 自定义规范路径 | ./data/rules/custom/ | 否 |
-
-#### 输出配置
-
-| 变量名 | 描述 | 默认值 | 必填 |
-|-------|------|-------|------|
-| `OUTPUT_FORMAT` | 输出格式 | markdown | 否 |
-| `OUTPUT_DIRECTORY` | 输出目录 | ./output/ | 否 |
-
-#### 日志配置
-
-| 变量名 | 描述 | 默认值 | 必填 |
-|-------|------|-------|------|
-| `LOG_LEVEL` | 日志级别 | INFO | 否 |
-| `LOG_FORMAT` | 日志形态：`console`（彩色单行）/ `json`（每行一条 JSON，生产推荐） | console | 否 |
-| `LOG_FILE` | 额外的文件 sink 路径（不设则只写 stderr），10 MB 轮转、保留 7 天 | 空 | 否 |
-
-三项由 CLI 与 API 两个入口在启动时各装配一次（读 `config/config.yaml` 的 `logging` 段，
-env 覆盖 yaml）。取值集合与校验见 `docs/observability_guide.md`。
-
-#### API 服务配置
-
-| 变量名 | 描述 | 默认值 | 必填 |
-|-------|------|-------|------|
-| `API_HOST` | API 服务监听地址 | 0.0.0.0 | 否 |
-| `API_PORT` | API 服务监听端口 | 8000 | 否 |
-| `API_VALID_TOKENS` | 有效的 API Token 列表，受保护路由通过 `X-API-Token` 请求头认证 | - | 否 |
-| `API_ALLOW_UNAUTHENTICATED` | 是否允许免认证访问，仅用于本地开发 | false | 否 |
-| `API_RATE_LIMIT` | 每分钟请求限制 | 60 | 否 |
-| `API_CORS_ORIGINS` | 允许跨域访问的来源列表，逗号分隔 | - | 否 |
-| `API_CORS_METHODS` | 允许跨域访问的 HTTP 方法列表，逗号分隔 | GET, POST, OPTIONS | 否 |
-| `API_CORS_HEADERS` | 允许跨域访问的请求头列表，逗号分隔 | Content-Type, X-API-Token | 否 |
-| `API_DOCS_ENABLED` | 启用 /docs /redoc 文档端点 | false | 否 |
-| `API_ACCESS_LOG` | 启用 Uvicorn access_log | false | 否 |
-
-### 配置文件
-
-除了环境变量外，还可以使用 YAML 配置文件进行配置。配置文件路径为 `config/config.yaml`。
-
-## 本地部署
-
-### 步骤 1: 克隆仓库
+### 源码检出（开发/验证）
 
 ```bash
-git clone https://github.com/your-org/fault-review-analyzer.git
+git clone <repo-url>
 cd fault-review-analyzer
-```
 
-### 步骤 2: 创建虚拟环境
-
-```bash
+# 创建虚拟环境
 python -m venv .venv
-source .venv/bin/activate  # Linux/Mac
-# 或
-.venv\Scripts\activate  # Windows
-```
+source .venv/bin/activate    # Linux/Mac
+.venv\Scripts\activate       # Windows
 
-### 步骤 3: 安装依赖
-
-```bash
+# 安装（开发态：含 batch 聚类族与 ui，便于跑全量测试）
 pip install -e ".[dev]"
-```
 
-### 步骤 4: 配置环境变量
-
-```bash
+# 配置
 cp .env.example .env
-# 编辑 .env 文件，填入必要的配置
+# 编辑 .env，至少填 DEVCLOUD_TOKEN；走 LLM 再填 LLM_API_KEY + LLM_BASE_URL
 ```
 
-### 步骤 5: 创建必要的目录
+> ⚠️ **改动源码/升级后必须重跑一次安装**：console 脚本（`fault-review`、`fault-analyzer`、
+> `fault-analyzer-api`）是在 `pip install` 那一刻注册的。仓库改了但没重装，入口脚本可能
+> 仍是旧的（实测：重跑 `pip install -e . --no-deps` 后 `.venv/Scripts/fault-review.exe`
+> 才出现）。
+
+### wheel 分发（交付/生产）
+
+不依赖源码，直接安装已构建的 wheel：
 
 ```bash
-mkdir -p data/cache
-mkdir -p data/rules/custom
-mkdir -p data/standards
-mkdir -p output
-mkdir -p logs
+pip install fault_review_analyzer-<版本>-py3-none-any.whl
 ```
 
-### 步骤 6: 运行测试
+- **规范库已随 wheel 分发**（#48 方案 A，见[规范库说明](#规范库说明)），安装态会自动探测到
+  `src/data/standards/production/`，**无需**手动设 `STANDARDS_DATA_DIR`。
+- wheel **不含** `sample_data/`（离线自检样例）与 `data/` 下的其他资源。
+
+### 依赖分层 extras
+
+按功能面拆分依赖，**默认 `pip install` 只装核心依赖集**（不含 torch 聚类族）：
+
+| extra | 内容 | 何时装 |
+| --- | --- | --- |
+| *(无，默认)* | 核心依赖集：CLI、API 客户端、分析链路、报告、规则引擎、fault-review | 绝大多数场景 |
+| `[batch]` | 批量聚类族：`sentence-transformers` / `hdbscan` / `scikit-learn` / `umap-learn`（含 torch，约 2GB） | 需要 `analyze batch` 聚类时 |
+| `[ui]` | Streamlit Web 界面 | 需要 `ui` 视图时 |
+| `[dev]` | 开发+测试依赖（自引用 `[batch]`+`[ui]`） | 开发/跑测试时 |
 
 ```bash
-pytest tests/ -v --cov=src
+pip install fault-review-analyzer               # 核心
+pip install "fault-review-analyzer[batch]"      # + 批量聚类
+pip install "fault-review-analyzer[ui]"         # + Streamlit 界面
+pip install -e ".[dev]"                          # 开发态（含全部）
 ```
 
-### 步骤 7: 使用 CLI
+> 版本命名：wheel 内网文件名是下划线形式 `fault_review_analyzer-0.8.0-py3-none-any.whl`，
+> pip 安装时两者均可（`fault-review-analyzer` 是正常发行名）。
+
+## 配置
+
+工具使用环境变量 + `.env` 文件 + `config/config.yaml` 三层配置，**环境变量为唯一事实源**。
+
+### 凭据与 fail-closed
+
+| 变量 | 必需性 | 说明 |
+| --- | --- | --- |
+| `DEVCLOUD_TOKEN` | **必需** | 研发云访问令牌。缺失时 `fetch` / `analyze` / `fault-review` 直接拒绝启动（退出码 1/2） |
+| `LLM_API_KEY` | 条件必需 | 填了就必须同时填 `LLM_BASE_URL`，否则**拒绝启动**（fail-closed：防止内部故障载荷被静默送往公网） |
+| `LLM_BASE_URL` | 条件必需 | LLM 端点；`config/config.yaml` 与 skill 档已写死内网 whalecloud 网关 `https://lab.iwhalecloud.com/gpt-proxy`，`LLM_BASE_URL` 未设时用它，显式设置时覆盖 |
+| `EMBEDDING_API_KEY` | 可选 | 缺失时规范召回退化为关键词重叠（并在产物 `degradations` 中标注） |
+
+不使用 LLM 就把 `LLM_API_KEY` 留空（降级为纯规则初筛，属合法配置）。
+
+### 环境变量总表
+
+下表是 **config 的 env 映射表**（`src/config/manager.py::env_prefix_map`）——即"填了**真实生效**"
+的变量。**不在表里的变量填了不生效**（除下方单独标注走独立加载路径的）。
+
+#### API 段（`api.*`）
+
+| 变量名 | 目标字段 | 默认值 | 说明 |
+|-------|---------|-------|------|
+| `API_BASE_URL` | `api.base_url` | `https://dev.iwhalecloud.com` | 研发管理系统 API 地址 |
+| `DEVCLOUD_TOKEN` | `api.api_key` | - | 研发云令牌，**必需** |
+| `API_TIMEOUT` | `api.timeout` | `30` | API 请求超时（秒） |
+| `API_RETRY` | `api.retry` | `3` | 重试次数 |
+
+#### LLM 段（`llm.*`）
+
+| 变量名 | 目标字段 | 默认值 | 说明 |
+|-------|---------|-------|------|
+| `LLM_MODEL` | `llm.model` | `local-deepseek-v4-flash` | 模型名（whalecloud 内网 local 模型） |
+| `LLM_API_KEY` | `llm.api_key` | - | LLM 密钥（条件必需） |
+| `LLM_TEMPERATURE` | `llm.temperature` | `0.1` | 复盘结论类调用须 **< 0.2**（抑制脑补），默认 0.1，勿调高 |
+| `LLM_MAX_TOKENS` | `llm.max_tokens` | `4096` | 最大生成 token |
+| `LLM_BASE_URL` | `llm.base_url` | `https://lab.iwhalecloud.com/gpt-proxy` | LLM 端点（内网 whalecloud 网关） |
+
+> ⚠️ **没有 `LLM_PROVIDER`**（#28 已删）。它曾存在但从不影响行为——`create_llm_provider()`
+> 一律返回 OpenAI 兼容客户端，端点完全由 `LLM_BASE_URL` 决定；配一个不存在的供应商名也照跑。
+> 留着只会让人误以为"换供应商只需改这一行"，故按"能配就必须被读，否则删"口径移除。
+
+#### Embedding 段（`embedding.*`）
+
+| 变量名 | 目标字段 | 默认值 | 说明 |
+|-------|---------|-------|------|
+| `EMBEDDING_PROVIDER` | `embedding.provider` | `whalecloud` | 真参与分发：`whalecloud`=HTTP 代理，`local`=本地 SentenceTransformer |
+| `EMBEDDING_MODEL` | `embedding.model` | `local-bge-m3` | 模型名 |
+| `EMBEDDING_API_KEY` | `embedding.api_key` | - | 密钥 |
+| `EMBEDDING_BASE_URL` | `embedding.base_url` | `https://lab.iwhalecloud.com/gpt-proxy/v1` | 端点 |
+| `EMBEDDING_BATCH_SIZE` | `embedding.batch_size` | `100` | 批量大小 |
+
+> ⚠️ `EMBEDDING_PROVIDER` 与已删的 `LLM_PROVIDER` 不同——它是**真分发**（按 provider 选
+> 客户端实现 + 模型白名单），改它真生效。
+
+#### 聚类段（`clustering.*`，属 `[batch]` extra）
+
+| 变量名 | 目标字段 | 默认值 | 说明 |
+|-------|---------|-------|------|
+| `CLUSTERING_ALGORITHM` | `clustering.algorithm` | `hdbscan` | 聚类算法 |
+| `CLUSTERING_MIN_CLUSTER_SIZE` | `clustering.min_cluster_size` | `2` | 最小聚类大小 |
+| `CLUSTERING_MIN_SAMPLES` | `clustering.min_samples` | `1` | 最小样本数 |
+| `CLUSTERING_METRIC` | `clustering.metric` | `cosine` | 距离度量 |
+
+#### 缓存段（`cache.*`）
+
+| 变量名 | 目标字段 | 默认值 | 说明 |
+|-------|---------|-------|------|
+| `CACHE_ENABLED` | `cache.enabled` | `true` | 是否启用缓存 |
+| `CACHE_TTL` | `cache.ttl` | `86400` | 缓存 TTL（秒） |
+| `CACHE_STORAGE` | `cache.storage` | `sqlite` | 存储方式 |
+| `CACHE_DB_PATH` | `cache.db_path` | `./data/cache/cache.db` | SQLite 路径（相对当前目录） |
+
+> 缓存里只有故障单**原始数据**（分析结果从不落缓存，每次运行都重算）。
+
+#### 规则段（`rules.*`）
+
+| 变量名 | 目标字段 | 默认值 | 说明 |
+|-------|---------|-------|------|
+| `RULES_BUILTIN_ENABLED` | `rules.builtin_enabled` | `true` | 是否启用内置规则 |
+| `RULES_CUSTOM_PATH` | `rules.custom_paths` | `./data/rules/custom/` | 自定义规则目录（逗号/分号分隔的列表） |
+
+> 两个旋钮都**真被读**（#36）：唯一装载入口 `src/rules/engine.py::RulesEngine` 构造时按
+> `rules` 段决定"装不装内置 + 从哪些目录装外部"。内置规则唯一事实源是 `BUILTIN_RULES`
+> 常量（`src/rules/builtin/*.yaml` 三份零读者 YAML 已删）。
+
+#### 输出段（`output.*`）
+
+| 变量名 | 目标字段 | 默认值 | 说明 |
+|-------|---------|-------|------|
+| `OUTPUT_FORMAT` | `output.format` | `markdown` | 默认输出格式 |
+| `OUTPUT_DIRECTORY` | `output.directory` | `./output/` | 默认输出目录 |
+
+#### 日志段（`logging.*`）
+
+| 变量名 | 目标字段 | 默认值 | 说明 |
+|-------|---------|-------|------|
+| `LOG_LEVEL` | `logging.level` | `INFO` | 日志级别 |
+| `LOG_FORMAT` | `logging.format` | `console` | `console`=DEV 彩色单行；`json`=PROD 每行一条 JSON（含完整 traceback，推荐生产） |
+| `LOG_FILE` | `logging.file` | *(空)* | 额外文件 sink 路径（不设则只写 stderr），10MB 轮转、保留 7 天 |
+
+三项由 `src/utils/logger.py::setup_logging` 消费，CLI 与 API 两个入口在启动时各装配一次。
+
+#### 独立加载路径（不走 config env 映射）
+
+以下变量**不**经 `env_prefix_map`，由各自模块直接读 `os.environ` 或独立加载：
+
+| 变量名 | 说明 |
+|-------|------|
+| `STANDARDS_DATA_DIR` | 规范库目录覆盖（可选）。#48 方案 A 后规范库随 wheel 分发、安装态自动探测，此变量仅在"换库/指向别处"时用 |
+| `RDEV_DETAIL_URL_TEMPLATE` | 研发云缺陷明细页 URL 模板（`{urId}` 占位符），Streamlit 明细表链接使用 |
+| `API_HOST` / `API_PORT` | API 服务监听地址/端口（`src/api/server.py` 读） |
+| `API_VALID_TOKENS` / `API_ALLOW_UNAUTHENTICATED` / `API_DOCS_ENABLED` / `API_ACCESS_LOG` / `API_RATE_LIMIT` / `API_CORS_*` | API 服务认证/CORS/限流/文档开关（`src/api/server.py` 读） |
+| `API_JOBS_*` / `API_ENABLE_JOB_WORKER` / `API_JOB_MAX_CONCURRENCY` / `API_JOB_OUTPUT_ROOT` / `API_CALLBACK_WHITELIST` | 异步复盘任务队列配置（`src/api/server.py` 读，单实例部署口径） |
+
+> API 服务全套配置详见 [`docs/API_SERVER_README.md`](API_SERVER_README.md)。
+
+### 配置解析顺序
+
+`.env` 与 `config/config.yaml` 都从**仓库根**开始解析（换目录启动不再丢配置），且
+**已导出的环境变量优先于 `.env` 文件**；`config set` 命令**拒绝写入任何 `*_api_key`**
+（凭据只走 `.env` / 环境变量，不落版本库内的 yaml）。
+
+## CLI 使用
+
+安装完成后验证：`fault-review --help` 看到 `Usage: fault-review [OPTIONS] TASK_ID` 即成功。
+
+### fault-analyzer 多子命令
 
 ```bash
-# 查看帮助
-fault-analyzer --help
-
-# 获取任务数据
-fault-analyzer fetch single 12345
-
-# 分析任务
-fault-analyzer analyze single 12345
-
-# 生成报告（渲染缓存中已有的分析结果）
-fault-analyzer report generate 12345 --output ./output --format html
+fault-analyzer --help                        # 总帮助
+fault-analyzer fetch single <单号>           # 抓取单条故障数据
+fault-analyzer fetch batch <文件>            # 批量抓取
+fault-analyzer analyze single <单号>         # 分析单个（LLM + 规则）
+fault-analyzer analyze batch --output ./reports/   # 批量分析并落盘每单报告
+fault-analyzer analyze clusters              # 聚类分析
+fault-analyzer report generate <单号> --format html   # 渲染已存分析结果
+fault-analyzer cache list | clear | stats | cleanup   # 缓存管理
+fault-analyzer config list | set | path      # 配置管理
+fault-analyzer recurrence detect <单号>      # 复发检测
 ```
 
-### 步骤 8: 启动 API 服务（可选）
+### fault-review 单命令（skill 入口）
+
+对**单个**故障单跑完整复盘链路（LLM 标签 → 根因 → 结论域 Delphi 复审 → 规范匹配 →
+违规初筛 → 违规域 Delphi 复审 → 代码变更分析 → 改进建议 → 规则引擎检查），一步到位
+产出两份文件：
 
 ```bash
-python -m src.api.server
-# 或
-fault-analyzer-api
+fault-review <urId>                        # 默认：JSON + HTML 到 ./output/review
+fault-review <urId> -o ./out -f markdown   # 换目录、加一种格式
+fault-review <urId> --no-llm               # 只要规则初筛（不调 LLM）
+fault-review <urId> --fresh                # 忽略本地缓存，强制重拉重跑
+fault-review <urId> --sql-task-no <单号>   # SQL 脚本取数单号覆盖
 ```
 
-## Docker 部署
+完整参数：
 
-### 步骤 1: 准备 Dockerfile
+| 参数 | 说明 |
+| --- | --- |
+| `<urId>` | 研发云故障单号（位置参数，必填） |
+| `-o / --output-dir` | 产物目录（默认 `./output/review`） |
+| `-f / --format` | 产出格式，可重复：`json` / `html` / `markdown`（默认 `json`+`html`；`pdf`/`excel` 明确拒绝） |
+| `-c / --config` | 配置档路径；缺省用随包的复盘全链路档 `skill_profile.yaml` |
+| `--llm / --no-llm` | 是否走 LLM 标签与根因（默认开） |
+| `--delphi-review / --no-delphi-review` | 两处 Delphi 复审开关；缺省按配置档=全开 |
+| `--fresh` | 忽略本地缓存，强制重拉重跑 |
+| `--sql-task-no` | SQL 脚本取数的单号覆盖（#51） |
 
-在项目根目录创建 `Dockerfile`：
+退出码：`0` 成功 / `1` 配置校验未通过或分析失败 / `2` 参数用法错误或缺 LLM 凭据 /
+`3` 内部渲染缺失。辅助阶段（rules/code_change/standards_match、delphi_review）失败时
+产物照出且 `stage_status` 标注、退出码仍为 0。
 
-```dockerfile
-# 使用官方 Python 镜像作为基础镜像
-FROM python:3.11-slim
+### fault-review-check 自检
 
-# 设置工作目录
-WORKDIR /app
-
-# 安装系统依赖
-RUN apt-get update && apt-get install -y \
-    gcc \
-    git \
-    && rm -rf /var/lib/apt/lists/*
-
-# 复制项目文件
-COPY . .
-
-# 安装 Python 依赖
-RUN pip install --no-cache-dir -e ".[dev]"
-
-# 创建必要的目录
-RUN mkdir -p data/cache \
-    data/rules/custom \
-    data/standards \
-    output \
-    logs
-
-# 暴露端口
-EXPOSE 8000
-
-# 设置环境变量
-ENV PYTHONUNBUFFERED=1
-
-# 启动命令
-CMD ["python", "-m", "src.api.server"]
-```
-
-### 步骤 2: 构建 Docker 镜像
+独立自检入口，检测凭据与连通性，输出机器可读行：
 
 ```bash
-docker build -t fault-review-analyzer:latest .
+fault-review-check
+# ok token 凭据有效
+# ok llm-connect 网关可达（https://lab.iwhalecloud.com/gpt-proxy）
+# skip embedding EMBEDDING_API_KEY 未配置（规范匹配自动退化关键词+LLM）
+# 若某必需项失败：
+# FAIL token 凭据类 AuthenticationError(...)
+# FAIL llm-connect 连通类 端点不可达（ConnectError）
 ```
 
-### 步骤 3: 创建 docker-compose.yml（可选）
-
-在项目根目录创建 `docker-compose.yml`：
-
-```yaml
-version: '3.8'
-
-services:
-  fault-review-analyzer:
-    image: fault-review-analyzer:latest
-    container_name: fault-review-analyzer
-    ports:
-      - "8000:8000"
-    environment:
-      - API_BASE_URL=https://dev.iwhalecloud.com
-      - DEVCLOUD_TOKEN=${DEVCLOUD_TOKEN}
-      - LLM_PROVIDER=${LLM_PROVIDER}
-      - LLM_MODEL=${LLM_MODEL}
-      - LLM_API_KEY=${LLM_API_KEY}
-      - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER}
-      - EMBEDDING_MODEL=${EMBEDDING_MODEL}
-      - EMBEDDING_API_KEY=${EMBEDDING_API_KEY}
-      - API_VALID_TOKENS=${API_VALID_TOKENS}
-      - API_ALLOW_UNAUTHENTICATED=false
-      - API_DOCS_ENABLED=false
-      - API_CORS_ORIGINS=${API_CORS_ORIGINS}
-      - API_RATE_LIMIT=60
-    volumes:
-      - ./data:/app/data
-      - ./output:/app/output
-      - ./logs:/app/logs
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-```
-
-### 步骤 4: 运行 Docker 容器
-
-```bash
-# 使用 Docker 直接运行
-docker run -d \
-  --name fault-review-analyzer \
-  -p 8000:8000 \
-  -e API_BASE_URL=https://dev.iwhalecloud.com \
-  -e DEVCLOUD_TOKEN=<your-devcloud-token> \
-  -e LLM_PROVIDER=openai \
-  -e LLM_MODEL=gpt-4 \
-  -e LLM_API_KEY=<your-llm-api-key> \
-  -e EMBEDDING_PROVIDER=openai \
-  -e EMBEDDING_MODEL=text-embedding-3-small \
-  -e EMBEDDING_API_KEY=<your-embedding-api-key> \
-  -e API_VALID_TOKENS=<token-a>,<token-b> \
-  -e API_CORS_ORIGINS=https://app.example.com \
-  -e API_DOCS_ENABLED=false \
-  -v $(pwd)/data:/app/data \
-  -v $(pwd)/output:/app/output \
-  -v $(pwd)/logs:/app/logs \
-  fault-review-analyzer:latest
-
-# 或使用 Docker Compose
-docker-compose up -d
-```
-
-### 步骤 5: 验证部署
-
-```bash
-# 检查容器状态
-docker ps
-
-# 查看日志
-docker logs fault-review-analyzer
-
-# 测试 API
-curl http://localhost:8000/health
-```
-
-## Kubernetes 部署
-
-### 步骤 1: 准备 Kubernetes 配置文件
-
-创建 `k8s/namespace.yaml`：
-
-```yaml
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: fault-review
-```
-
-创建 `k8s/configmap.yaml`：
-
-```yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: fault-review-config
-  namespace: fault-review
-data:
-  API_BASE_URL: "https://dev.iwhalecloud.com"
-  LLM_PROVIDER: "openai"
-  LLM_MODEL: "gpt-4"
-  EMBEDDING_PROVIDER: "openai"
-  EMBEDDING_MODEL: "text-embedding-3-small"
-  LOG_LEVEL: "INFO"
-  API_DOCS_ENABLED: "false"
-  API_ALLOW_UNAUTHENTICATED: "false"
-  API_CORS_ORIGINS: "https://app.example.com"
-  API_RATE_LIMIT: "60"
-```
-
-创建 `k8s/secret.yaml`：
-
-```yaml
-apiVersion: v1
-kind: Secret
-metadata:
-  name: fault-review-secret
-  namespace: fault-review
-type: Opaque
-stringData:
-  DEVCLOUD_TOKEN: "<your-devcloud-token>"
-  LLM_API_KEY: "<your-llm-api-key>"
-  EMBEDDING_API_KEY: "<your-embedding-api-key>"
-  API_VALID_TOKENS: "<token-a>,<token-b>"
-```
-
-创建 `k8s/deployment.yaml`：
-
-```yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: fault-review-analyzer
-  namespace: fault-review
-  labels:
-    app: fault-review-analyzer
-spec:
-  replicas: 3
-  selector:
-    matchLabels:
-      app: fault-review-analyzer
-  template:
-    metadata:
-      labels:
-        app: fault-review-analyzer
-    spec:
-      containers:
-      - name: fault-review-analyzer
-        image: fault-review-analyzer:latest
-        imagePullPolicy: IfNotPresent
-        ports:
-        - containerPort: 8000
-          name: http
-        env:
-        - name: API_BASE_URL
-          valueFrom:
-            configMapKeyRef:
-              name: fault-review-config
-              key: API_BASE_URL
-        - name: DEVCLOUD_TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: fault-review-secret
-              key: DEVCLOUD_TOKEN
-        - name: LLM_PROVIDER
-          valueFrom:
-            configMapKeyRef:
-              name: fault-review-config
-              key: LLM_PROVIDER
-        - name: LLM_MODEL
-          valueFrom:
-            configMapKeyRef:
-              name: fault-review-config
-              key: LLM_MODEL
-        - name: LLM_API_KEY
-          valueFrom:
-            secretKeyRef:
-              name: fault-review-secret
-              key: LLM_API_KEY
-        - name: EMBEDDING_PROVIDER
-          valueFrom:
-            configMapKeyRef:
-              name: fault-review-config
-              key: EMBEDDING_PROVIDER
-        - name: EMBEDDING_MODEL
-          valueFrom:
-            configMapKeyRef:
-              name: fault-review-config
-              key: EMBEDDING_MODEL
-        - name: EMBEDDING_API_KEY
-          valueFrom:
-            secretKeyRef:
-              name: fault-review-secret
-              key: EMBEDDING_API_KEY
-        - name: API_VALID_TOKENS
-          valueFrom:
-            secretKeyRef:
-              name: fault-review-secret
-              key: API_VALID_TOKENS
-        - name: API_DOCS_ENABLED
-          valueFrom:
-            configMapKeyRef:
-              name: fault-review-config
-              key: API_DOCS_ENABLED
-        - name: API_ALLOW_UNAUTHENTICATED
-          valueFrom:
-            configMapKeyRef:
-              name: fault-review-config
-              key: API_ALLOW_UNAUTHENTICATED
-        - name: API_CORS_ORIGINS
-          valueFrom:
-            configMapKeyRef:
-              name: fault-review-config
-              key: API_CORS_ORIGINS
-        - name: API_RATE_LIMIT
-          valueFrom:
-            configMapKeyRef:
-              name: fault-review-config
-              key: API_RATE_LIMIT
-        resources:
-          requests:
-            memory: "512Mi"
-            cpu: "500m"
-          limits:
-            memory: "2Gi"
-            cpu: "2000m"
-        livenessProbe:
-          httpGet:
-            path: /health
-            port: 8000
-          initialDelaySeconds: 30
-          periodSeconds: 10
-        readinessProbe:
-          httpGet:
-            path: /health
-            port: 8000
-          initialDelaySeconds: 10
-          periodSeconds: 5
-        volumeMounts:
-        - name: data
-          mountPath: /app/data
-        - name: output
-          mountPath: /app/output
-        - name: logs
-          mountPath: /app/logs
-      volumes:
-      - name: data
-        persistentVolumeClaim:
-          claimName: fault-review-data
-      - name: output
-        persistentVolumeClaim:
-          claimName: fault-review-output
-      - name: logs
-        persistentVolumeClaim:
-          claimName: fault-review-logs
-```
-
-创建 `k8s/service.yaml`：
-
-```yaml
-apiVersion: v1
-kind: Service
-metadata:
-  name: fault-review-service
-  namespace: fault-review
-spec:
-  selector:
-    app: fault-review-analyzer
-  ports:
-  - port: 80
-    targetPort: 8000
-    protocol: TCP
-    name: http
-  type: ClusterIP
-```
-
-创建 `k8s/ingress.yaml`：
-
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: fault-review-ingress
-  namespace: fault-review
-  annotations:
-    nginx.ingress.kubernetes.io/rewrite-target: /
-    nginx.ingress.kubernetes.io/ssl-redirect: "true"
-spec:
-  tls:
-  - hosts:
-    - fault-review.example.com
-    secretName: fault-review-tls
-  rules:
-  - host: fault-review.example.com
-    http:
-      paths:
-      - path: /
-        pathType: Prefix
-        backend:
-          service:
-            name: fault-review-service
-            port:
-              number: 80
-```
-
-创建 `k8s/pvc.yaml`：
-
-```yaml
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: fault-review-data
-  namespace: fault-review
-spec:
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 10Gi
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: fault-review-output
-  namespace: fault-review
-spec:
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 10Gi
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: fault-review-logs
-  namespace: fault-review
-spec:
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 5Gi
-```
-
-创建 `k8s/hpa.yaml`：
-
-```yaml
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
-metadata:
-  name: fault-review-hpa
-  namespace: fault-review
-spec:
-  scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: fault-review-analyzer
-  minReplicas: 3
-  maxReplicas: 10
-  metrics:
-  - type: Resource
-    resource:
-      name: cpu
-      target:
-        type: Utilization
-        averageUtilization: 70
-  - type: Resource
-    resource:
-      name: memory
-      target:
-        type: Utilization
-        averageUtilization: 80
-```
-
-### 步骤 2: 部署到 Kubernetes
-
-```bash
-# 创建命名空间
-kubectl apply -f k8s/namespace.yaml
-
-# 创建配置和密钥
-kubectl apply -f k8s/configmap.yaml
-kubectl apply -f k8s/secret.yaml
-
-# 创建 PVC
-kubectl apply -f k8s/pvc.yaml
-
-# 部署应用
-kubectl apply -f k8s/deployment.yaml
-
-# 创建服务
-kubectl apply -f k8s/service.yaml
-
-# 创建 Ingress（可选）
-kubectl apply -f k8s/ingress.yaml
-
-# 创建 HPA（可选）
-kubectl apply -f k8s/hpa.yaml
-```
-
-### 步骤 3: 验证部署
-
-```bash
-# 查看 Pod 状态
-kubectl get pods -n fault-review
-
-# 查看服务状态
-kubectl get svc -n fault-review
-
-# 查看部署状态
-kubectl get deployment -n fault-review
-
-# 查看日志
-kubectl logs -f deployment/fault-review-analyzer -n fault-review
-
-# 测试服务
-kubectl port-forward svc/fault-review-service 8080:80 -n fault-review
-curl http://localhost:8080/health
-```
+退出码：全部必需项通过=0；任一必需项失败=2。探测超时 10s，内网不可达给出排查指引。
 
 ## API 服务部署
 
-### 使用 Gunicorn 部署
-
-对于生产环境，建议使用 Gunicorn 部署 API 服务。
+以服务形式暴露分析能力，供其他系统/前端调用：
 
 ```bash
-# 安装 Gunicorn
-pip install gunicorn
-
-# 启动服务
-gunicorn -w 4 -k uvicorn.workers.UvicornWorker -b 0.0.0.0:8000 src.api.server:app
+# 启动（先确保 .env 已配置）
+fault-analyzer-api
+# 或
+python -m src.api.server
 ```
 
-### 使用 Nginx 作为反向代理
+`fault-analyzer-api` 会先加载 `.env` 再读 API 服务开关。默认监听 `0.0.0.0:8000`。
 
-创建 Nginx 配置文件 `/etc/nginx/sites-available/fault-review`：
+认证默认 **fail-closed**：未配置 `API_VALID_TOKENS` 时拒绝所有请求，需显式设
+`API_ALLOW_UNAUTHENTICATED=true` 才能免认证（仅限本地开发）。CORS 默认拒绝、文档端点
+默认关闭、`/analyze/batch` 每次最多 50 个去重后的 task ID、Uvicorn access_log 默认关闭。
 
-```nginx
-server {
-    listen 80;
-    server_name fault-review.example.com;
+健康检查：`GET /health`。完整接口与认证说明见 [`docs/API_SERVER_README.md`](API_SERVER_README.md)。
 
-    client_max_body_size 100M;
+## 规范库说明
 
-    location / {
-        proxy_pass http://127.0.0.1:8000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+规范库（开发规范文档，用于规范匹配与违规检测）有三份 `*_standards.json`：
+`java_coding_standards` / `security_standards` / `database_design_standards`。
 
-        # WebSocket 支持（如果需要）
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-    }
+**#48 方案 A 后规范库随 wheel 分发**（`pyproject.toml` 的 `force-include` 把它打进
+`src/data/standards/production/`）。`_get_default_data_dir()` 的探测顺序：
 
-    # 静态文件（如果有）
-    location /static/ {
-        alias /path/to/static/files/;
-        expires 30d;
-    }
-}
-```
+1. 仓库根 `data/standards/production`（源码检出 / editable 安装的真实位置）
+2. 包内 `src/data/standards/production`（wheel 安装态，随包分发）
+3. 回退 `data/standards/mock`（开发样例，非产线）
 
-启用配置：
+因此**源码检出与 wheel 安装都不必设 `STANDARDS_DATA_DIR`**；仅当你想用另一套规范库时
+才显式设它指向含 `*_standards.json` 的目录。
+
+> 历史病灶（#48 修复前）：wheel 不含 `data/`，pip 装完规范库整块为空、只一行 WARNING，
+> 产物 `standard_matches` 静默空白——那是"没有规范可比"，不是"这单没违规"。
+
+## 数据与缓存
+
+- **缓存**：SQLite（默认 `./data/cache/cache.db`）。缓存里只有故障单**原始数据**，
+  分析结果从不落缓存，每次运行都重算。
+- **产物**：`fault-review` 默认写 `./output/review/review_<urId>.{json,html}`；
+  `fault-analyzer analyze batch` 默认写 `./output/`。
+- **规范库**：见上节。
+
+> `data/` 下可能含研发云抓取的真实故障数据与 `output/` 下的复盘产物——**分享前按团队
+> 数据出口规范处理，不要提交进任何仓库**。
+
+## 日志
+
+日志装配的唯一入口是 `src/utils/logger.py::setup_logging()`（#12），两个进程入口都已
+按 `AppConfig.logging` 调它。不要手写 `logger.remove()` + `logger.add()`。
 
 ```bash
-# 创建符号链接
-sudo ln -s /etc/nginx/sites-available/fault-review /etc/nginx/sites-enabled/
-
-# 测试配置
-sudo nginx -t
-
-# 重启 Nginx
-sudo systemctl restart nginx
-```
-
-### 使用 systemd 管理服务
-
-创建 systemd 服务文件 `/etc/systemd/system/fault-review.service`：
-
-```ini
-[Unit]
-Description=Fault Review Analyzer API Service
-After=network.target
-
-[Service]
-Type=notify
-User=www-data
-WorkingDirectory=/path/to/fault-review-analyzer
-Environment="PATH=/path/to/venv/bin"
-ExecStart=/path/to/venv/bin/gunicorn -w 4 -k uvicorn.workers.UvicornWorker -b 127.0.0.1:8000 src.api.server:app
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-启动服务：
-
-```bash
-# 重新加载 systemd 配置
-sudo systemctl daemon-reload
-
-# 启用服务
-sudo systemctl enable fault-review
-
-# 启动服务
-sudo systemctl start fault-review
-
-# 查看服务状态
-sudo systemctl status fault-review
-
-# 查看日志
-sudo journalctl -u fault-review -f
-```
-
-## 数据备份与恢复
-
-### 数据目录结构
-
-```
-data/
-├── cache/           # SQLite 缓存
-├── cache.db         # SQLite 缓存数据库
-├── rules/           # 规则文件
-│   ├── builtin/     # 内置规则
-│   └── custom/      # 自定义规则
-└── standards/       # 开发规范文档
-
-output/              # 输出报告
-logs/                # 日志文件
-```
-
-### 备份数据
-
-```bash
-# 创建备份目录
-BACKUP_DIR="./backups/$(date +%Y%m%d_%H%M%S)"
-mkdir -p $BACKUP_DIR
-
-# 备份数据目录
-cp -r data $BACKUP_DIR/
-
-# 备份输出目录（可选）
-cp -r output $BACKUP_DIR/
-
-# 备份配置文件（可选）
-cp .env $BACKUP_DIR/
-cp config/config.yaml $BACKUP_DIR/ 2>/dev/null || true
-
-echo "Backup completed: $BACKUP_DIR"
-```
-
-### 恢复数据
-
-```bash
-# 指定备份目录
-BACKUP_DIR="./backups/20260331_010000"
-
-# 停止服务（如果正在运行）
-# systemctl stop fault-review  # 或其他停止命令
-
-# 恢复数据目录
-cp -r $BACKUP_DIR/data .
-
-# 恢复输出目录（可选）
-cp -r $BACKUP_DIR/output . 2>/dev/null || true
-
-# 恢复配置文件（可选）
-cp $BACKUP_DIR/.env . 2>/dev/null || true
-cp $BACKUP_DIR/config.yaml config/ 2>/dev/null || true
-
-# 重新启动服务
-# systemctl start fault-review
-
-echo "Restore completed from: $BACKUP_DIR"
-```
-
-### 定时备份
-
-创建 cron 任务进行定时备份：
-
-```bash
-# 编辑 crontab
-crontab -e
-
-# 添加每日备份任务（每天凌晨 2 点）
-0 2 * * * /path/to/backup_script.sh >> /var/log/fault-review-backup.log 2>&1
-```
-
-## 监控与日志
-
-### 日志管理
-
-故障复盘分析工具使用 `loguru` 进行日志记录。日志默认输出到控制台和文件。
-
-#### 日志级别
-
-- `DEBUG`: 详细的调试信息
-- `INFO`: 一般信息
-- `WARNING`: 警告信息
-- `ERROR`: 错误信息
-- `CRITICAL`: 严重错误信息
-
-#### 日志文件轮转
-
-装配 loguru 的唯一入口是 `src.utils.logger.setup_logging()`（#12）——两个进程入口已经按
-`AppConfig.logging` 调它，级别/形态/文件都由配置决定，不要再手写 `logger.remove()` +
-`logger.add()`：
-
-```bash
-# 环境变量口径（等价于 config.yaml 的 logging 段）
 export LOG_LEVEL=INFO
 export LOG_FORMAT=json          # 生产：每行一条 JSON，可被采集器直接 parse
-export LOG_FILE=./logs/app.log  # 可选文件 sink：10 MB 轮转、保留 7 天
+export LOG_FILE=./logs/app.log  # 可选文件 sink：10MB 轮转、保留 7 天
 ```
-
-```python
-from src.utils.logger import setup_logging
-
-setup_logging(level="INFO", log_format="json", log_file="./logs/app.log")
-```
-
-> 不要照抄 `logger.add(sys.stderr, ...)` 这种手工装配：它把 sink 绑死在装配那一刻的流对象上，
-> 任何后续重定向/关闭 `sys.stderr` 的动作都会让这个 handler 撞在已关闭流上，loguru 会把整段
-> "Logging error" traceback 打进当前的 stderr（`setup_logging()` 内部用运行时取流的 sink 规避）。
-
-### 健康检查
-
-API 服务提供健康检查接口：
-
-```bash
-GET /health
-```
-
-响应示例：
-
-```json
-{
-  "status": "healthy",
-  "timestamp": "2026-03-31T01:00:00",
-  "version": "0.1.0"
-}
-```
-
-### Prometheus 监控
-
-可以集成 Prometheus 进行指标监控：
-
-```python
-from prometheus_fastapi_instrumentator import Instrumentator
-
-# 在 FastAPI 应用中启用
-Instrumentator().instrument(app).expose(app)
-```
-
-### Grafana 可视化
-
-使用 Grafana 创建监控仪表板，监控以下指标：
-
-- API 请求速率
-- API 响应时间
-- 错误率
-- 内存使用情况
-- CPU 使用情况
 
 ## 常见问题
 
-### Q: 如何更新部署的版本？
+### Q: 升级代码后 `fault-review` 命令不在了 / 还是旧版？
 
-A:
-```bash
-# Docker 部署
-docker pull fault-review-analyzer:latest
-docker-compose up -d
+console 脚本在 `pip install` 那一刻注册。源码改了要重跑 `pip install -e . --no-deps`；
+已有 venv 升级后同理。
 
-# Kubernetes 部署
-kubectl set image deployment/fault-review-analyzer fault-review-analyzer=fault-review-analyzer:new-version -n fault-review
-```
+### Q: 启动报"缺 DEVCLOUD_TOKEN"？
 
-### Q: 如何迁移数据到新的部署环境？
+`DEVCLOUD_TOKEN` 是必填。在**当前工作目录**的 `.env` 填它（`_load_env_file()` 从当前目录
+加载 `.env`；也可直接导出环境变量）。`fetch` / `analyze` / `fault-review` 在缺失时会
+fail-closed 拒绝启动，不产出缺凭据的假产物。
 
-A:
-1. 在旧环境中备份数据
-2. 将备份文件复制到新环境
-3. 在新环境中恢复数据
-4. 验证数据完整性
+### Q: 填了 `LLM_API_KEY` 但没填 `LLM_BASE_URL`？
 
-### Q: 如何处理 API 服务的高并发？
+程序拒绝启动（fail-closed，退出码 2）。这是有意设计——防止内部故障数据被静默送往公网。
+`config/config.yaml` 与 skill 档已把 `base_url` 写死内网 whalecloud 网关，所以通常只需
+在 `.env` 填 `LLM_API_KEY` 即可，`LLM_BASE_URL` 会落到内网默认。
 
-A:
-1. 使用 Kubernetes 的 HPA 进行自动扩缩容
-2. 使用缓存减少重复计算
-3. 使用异步处理提高吞吐量
-4. 使用负载均衡分发请求
+### Q: 只要规则初筛、不调 LLM 怎么跑？
 
-### Q: 如何保证数据安全？
+`fault-review <urId> --no-llm`。把 `LLM_API_KEY` 留空也等效（降级为纯规则模式），但此时
+产物 `conclusion_review` / `delphi_review` 为 `null`（"一次都没复核"，不是"复核通过"），
+`degradations` 里会注明。
 
-A:
-1. 使用 HTTPS 加密传输
-2. 定期备份数据
-3. 使用访问控制限制数据访问
-4. 加密敏感配置信息
-5. 定期更新依赖库修复安全漏洞
+### Q: 生产环境用哪个日志格式？
 
-### Q: 如何排查部署问题？
+`LOG_FORMAT=json`。每行一条 JSON（loguru serialize，含完整 traceback 与绑定字段），
+可直接喂给日志采集器。
 
-A:
-1. 查看应用日志
-2. 检查服务状态
-3. 验证配置文件
-4. 测试网络连接
-5. 检查资源使用情况
+### Q: 要不要 Docker/K8s？
+
+项目自身没有 Dockerfile 或 k8s 清单，它是一组 Python CLI + 一个 FastAPI 服务。若必须
+容器化，按通用 Python 应用封装即可，本文档不提供虚构的现成配置。
 
 ---
 
-**最后更新**: 2026-03-31
+**最后更新**: 2026-10-13（对齐 v0.8.0：删虚构容器化章节、修 LLM_PROVIDER/gpt-4 失真、
+规范库随 wheel 分发口径、补 fault-review/fault-review-check 命令形态）

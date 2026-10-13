@@ -260,16 +260,17 @@ class TestDocumentedEnvVarsAreReal:
         assert not unmapped, f"{doc.name} 引用了没有 env 映射的变量：{sorted(unmapped)}"
 
     def test_standards_dir_override_is_documented(self) -> None:
-        """pip 安装的团队**必须**知道 `STANDARDS_DATA_DIR`：wheel 不含 `data/`。
+        """规范库目录覆盖变量 `STANDARDS_DATA_DIR` 必须在手册 §2 里出现。
 
-        规范库为空现在是启动就拒（退出码 2），手册不写这个变量等于告诉团队
-        "装完 wheel 就能跑"而实际跑不了。
+        #48 方案 A 后规范库**随 wheel 分发**（见 `tests/knowledge/test_standards_packaging.py`），
+        源码检出与 pip 安装都自动探测到非空库，**默认无需设置**；但 `STANDARDS_DATA_DIR`
+        仍是换库/指别处的唯一覆盖出口，手册不写它，想换库的团队就找不到口子。
         """
         section = _h2_section(_read(MANUAL_MD), "2. 凭据与环境变量")
         # 用词边界而不是子串：`STANDARDS_DATA_DIRX` 这种改名也得抓住，否则 `in`
         # 会被自己的前缀放过（反证时实测到的行为）。
         assert re.search(r"\bSTANDARDS_DATA_DIR\b", section), (
-            "§2 未写规范库目录变量（wheel 用户唯一的出口）"
+            "§2 未写规范库目录覆盖变量（换库团队唯一的出口）"
         )
 
     def test_required_credentials_are_documented(self) -> None:

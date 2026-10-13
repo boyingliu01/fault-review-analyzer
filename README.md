@@ -11,6 +11,8 @@ AI驱动的故障复盘分析工具 - 不依赖预设故障根本原因，基于
 
 ## 安装
 
+### 源码检出（开发/验证）
+
 ```bash
 # 克隆项目
 git clone <repo-url>
@@ -21,12 +23,28 @@ python -m venv .venv
 source .venv/bin/activate  # Linux/Mac
 # .venv\Scripts\activate   # Windows
 
-# 安装依赖
+# 安装依赖（dev 含批量聚类族与 ui，便于跑全量测试）
 pip install -e ".[dev]"
-
-# 安装 pre-commit 钩子
-pre-commit install
 ```
+
+> ⚠️ 改动源码后必须重跑一次 `pip install -e . --no-deps`：`fault-review` 等 console
+> 脚本在安装那一刻注册，不重装入口可能仍是旧的。
+
+### wheel 分发（交付/生产）
+
+```bash
+pip install fault_review_analyzer-<版本>-py3-none-any.whl
+```
+
+规范库已随 wheel 分发（#48 方案 A），安装态自动探测，无需额外设置。按功能面拆依赖：
+
+```bash
+pip install fault-review-analyzer               # 核心
+pip install "fault-review-analyzer[batch]"      # + 批量聚类（含 torch 约 2GB）
+pip install "fault-review-analyzer[ui]"         # + Streamlit 界面
+```
+
+详细部署说明见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)。
 
 ## 快速开始
 
@@ -47,6 +65,19 @@ fault-analyzer report generate 12345 --output ./reports/ --format html
 fault-analyzer analyze batch --output ./reports/
 ```
 
+### 单故障复盘（skill 入口）
+
+**一条命令**复盘单个故障单，产出给 LLM 读的 JSON + 给人读的 HTML，链路完整（标签 →
+根因 → Delphi 复审 → 规范匹配 → 违规初筛 → 复审 → 代码变更 → 改进建议）：
+
+```bash
+# 配置好 .env（DEVCLOUD_TOKEN + LLM_API_KEY + LLM_BASE_URL）后
+fault-review <urId>
+fault-review <urId> --no-llm   # 只要规则初筛
+```
+
+这个命令是[发给各质量/研发团队 Agent 的 skill](./docs/SKILL_DISTRIBUTION.md) 的执行入口。
+
 ## 配置
 
 复制 `.env.example` 为 `.env` 并填写配置：
@@ -62,6 +93,11 @@ cp .env.example .env
 - `LLM_BASE_URL`: LLM 端点（填了 `LLM_API_KEY` 就必须填，否则拒绝启动——防止内部故障数据被静默送往公网）
 - `EMBEDDING_PROVIDER`: Embedding服务提供商（**真参与分发**：按 provider 选客户端实现）
 
+> **默认已锁内网 whalecloud**：`config/config.yaml` 把 LLM 默认到 `local-deepseek-v4-flash`、
+> embedding 默认到 `whalecloud`/`local-bge-m3`（均为内网 vLLM 网关，不接任何外部 provider）。
+> 所以通常只需在 `.env` 填 `DEVCLOUD_TOKEN` 与 `LLM_API_KEY`，`LLM_BASE_URL` 会自动落到
+> 内网默认；显式设置 `LLM_BASE_URL` 时才覆盖。
+>
 > 无 `LLM_PROVIDER`：该配置项已删除（#28）。它曾经存在但从不影响行为——`create_llm_provider()`
 > 一律返回 OpenAI 兼容客户端，端点完全由 `LLM_BASE_URL` 决定；配一个不存在的供应商名也照跑。
 > 留着它只会让人以为"换供应商只需改这一行"，故按"能配就必须被读，否则删"的口径移除。
