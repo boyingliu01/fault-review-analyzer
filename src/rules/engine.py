@@ -133,6 +133,9 @@ BUILTIN_RULES: list[dict] = [
         "category": "code",
         "severity": "high",
         "pattern": r"\w+\.\w+\(\)\.\w+",
+        # #72：裸正则命中几乎任何链式调用，getter 链（getX()/isX()/hasX()）按
+        # 约定通常判空安全，先负向排除，降低 12049314 这类 getter 链误报。
+        "exclude_pattern": r"\w+\.(get|is|has|contains|find|query)\w+\(\)\.\w+",
         "message": "链式调用未判空，可能引发 NullPointerException",
     },
     {
@@ -151,6 +154,9 @@ BUILTIN_RULES: list[dict] = [
         "category": "code",
         "severity": "medium",
         "pattern": r"new\s+(FileInputStream|FileOutputStream|Connection|Statement|ResultSet)\s*\(",
+        # #72：裸正则只认"创建资源"不看"是否关闭"，对已用 try-with-resources
+        # 或显式 close() 管理的资源误报。命中关闭形态即负向排除。
+        "exclude_pattern": r"try\s*\(|\.close\s*\(",
         "message": "资源应通过 try-with-resources 管理以确保关闭",
     },
     {
@@ -159,7 +165,22 @@ BUILTIN_RULES: list[dict] = [
         "description": "多线程环境下使用 HashMap/ArrayList 等非线程安全集合",
         "category": "concurrency",
         "severity": "high",
-        "pattern": r"new\s+(HashMap|ArrayList|LinkedList)\s*<",
+        # 负向 lookbehind 排除 ConcurrentHashMap/CopyOnWrite*（旧裸正则把线程安全
+        # 集合的子串当成 HashMap/ArrayList 误判，#72）；context_pattern 要求多线程
+        # 上下文，单线程方法内局部集合不再误报。
+        "pattern": r"\bnew\s+(?<!Concurrent)(?<!CopyOnWrite)(HashMap|ArrayList|LinkedList)\s*<",
+        # 并发信号词表与 violation_detector 的 non_thread_safe_collection 对齐
+        # （已验证可命中 Executors.newFixedThreadPool 等）。不含线程安全集合名。
+        "context_pattern": (
+            r"\b(Thread|Runnable|Callable|synchronized|Executors?Service?"
+            r"|ThreadPoolExecutor|ThreadPoolTaskExecutor|newFixedThreadPool"
+            r"|newCachedThreadPool|@Async|parallelStream|CompletableFuture"
+            r"|ForkJoin|CountDownLatch|Semaphore|Atomic\w+|volatile)\b"
+        ),
+        # #72：并发上下文必须**紧邻**集合创建才有意义（跨方法/远距离的并发
+        # 信号不能判同一方法内的单线程局部集合违规）。置 True 启用行窗口限定，
+        # 与 violation_detector 对齐，避免同文件全局匹配误报。
+        "context_in_window": True,
         "message": "多线程场景下应使用 ConcurrentHashMap / CopyOnWriteArrayList",
     },
     {
@@ -256,6 +277,9 @@ class RulesEngine:
                 message=rule_data.get("message", ""),
                 flags=rule_data.get("flags", re.IGNORECASE),
                 options=rule_data.get("options", {}),
+                context_pattern=rule_data.get("context_pattern", ""),
+                exclude_pattern=rule_data.get("exclude_pattern", ""),
+                context_in_window=rule_data.get("context_in_window", False),
             )
             self._rules[rule.id] = rule
 
@@ -294,6 +318,9 @@ class RulesEngine:
                     condition=rule_data.get("condition", ""),
                     message=rule_data.get("message", ""),
                     enabled=rule_data.get("enabled", True),
+                    context_pattern=rule_data.get("context_pattern", ""),
+                    exclude_pattern=rule_data.get("exclude_pattern", ""),
+                    context_in_window=rule_data.get("context_in_window", False),
                 )
                 if rule.id:
                     self._rules[rule.id] = rule
@@ -323,6 +350,9 @@ class RulesEngine:
                     condition=rule_data.get("condition", ""),
                     message=rule_data.get("message", ""),
                     enabled=rule_data.get("enabled", True),
+                    context_pattern=rule_data.get("context_pattern", ""),
+                    exclude_pattern=rule_data.get("exclude_pattern", ""),
+                    context_in_window=rule_data.get("context_in_window", False),
                 )
                 if rule.id:
                     self._rules[rule.id] = rule
@@ -391,6 +421,29 @@ class RulesEngine:
             if not rule.enabled:
                 continue
 
+            # #72：context_pattern 是正向前提——代码里没有该上下文时，
+            # 即使主 pattern 语法命中也不触发（防 java-004 这类仅凭创建
+            # 集合就误判的规则在单线程场景误报）。
+            if rule.context_pattern:
+                if rule.context_in_window:
+                    # 作用域限定：只在主 pattern 命中行 ±窗口内找 context，
+                    # 避免同文件全局匹配把远距离并发信号误接到单线程集合
+                    # （12049314 实测 71%~83% 误报，见 #72）。
+                    if not self._context_in_window(
+                        rule.pattern, rule.context_pattern, code_content, rule.flags
+                    ):
+                        continue
+                elif not re.search(
+                    rule.context_pattern, code_content, rule.flags
+                ):
+                    continue
+            # #72：exclude_pattern 是负向排除——命中即不触发（防 java-001
+            # getter 链、java-003 已关闭资源等安全形态误报）。
+            if rule.exclude_pattern and re.search(
+                rule.exclude_pattern, code_content, rule.flags
+            ):
+                continue
+
             if rule.pattern:
                 evidence = self._match_with_context(rule, code_content)
                 if evidence:
@@ -405,6 +458,34 @@ class RulesEngine:
                     )
 
         return violations
+
+    @staticmethod
+    def _context_in_window(
+        pattern: str,
+        context_pattern: str,
+        code_content: str,
+        flags: int,
+        window_lines: int = 60,
+    ) -> bool:
+        """#72：主 pattern 命中处**相邻窗口**内是否存在 context 信号。
+
+        与 violation_detector._context_within_window 语义对齐：对每个主 pattern
+        命中行，只在其上/下 window_lines 行窗口内找 context，任一命中返回 True。
+        解决 java-004 旧全局 re.search 把同文件远距离并发信号误接到单线程局部
+        集合的误报（12049314 实测 71%~83% 集合在并发窗口之外）。
+        """
+        lines = code_content.splitlines()
+        try:
+            for m in re.finditer(pattern, code_content, flags):
+                match_line = code_content.count("\n", 0, m.start())
+                lo = max(0, match_line - window_lines)
+                hi = min(len(lines), match_line + window_lines + 1)
+                window_text = "\n".join(lines[lo:hi])
+                if re.search(context_pattern, window_text, flags):
+                    return True
+        except re.error:
+            return False
+        return False
 
     @staticmethod
     def _match_with_context(rule: Rule, code_content: str) -> list[str]:

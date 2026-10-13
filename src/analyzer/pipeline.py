@@ -1253,6 +1253,13 @@ class AnalysisPipeline:
             {
                 "root_causes": result.root_causes or [],
                 "violations": result.violations or [],
+                # #73：把数据库脚本证据摘要喂给改进建议生成器——性能/数据库类
+                # 根因据此落到具体索引/SQL 动作，而非"代码审查+静态分析"错配。
+                "sql_change_summary": (
+                    result.sql_change_summary.model_dump(mode="json")
+                    if result.sql_change_summary
+                    else None
+                ),
             }
         )
 

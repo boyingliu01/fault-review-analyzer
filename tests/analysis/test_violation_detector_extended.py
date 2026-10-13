@@ -109,7 +109,47 @@ class TestViolationDetectorBoundary:
         assert not any("non_thread_safe_collection" in r for r in result.violated_rules)
         assert result.is_violation is False
 
-    def test_detect_system_out_println(self):
+    def test_thread_safe_collection_not_flagged_even_in_concurrent_context(self):
+        """#72：即使处于多线程上下文，new ConcurrentHashMap<>() 也不得报 J000025。
+
+        回归锁：旧主 pattern 经子串匹配 ConcurrentHashMap 里的 HashMap，
+        而 context_pattern 又把 ConcurrentHashMap 当并发信号，「已用线程安全
+        集合」被反向误判成「非线程安全」（12049314 实测）。
+        """
+        mock_standards = Mock()
+        mock_standards.get_all_categories.return_value = []
+        mock_standards._rules_index = {}
+
+        detector = ViolationDetector(mock_standards)
+        result = detector.detect(
+            {
+                "code_snippet": (
+                    "ExecutorService pool = Executors.newFixedThreadPool(4);\n"
+                    "Map<String, Object> map = new ConcurrentHashMap<>();"
+                ),
+            }
+        )
+
+        assert not any("non_thread_safe_collection" in r for r in result.violated_rules)
+        assert result.is_violation is False
+
+    def test_copy_on_write_collection_not_flagged(self):
+        """#72：new CopyOnWriteArrayList<>() 同样不得被 J000025 子串误判。"""
+        mock_standards = Mock()
+        mock_standards.get_all_categories.return_value = []
+        mock_standards._rules_index = {}
+
+        detector = ViolationDetector(mock_standards)
+        result = detector.detect(
+            {
+                "code_snippet": (
+                    "ExecutorService pool = Executors.newFixedThreadPool(4);\n"
+                    "List<String> list = new CopyOnWriteArrayList<>();"
+                ),
+            }
+        )
+
+        assert not any("non_thread_safe_collection" in r for r in result.violated_rules)
         """测试System.out.println检测"""
         mock_standards = Mock()
         mock_standards.get_all_categories.return_value = []

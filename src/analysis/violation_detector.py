@@ -36,16 +36,22 @@ VIOLATION_PATTERNS: dict[str, dict[str, Any]] = {
         "rule_id": "J000076",
     },
     "non_thread_safe_collection": {
-        "pattern": r"(new\s+)?(HashMap|ArrayList|HashSet)<",
+        # 负向 lookbehind 排除 ConcurrentHashMap / CopyOnWriteArrayList /
+        # CopyOnWriteHashSet：它们以 HashMap/ArrayList/HashSet 结尾，旧裸正则
+        # 会把「已用线程安全集合」经子串反向误判成「用了非线程安全集合」
+        # （12049314 的 new ConcurrentHashMap<>() 即被 J000025 误报）。
+        "pattern": r"\b(new\s+)?(?<!Concurrent)(?<!CopyOnWrite)(HashMap|ArrayList|HashSet)<",
         # 集合创建本身不构成违规，只有处于多线程上下文时才违反 J000025；
         # 旧逻辑不看上下文导致大量单线程场景误报（修正前 16/181 单命中
         # 多数不可信）。context_pattern 命中才检测主 pattern。
+        # 注意：并发信号**不含**线程安全集合名（ConcurrentHashMap/CopyOnWrite*/
+        # BlockingQueue）——它们出现恰恰说明代码已选用安全集合，不是并发风险信号。
         "context_pattern": (
             r"\b(Thread|Runnable|Callable|synchronized|Executors?Service?"
             r"|ThreadPoolExecutor|ThreadPoolTaskExecutor|newFixedThreadPool"
             r"|newCachedThreadPool|@Async|parallelStream|CompletableFuture"
             r"|ForkJoin|CountDownLatch|Semaphore|Atomic\w+"
-            r"|ConcurrentHashMap|CopyOnWrite\w+|BlockingQueue)\b"
+            r"|volatile|join\(\)|wait\(\)|notify\w*)\b"
         ),
         "category": "java_coding",
         "subcategory": "并发处理",
@@ -198,7 +204,14 @@ class ViolationDetector:
             # 部分模式需要代码中存在特定上下文才成立（如非线程安全集合
             # 需要多线程特征），避免脱离语境的误报
             context_pattern = pattern_info.get("context_pattern")
-            if context_pattern and not re.search(context_pattern, code_snippet, re.IGNORECASE):
+            # #72：context 前提做**作用域限定**——旧实现用 re.search 对整段
+            # code_snippet 全局匹配，只要文件里任一处有并发关键词，全文件的
+            # new HashMap<>() 都被判 J000025（同文件全局匹配、无法区分集合创建
+            # 与并发关键词是否同上下文）。改为在**命中主 pattern 所在行的相邻
+            # 窗口**内找 context，避免把跨方法/远距离的并发信号误接到单线程集合上。
+            if context_pattern and not self._context_within_window(
+                pattern, context_pattern, code_snippet, flags
+            ):
                 continue
             if re.search(pattern, code_snippet, flags):
                 rule_id = pattern_info.get("rule_id", "")
@@ -239,6 +252,35 @@ class ViolationDetector:
             relevant_standards=related_standards,
             rule_details=rule_details,
         )
+
+    @staticmethod
+    def _context_within_window(
+        pattern: str,
+        context_pattern: str,
+        code_snippet: str,
+        flags: int,
+        window_lines: int = 60,
+    ) -> bool:
+        """#72：主 pattern 命中处**相邻窗口**内是否存在 context 信号。
+
+        旧逻辑用 `re.search(context_pattern, 整段 code_snippet)` 全局匹配——只要
+        文件任一处有并发关键词，全文件的 new HashMap<>() 都被判 J000025。此处改为
+        对每个主 pattern 命中行，只在其上/下 window_lines 行窗口内找 context，
+        避免把跨方法/远距离的并发信号误接到单线程局部集合上（12049314 实测）。
+        任一命中在窗口内找到 context 即返回 True。
+        """
+        lines = code_snippet.splitlines()
+        try:
+            for m in re.finditer(pattern, code_snippet, flags):
+                match_line = code_snippet.count("\n", 0, m.start())
+                lo = max(0, match_line - window_lines)
+                hi = min(len(lines), match_line + window_lines + 1)
+                window_text = "\n".join(lines[lo:hi])
+                if re.search(context_pattern, window_text, re.IGNORECASE):
+                    return True
+        except re.error:
+            return False
+        return False
 
     @staticmethod
     def _extract_hit_lines(

@@ -406,3 +406,65 @@ class TestRegenerateImprovements:
         for imp in improvements:
             for cause in imp["root_cause"].split("、"):
                 assert cause in cause_types
+
+
+class TestIssue73PerformanceDbCategory:
+    """#73 回归锁：性能/数据库类根因不再误归代码类、建议对症。"""
+
+    def test_performance_root_cause_maps_to_db_category(self):
+        """性能/全表扫描/缺索引类根因 → 性能/数据库类（非默认代码类）。"""
+        recommender = ImprovementRecommender()
+        assert recommender._categorize_root_cause("性能问题：表缺索引导致全表扫描") == "性能/数据库类"
+        assert recommender._categorize_root_cause("SQL 查询全表扫描性能瓶颈") == "性能/数据库类"
+        assert recommender._categorize_root_cause("数据库死锁导致超时") == "性能/数据库类"
+
+    def test_db_category_measure_is_index_sql_oriented(self):
+        """DB 类措施的 measure 落在索引/SQL 动作，而非"代码审查+静态分析"。"""
+        recommender = ImprovementRecommender()
+        measures = recommender.recommend_measures(
+            ["性能问题：CREDIT_CARD 表缺索引导致全表扫描"]
+        )
+        assert measures
+        assert measures[0].category == "性能/数据库类"
+        assert "索引" in measures[0].measure
+        assert "静态分析" not in measures[0].measure
+        assert "代码审查" not in measures[0].measure
+
+    def test_sql_change_summary_enriches_db_measure(self):
+        """带 sql_change_summary 时，DB 措施追加具体表/索引动作要点。"""
+        recommender = ImprovementRecommender()
+        measures = recommender.recommend_measures(
+            ["性能问题：CREDIT_CARD 表缺索引"],
+            sql_change_summary={
+                "category_counts": {"CREATE_INDEX": 3, "ADD_COLUMN": 1},
+                "tables": ["CREDIT_CARD", "STAND_ADDRESS"],
+                "columns": ["card_no"],
+                "rollback_count": 1,
+                "statement_count": 5,
+            },
+        )
+        assert measures[0].category == "性能/数据库类"
+        assert "CREDIT_CARD" in measures[0].measure or "索引" in measures[0].measure
+
+    def test_pure_code_bug_still_maps_to_code_category(self):
+        """纯代码 bug 根因仍归代码类——不破坏既有正确路径。"""
+        recommender = ImprovementRecommender()
+        assert recommender._categorize_root_cause("代码逻辑错误导致空指针") == "代码类"
+
+    def test_regenerate_passes_sql_change_summary(self):
+        """regenerate_improvements 把 sql_change_summary 传给推荐器并落到 DB 措施。"""
+        rec = {
+            "root_causes": [{"cause_type": "性能问题：缺索引导致全表扫描"}],
+            "violations": [],
+            "sql_change_summary": {
+                "category_counts": {"CREATE_INDEX": 1},
+                "tables": ["ORDER_TBL"],
+                "columns": [],
+                "rollback_count": 0,
+                "statement_count": 1,
+            },
+        }
+        improvements = regenerate_improvements(rec)
+        assert improvements
+        assert improvements[0]["category"] == "性能/数据库类"
+        assert "索引" in improvements[0]["measure"]

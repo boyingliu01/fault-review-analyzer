@@ -115,6 +115,23 @@ class ImprovementRecommender:
                 "expected_impact": "减少50%的运维操作类故障",
             },
         },
+        # #73：性能/数据库类。旧分类把"性能问题/SQL 全表扫描/缺索引"这类根因
+        # 误归到代码类（DEFAULT_CATEGORY），产出"强化代码审查+静态分析"这种
+        # 不对症建议（静态分析恰恰最不擅长抓缺索引这类需业务语义+数据量的性能
+        # 问题，12049314 实测）。静态分析工具对性能类故障覆盖弱，须落到数据库
+        # 专项动作。
+        "性能/数据库类": {
+            "high": {
+                "measure": "为高频查询列设计数据库索引，优化 SQL 访问路径与执行计划",
+                "acceptance_criteria": "核心查询索引设计评审覆盖率100%，慢查询数下降>50%",
+                "expected_impact": "减少70%的数据库性能类故障",
+            },
+            "medium": {
+                "measure": "建立 SQL 性能基线，定期审查慢查询与全表扫描",
+                "acceptance_criteria": "慢查询基线建立，关键 SQL 访问路径优化覆盖率>80%",
+                "expected_impact": "减少40%的数据库性能类故障",
+            },
+        },
     }
 
     def __init__(self) -> None:
@@ -164,6 +181,7 @@ class ImprovementRecommender:
         violation_causes: list[str] | None = None,
         top_n: int = 10,
         rule_ids_by_cause: dict[str, list[str]] | None = None,
+        sql_change_summary: dict[str, Any] | None = None,
     ) -> list[ImprovementMeasure]:
         """推荐改进措施
 
@@ -172,6 +190,10 @@ class ImprovementRecommender:
             violation_causes: 违规类根因列表
             top_n: 返回前N个改进措施
             rule_ids_by_cause: 根因到规范条款编号的映射（如 {"并发问题": ["J000066"]}）
+            sql_change_summary: #73 数据库脚本证据摘要（#51 链路产物）——
+                {category_counts, tables, columns, rollback_count, statement_count}。
+                命中性能/数据库类根因时用于把措施落到具体索引/SQL 动作，避免
+                "代码审查+静态分析"这类不对症模板。
 
         Returns:
             改进措施列表
@@ -186,7 +208,10 @@ class ImprovementRecommender:
         for freq in frequencies[:top_n]:
             rule_ids = (rule_ids_by_cause or {}).get(freq.root_cause, [])
             measure = self._generate_measure_for_root_cause(
-                freq, freq.is_violation, rule_ids=rule_ids
+                freq,
+                freq.is_violation,
+                rule_ids=rule_ids,
+                sql_change_summary=sql_change_summary,
             )
             if measure:
                 measures.append(measure)
@@ -226,6 +251,7 @@ class ImprovementRecommender:
         freq: RootCauseFrequency,
         is_violation: bool = False,
         rule_ids: list[str] | None = None,
+        sql_change_summary: dict[str, Any] | None = None,
     ) -> ImprovementMeasure | None:
         """为单个根因生成改进措施"""
         root_cause = freq.root_cause
@@ -245,15 +271,42 @@ class ImprovementRecommender:
         # 获取模板
         template = self._get_template(category, priority)
 
+        # #73：性能/数据库类 + 脚本证据 → 把措施落到具体数据库动作（索引/表），
+        # 替代通用"代码审查+静态分析"（对缺索引/全表扫描这类性能问题不对症）。
+        measure_text = template["measure"]
+        if category == "性能/数据库类" and sql_change_summary:
+            db_detail = self._build_db_measure_detail(sql_change_summary)
+            if db_detail:
+                measure_text = f"{template['measure']}（{db_detail}）"
+
         return ImprovementMeasure(
             root_cause=root_cause,
-            measure=template["measure"],
+            measure=measure_text,
             acceptance_criteria=template["acceptance_criteria"],
             expected_impact=f"预计减少{template['expected_impact'].replace('减少', '')}（当前占比{percentage}%）",
             priority=priority,
             category=category,
             rule_ids=list(rule_ids or []),
         )
+
+    @staticmethod
+    def _build_db_measure_detail(sql_change_summary: dict[str, Any]) -> str:
+        """#73：从 sql_change_summary 提取索引/SQL 动作要点，追加进 DB 类措施。
+
+        - 若脚本改动里含建索引相关类别（CREATE_INDEX）→ 提示已建索引动作；
+        - 否则结合涉及表/列，提示为高频查询列设计索引、复查访问路径。
+        """
+        tables = sql_change_summary.get("tables") or []
+        category_counts = sql_change_summary.get("category_counts") or {}
+        table_hint = "、".join(tables[:3]) if tables else ""
+        index_related = [
+            c for c in category_counts if "INDEX" in str(c).upper() or "CONSTRAINT" in str(c).upper()
+        ]
+        if index_related:
+            return "脚本已含建索引/约束变更，需核对索引设计是否覆盖高频查询列"
+        if table_hint:
+            return f"优先为 {table_hint} 的高频查询列设计索引、复查 SQL 访问路径"
+        return "优先为高频查询列设计索引、复查 SQL 访问路径与执行计划"
 
     def _categorize_root_cause(self, root_cause: str) -> str:
         """对根因进行分类"""
@@ -263,6 +316,9 @@ class ImprovementRecommender:
         code_keywords = ["代码", "bug", "缺陷", "实现", "逻辑"]
         test_keywords = ["测试", "用例", "覆盖", "遗漏"]
         ops_keywords = ["运维", "部署", "配置", "发布", "变更"]
+        # #73：性能/数据库类。旧分类没有它，性能/SQL/索引类根因全部落进
+        # DEFAULT_CATEGORY（代码类），产出"代码审查+静态分析"错配建议。
+        perf_db_keywords = ["性能", "数据库", "SQL", "索引", "全表扫描", "慢查询"]
 
         cause_lower = root_cause.lower()
 
@@ -278,6 +334,8 @@ class ImprovementRecommender:
             return "测试类"
         elif any(k in cause_lower for k in ops_keywords):
             return "运维类"
+        elif any(k in cause_lower for k in perf_db_keywords):
+            return "性能/数据库类"
         else:
             return DEFAULT_CATEGORY  # 默认类别
 
@@ -374,6 +432,7 @@ def regenerate_improvements(rec: dict[str, Any]) -> list[dict[str, Any]]:
         violation_causes=violation_causes or None,
         top_n=5,
         rule_ids_by_cause=rule_ids_by_cause or None,
+        sql_change_summary=rec.get("sql_change_summary"),
     )
     return [
         {
