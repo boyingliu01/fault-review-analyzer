@@ -169,7 +169,6 @@ class LabelGenerator:
             labels = [
                 Label(
                     name=label_data.get("name", ""),
-                    confidence=float(label_data.get("confidence", 0.5)),
                     category=label_data.get("category", ""),
                     description=label_data.get("description", ""),
                 )

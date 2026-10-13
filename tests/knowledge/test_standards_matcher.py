@@ -361,7 +361,7 @@ class TestDegradedModeIsHonest:
     async def test_relations_default_to_related_without_llm(
         self, matcher: StandardsMatcher
     ) -> None:
-        """无 LLM 时不得伪造 `violated`／confidence。"""
+        """无 LLM 时不得伪造 `violated`。confidence 已整体移除（LLM 自评未校准）。"""
         rules = [
             rule
             for category in matcher._standards_manager.get_all_categories()
@@ -372,8 +372,8 @@ class TestDegradedModeIsHonest:
         assert all(m.relation == RELATION_RELATED for m in candidates), (
             "无 LLM 的降级路径出现了非 related 的关系判定"
         )
-        assert all(m.confidence == 0.0 for m in candidates), (
-            "无 LLM 判定却带了非零 confidence —— 对外结论里不能出现编造的置信度"
+        assert all(not hasattr(m, "confidence") for m in candidates), (
+            "StandardMatch 不应再带 confidence 字段（LLM 自评未校准，已移除）"
         )
         assert all(m.evidence == "" for m in candidates), "无 LLM 时不得编造 evidence"
 
@@ -461,7 +461,7 @@ class TestResultShape:
 
     def test_standard_match_defaults_do_not_fabricate(self) -> None:
         match = StandardMatch(rule_id="X-1", rule_title="标题")
-        assert match.confidence == 0.0, "无 LLM 判定时 confidence 必须为 0，不能编造"
+        assert not hasattr(match, "confidence"), "StandardMatch 不应带 confidence（LLM 自评已移除）"
         assert match.evidence == ""
         assert match.relation == RELATION_RELATED
         assert match.to_dict()["rule_id"] == "X-1"

@@ -23,7 +23,7 @@ class TestLabelGenerator:
         mock_response = """
         {
             "labels": [
-                {"name": "编码错误", "confidence": 0.9, "category": "code", "description": "代码逻辑错误"}
+                {"name": "编码错误", "category": "code", "description": "代码逻辑错误"}
             ],
             "summary": "这是一个测试故障",
             "reasoning": "通过分析代码发现..."
@@ -45,13 +45,13 @@ class TestLabelGenerator:
         assert result.cluster_id == 123
         assert len(result.labels) == 1
         assert result.labels[0].name == "编码错误"
-        assert result.labels[0].confidence == 0.9
+        assert result.labels[0].category == "code"
 
     async def test_generate_for_cluster(self):
         mock_response = """
         {
             "labels": [
-                {"name": "性能问题", "confidence": 0.85, "category": "performance", "description": "性能瓶颈"}
+                {"name": "性能问题", "category": "performance", "description": "性能瓶颈"}
             ],
             "summary": "聚类总结",
             "reasoning": "这些任务都有性能问题"
@@ -86,7 +86,7 @@ class TestLabelGenerator:
     async def test_generate_without_segments(self):
         mock_response = """
         {
-            "labels": [{"name": "测试", "confidence": 0.5, "category": "test", "description": ""}],
+            "labels": [{"name": "测试", "category": "test", "description": ""}],
             "summary": "测试",
             "reasoning": "测试"
         }

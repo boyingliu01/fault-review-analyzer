@@ -12,10 +12,13 @@ class LLMProvider(Protocol):
 
 @dataclass
 class Label:
-    """Represents a fault category label."""
+    """Represents a fault category label.
+
+    不含 confidence：LLM 自评置信度未校准，不值得参考（同 #67 删根因置信度，
+    本处一并移除标签自评置信度）。
+    """
 
     name: str
-    confidence: float
     category: str
     description: str = ""
 

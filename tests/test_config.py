@@ -66,7 +66,7 @@ class TestConfigModels:
 
     def test_llm_config_defaults(self):
         config = LLMConfig()
-        assert config.model == "gpt-4"
+        assert config.model == "local-deepseek-v4-flash"
         # 0.1 而非 0.2：与 AGENTS.md / .env.example / config.yaml / llm_provider.py
         # 对齐（见 models.LLMConfig.temperature 注释）
         assert config.temperature == 0.1
@@ -95,8 +95,8 @@ class TestConfigModels:
 
     def test_embedding_config_defaults(self):
         config = EmbeddingConfig()
-        assert config.provider == "openai"
-        assert config.model == "text-embedding-3-small"
+        assert config.provider == "local"
+        assert config.model == "local-bge-m3"
 
     def test_clustering_config_defaults(self):
         config = ClusteringConfig()
@@ -268,7 +268,7 @@ api:
         manager = ConfigManager(config_path=nonexistent_file)
         config = manager.load(validate=False)
 
-        assert config.llm.model == "gpt-4"
+        assert config.llm.model == "local-deepseek-v4-flash"
         assert config.cache.enabled is True
 
     def test_config_property(self, temp_dir):

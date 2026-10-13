@@ -190,20 +190,25 @@ class TestLedgerAgainstOracle:
         assert bt.ledger_violations_against_oracle(oracle) == []
 
     def test_missing_entry_is_named_with_face_and_meaning(self) -> None:
-        """三条面各抽一条"从 oracle 里消失"，报出的必须是**面名 + 语义 + 路径**，不是计数。"""
+        """三条面各抽一条"从 oracle 里消失"，报出的必须是**面名 + 语义 + 路径**，不是计数。
+
+        任一面对 oracle 合法销账后可为空（2026-10-13 ORACLE_ONLY_ALLOWED 重基线后即空）；
+        空面无可抽条目，跳过该面，剩余非空面仍须各自点名。
+        """
         oracle = {
             p
             for face in ("MAINLINE_DELETED", "ORACLE_ONLY_ALLOWED", "INTENTIONAL_DIFF")
             for p in getattr(P, face)
         }
         dropped = {
-            "MAINLINE_DELETED": sorted(P.MAINLINE_DELETED)[0],
-            "ORACLE_ONLY_ALLOWED": sorted(P.ORACLE_ONLY_ALLOWED)[0],
-            "INTENTIONAL_DIFF": sorted(P.INTENTIONAL_DIFF)[0],
+            face: sorted(getattr(P, face))[0]
+            for face in ("MAINLINE_DELETED", "ORACLE_ONLY_ALLOWED", "INTENTIONAL_DIFF")
+            if getattr(P, face)  # 空面（合法销账）无条目可抽
         }
+        assert dropped, "三条 oracle 侧台账面全部为空，测试失去比对前提"
         problems = bt.ledger_violations_against_oracle(oracle - set(dropped.values()))
 
-        assert len(problems) == 3
+        assert len(problems) == len(dropped)
         for face_name, path in dropped.items():
             hit = [m for m in problems if m.startswith(f"{face_name} ")]
             assert len(hit) == 1, f"{face_name} 未被单独点名：{problems}"

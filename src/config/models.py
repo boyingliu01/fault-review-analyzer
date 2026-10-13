@@ -73,7 +73,7 @@ class LLMConfig(BaseModel):
     届时连同真实分发一起加回来，并有"配置取值 ↔ 实际行为"的测试钉住。
     """
 
-    model: str = Field(default="gpt-4", description="模型名称")
+    model: str = Field(default="local-deepseek-v4-flash", description="模型名称")
     api_key: str = Field(default="", description="API密钥")
     # 默认 0.1：AGENTS.md / .env.example / config.yaml / llm_provider.py 四处口径
     # 一致，只有这里曾写 0.2——不配 llm 段时静默用高一度（0.7 曾导致 11757372
@@ -91,8 +91,8 @@ class LLMConfig(BaseModel):
 
 
 class EmbeddingConfig(BaseModel):
-    provider: str = Field(default="openai", description="Embedding服务提供商")
-    model: str = Field(default="text-embedding-3-small", description="模型名称")
+    provider: str = Field(default="local", description="Embedding服务提供商")
+    model: str = Field(default="local-bge-m3", description="模型名称")
     api_key: str = Field(default="", description="API密钥")
     base_url: str = Field(default="", description="API基础URL(可选)")
     batch_size: int = Field(default=100, ge=1, le=512, description="批量嵌入时的最大文本条数")
@@ -227,9 +227,9 @@ class ReviewerConfig(BaseModel):
 class ConclusionReviewConfig(BaseModel):
     """结论域 Delphi 复审配置（复盘根因结论 confirmed/refuted 复核）。
 
-    双模型交叉专家（事实核对 + 修复/引入判定）。base_url/api_key 省略时继承
-    主 LLM 配置（当前 .env 指向 whalecloud 网关）；主配置切换网关后双模型名
-    将失效（复审全兜底 diverged，可观测），生产环境建议显式覆盖。
+    三模型交叉专家（事实核对 + 修复/引入判定 + 严重度/影响范围裁定）。
+    信息安全性定案（2026-10-13）：统一走 whalecloud 本地三模型，base_url 继承
+    主 LLM 段（whalecloud 网关），模型名显式写出，不接任何外部 provider。
     """
 
     enabled: bool = Field(
@@ -240,8 +240,9 @@ class ConclusionReviewConfig(BaseModel):
     context_lines: int = Field(default=12, ge=2, le=50, description="证据命中行上下文行数")
     reviewers: list[ReviewerConfig] = Field(
         default_factory=lambda: [
-            ReviewerConfig(persona="fact_evidence_auditor", model="g-deepseek-v4-flash"),
-            ReviewerConfig(persona="fix_vs_intro_discriminator", model="g-qwen3.8-flash"),
+            ReviewerConfig(persona="fact_evidence_auditor", model="local-deepseek-v4-flash"),
+            ReviewerConfig(persona="fix_vs_intro_discriminator", model="local-qwen3.8-flash"),
+            ReviewerConfig(persona="severity_scope_adjudicator", model="local-qwen3.8-27b"),
         ],
         description="评审专家列表（独立会话互不可见，匿名互评）",
     )
@@ -252,6 +253,8 @@ class DelphiReviewConfig(BaseModel):
 
     初筛（正则）召回高但精确率有限，语义级判定（集合是否跨线程共享、
     拼接目标是否用户输入、语言是否匹配条款）交给独立评审专家复核。
+    信息安全性定案（2026-10-13）：专家统一走 whalecloud 本地模型，
+    不接任何外部 provider；config.yaml 显式配模型名，代码默认值兜底同款。
     """
 
     enabled: bool = Field(default=False, description="是否启用违规Delphi复审")
@@ -259,8 +262,8 @@ class DelphiReviewConfig(BaseModel):
     context_lines: int = Field(default=12, ge=2, le=50, description="命中行上下文行数")
     reviewers: list[ReviewerConfig] = Field(
         default_factory=lambda: [
-            ReviewerConfig(persona="strict_rule_checker"),
-            ReviewerConfig(persona="runtime_behavior_analyst"),
+            ReviewerConfig(persona="strict_rule_checker", model="local-deepseek-v4-flash"),
+            ReviewerConfig(persona="runtime_behavior_analyst", model="local-qwen3.8-flash"),
         ],
         description="评审专家列表（独立会话互不可见，匿名互评）",
     )

@@ -111,7 +111,7 @@ class AnalyzeHandler:
             preprocessed: Preprocessed task data.
 
         Returns:
-            List of label dicts with name, confidence, category, description.
+            List of label dicts with name, category, description.
         """
         if self._label_generator is None:
             self._label_generator = LabelGenerator(llm_provider=self._resolve_llm_provider())
@@ -127,7 +127,6 @@ class AnalyzeHandler:
         return [
             {
                 "name": label.name,
-                "confidence": label.confidence,
                 "category": label.category,
                 "description": label.description,
             }
