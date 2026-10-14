@@ -1,7 +1,7 @@
-# Phase 5: SHIP（交付）— Phase 摘要
+# Phase 5: SHIP（交付）— sprint-20261014-79
 
-**Sprint**: sprint-20261012-67
-**日期**: 2026-10-12
+**Sprint**: sprint-20261014-79
+**日期**: 2026-10-14
 **状态**: completed
 
 ## status
@@ -10,25 +10,25 @@ completed
 
 ## outputs
 
-### PR #71 合并
+### 分支推送
+- `git push -u origin sprint/2026-10-14-01` 成功，新分支已推送到 GitHub（`https://github.com/boyingliu01/fault-review-analyzer/tree/sprint/2026-10-14-01`）。
+- 提交链：`998004e`（22 文件，+1323/−311）——证据驱动分类修复全量。
 
-- **PR #71**（sprint/2026-10-12-01 → master）**MERGED**，merge commit `deb08a8`（2026-10-12T18:47:40Z），描述含 `Closes #51` / `Closes #69`，两 issue 随合并自动关闭。
-- 合并时 **open issue 面板清零**（#3/#4/#5/#6 前轮关闭，#51/#69 本轮随 PR 关闭）。
+### PR #74 已创建
+- **https://github.com/boyingliu01/fault-review-analyzer/pull/74**
+- `sprint/2026-10-14-01` → `master`，title `fix(improvements): 证据驱动分类，修复根因关键词错配 + 恢复 LLM 改进项消费`
+- `mergeable: MERGEABLE`，`mergeStateStatus: UNSTABLE`（CI checks——GitHub Actions 已停用，UNSTABLE 属计费/未运行，非代码问题，按纪律忽略）。
+- PR body 落盘：`pr-body-fix-improvements.md`。
 
-### Release v0.8.0
+### 版本处理
+- 本项目无 VERSION 文件，版本单一来源 `pyproject.toml`（当前 0.8.0）；无 sync-version.sh/package.json 同步链。
+- 本次为 bug 修复，变更已登入 `CHANGELOG.md` 的 `[Unreleased]` 段（未创建过早的版本号条目，留待实际 release 时统一 bump）。
 
-- **https://github.com/boyingliu01/fault-review-analyzer/releases/tag/v0.8.0**，target master，notes 对齐 CHANGELOG `[0.8.0]` 段（breaking: 别名移除 + 八键 + 新载荷键；feat: #51 全链路 + 规范面）。
-
-### 提交链（本 sprint 全量）
-
-- `7dd4d52` 契约文件 master 直推 → `ffdc992` feat #51/#69 全量 → `8c3cbe3` #367 格式适配 → `5552d43` 走查整改 → `da03e25` 确认轮整改 → `2973cdd` uv.lock 移除 → `1efa053` VERIFY 产物 → `31a8fb6` CI 三连修复 → `deb08a8` merge commit。
-
-### CI 说明（账单事故留档）
-
-- PR #71 最后一轮 CI（run 38293010782）**所有 job 2 秒内被拒、未启动**，注解：`The job was not started because recent account payments have failed or your spending limit needs to be increased.`——属 GitHub 账户计费问题（个人免费 Actions 分钟额度或 spending limit），非代码问题。
-- 处置：三处 CI 失败根因（broad-except 基线 29→31、假 pipeline kwarg、secrets baseline 新指纹）已由 `31a8fb6` 修复并本地全量验证（pre-commit 全绿）；合并凭本地门禁放行，CI 恢复后建议对 master 补跑一次全量验证（workflow_dispatch 触发即可）。
+### 门禁
+- xp-gate check --all 9/10 passed（3 项环境性预存：Gate 6 arch config、TS 工具缺失）；gitleaks PASSED。
+- pre-commit 提交门禁通过（含 YAML shim 适配 Gate 12）。
 
 ### 遗留手动项
-
-- **AC-9**：真实故障单 `11844486` 复跑（凭据门控，`DEVCLOUD_TOKEN` 需刷新；此前尝试 AuthenticationError at client.py:289）。复跑产物应含脚本证据或含完整 probe_chain 的缺口声明。
-- **#69 组织性门槛**：团队群通报外部调用方（别名移除 + 八键语义）。
+- **PR #74 合并需用户确认**（master 受保护，合并动作由用户在 GitHub/终端执行）。
+- **AC-9**（沿用）：真实故障单 `11844486` 复跑（`DEVCLOUD_TOKEN` 已刷新、2026-10-13 验证可读），与本 sprint 修复正交，独立跟进。
+- **REQ-4 延后**（DR-011）：持久化 `deep_root_causes` 单列 follow-up sprint，本 PR 不涉及。
