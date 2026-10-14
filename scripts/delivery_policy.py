@@ -449,50 +449,41 @@ MUST_INCLUDE: frozenset[str] = frozenset(
 #     `githooks/adapters/python.sh`（旧版硬编码假阈值 --cov-fail-under=79.9）。
 INTENTIONAL_DIFF: frozenset[str] = frozenset(
     {
-        # 2026-10-13 oracle 重基线：交付分支已重建为 f3232de（tree 38937d0，昨日
-        # verify A1-A6 全绿产物），oracle 随之上移。旧基线（对 a0aedc7）的登记全部
-        # 两侧皆无 → 按脚本口径销账，处置史见 git log 本文件。本面重登为实测差集
-        # （git diff-tree -r 38937d0 0cb21b8，39 条，与 verify 报告 diff 计数一致）。
-        # 裁定沿用：T' 随包取主线新版（master@185863d），敏感面由构建器残扫兜底。
+        # 2026-10-14 oracle 重基线：oracle（internal-open-source）保持 dd9e06c（tree
+        # 0cb21b8，master@185863d 交付），本轮构建新 T'（tree f359942，master@5342aec）。
+        # 旧 39 条相对 38937d0 登记，但当前 oracle 树是 0cb21b8，两侧皆无 → 销账。
+        # 本面重登为实测差集（git diff-tree -r 0cb21b8 f359942，30 条，与 verify diff 一致）。
+        # 裁定沿用：T' 随包取主线新版（master@5342aec），敏感面由构建器残扫兜底。
         ".env.example",
-        ".gitignore",
         ".secrets.baseline",
-        "CHANGELOG.md",
-        "data/standards/production/standards_provenance.json",
-        "pyproject.toml",
-        "scripts/gen_sample_fixtures.py",
-        "scripts/gen_standards_provenance.py",
-        "src/analyzer/handlers/report.py",
-        "src/analyzer/handlers/review.py",
+        "README.md",
+        "docs/DEPLOYMENT.md",
+        "skills/fault-review/SKILL.md",
+        "skills/fault-review/使用说明.md",
+        "src/analysis/improvement_recommender.py",
+        "src/analysis/standards_matcher.py",
+        "src/analysis/violation_detector.py",
+        "src/analyzer/handlers/analyze.py",
+        "src/analyzer/labeling/generator.py",
+        "src/analyzer/labeling/models.py",
         "src/analyzer/pipeline.py",
-        "src/analyzer/reasoning/generator.py",
-        "src/analyzer/review/conclusion_reviewer.py",
-        "src/analyzer/review/material.py",
-        "src/api/client.py",
-        "src/api/models.py",
-        "src/cli/review_entry.py",
-        "src/cli/skill_profile.yaml",
-        "src/core/models.py",
+        "src/config/models.py",
         "src/report/generator.py",
-        "src/report/single_render.py",
         "src/report/templates/single.html.j2",
         "src/report/templates/single.md.j2",
-        "src/rules/categories.py",
-        "src/ui/streamlit_app.py",
-        "src/utils/optional_deps.py",
-        "src/visualization/cluster_scatter.py",
+        "src/rules/engine.py",
+        "src/rules/models.py",
         "tests/__snapshots__/test_snapshots.ambr",
-        "tests/analyzer/test_analysis_payload.py",
-        "tests/analyzer/test_pipeline_persist_analysis.py",
-        "tests/knowledge/standards_fixtures.py",
-        "tests/knowledge/test_standards_packaging.py",
-        "tests/report/test_output_surface.py",
-        "tests/test_broad_except_hygiene.py",
-        "tests/test_dependency_hygiene.py",
-        "tests/test_pipeline.py",
-        "tests/test_review_entry.py",
+        "tests/analysis/test_improvement_recommender.py",
+        "tests/analysis/test_violation_detector_extended.py",
+        "tests/analyzer/test_conclusion_reviewer.py",
+        "tests/config/test_repo_config_contract.py",
+        "tests/knowledge/test_standards_matcher.py",
+        "tests/scripts/test_build_delivery_tree.py",
+        "tests/test_config.py",
+        "tests/test_labeling_generator.py",
+        "tests/test_labeling_models.py",
         "tests/test_skill_docs_sync.py",
-        "tests/ui/test_cluster_scatter_wiring.py",
     }
 )
 
@@ -501,10 +492,9 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
 # 而 MAINLINE_DELETED 是"主线已删除"。两者合集才是 A2 的完整允许面。
 ORACLE_ONLY_ALLOWED: frozenset[str] = frozenset(
     {
-        # 2026-10-13 oracle 重基线销账：旧 4 条（AGENTS.md、review/code-walkthrough.md、
-        # review/code_review.md、sample_data/cache.db）在新 oracle 38937d0 与 T' 两侧皆无。
-        # 本轮 o_only 实测 2 条（skills/fault-review-single/*）全部属主线删除，
-        # 归 MAINLINE_DELETED，本面暂空。
+        # 2026-10-14 oracle 重基线：旧 4 条（AGENTS.md、review/*、sample_data/cache.db）
+        # 与新 oracle 0cb21b8 两侧皆无。本轮 o_only 实测 1 条（.dev-workflow/config.yml）
+        # 属主线删除 → 归 MAINLINE_DELETED，本面暂空。
     }
 )
 
@@ -516,12 +506,12 @@ ORACLE_ONLY_ALLOWED: frozenset[str] = frozenset(
 # 2026-09-29 #41 重基线登记（工程债清理批次实测，逐条依据 git log 145fbf0..HEAD）。
 MAINLINE_DELETED: frozenset[str] = frozenset(
     {
-        # 2026-10-14 oracle 二次重基线销账：旧 2 条（skills/fault-review-single/*）相对
-        # oracle 38937d0 登记（其树确含这两条旧路径），但当前 oracle `internal-open-source`
-        #（= dd9e06c，本轮交付重建后）已把 fault-review-single 旧路径移除（#26 命令名
-        # 迁移 aa82f67 的残留），两侧皆无 → 不构成「oracle 有、主线已无」比对面，销账。
-        # 本轮 MAINLINE_DELETED 暂空；后续以 `git diff-tree -r <新oracle树> <新T'树>`
-        # 实测差集整体重登三面。
+        # 2026-10-14 oracle 重基线：旧 2 条（skills/fault-review-single/*）相对 38937d0
+        # 登记，但当前 oracle（dd9e06c，tree 0cb21b8）已无 fault-review-single 旧路径，
+        # 两侧皆无 → 销账。本轮 o_only 实测 1 条：.dev-workflow/config.yml（oracle 有、
+        # master 已删——f32b57b 移除早期 dev-workflow 遗留配置，构建排除面不含它），
+        # 归 MAINLINE_DELETED。其余以 git diff-tree -r 0cb21b8 f359942 实测差集重登。
+        ".dev-workflow/config.yml",
     }
 )
 
