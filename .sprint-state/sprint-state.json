@@ -3,7 +3,7 @@
   "evidence_schema_version": 2,
   "id": "sprint-20261014-79",
   "task_description": "修复改进建议生成逻辑：根因文本关键词匹配错配 + pipeline 丢弃 LLM 证据化改进项",
-  "phase": 5,
+  "phase": 6,
   "status": "in_progress",
   "started_at": "2026-10-14T03:54:24.411Z",
   "phase_history": [
@@ -40,8 +40,16 @@
     {
       "phase": 5,
       "phase_name": "SHIP",
+      "status": "completed",
+      "started_at": "2026-10-14T08:07:00.239Z",
+      "completed_at": "2026-10-14T08:42:35.874Z",
+      "duration_seconds": 2136
+    },
+    {
+      "phase": 6,
+      "phase_name": "CLOSE",
       "status": "in_progress",
-      "started_at": "2026-10-14T08:07:00.239Z"
+      "started_at": "2026-10-14T08:44:23.489Z"
     }
   ],
   "isolation": {
@@ -60,7 +68,10 @@
     ],
     "tests": "73 passed affected / 970 regression",
     "gates": "9/10 passed (3 env preexisting)",
-    "ac_verification": "AC1 AC2 AC4 real-data PASS"
+    "ac_verification": "AC1 AC2 AC4 real-data PASS",
+    "pr": "https://github.com/boyingliu01/fault-review-analyzer/pull/74",
+    "branch": "sprint/2026-10-14-01 pushed",
+    "mergeable": "MERGEABLE"
   },
   "metrics": {}
 }

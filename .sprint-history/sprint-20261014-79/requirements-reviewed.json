@@ -1,0 +1,48 @@
+{
+  "sprint": "sprint-20261014-79",
+  "review_type": "R1 需求评审",
+  "review_method": "本地 self-review（深度代码实证）+ 用户 AskUserQuestion 裁定（环境降级替代 3-model delphi，见 decisions.md DR-005）",
+  "source_issue": "docs/issues/issue-improvement-recommender-discarded-llm-output.md",
+  "reviewed_at": "2026-10-14T12:15+08:00",
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "分类逻辑从根因关键词扫描改为证据驱动",
+      "status": "approved",
+      "notes": "删除 _categorize_root_cause 文本扫描；新增 _categorize_from_evidence 级联 standard_matches/labels/sql_change_summary/violations。核心纠错点。"
+    },
+    {
+      "id": "REQ-2",
+      "title": "regenerate_improvements 扩展证据与 LLM 输入",
+      "status": "approved",
+      "notes": "保留旧调用兼容；actionable_improvements 作 LLM 主措辞，证据作类目权威与兜底；一致性校验冲突回退证据类目。"
+    },
+    {
+      "id": "REQ-3",
+      "title": "pipeline._generate_improvements 接线证据与 LLM",
+      "status": "approved",
+      "notes": "传入 standard_matches/labels/violations/sql_change_summary；在线消费 deep_root_causes.actionable_improvements。"
+    },
+    {
+      "id": "REQ-4",
+      "title": "持久化 LLM 改进项到 review_*.json",
+      "status": "approved",
+      "notes": "修正 deep_root_causes 写为 {} 的序列化点，使新批次离线重算也能走 LLM 主路径；legacy 181 缺字段走证据兜底。"
+    },
+    {
+      "id": "REQ-5",
+      "title": "sql_change_analyzer ALTER ADD INDEX → create_index",
+      "status": "approved",
+      "notes": "修复 #73 DB 强化逻辑拿不到索引信号的连带缺陷。"
+    },
+    {
+      "id": "REQ-6",
+      "title": "契约测试修正与新增证据驱动测试",
+      "status": "approved",
+      "notes": "解冻被锁死的错配断言；新增 _categorize_from_evidence 与 LLM 注入单测。"
+    }
+  ],
+  "consensus": "APPROVED",
+  "blockers": [],
+  "environment_notes": "本沙箱无 DEVCLOUD_TOKEN 与 gh 认证：①R2 delphi 以用户裁定替代；②LLM 主路径以单测注入假 deep_root_causes 验证映射，live 质量待用户环境实跑确认；③SHIP 仅产出 PR 命令，由用户在自己终端执行。"
+}
