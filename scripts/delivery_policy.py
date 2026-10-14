@@ -516,12 +516,12 @@ ORACLE_ONLY_ALLOWED: frozenset[str] = frozenset(
 # 2026-09-29 #41 重基线登记（工程债清理批次实测，逐条依据 git log 145fbf0..HEAD）。
 MAINLINE_DELETED: frozenset[str] = frozenset(
     {
-        # 2026-10-13 oracle 重基线销账：旧 41 条相对 a0aedc7 登记，其「主线删除/移动」
-        # 均已被重建后的 oracle 38937d0 吸收（新树即新结构），两侧皆无 → 销账。
-        # 本轮仅存 2 条：#26 命令名迁移（aa82f67 fault-review-single→fault-review）
-        # 在 oracle 侧留下的旧路径，master 索引已无（语义相符：oracle 有、主线已无）。
-        "skills/fault-review-single/SKILL.md",
-        "skills/fault-review-single/使用说明.md",
+        # 2026-10-14 oracle 二次重基线销账：旧 2 条（skills/fault-review-single/*）相对
+        # oracle 38937d0 登记（其树确含这两条旧路径），但当前 oracle `internal-open-source`
+        #（= dd9e06c，本轮交付重建后）已把 fault-review-single 旧路径移除（#26 命令名
+        # 迁移 aa82f67 的残留），两侧皆无 → 不构成「oracle 有、主线已无」比对面，销账。
+        # 本轮 MAINLINE_DELETED 暂空；后续以 `git diff-tree -r <新oracle树> <新T'树>`
+        # 实测差集整体重登三面。
     }
 )
 
