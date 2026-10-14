@@ -147,3 +147,45 @@ class TestEmptyInput:
 
         assert summary.statement_count == 0
         assert all(count == 0 for count in summary.category_counts.values())
+
+
+class TestAlterAddIndex:
+    """REQ-5 回归锁：ALTER ... ADD [UNIQUE] INDEX/KEY 归 create_index（此前落 other）。
+
+    @test REQ-5: ALTER ADD INDEX/KEY → CREATE_INDEX
+    @covers AC5: ALTER TABLE t ADD INDEX ... 归 create_index（category_counts.create_index>=1）
+
+    12028333 的修复 DDL `ALTER TABLE mcc_offer_fulfill ADD INDEX idx_mof_batch_id_id
+    (batch_id, id)` 曾被归 other，导致 #73 DB 强化逻辑拿不到索引信号。
+    """
+
+    def test_alter_add_index_is_create_index(self) -> None:
+        summary = parse_sql_scripts(
+            [_script("ALTER TABLE mcc_offer_fulfill ADD INDEX idx_mof_batch_id_id (batch_id, id);")]
+        )
+        assert summary.category_counts["create_index"] == 1
+        assert summary.category_counts["other"] == 0
+
+    def test_alter_add_key_is_create_index(self) -> None:
+        summary = parse_sql_scripts([_script("ALTER TABLE t_order ADD KEY idx_cust (cust_id);")])
+        assert summary.category_counts["create_index"] == 1
+
+    def test_alter_add_unique_index_is_create_index(self) -> None:
+        summary = parse_sql_scripts(
+            [_script("ALTER TABLE t_user ADD UNIQUE INDEX uk_email (email);")]
+        )
+        assert summary.category_counts["create_index"] == 1
+
+    def test_alter_add_index_combined_with_column_still_separates(self) -> None:
+        """同一脚本 ADD COLUMN 与 ADD INDEX 各自归类，互不误吞。"""
+        summary = parse_sql_scripts(
+            [_script("ALTER TABLE t ADD COLUMN age INT;\nALTER TABLE t ADD INDEX idx_age (age);")]
+        )
+        assert summary.category_counts["add_column"] == 1
+        assert summary.category_counts["create_index"] == 1
+
+    def test_alter_add_primary_key_still_constraint(self) -> None:
+        """ADD PRIMARY KEY 不被索引规则误吞，仍归 add_constraint。"""
+        summary = parse_sql_scripts([_script("ALTER TABLE t_user ADD PRIMARY KEY (id);")])
+        assert summary.category_counts["add_constraint"] == 1
+        assert summary.category_counts["create_index"] == 0

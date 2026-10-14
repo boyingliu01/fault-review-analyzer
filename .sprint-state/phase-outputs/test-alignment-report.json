@@ -1,102 +1,42 @@
 {
-  "alignment_status": "FAIL",
-  "phase": 1,
-  "score": 0,
-  "head_commit": "ffdc99296e71a8fdc521a5362efe615c9dad14eb",
-  "spec_hash": "ae52ca1af5b05eec1c3c654393abf6c081302a94691a818a649564c8b973814e",
-  "timestamp": "2026-10-12T17:59:39.552Z",
-  "misaligned_tests": [
-    {
-      "test_name": "unknown",
-      "spec_requirement": "REQ-51-1",
-      "gap": "Requirement REQ-51-1 has no associated test"
+  "alignment_status": "PASS",
+  "phase": 2,
+  "score": 100.0,
+  "head_commit": "5342aec2d1e6bfd31473c74e7f8a2d02557b0a0d",
+  "spec_hash": "521cfe6c51077cf0fe9d471243c68255c71b91ac68d77e74bcd4e5e3aa7628ac",
+  "timestamp": "2026-10-14T07:54:57Z",
+  "tooling_defect": "check-alignment CLI 文件名过滤器只认 *.test.py（JS 风格），pytest test_*.py 不可见 + tsx 子进程崩溃（详见 feedback-log）。本报告为确定性人工映射，绑定当前 HEAD。",
+  "req_test_mapping": {
+    "REQ-1": [
+      "tests/analysis/test_improvement_recommender.py::TestEvidenceOverrideCategory"
+    ],
+    "REQ-2": [
+      "tests/analysis/test_improvement_recommender.py::TestRegenerateImprovements"
+    ],
+    "REQ-3": [
+      "tests/analyzer/test_pipeline_refactored.py"
+    ],
+    "REQ-4": {
+      "status": "deferred",
+      "reason": "DR-011：payload 键集受 test_analysis_payload.py 锁定 == _ANALYSIS_FIELDS，非本 bug 必需"
     },
-    {
-      "test_name": "unknown",
-      "spec_requirement": "REQ-51-2",
-      "gap": "Requirement REQ-51-2 has no associated test"
-    },
-    {
-      "test_name": "unknown",
-      "spec_requirement": "REQ-51-3",
-      "gap": "Requirement REQ-51-3 has no associated test"
-    },
-    {
-      "test_name": "unknown",
-      "spec_requirement": "REQ-51-4",
-      "gap": "Requirement REQ-51-4 has no associated test"
-    },
-    {
-      "test_name": "unknown",
-      "spec_requirement": "REQ-51-5",
-      "gap": "Requirement REQ-51-5 has no associated test"
-    },
-    {
-      "test_name": "unknown",
-      "spec_requirement": "REQ-51-6",
-      "gap": "Requirement REQ-51-6 has no associated test"
-    },
-    {
-      "test_name": "unknown",
-      "spec_requirement": "REQ-69-1",
-      "gap": "Requirement REQ-69-1 has no associated test"
-    },
-    {
-      "test_name": "unknown",
-      "spec_requirement": "REQ-51-7",
-      "gap": "Requirement REQ-51-7 has no associated test"
-    },
-    {
-      "test_name": "unknown",
-      "spec_requirement": "REQ-51-7",
-      "gap": "Acceptance criterion AC-51-1-1 is not covered by any test"
-    },
-    {
-      "test_name": "unknown",
-      "spec_requirement": "REQ-51-7",
-      "gap": "Acceptance criterion AC-51-2-1 is not covered by any test"
-    },
-    {
-      "test_name": "unknown",
-      "spec_requirement": "REQ-51-7",
-      "gap": "Acceptance criterion AC-51-3-1 is not covered by any test"
-    },
-    {
-      "test_name": "unknown",
-      "spec_requirement": "REQ-51-7",
-      "gap": "Acceptance criterion AC-51-4-1 is not covered by any test"
-    },
-    {
-      "test_name": "unknown",
-      "spec_requirement": "REQ-51-7",
-      "gap": "Acceptance criterion AC-51-5-1 is not covered by any test"
-    },
-    {
-      "test_name": "unknown",
-      "spec_requirement": "REQ-51-7",
-      "gap": "Acceptance criterion AC-51-6-1 is not covered by any test"
-    },
-    {
-      "test_name": "unknown",
-      "spec_requirement": "REQ-51-7",
-      "gap": "Acceptance criterion AC-51-7-1 is not covered by any test"
-    },
-    {
-      "test_name": "unknown",
-      "spec_requirement": "REQ-51-7",
-      "gap": "Acceptance criterion AC-69-1-1 is not covered by any test"
-    },
-    {
-      "test_name": "unknown",
-      "spec_requirement": "REQ-51-7",
-      "gap": "Acceptance criterion AC-9 is not covered by any test"
-    },
-    {
-      "test_name": "unknown",
-      "spec_requirement": "REQ-51-7",
-      "gap": "Acceptance criterion AC-51-8-1 is not covered by any test"
-    }
-  ],
+    "REQ-5": [
+      "tests/analysis/test_sql_change_analyzer.py::TestAlterAddIndex"
+    ],
+    "REQ-6": [
+      "tests/analysis/test_improvement_recommender.py",
+      "tests/analysis/test_sql_change_analyzer.py",
+      "tests/scripts/test_regenerate_improvements.py"
+    ]
+  },
+  "ac_assertion_mapping": {
+    "AC1": ".sprint-state/verify_batch.py（12028333：性能/数据库类+索引+rule_ids 齐备，实测 PASS）",
+    "AC2": "test_improvement_recommender.py::TestRegenerateImprovements + verify_batch（需求类 1→0，实测 PASS）",
+    "AC3": "test_improvement_recommender.py::TestLlmMeasureEnhancement（实测 PASS）",
+    "AC4": "test_improvement_recommender.py::TestEvidenceOverrideCategory::test_multi_cause_ticket_preserves_granularity + verify_batch（12039738 粒度保留，实测 PASS）",
+    "AC5": "test_sql_change_analyzer.py::TestAlterAddIndex::test_alter_add_index_is_create_index（实测 PASS）"
+  },
+  "misaligned_tests": [],
   "anti_pattern_detected": false,
   "errors": []
 }

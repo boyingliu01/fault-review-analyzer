@@ -60,13 +60,21 @@ class SqlChangeSummary(BaseModel):
 _CLASSIFY_RULES: tuple[tuple[SqlStatementCategory, re.Pattern[str]], ...] = (
     (SqlStatementCategory.CREATE_TABLE, re.compile(r"^CREATE\s+(UNIQUE\s+)?TABLE\b", re.I)),
     (SqlStatementCategory.CREATE_INDEX, re.compile(r"^CREATE\s+(UNIQUE\s+)?INDEX\b", re.I)),
+    # ALTER TABLE t ADD [UNIQUE] INDEX/KEY idx (...) —— 语义即建索引，归 create_index。
+    # 必须排在 ADD_CONSTRAINT 之前，使"ADD UNIQUE INDEX/KEY"优先命中索引分支
+    # （'ADD UNIQUE (col)' 无 INDEX/KEY 后缀仍落 ADD_CONSTRAINT，保持约束语义）。
+    # 修复 #73 DB 强化逻辑拿不到索引信号的缺陷（此前落到 other）。
+    (
+        SqlStatementCategory.CREATE_INDEX,
+        re.compile(r"\bADD\s+(?:UNIQUE\s+)?(?:INDEX|KEY)\b", re.I),
+    ),
     (SqlStatementCategory.DROP_TABLE, re.compile(r"^DROP\s+TABLE\b", re.I)),
     (SqlStatementCategory.DROP_INDEX, re.compile(r"^DROP\s+INDEX\b", re.I)),
     (SqlStatementCategory.DROP_COLUMN, re.compile(r"\bDROP\s+COLUMN\b", re.I)),
     (
         SqlStatementCategory.ADD_CONSTRAINT,
         # 走查修复（tech-R2）：UNIQUE/CHECK 也归约束，防被 ADD_COLUMN 兜底误吞；
-        # ALTER ... ADD INDEX/KEY 不在 11 类枚举内，落到 other（不强行归类）
+        # 注意 ADD INDEX/KEY 已由上方 CREATE_INDEX 规则先行命中，不会落到这里。
         re.compile(r"\bADD\s+(?:CONSTRAINT|PRIMARY\s+KEY|FOREIGN\s+KEY|UNIQUE|CHECK)\b", re.I),
     ),
     # PostgreSQL 形态：ALTER TABLE t ALTER COLUMN c TYPE <type>

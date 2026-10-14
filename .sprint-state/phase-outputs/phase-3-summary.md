@@ -1,17 +1,77 @@
-# Phase 3/6 BUILD Summary（sprint-20261012-235834，重写覆盖旧 sprint 内容）
+# Phase 3/6 BUILD — 总结（sprint-20261014-79）
 
-- **执行形态**：SLICE-1/4 与 SLICE-2/5/6/7/8 由子代理实现（glm-5.3-flash），SLICE-3 核心（pipeline 阶段/编排/锁面）orchestrator 实现 + 子代理收尾读侧锁面。
-- **提交**：ffdc992 feat(#51,#69)!: 数据库模型变更脚本进链路 + 移除 deprecated 别名（v0.8.0）——门禁复用同树测试缓存通过。
-- **SLICE-1**：SqlScript pydantic（契约键 alias）+ client.get_task_sql + X-Operate-User-Code env 注入 + MockTransport 四态 + 契约 grep 门禁测试。
-- **SLICE-4**：sql_change_analyzer（注释剥离→字面量状态机→;切分→11 枚举，回滚排除，三类反例测试）。
-- **SLICE-3**：STAGE_SQL_EVIDENCE 第八键 + 三级回退（probe_chain 逐级留痕）+ 异常落 degraded 不冒泡 + 全空 no_material 改写 + 编排就绪 warning；payload 加解析事实与留痕（pydantic→dict 归一）；sql_scripts 不进载荷（脱敏）；报告 md/html 证据节 + 徽标；锁面 12 项同步（snapshots 重生）。
-- **SLICE-2/5**：红证据 6 failed/2 passed 全语义红留档 red-evidence.md → 实现后转绿（8 passed）。CAUSE_TYPES + database_model_change + 证据注入 reasoning/labeling/Delphi。
-- **SLICE-6**：database_design production 12 条（DB- 前缀 + applies_to 枚举对齐）+ provenance + wheel 打包断言。
-- **SLICE-7**：#69 别名移除（grep 清零）+ v0.8.0 + CHANGELOG。
-- **SLICE-8**：手册 §2.0/§3.1/§9 + --sql-task-no flag + SKILL.md 同步。
-- **测试面**：1432 passed / 2 skipped（子代理分片验证）；门禁全量以 pre-commit 结果为准。
+## 目标
+按 specification.yaml（REQ-1~REQ-6）修复改进建议生成逻辑：去除根因文本关键词优先错配，
+改由确定性证据驱动；修正冻结错配的契约测试；修复 SQL 解析器 ALTER ADD INDEX 误归。
 
-status: completed
-outputs: [ffdc992, red-evidence.md, 新增测试 25+ 条]
-decisions: [#51/#69 合并单提交（文件强纠缠）；relationship 级探查上限 3]
-next_phase_context: [check-alignment 发现工具过滤器与 pytest 命名不兼容（详见 phase-4），traceability 标记已入测试]
+## 交付物（代码）
+
+### 1. `src/analysis/improvement_recommender.py`
+- **`_categorize_root_cause` 重写为「已修正的逐根因关键词兜底」**：
+  - 优先级翻转为 `性能/数据库 > 违规 > 设计 > 代码 > 测试 > 运维 > 需求`（原性能/数据库类排**最后**，是错配主因）。
+  - 从需求类关键词移除"遗漏/缺失/不明确"泛化词（原致"设计遗漏/测试遗漏"错归需求类）。
+- **新增 `evidence_override_category(rec)`**（DR-007）：仅**具体高信号**证据具整单覆盖权
+  - `standard_matches`/`violations` 的 `database_design`/`sql` → 性能/数据库类
+  - `standard_matches`/`violations` 的 `security` → 违规类
+  - `sql_change_summary` 的 `create_index`/`drop_index` > 0 → 性能/数据库类
+  - 宽泛 `java_coding` **不覆盖**（保护多因单粒度，DR-006/AC4）
+  - 无任何 std/violation/sql 时，`labels` 环节作弱证据兜底
+- **`recommend_measures` 新增 `evidence_category` 入参**；`_generate_measure_for_root_cause` 新增 `category_override`。
+- **`regenerate_improvements(rec)` 重写**：类目 = 覆盖（若有）否则逐根因兜底；rule_ids 合并
+  `standard_matches`+`violations` 去重；`actionable_improvements` 非空且校验通过 → 作措施措辞（LLM 主）。
+- **新增 `_coalesce_llm_measure`**：抽取/校验 LLM 措施措辞（priority 非法单条跳过，不整体否决）。
+- **`_build_db_measure_detail` 改按计数 > 0 判定**（DR-008，修零计数误报"脚本已含建索引"）。
+
+### 2. `src/analysis/sql_change_analyzer.py`（REQ-5）
+- `_CLASSIFY_RULES` 新增 `ALTER ... ADD [UNIQUE] INDEX/KEY → CREATE_INDEX`，
+  置于 `ADD_CONSTRAINT` 之前（`ADD UNIQUE INDEX` → 索引；`ADD UNIQUE (col)` 仍落约束）。
+- 删除"ALTER ADD INDEX 落 other"的旧注释与行为。
+
+### 3. `src/analyzer/pipeline.py`（REQ-3）
+- `_generate_improvements` 传入 `standard_matches`/`labels`/`violations`/`sql_change_summary`/`root_causes`，
+  并从 `result.deep_root_causes.actionable_improvements` 取 LLM 措辞（缺省走证据模板）。
+
+### 4. 测试（REQ-6）
+- `tests/analysis/test_improvement_recommender.py`：
+  - 冻结契约 `test_regenerates_from_current_cause_types` → 重写为
+    `..._evidence_driven`（12028333 形态：DB 证据 + "设计遗漏" → 性能/数据库类）。
+  - `test_no_merge_across_categories`：设计遗漏→设计类（原断言需求类）。
+  - 新增 `TestEvidenceOverrideCategory`（含盲评后补的 SEC 前缀 3 例 + 多因 labels 门控 2 例）
+    与 `TestLlmMeasureEnhancement`（3 例）。
+- `tests/analysis/test_sql_change_analyzer.py`：新增 `TestAlterAddIndex`（5 例）。
+- `tests/scripts/test_regenerate_improvements.py`：旧断言"强化代码审查 not in measure"（在证据驱动下
+  默认代码类会命中该短语）→ 改为断言过时根因"数据问题"消失。
+
+## 盲评（read-only subagent）与盲评后修复
+
+盲评判 REQUEST_CHANGES，2 must-fix + 1 范围疑点，均已处置（详见 `.sprint-state/phase-outputs/blind-review-report.md`）：
+
+- **Issue 1（已修）**：`evidence_override_category` 的 violations 分支读 `v["category"]`（生产恒无）→ 死代码。
+  新增 `_violation_to_internal()` 按 `SEC-`/`SEC_` 规则前缀 → 违规类（显式 category 优先）。见 DR-009。
+- **Issue 2（已修）**：labels 整单弱证据会压平多因单粒度。加 `multi_cause` 门控，多因单跳过 labels。见 DR-010。
+- **Risk 1（范围裁定）**：REQ-4（持久化 deep_root_causes）**延后**（DR-011）——payload 键集受
+  `tests/analyzer/test_analysis_payload.py` 锁定，非本 bug 必需，单列 follow-up。
+
+## 关键实测（batch-20261013 重算，AC1/AC2/AC4 证据）
+
+| 单号 | 旧类目 | 新类目 |
+|---|---|---|
+| 12028333 | 需求类 | **性能/数据库类** ✅ |
+| 12032877 | 代码类 | 违规类（security 证据覆盖）|
+| 12039738 | [性能/数据库类, 设计类, 测试类] | **[性能/数据库类, 设计类, 测试类]** ✅ 粒度保留 |
+| 12061727 | [性能/数据库类, 代码类] | [性能/数据库类, 代码类] ✅ |
+
+- 需求类计数 1 → **0**（AC4：需求类占比下降）。
+- 12028333 措施落到 `mcc_offer_fulfill` 索引/SQL 访问路径，rule_ids 含 DB-00007/J000112/DB-00008（AC1）。
+- 验证脚本：`.sprint-state/verify_batch.py`（断言式，可重跑）。
+
+## 测试与门禁
+- 受影响测试文件：**73 passed**（盲评前 68 + 盲评后新增 5）。
+- 全量回归：2718 passed / 3 failed —— 3 failed（`test_version_consistency` ×2 +
+  `test_dependency_hygiene::...self_check` ×1）**已在干净 master 上完全复现**，为环境性预存失败
+  （system python 3.12 未 `pip install -e ".[dev]"`，无 dist-info / 版本元数据），**非本 sprint 回归**。
+- `ruff check` + `ruff format --check`：全部通过。
+
+## 设计精化记录
+DR-006（多因单粒度保护）、DR-007（覆盖权边界）、DR-008（索引判定按计数）、
+DR-009（violations SEC 前缀）、DR-010（多因单 labels 门控）、DR-011（REQ-4 延后）见 decisions.md。
