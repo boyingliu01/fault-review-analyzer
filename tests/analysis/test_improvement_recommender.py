@@ -1,5 +1,7 @@
 """改进措施推荐器测试套件"""
 
+from typing import Any
+
 from src.analysis.improvement_recommender import (
     ImprovementMeasure,
     ImprovementRecommender,
@@ -258,13 +260,13 @@ class TestMergeDuplicateMeasures:
         assert code_measures[1].root_cause == "异常处理不当"
 
     def test_no_merge_across_categories(self):
-        """不同类别不合并"""
+        """不同类别不合并（关键词兜底：设计遗漏→设计类，边界条件→代码类）"""
         recommender = ImprovementRecommender()
 
         measures = recommender.recommend_measures(["设计遗漏", "边界条件未处理"])
 
         assert len(measures) == 2
-        assert {m.category for m in measures} == {"需求类", "代码类"}
+        assert {m.category for m in measures} == {"设计类", "代码类"}
 
     def test_merge_combines_rule_ids(self):
         """合并时 rule_ids 去重合并"""
@@ -315,21 +317,45 @@ class TestMergeDuplicateMeasures:
 
 
 class TestRegenerateImprovements:
-    """regenerate_improvements 单据级重算函数测试（improvements 一致性修复）"""
+    """regenerate_improvements 单据级重算函数测试（improvements 一致性修复）
 
-    def test_regenerates_from_current_cause_types(self):
-        """按当前 root_causes 重算：11757372 场景，两根因合并一条需求类建议"""
+    @test REQ-2: regenerate_improvements 接入证据覆盖 + LLM 措辞
+    @covers AC1: 12028333 重算类目==性能/数据库类、措施含索引、rule_ids 齐备
+    @covers AC2: 泛化根因（设计遗漏/测试遗漏/SQL性能/缺索引）不再归需求类
+    """
+
+    def test_regenerates_from_current_cause_types_evidence_driven(self):
+        """证据驱动（issue 根因修复）：12028333 形态——standard_matches 命中
+        database_design，根因文本"设计遗漏"不再被关键词错归需求类，应归性能/数据库类。
+
+        旧契约断言"设计遗漏/测试遗漏 → 建立需求评审checklist"正是被本修复推翻的错配。
+        """
         rec = {
             "root_causes": [
-                {"cause_type": "设计遗漏", "description": "d1"},
-                {"cause_type": "测试遗漏", "description": "d2"},
+                {"cause_type": "设计遗漏", "description": "mcc_offer_fulfill表缺索引"},
             ],
             "violations": [],
+            "standard_matches": [
+                {"rule_id": "DB-00007", "category": "database_design"},
+                {"rule_id": "J000112", "category": "java_coding"},
+                {"rule_id": "DB-00008", "category": "database_design"},
+            ],
+            "labels": [
+                {"name": "编码环节"},
+                {"name": "设计环节"},
+                {"name": "运维环节"},
+            ],
+            "sql_change_summary": {
+                "category_counts": {"other": 1},
+                "tables": ["mcc_offer_fulfill"],
+            },
         }
         improvements = regenerate_improvements(rec)
-        assert len(improvements) == 1
-        assert improvements[0]["measure"] == "建立需求评审checklist和评审机制"
-        assert improvements[0]["root_cause"] == "设计遗漏、测试遗漏"
+        assert improvements
+        assert improvements[0]["category"] == "性能/数据库类"
+        assert "索引" in improvements[0]["measure"]
+        assert "需求评审" not in improvements[0]["measure"]
+        assert set(improvements[0]["rule_ids"]) >= {"DB-00007", "DB-00008", "J000112"}
 
     def test_empty_root_causes_returns_empty(self):
         """结论缺失（pending_rebuild 全撤）→ 建议置空"""
@@ -408,22 +434,215 @@ class TestRegenerateImprovements:
                 assert cause in cause_types
 
 
+class TestEvidenceOverrideCategory:
+    """强证据覆盖分类（REQ-1 精化，DR-006/007）：
+
+    @test REQ-1: 分类逻辑去除根因关键词优先错配，改为「逐根因兜底 + 强证据整单覆盖」
+    @covers AC4: 多因单粒度保留（DB/设计/测试归位，不被宽泛 java_coding / labels 压平）
+
+    仅**具体高信号**证据（database_design/security/sql索引）覆盖整单类目；
+    宽泛 java_coding 不覆盖，保留多因单粒度。
+    """
+
+    def _rec(self, **overrides: Any) -> dict[str, Any]:
+        base: dict[str, Any] = {"root_causes": [{"cause_type": "设计遗漏"}], "violations": []}
+        base.update(overrides)
+        return base
+
+    def test_database_design_match_overrides_to_db(self):
+        """standard_matches 含 database_design → 覆盖为性能/数据库类（即使根因是"设计遗漏"）。"""
+        rec = self._rec(standard_matches=[{"rule_id": "DB-00007", "category": "database_design"}])
+        assert ImprovementRecommender().evidence_override_category(rec) == "性能/数据库类"
+
+    def test_security_match_overrides_to_violation(self):
+        """security 规范匹配 → 覆盖为违规类。"""
+        rec = self._rec(standard_matches=[{"rule_id": "S0001", "category": "security"}])
+        assert ImprovementRecommender().evidence_override_category(rec) == "违规类"
+
+    def test_security_violation_without_category_overrides_to_violation(self):
+        """生产 violations 不带 category：按 SEC- 规则前缀推导 → 违规类（盲评 Issue 1）。
+
+        code_analysis/report 只写 rule_id/rule_name/severity/message/evidence，
+        旧实现读 v["category"] 恒 None ⇒ 覆盖分支是死代码。改按 rule_id 前缀后须生效。
+        """
+        rec = self._rec(
+            violations=[
+                {
+                    "rule_id": "SEC-J00002",
+                    "rule_name": "SQL注入风险",
+                    "severity": "warning",
+                    "message": "SQL语句拼接用户输入",
+                    "evidence": [],
+                }
+            ]
+        )
+        assert ImprovementRecommender().evidence_override_category(rec) == "违规类"
+
+    def test_non_security_violation_does_not_override(self):
+        """普通违规（非 SEC-/DB- 前缀）不具覆盖权 → None（避免压平多因单）。"""
+        rec = self._rec(violations=[{"rule_id": "J000066", "rule_name": "empty_catch"}])
+        assert ImprovementRecommender().evidence_override_category(rec) is None
+
+    def test_violation_explicit_category_still_wins(self):
+        """显式 category 优先于前缀推导（向前兼容）。"""
+        rec = self._rec(violations=[{"rule_id": "X1", "category": "security"}])
+        assert ImprovementRecommender().evidence_override_category(rec) == "违规类"
+
+    def test_sql_create_index_signal_overrides_to_db(self):
+        """sql_change_summary 含 create_index → 覆盖为性能/数据库类。"""
+        rec = self._rec(
+            sql_change_summary={"category_counts": {"create_index": 1}, "tables": ["T"]}
+        )
+        assert ImprovementRecommender().evidence_override_category(rec) == "性能/数据库类"
+
+    def test_java_coding_does_not_override(self):
+        """宽泛的 java_coding 不覆盖（保护多因单粒度，AC4）。"""
+        rec = self._rec(standard_matches=[{"rule_id": "J000112", "category": "java_coding"}])
+        assert ImprovementRecommender().evidence_override_category(rec) is None
+
+    def test_no_evidence_no_override(self):
+        """无任何证据 → None（退回逐根因关键词兜底）。"""
+        assert ImprovementRecommender().evidence_override_category(self._rec()) is None
+
+    def test_db_evidence_wins_over_security(self):
+        """DB 优先于违规（更具体的领域信号）。"""
+        rec = self._rec(
+            standard_matches=[
+                {"rule_id": "DB-00007", "category": "database_design"},
+                {"rule_id": "S0001", "category": "security"},
+            ]
+        )
+        assert ImprovementRecommender().evidence_override_category(rec) == "性能/数据库类"
+
+    def test_labels_as_weak_evidence_only_without_structured(self):
+        """仅当无任何 std/violation/sql 时，labels 环节作弱证据（设计环节→设计类）。"""
+        rec = self._rec(labels=[{"name": "设计环节"}])
+        assert ImprovementRecommender().evidence_override_category(rec) == "设计类"
+
+    def test_multi_cause_labels_not_used_as_override(self):
+        """多因单不套用 labels 整单弱证据（盲评 Issue 2）：防止粒度被压平。
+
+        无任何结构化证据、仅 labels 的多因单，若把整单覆盖为单一类目会丢失
+        设计/测试维度（违 DR-006）。multi_cause=True 时应返回 None 走逐根因兜底。
+        """
+        rec = {
+            "root_causes": [
+                {"cause_type": "性能问题"},
+                {"cause_type": "设计缺陷"},
+                {"cause_type": "测试不足"},
+            ],
+            "violations": [],
+            "labels": [{"name": "编码环节"}],
+        }
+        assert ImprovementRecommender().evidence_override_category(rec, multi_cause=True) is None
+        improvements = regenerate_improvements(rec)
+        # 逐根因兜底：保留多类目（不被 "编码环节" 压成单一代码类）
+        assert len({i["category"] for i in improvements}) > 1
+
+    def test_single_cause_labels_still_used_as_weak_evidence(self):
+        """单因单仍可用 labels 弱证据（无粒度风险）。"""
+        rec = {
+            "root_causes": [{"cause_type": "代码实现问题"}],
+            "violations": [],
+            "labels": [{"name": "编码环节"}],
+        }
+        assert (
+            ImprovementRecommender().evidence_override_category(rec, multi_cause=False) == "代码类"
+        )
+
+    def test_labels_ignored_when_structured_present(self):
+        """有 std 证据（即便宽泛 java_coding）时，labels 不参与覆盖判定 → None。"""
+        rec = self._rec(
+            standard_matches=[{"rule_id": "J1", "category": "java_coding"}],
+            labels=[{"name": "设计环节"}, {"name": "性能问题"}],
+        )
+        assert ImprovementRecommender().evidence_override_category(rec) is None
+
+    def test_multi_cause_ticket_preserves_granularity(self):
+        """多因单粒度高保真（AC4）：无 DB/security 强证据时，逐根因保留[DB/设计/测试]。"""
+        rec = {
+            "root_causes": [
+                {"cause_type": "性能问题"},
+                {"cause_type": "设计缺陷"},
+                {"cause_type": "测试不足"},
+            ],
+            "violations": [],
+            "standard_matches": [{"rule_id": "J1", "category": "java_coding"}],
+            "labels": [{"name": "设计环节"}, {"name": "性能问题"}],
+        }
+        improvements = regenerate_improvements(rec)
+        assert {i["category"] for i in improvements} == {"性能/数据库类", "设计类", "测试类"}
+
+
+class TestLlmMeasureEnhancement:
+    """LLM 主驱动措辞增强（DR-002/DR-003）：actionable_improvements 用作措施文本。
+
+    @covers AC3: result.deep_root_causes 含 actionable_improvements 时，措施文本为其措辞
+    """
+
+    def test_actionable_improvements_overrides_measure_text(self):
+        """注入 LLM actionable_improvements → 措施文本改用其措辞，类目仍由证据定。"""
+        rec = {
+            "root_causes": [{"cause_type": "设计遗漏"}],
+            "violations": [],
+            "standard_matches": [{"rule_id": "DB-00007", "category": "database_design"}],
+            "actionable_improvements": [
+                {
+                    "action": "为 mcc_offer_fulfill 表 (batch_id, id) 建立复合索引并复查执行计划",
+                    "priority": "high",
+                },
+            ],
+        }
+        improvements = regenerate_improvements(rec)
+        assert improvements
+        assert improvements[0]["category"] == "性能/数据库类"
+        assert "复合索引" in improvements[0]["measure"]
+        assert "需求评审" not in improvements[0]["measure"]
+
+    def test_missing_actionable_improvements_falls_back_to_template(self):
+        """无 actionable_improvements → 走证据模板兜底（不报错）。"""
+        rec = {
+            "root_causes": [{"cause_type": "设计遗漏"}],
+            "violations": [],
+            "standard_matches": [{"rule_id": "DB-00007", "category": "database_design"}],
+        }
+        improvements = regenerate_improvements(rec)
+        assert improvements
+        assert "索引" in improvements[0]["measure"]
+
+    def test_invalid_priority_item_skipped_not_fatal(self):
+        """actionable_improvements 中单条 priority 非法 → 跳过该项，不整体否决。"""
+        rec = {
+            "root_causes": [{"cause_type": "设计遗漏"}],
+            "violations": [],
+            "standard_matches": [{"rule_id": "DB-00007", "category": "database_design"}],
+            "actionable_improvements": [
+                {"action": "建立复合索引", "priority": "urgent"},  # 非法 priority
+                {"action": "复查执行计划", "priority": "high"},
+            ],
+        }
+        improvements = regenerate_improvements(rec)
+        assert improvements
+        assert "建立复合索引" not in improvements[0]["measure"]
+        assert "复查执行计划" in improvements[0]["measure"]
+
+
 class TestIssue73PerformanceDbCategory:
     """#73 回归锁：性能/数据库类根因不再误归代码类、建议对症。"""
 
     def test_performance_root_cause_maps_to_db_category(self):
         """性能/全表扫描/缺索引类根因 → 性能/数据库类（非默认代码类）。"""
         recommender = ImprovementRecommender()
-        assert recommender._categorize_root_cause("性能问题：表缺索引导致全表扫描") == "性能/数据库类"
+        assert (
+            recommender._categorize_root_cause("性能问题：表缺索引导致全表扫描") == "性能/数据库类"
+        )
         assert recommender._categorize_root_cause("SQL 查询全表扫描性能瓶颈") == "性能/数据库类"
         assert recommender._categorize_root_cause("数据库死锁导致超时") == "性能/数据库类"
 
     def test_db_category_measure_is_index_sql_oriented(self):
         """DB 类措施的 measure 落在索引/SQL 动作，而非"代码审查+静态分析"。"""
         recommender = ImprovementRecommender()
-        measures = recommender.recommend_measures(
-            ["性能问题：CREDIT_CARD 表缺索引导致全表扫描"]
-        )
+        measures = recommender.recommend_measures(["性能问题：CREDIT_CARD 表缺索引导致全表扫描"])
         assert measures
         assert measures[0].category == "性能/数据库类"
         assert "索引" in measures[0].measure

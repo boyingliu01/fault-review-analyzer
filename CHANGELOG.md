@@ -6,6 +6,29 @@
 
 ## [Unreleased]
 
+### fix(#issue): 改进建议证据驱动分类，修复根因关键词错配 + 恢复 LLM 改进项消费
+
+- 根因：`_categorize_root_cause` 关键词 `if/elif` 链中「需求类」排在「性能/数据库类」之前、
+  且需求类含"遗漏/缺失/不明确"泛化词，导致 12028333（明显 SQL 性能问题）被错配为需求类、
+  给出"需求评审 checklist"改进建议；同时 `pipeline.py` 从不消费 LLM 生成的
+  `actionable_improvements`，LLM 分析结果被整体丢弃。
+- 修复（DR-001~DR-011，见 `.sprint-state/decisions.md`）：
+  - `improvement_recommender.py`：`_categorize_root_cause` 降级为「仅无证据时兜底」，
+    优先级翻转为 性能/数据库 > 违规 > 设计 > 代码 > 测试 > 运维 > 需求，移除需求类泛化词；
+    新增 `evidence_override_category()` 由确定性证据（standard_matches / violations /
+    sql_change_summary）推导整单类目，宽泛 java_coding 不覆盖、多因单不套用 labels 弱证据
+    （粒度保护，AC4）；`_violation_to_internal()` 按规则 ID 前缀推导违规/DB 类
+    （修复 violations 覆盖分支死代码，DR-009）。
+  - `pipeline.py`：`regenerate_improvements` 接线 standard_matches / labels /
+    actionable_improvements，在线消费 LLM 措辞、缺省/离线走证据模板兜底（DR-002/003）。
+  - `sql_change_analyzer.py`：`ALTER TABLE ... ADD [UNIQUE] INDEX/KEY` 归 create_index
+    （此前落 other，导致 #73 DB 强化拿不到索引信号）。
+  - `_build_db_measure_detail` 改按计数>0 判定索引/约束（修零计数误报，DR-008）。
+- 效果（batch-20261013 重算实测）：12028333 → 性能/数据库类、措施落到
+  `mcc_offer_fulfill` 索引/SQL 访问路径、rule_ids 含 DB-00007/J000112/DB-00008；
+  需求类计数 1→0；12039738 多因粒度保留。契约测试按证据驱动重写 + 新增
+  TestEvidenceOverrideCategory / TestLlmMeasureEnhancement / TestAlterAddIndex。
+
 ### feat(#26 REQ-4/5/6): 独立自检入口 `fault-review-check` + whalecloud 预设 + 手册补全
 
 - 新增 console script `fault-review-check`（独立 typer app，与 review 入口零耦合，

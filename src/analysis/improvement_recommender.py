@@ -182,6 +182,7 @@ class ImprovementRecommender:
         top_n: int = 10,
         rule_ids_by_cause: dict[str, list[str]] | None = None,
         sql_change_summary: dict[str, Any] | None = None,
+        evidence_category: str | None = None,
     ) -> list[ImprovementMeasure]:
         """推荐改进措施
 
@@ -194,6 +195,8 @@ class ImprovementRecommender:
                 {category_counts, tables, columns, rollback_count, statement_count}。
                 命中性能/数据库类根因时用于把措施落到具体索引/SQL 动作，避免
                 "代码审查+静态分析"这类不对症模板。
+            evidence_category: 由证据推导的**整单类目覆盖**（`evidence_override_category`
+                的返回值）；非 None 时所有根因共用该类目，None 时逐根因关键词兜底。
 
         Returns:
             改进措施列表
@@ -212,6 +215,7 @@ class ImprovementRecommender:
                 freq.is_violation,
                 rule_ids=rule_ids,
                 sql_change_summary=sql_change_summary,
+                category_override=evidence_category,
             )
             if measure:
                 measures.append(measure)
@@ -252,6 +256,7 @@ class ImprovementRecommender:
         is_violation: bool = False,
         rule_ids: list[str] | None = None,
         sql_change_summary: dict[str, Any] | None = None,
+        category_override: str | None = None,
     ) -> ImprovementMeasure | None:
         """为单个根因生成改进措施"""
         root_cause = freq.root_cause
@@ -265,8 +270,9 @@ class ImprovementRecommender:
         else:
             priority = "low"
 
-        # 确定类别
-        category = self._categorize_root_cause(root_cause)
+        # 确定类别：生产路径传 evidence_category（强证据覆盖）；无则逐根因关键词兜底。
+        # 注意：category_override 来自 evidence_override_category，不再用根因文本做优先判定。
+        category = category_override or self._categorize_root_cause(root_cause)
 
         # 获取模板
         template = self._get_template(category, priority)
@@ -299,8 +305,13 @@ class ImprovementRecommender:
         tables = sql_change_summary.get("tables") or []
         category_counts = sql_change_summary.get("category_counts") or {}
         table_hint = "、".join(tables[:3]) if tables else ""
+        # 只有**计数 > 0** 才算真正含索引/约束动作（category_counts 恒含全部 11 个键，
+        # 旧实现只看键存在 → 零计数也误报"脚本已含建索引"，REQ-5 同步修正）。
         index_related = [
-            c for c in category_counts if "INDEX" in str(c).upper() or "CONSTRAINT" in str(c).upper()
+            c
+            for c in category_counts
+            if ("INDEX" in str(c).upper() or "CONSTRAINT" in str(c).upper())
+            and category_counts.get(c, 0) > 0
         ]
         if index_related:
             return "脚本已含建索引/约束变更，需核对索引设计是否覆盖高频查询列"
@@ -308,24 +319,34 @@ class ImprovementRecommender:
             return f"优先为 {table_hint} 的高频查询列设计索引、复查 SQL 访问路径"
         return "优先为高频查询列设计索引、复查 SQL 访问路径与执行计划"
 
+    # ------------------------------------------------------------------
+    # 关键词兜底分类（FALLBACK ONLY —— 不再用于生产路径）
+    # ------------------------------------------------------------------
+    # 历史根因文本关键词匹配曾因「需求类」排在「性能/数据库类」之前、且「遗漏/缺失/
+    # 不明确」这类泛化词挂在需求类，导致"设计遗漏""测试遗漏""SQL 性能"等根因被错归
+    # 需求类（见 issue：12028333 被配"需求评审 checklist"）。自本修复起，生产路径
+    # （regenerate_improvements / pipeline）改用 evidence_override_category 由确定性
+    # 证据推导类目；本方法仅作为「rec 无任何结构化证据」时的最后兜底（如纯文本单测
+    # 入参），且已修正优先级（性能/数据库优先）与去歧（移除泛化词）。
     def _categorize_root_cause(self, root_cause: str) -> str:
-        """对根因进行分类"""
+        """关键词兜底分类 —— 仅当 rec 无任何结构化证据时使用（FALLBACK）。
+
+        优先级已修正：性能/数据库 > 违规 > 设计 > 代码 > 测试 > 运维 > 需求。
+        「遗漏/缺失/不明确」已从需求类移除（它们并非需求专属，会污染设计/测试类）。
+        """
+        cause_lower = root_cause.lower()
+        perf_db_keywords = ["性能", "数据库", "sql", "索引", "全表扫描", "慢查询"]
         violation_keywords = ["规范", "违规", "违反", "不符合", "未遵循"]
-        demand_keywords = ["需求", "遗漏", "缺失", "不明确"]
         design_keywords = ["设计", "架构", "方案"]
         code_keywords = ["代码", "bug", "缺陷", "实现", "逻辑"]
-        test_keywords = ["测试", "用例", "覆盖", "遗漏"]
+        test_keywords = ["测试", "用例", "覆盖"]
         ops_keywords = ["运维", "部署", "配置", "发布", "变更"]
-        # #73：性能/数据库类。旧分类没有它，性能/SQL/索引类根因全部落进
-        # DEFAULT_CATEGORY（代码类），产出"代码审查+静态分析"错配建议。
-        perf_db_keywords = ["性能", "数据库", "SQL", "索引", "全表扫描", "慢查询"]
+        demand_keywords = ["需求"]
 
-        cause_lower = root_cause.lower()
-
-        if any(k in cause_lower for k in violation_keywords):
+        if any(k in cause_lower for k in perf_db_keywords):
+            return "性能/数据库类"
+        elif any(k in cause_lower for k in violation_keywords):
             return "违规类"
-        elif any(k in cause_lower for k in demand_keywords):
-            return "需求类"
         elif any(k in cause_lower for k in design_keywords):
             return "设计类"
         elif any(k in cause_lower for k in code_keywords):
@@ -334,10 +355,154 @@ class ImprovementRecommender:
             return "测试类"
         elif any(k in cause_lower for k in ops_keywords):
             return "运维类"
-        elif any(k in cause_lower for k in perf_db_keywords):
-            return "性能/数据库类"
+        elif any(k in cause_lower for k in demand_keywords):
+            return "需求类"
         else:
             return DEFAULT_CATEGORY  # 默认类别
+
+    # ------------------------------------------------------------------
+    # 证据驱动的**强信号覆盖**（PRODUCTION PATH）
+    # ------------------------------------------------------------------
+    # 修复核心（issue 根因）：类目判定不再单纯依赖对 root_causes 自由文本的关键词扫描。
+    # 设计取舍（见 decisions.md DR-006 / DR-007）：
+    #   - 逐根因仍用**已修正的关键词兜底**（_categorize_root_cause）保留多因单粒度
+    #     （12039738 三根因[性能/设计/测试] → 三类建议，不被压成单一 DB 类）；
+    #   - 但**具体、高信号的规范/脚本证据**对**整单**具覆盖权：database_design/sql →
+    #     性能/数据库类，security → 违规类，sql 建索引 → 性能/数据库类。
+    #     于是 12028333（standard_matches=database_design，根因文本却是"设计遗漏"）
+    #     被正确覆盖为性能/数据库类，彻底消除"DB 证据却归需求类"自相矛盾。
+    #   - 宽泛的 java_coding **不覆盖**（几乎每单都有代码匹配，覆盖会把多因单压成单类，
+    #     丢失设计/测试维度——AC4 要求 DB/设计/测试归位）。
+    _OVERRIDE_EVIDENCE_CATEGORIES: tuple[str, ...] = ("性能/数据库类", "违规类")
+
+    #: labels 环节/领域 → 内部类目（仅作**弱证据**，当且仅当本单无任何 std/violation/sql 时启用）
+    _LABEL_CATEGORY_PRIORITY: tuple[str, ...] = (
+        "性能/数据库类",
+        "违规类",
+        "设计类",
+        "代码类",
+        "测试类",
+        "运维类",
+        "需求类",
+    )
+
+    @staticmethod
+    def _std_category_to_internal(category: str | None) -> str | None:
+        """standard_matches[].category / violations[].category → 内部类目。"""
+        if not category:
+            return None
+        c = str(category).lower()
+        mapping = {
+            "database_design": "性能/数据库类",
+            "sql": "性能/数据库类",
+            "security": "违规类",
+            "requirement": "需求类",
+            "design": "设计类",
+            "architecture": "设计类",
+            "java_coding": "代码类",
+            "code": "代码类",
+            "test": "测试类",
+            "ops": "运维类",
+        }
+        return mapping.get(c)
+
+    @staticmethod
+    def _violation_to_internal(v: dict[str, Any]) -> str | None:
+        """violation → 内部类目（供强证据覆盖）。
+
+        生产 violations **不带 category**（`code_analysis._build_violations` /
+        `report` 只写 rule_id/rule_name/severity/message/evidence），旧实现直接读
+        `v["category"]` 恒为 None ⇒ 该覆盖分支是死代码（盲评 Issue 1）。改为按规则
+        信号的确定性前缀推导：安全类规则（`SEC-`/`SEC_` 前缀，如 `SEC-J00002`）→ 违规类；
+        数据库类规则（`DB-` 前缀）→ 性能/数据库类。显式 `category` 仍优先（向前兼容）。
+        """
+        explicit = ImprovementRecommender._std_category_to_internal(v.get("category"))
+        if explicit:
+            return explicit
+        rid = str(v.get("rule_id") or "").upper()
+        if rid.startswith(("SEC-", "SEC_")):
+            return "违规类"
+        if rid.startswith(("DB-", "DB_")):
+            return "性能/数据库类"
+        return None
+
+    @classmethod
+    def _label_name_to_internal(cls, name: str | None) -> str | None:
+        """labels[].name（环节/领域/严重度混杂）→ 内部类目；无法映射返回 None。
+
+        labels 字段含严重度（"严重程度-高"）、模块（"数据处理模块"）、问题类型
+        （"SQL性能问题"）等多种标签，仅映射与故障环节/性能强相关的，其余忽略。
+        """
+        if not name:
+            return None
+        n = str(name)
+        if any(k in n for k in ("SQL", "数据库", "性能")):
+            return "性能/数据库类"
+        if "设计" in n:
+            return "设计类"
+        if "编码" in n or "代码" in n:
+            return "代码类"
+        if "运维" in n or "发布" in n:
+            return "运维类"
+        if "测试" in n:
+            return "测试类"
+        if "需求" in n:
+            return "需求类"
+        # 严重度/模块等无关标签 → 不映射
+        return None
+
+    def evidence_override_category(
+        self, rec: dict[str, Any], *, multi_cause: bool = False
+    ) -> str | None:
+        """返回应**覆盖整单**逐根因分类的强证据类目；无则 None（→ 逐根因关键词兜底）。
+
+        覆盖权仅授予**具体、高信号**的证据：
+          - standard_matches / violations 的 database_design / sql → 性能/数据库类
+          - standard_matches / violations 的 security              → 违规类
+          - sql_change_summary 含建/删索引（create_index/drop_index>0）→ 性能/数据库类
+        宽泛 java_coding 不覆盖（保护多因单粒度，AC4）。DB 优先于违规。
+        当且仅当本单**完全无** std/violation/sql 证据时，才退回 labels 环节弱证据——
+        且**仅限单因单**（`multi_cause=False`）：labels 是整单级标签，无法对应到具体
+        根因，对多因单套用会压平粒度（盲评 Issue 2），故多因单直接返回 None 走逐根因兜底。
+        """
+        specific: list[str] = []
+        for m in rec.get("standard_matches") or []:
+            cat = self._std_category_to_internal(m.get("category"))
+            if cat in self._OVERRIDE_EVIDENCE_CATEGORIES:
+                specific.append(cat)
+        for v in rec.get("violations") or []:
+            cat = self._violation_to_internal(v)
+            if cat in self._OVERRIDE_EVIDENCE_CATEGORIES:
+                specific.append(cat)
+        sql = rec.get("sql_change_summary") or {}
+        sql_cats = sql.get("category_counts") or {}
+        if any(k.upper().endswith("INDEX") and sql_cats.get(k, 0) > 0 for k in sql_cats):
+            specific.append("性能/数据库类")
+
+        if specific:
+            for prio in self._OVERRIDE_EVIDENCE_CATEGORIES:
+                if prio in specific:
+                    return prio
+            return specific[0]
+
+        # 无具体强证据：仅当本单无任何结构化证据、且非多因单时，才用 labels 环节作弱证据
+        if multi_cause:
+            return None
+        has_structured = bool(rec.get("standard_matches") or rec.get("violations") or sql_cats)
+        if not has_structured:
+            label_cats = [
+                self._label_name_to_internal(
+                    label.get("name") if isinstance(label, dict) else label
+                )
+                for label in rec.get("labels") or []
+            ]
+            label_cats = [c for c in label_cats if c]
+            if label_cats:
+                for prio in self._LABEL_CATEGORY_PRIORITY:
+                    if prio in label_cats:
+                        return prio
+                return label_cats[0]
+        return None
 
     def _get_template(self, category: str, priority: str) -> dict[str, Any]:
         """获取改进措施模板"""
@@ -397,17 +562,21 @@ class ImprovementRecommender:
 
 
 def regenerate_improvements(rec: dict[str, Any]) -> list[dict[str, Any]]:
-    """基于单据当前 root_causes / violations 重算 improvements。
+    """基于单据当前结构化证据重算 improvements（全仓唯一组装口径）。
 
-    **全仓唯一一份 improvements 组装口径**：`AnalysisPipeline._generate_improvements`
-    （流水线在线生成）与 `rerun_conclusions` / `regenerate_improvements` /
-    `rerun_improvements` 三个存量校正脚本都走这里，不再各自复现一遍。
-    口径：cause_type 优先、violation rule_name 关联 rule_id、top_n=5。结论缺失、全部为
-    "证据不足"时返回空（宁缺毋滥：无可落地结论即无改进建议）；
-    混合场景下"证据不足"条目不参与映射（其非可行动根因，避免被
-    默认归类为代码类产出"强化代码审查"这类错配建议）。
-    返回新列表，不修改入参。
+    **分类逻辑（本修复核心）**：类目**证据优先、逐根因关键词兜底**——由确定性证据
+    （standard_matches / violations / sql_change_summary / labels）具整单覆盖权；
+    无证据时退回**已修正的逐根因关键词兜底**（不再有"需求类排在性能类之前""遗漏/缺失
+    泛化词"的旧病灶）。root_cause 文本仅保留为人读标签。
+    在线若有 LLM 证据化改进项（actionable_improvements）且校验通过，用作措施措辞
+    （LLM 主驱动，类目仍以证据为准、rule_ids 以 standard_matches 为准）；缺省/离线走
+    证据模板兜底。结论缺失、全部为"证据不足"时返回空（宁缺毋滥）。
+
+    入参 rec 可含：root_causes / violations / standard_matches / labels /
+    sql_change_summary / actionable_improvements。旧调用仅给 root_causes/violations 时
+    退化为关键词兜底（无证据 → DEFAULT_CATEGORY）。返回新列表，不修改入参。
     """
+    # 1) 收集可行动根因（过滤"证据不足"）
     actionable: list[str] = []
     for rc in rec.get("root_causes") or []:
         cause = rc.get("cause_type") or rc.get("description")
@@ -416,24 +585,43 @@ def regenerate_improvements(rec: dict[str, Any]) -> list[dict[str, Any]]:
     if not actionable:
         return []
 
+    # 2) 强证据覆盖类目（无则 None → 逐根因关键词兜底，保留多因单粒度）。
+    #    多因单不套用 labels 整单弱证据（labels 无法对应到具体根因，会压平粒度，Issue 2）。
+    evidence_category = ImprovementRecommender().evidence_override_category(
+        rec, multi_cause=len(actionable) > 1
+    )
+
+    # 3) violation / standard_matches → rule_id 关联（保留既有口径并补全 standard_matches）
+    ticket_rule_ids: list[str] = []
     violation_causes: list[str] = []
-    rule_ids_by_cause: dict[str, list[str]] = {}
     for v in rec.get("violations") or []:
         name = v.get("rule_name") or v.get("rule_id")
         if name:
-            name_str = str(name)
-            violation_causes.append(name_str)
-            rule_id = v.get("rule_id")
-            if rule_id:
-                rule_ids_by_cause.setdefault(name_str, []).append(str(rule_id))
+            violation_causes.append(str(name))
+        if v.get("rule_id"):
+            ticket_rule_ids.append(str(v["rule_id"]))
+    for m in rec.get("standard_matches") or []:
+        if m.get("rule_id"):
+            ticket_rule_ids.append(str(m["rule_id"]))
+    # 单 ticket 证据级类目 → 所有可行动根因共享同一 evidence 类目的 rule_ids
+    rule_ids_by_cause = {cause: list(dict.fromkeys(ticket_rule_ids)) for cause in actionable}
 
+    # 4) 生成措施（证据类目 + 模板 / SQL 细节）
     measures = ImprovementRecommender().recommend_measures(
         root_causes=actionable,
         violation_causes=violation_causes or None,
         top_n=5,
         rule_ids_by_cause=rule_ids_by_cause or None,
         sql_change_summary=rec.get("sql_change_summary"),
+        evidence_category=evidence_category,
     )
+
+    # 5) LLM 措辞增强（在线主驱动，缺省跳过）：actionable_improvements 提供措施文本
+    llm_measure = _coalesce_llm_measure(rec.get("actionable_improvements") or [])
+    if llm_measure:
+        for m in measures:
+            m.measure = llm_measure
+
     return [
         {
             "root_cause": m.root_cause,
@@ -446,3 +634,29 @@ def regenerate_improvements(rec: dict[str, Any]) -> list[dict[str, Any]]:
         }
         for m in measures
     ]
+
+
+def _coalesce_llm_measure(actionable_improvements: object) -> str | None:
+    """从 LLM actionable_improvements 抽取措施措辞（在线主驱动）。
+
+    校验：action 非空、priority（若有）合法。多个改进项用换行合并；无有效项返回 None
+    回退证据模板。一致性（LLM 隐含类目 vs 证据类目）由调用方按证据类目定夺，此处只
+    负责产出措辞文本，不臆造类目。
+    """
+    if not isinstance(actionable_improvements, list) or not actionable_improvements:
+        return None
+    texts: list[str] = []
+    for item in actionable_improvements:
+        if not isinstance(item, dict):
+            continue
+        action = str(item.get("action") or item.get("measure") or "").strip()
+        if not action:
+            continue
+        priority = item.get("priority")
+        if priority is not None:
+            p = str(priority).lower()
+            if p not in ("high", "medium", "low", "高", "中", "低"):
+                # 单条 priority 非法 → 跳过该项（不整体否决，保持健壮）
+                continue
+        texts.append(action)
+    return "\n".join(texts) if texts else None
