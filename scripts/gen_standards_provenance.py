@@ -63,7 +63,12 @@ SCHEMA = "standards-provenance-v1"
 GENERATOR = "scripts/gen_standards_provenance.py"
 
 #: 登记输入：**能重跑**的只有这些。清单里逐条 provenance 的判据全部由它们推出。
-REGISTERED_INPUTS: tuple[str, ...] = ("docs/规范库内容.txt",)
+#: 第二条（2026-10-14 新增）是「浩鲸在线规范库」的 markdown 原文目录，由
+#: `scripts/fetch_standards_online.py` 从研发云文档中心 API（bookId=299）拉取。
+REGISTERED_INPUTS: tuple[str, ...] = (
+    "docs/规范库内容.txt",
+    "data/standards/online-source/docs",
+)
 #: 本机存在但**未入库**的来源：写在这里是为了让"为什么复核不了"也是清单里的一条事实。
 UNREGISTERED_INPUTS: tuple[str, ...] = (
     "docs/浩鲸在线规范库.pdf",
@@ -116,6 +121,68 @@ HAND_AUTHORED_FILES: dict[str, str] = {
     ),
 }
 
+#: **在线规范库管道**产出的文件（2026-10-14 引入）。生成链路：
+#: `bookId=299` 目录树 → `scripts/fetch_standards_online.py` 拉 markdown →
+#: `scripts/parse_online_standards.py` 解析 → `data/standards/production/{file}`。
+#: 与 `HAND_AUTHORED_FILES` 的区别：这些**能由登记输入复现**（输入 = online-source/docs/*.md），
+#: 故按 `online_pipeline` 语义生成条目，附 `source` 出处声明与 `source_doc_ids`。
+#: `ids_fn` 返回该文件应含的规则 id 集合——由 `--check` 当场重跑解析器核对，
+#: 不符即判红（`collect_problems` 里的 online_pipeline 分支）。
+_ONLINE_GENERATOR = "scripts/parse_online_standards.py"
+
+ONLINE_PIPELINE_FILES: dict[str, dict[str, str]] = {
+    "sql_development_standards.json": {
+        "source": (
+            "浩鲸在线规范库（研发云文档中心 API，bookId=299）→ SQL开发规范 "
+            "MySQL/Oracle/QMDB/TimesTen 分册；原文 docId=4064/4061/4070/4067"
+        ),
+        "prefix": "SQL",
+    },
+    "database_ops_standards.json": {
+        "source": (
+            "浩鲸在线规范库（bookId=299）→ 数据库运维规范 Oracle/QMDB/PHOENIX-HBASE 分册；"
+            "原文 docId=4062/4342/47873"
+        ),
+        "prefix": "DBOPS",
+    },
+    "database_design_online_standards.json": {
+        "source": "浩鲸在线规范库（bookId=299）→ 数据库设计和开发规范(Redis分册)（建设中）；原文 docId=4075",
+        "prefix": "DBDESIGN",
+    },
+    "java_runtime_standards.json": {
+        "source": "浩鲸在线规范库（bookId=299）→ Java虚拟机运维规范；原文 docId=4078",
+        "prefix": "JVM",
+    },
+    "cpp_coding_standards.json": {
+        "source": "浩鲸在线规范库（bookId=299）→ C++编程规范；原文 docId=4081",
+        "prefix": "CPP",
+    },
+    "ios_coding_standards.json": {
+        "source": "浩鲸在线规范库（bookId=299）→ iOS开发规范(Objective-C)；原文 docId=106581",
+        "prefix": "IOS",
+    },
+    "android_coding_standards.json": {
+        "source": "浩鲸在线规范库（bookId=299）→ 安卓开发规范(Kotlin)（公开评审）；原文 docId=222705",
+        "prefix": "KOTLIN",
+    },
+    "rn_coding_standards.json": {
+        "source": "浩鲸在线规范库（bookId=299）→ React-Native开发规范（公开评审）；原文 docId=222707",
+        "prefix": "RN",
+    },
+    "react_coding_standards.json": {
+        "source": "浩鲸在线规范库（bookId=299）→ React开发规范；原文 docId=234140",
+        "prefix": "REACT",
+    },
+    "vue_coding_standards.json": {
+        "source": "浩鲸在线规范库（bookId=299）→ Vue开发规范；原文 docId=261070",
+        "prefix": "VUE",
+    },
+    "framework_dev_standards.json": {
+        "source": "浩鲸在线规范库（bookId=299）→ 框架开发规范（国际域）；原文 docId=287269",
+        "prefix": "FRAMEWORK",
+    },
+}
+
 #: **人工登记表**：入库有、但登记输入复现不出来的每一条，都必须在这里有一条理由。
 #: 没登记就 `--write` 会被拒绝（fail-closed）——这正是 AC4 要的"哪些进了、哪些没进"的可审计面。
 #: ⚠️ 表里只允许写**当场复核得出的事实**；复核不了的（如未入库 PDF 的正文）一律写明复核不了。
@@ -154,6 +221,25 @@ UNACCOUNTED_RULES: dict[str, dict[str, str]] = {
 def _sha256(path: Path) -> str:
     # LF 归一：哈希标识"内容"而非"检出字节"。同一份 CRLF 文件在 Windows 检出是 CRLF、
     # 在 Linux 检出是 LF，裸 read_bytes 的哈希换机必不等（2026-10-06 CI 三版本实测）。
+    if not path.exists():
+        # 夹具树（`test_standards_provenance._FakeTree`）只造 java/security 两份，
+        # 没有 online-source 目录。登记输入缺席时返回空串而不是抛 —— "存在性"由
+        # `test_registered_input_is_tracked_and_hashed` 在真仓库上判，不由这里判，
+        # 否则夹具树的红会盖住它真正要测的 java/security 形态。
+        return ""
+    if path.is_dir():
+        # 目录输入（在线规范库的 markdown 原文）：对**排序后的 (相对路径, 内容哈希)**
+        # 汇总，保证"同一批文件换机逐字节同哈希"。缺了排序会随文件系统枚举顺序漂移。
+        import hashlib as _hl
+
+        agg = _hl.sha256()
+        for f in sorted(p for p in path.rglob("*") if p.is_file()):
+            rel = f.relative_to(path).as_posix()
+            agg.update(rel.encode("utf-8"))
+            agg.update(b"\0")
+            agg.update(f.read_bytes().replace(b"\r\n", b"\n"))
+            agg.update(b"\0")
+        return agg.hexdigest()
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
@@ -173,6 +259,42 @@ def _load_parse_script() -> Any:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _online_reproduced() -> dict[str, set[str]]:
+    """当场重跑 `parse_online_standards.py`，按文件名返回**应含**的规则 id 集合。
+
+    这是 online_pipeline 文件的"可复现"判据：入库那份的 id 集合必须与之相等——
+    少一条（静默缩水）或多一条（未登记）都判红。不依赖网络：输入是已入库的 markdown。
+    """
+    return _online_reproduced_at(ROOT / "data" / "standards" / "production")
+
+
+def _online_reproduced_at(standards_dir: Path) -> dict[str, set[str]]:
+    """按**给定规范目录**的兄弟位置定位 online-source（供 fake tree / 夹具调用）。
+
+    规范目录形如 `<root>/data/standards/production`，其兄弟 `<root>/data/standards/online-source`
+    才是输入。目录不存在时返回空 dict（夹具树没有该输入 ⇒ 不参与 online 复现核对），
+    **不**抛异常——`_FakeTree` 只造 java/security 两份，不应被在线管道连坐判红。
+    """
+    src = standards_dir.parent / "online-source" / "docs"
+    if not src.is_dir():
+        return {}
+    script = ROOT / _ONLINE_GENERATOR
+    if not script.is_file():
+        return {}
+    spec = importlib.util.spec_from_file_location("parse_online_for_provenance_at", script)
+    assert spec is not None and spec.loader is not None, f"无法加载 {script}"
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    families: dict[str, set[str]] = {}
+    for doc_id, (fam, _fname, prefix, cat_name) in module.DOC_MAP.items():
+        fp = src / f"{doc_id}.md"
+        if not fp.exists():
+            continue
+        rules = module.parse_doc(doc_id, cat_name, fp.read_text(encoding="utf-8"), prefix)
+        families.setdefault(f"{fam}_standards.json", set()).update(str(r["id"]) for r in rules)
+    return families
 
 
 def _collapsed(text: str) -> str:
@@ -291,6 +413,34 @@ def build_manifest(
             "missing_reasons": [],
         }
 
+    # 在线规范库管道文件（2026-10-14）：入库 id 集合必须等于当场重跑解析器的结果。
+    # 用 `standards_dir` 的兄弟位置定位输入 ⇒ 夹具树（无 online-source）自然跳过。
+    online_repro = _online_reproduced_at(standards_dir)
+    for name, decl in sorted(ONLINE_PIPELINE_FILES.items()):
+        shipped_path = standards_dir / name
+        if not shipped_path.is_file():
+            continue
+        shipped = _rules_by_id(shipped_path)
+        repro_ids = online_repro.get(name, set())
+        # reparse_only：能从登记输入复现、入库却没有（被无声丢掉）。
+        reparse_only = sorted(repro_ids - set(shipped))
+        # shipped_only：入库有、重跑无（应恒为空；非空即解析器漂移或手工改动）。
+        shipped_only_ids = sorted(set(shipped) - repro_ids)
+        files[name] = {
+            "origin": "online_pipeline",
+            "source": decl["source"],
+            "generator": _ONLINE_GENERATOR,
+            "registered_input": "data/standards/online-source/docs",
+            "shipped_count": len(shipped),
+            "reparse_count": len(repro_ids),
+            "identical_ids": sorted(set(shipped) & repro_ids),
+            "drift": {},
+            "shipped_only": {},
+            "unverified_ids": [],
+            "reparse_only": reparse_only,
+            "missing_reasons": shipped_only_ids,
+        }
+
     return {
         "schema": SCHEMA,
         "generator": GENERATOR,
@@ -338,6 +488,12 @@ def collect_problems(manifest: dict[str, Any]) -> list[str]:
     problems: list[str] = []
     for name, entry in sorted(manifest["files"].items()):
         for rid in entry["missing_reasons"]:
+            if entry.get("origin") == "online_pipeline":
+                problems.append(
+                    f"{name}: 规则 {rid} 在入库文件里、却不在在线解析器重跑结果里 "
+                    f"⇒ 解析器漂移或手工改动；重跑 python {_ONLINE_GENERATOR} 后重新提交"
+                )
+                continue
             problems.append(
                 f"{name}: 规则 {rid} 在入库文件里、却不在登记输入的重跑结果里，"
                 f"且 {GENERATOR} 的 UNACCOUNTED_RULES 没有它的理由 ⇒ "
@@ -364,7 +520,6 @@ def run_stability(repo_root: Path, standards_dir: Path) -> int:
     if not source.is_file():
         print(f"❌ 登记输入缺失：{source}")
         return 1
-
     digests: list[dict[str, str]] = []
     for _ in range(2):
         with tempfile.TemporaryDirectory(prefix="standards-stability-") as td:

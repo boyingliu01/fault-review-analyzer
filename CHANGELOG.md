@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+### feat(standards): 全量补充浩鲸在线规范库（bookId=299，59 篇 markdown → 11 份规范 JSON，841 条规则）
+
+- 在线规范库每月迭代修订，此前仅导出部分规范供测试；现改为直接从研发云文档中心 API
+  （`https://dev.iwhalecloud.com/openapi/doc.html`）拉取全量正式文档 markdown。
+- 新增可复用刷新链路：`scripts/fetch_standards_online.py`（API 拉取 docs/*.md，可
+  `--force` 重拉）→ `scripts/parse_online_standards.py`（解析 markdown →
+  `*_standards.json`）→ `python scripts/gen_standards_provenance.py --write`（更新出处清单）。
+- 数据：`data/standards/online-source/`（59 篇正式文档 markdown + docs_index.json，可复现
+  输入入库）；`data/standards/production/` 新增 11 份规范 JSON（841 条）：sql_development(204)/
+  database_ops(87)/database_design_online(22)/java_runtime(19)/cpp(94)/ios(146)/android(86)/
+  rn(48)/react(60)/vue(40)/framework_dev(35)。
+- 目标条款 `SQL-MYSQL-0010`（强制，禁止非同类型列等值查询——隐式转换致索引失效）已入库，
+  工单 12032877 复盘回归命中（0.7154）。
+- 仓库纪律对齐：`gen_standards_provenance.py` 的 `REGISTERED_INPUTS` 加入 online-source 并新增
+  online_pipeline 复现核对；`standards_provenance.json` 重生成；`tests/knowledge` 的
+  `MIN_RULES`/`STANDARDS_JSONS` 3→14、registered-input 支持目录输入；`pyproject.toml`
+  force-include 3→14 份规范随 wheel 分发；`.gitignore` 放开 `data/standards/online-source/`。
+
 ### feat(#26 REQ-4/5/6): 独立自检入口 `fault-review-check` + whalecloud 预设 + 手册补全
 
 - 新增 console script `fault-review-check`（独立 typer app，与 review 入口零耦合，

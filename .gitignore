@@ -75,6 +75,14 @@ data/standards/production/*
 # 文件名**故意不匹配** `*_standards.json`：`StandardsManager` 与测试取证面都按那个 glob 枚举，
 # 匹配上就等于把一份审计产物当成规则库装载。
 !data/standards/production/standards_provenance.json
+# 在线规范库的**登记输入**（研发云文档中心 API 拉取的 markdown 原文）必须入库 ——
+# 否则 `scripts/parse_online_standards.py` 的产物无法在 fresh checkout 上复现/复核
+# （正是 #63 病灶的形态：产物入库、生成输入不在）。docs_index.json 记录 docId→标题导航。
+!data/standards/online-source/
+data/standards/online-source/*
+!data/standards/online-source/docs/
+!data/standards/online-source/docs/*.md
+!data/standards/online-source/docs_index.json
 *.db
 .env
 config.yaml

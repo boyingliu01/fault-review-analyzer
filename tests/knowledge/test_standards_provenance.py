@@ -156,7 +156,9 @@ class TestManifestIsWhatRealitySays:
         for item in provenance["registered_inputs"]:
             rel = str(item["path"])
             path = REPO_ROOT / rel
-            assert path.is_file(), f"登记输入不在工作区：{rel}"
+            # 登记输入既可以是单文件（docs/规范库内容.txt），也可以是目录
+            # （data/standards/online-source/docs 的 markdown 原文集）。
+            assert path.exists(), f"登记输入不在工作区：{rel}"
             digest = module._sha256(path)
             assert item["sha256"] == digest, f"{rel} 内容与清单哈希不符 ⇒ 输入变过而清单未重生成"
             ls = subprocess.run(

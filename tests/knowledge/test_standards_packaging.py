@@ -36,6 +36,18 @@ STANDARDS_JSONS = [
     "data/standards/production/security_standards.json",
     # #51 REQ-6（v0.8.0）：数据库设计规范随 wheel 分发
     "data/standards/production/database_design_standards.json",
+    # 2026-10-14：浩鲸在线规范库各分册随 wheel 分发（fetch/parse_online_standards.py 链路）
+    "data/standards/production/sql_development_standards.json",
+    "data/standards/production/database_ops_standards.json",
+    "data/standards/production/database_design_online_standards.json",
+    "data/standards/production/java_runtime_standards.json",
+    "data/standards/production/cpp_coding_standards.json",
+    "data/standards/production/ios_coding_standards.json",
+    "data/standards/production/android_coding_standards.json",
+    "data/standards/production/rn_coding_standards.json",
+    "data/standards/production/react_coding_standards.json",
+    "data/standards/production/vue_coding_standards.json",
+    "data/standards/production/framework_dev_standards.json",
 ]
 
 
