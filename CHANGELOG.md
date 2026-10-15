@@ -12,22 +12,28 @@
 
 - **根因**：`improvement_recommender._categorize_root_cause` 原按根因文本关键词扫描定类，
   需求类含"遗漏/缺失/不明确"等通用词且排在性能/数据库类之前，导致真实 SQL 性能故障
-  （12028333）被误归为"需求类"并给出无关的需求评审 checklist。
+  （12028333）被误归为"需求类"并给出无关的需求评审 checklist；同时 `pipeline.py` 从不消费
+  LLM 生成的 `actionable_improvements`，LLM 分析结果被整体丢弃。
 - **修复**：关键词扫描降级为**仅回退**（优先级：性能/数据库 > 违规 > 设计 > 代码 > 测试 >
-  运维 > 需求，移除泛化词）；新增证据驱动覆盖路径——高信号证据（`database_design`、
-  `security`、SQL 索引变更）覆盖整票分类，宽泛证据（`java_coding`）不覆盖；多原因票据
-  （`multi_cause`）保留逐根因粒度，不使用 labels 弱证据折叠（DR-006/DR-010）。
-- **恢复 LLM 改进项消费**（DR-004）：`regenerate_improvements` 此前丢弃了 LLM 生成的
-  `actionable_improvements`（实测零消费点），现校验 action 非空 + priority ∈
+  运维 > 需求，移除泛化词）；新增证据驱动覆盖路径（`evidence_override_category()`）——高信号
+  证据（`database_design`、`security`、SQL 索引变更）覆盖整票分类，宽泛证据（`java_coding`）
+  不覆盖；多原因票据（`multi_cause`）保留逐根因粒度，不使用 labels 弱证据折叠
+  （DR-006/DR-010，粒度保护 AC4）。
+- **恢复 LLM 改进项消费**（DR-002/003/004）：`regenerate_improvements` 接线 standard_matches /
+  labels / actionable_improvements，在线消费 LLM 措辞、缺省/离线走证据模板兜底；此前丢弃的
+  `actionable_improvements`（实测零消费点）现校验 action 非空 + priority ∈
   {high/medium/low/高/中/低} 后写回产物。
 - **violations 前缀定类**（DR-009）：`_violation_to_internal` 按规则 ID 前缀（`SEC-`/`SEC_`
   → 违规类，`DB-`/`DB_` → 性能/数据库类）推导分类，修复生产 violations 无 `category` 键
-  导致的死代码分支。
+  导致的死代码分支；`_build_db_measure_detail` 改按计数>0 判定索引/约束（修零计数误报，DR-008）。
 - **确定性 DDL 解析**（REQ-5）：`sql_change_analyzer._CLASSIFY_RULES` 新增
-  `ALTER ADD INDEX/KEY` → `CREATE_INDEX` 正则（有序先匹配优先）。
+  `ALTER TABLE ... ADD [UNIQUE] INDEX/KEY` → `CREATE_INDEX` 正则（有序先匹配优先），
+  修复 #73 DB 强化拿不到索引信号的问题。
 - **验证**：真实单 12028333 端到端 → 性能/数据库类（规则 ID `DB-00007/J000112/DB-00008`，
-  优先级 high）；批量影响需求类 1→0、粒度保留（AC4）；VERIFY 受影响 73 条 + 回归 970 条
-  全绿，完整套件 2718 条通过（3 条环境性无关）。
+  优先级 high），措施落到 `mcc_offer_fulfill` 索引/SQL 访问路径；批量影响需求类 1→0、
+  粒度保留（AC4）；12039738 多因粒度保留；VERIFY 受影响 73 条 + 回归 970 条
+  全绿，完整套件 2718 条通过（3 条环境性无关）；契约测试按证据驱动重写 + 新增
+  TestEvidenceOverrideCategory / TestLlmMeasureEnhancement / TestAlterAddIndex。
 
 ### feat(standards): 全量补充浩鲸在线规范库（bookId=299，59 篇 markdown → 11 份规范 JSON，841 条规则）
 

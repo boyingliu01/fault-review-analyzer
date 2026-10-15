@@ -1,0 +1,95 @@
+# #issue 改进建议关键词匹配错配 + 丢弃 LLM 改进项 — 规格说明书 (sprint-20261014-79)
+# 格式：合法 YAML。详见 .sprint-state/phase-outputs/design.md（含完整头脑风暴）。
+
+goal: >-
+  修复改进措施生成逻辑：①彻底移除对根因自由文本的关键词扫描分类（_categorize_root_cause）；
+  ②类目改由确定性证据推导（standard_matches.category / labels 环节 / sql_change_summary /
+  violations），杜绝"DB 证据却归需求类"自相矛盾；③在线消费 LLM 的 actionable_improvements
+  作为措施措辞（LLM 主驱动），缺省/离线走证据模板兜底；④修复 sql_change_analyzer 把
+  ALTER ADD INDEX 误归 other；⑤修正冻结错配的契约测试。影响全部 181 单 improvements 输出。
+
+requirements:
+  - id: REQ-1
+    title: 分类逻辑去除根因关键词优先错配，改为「逐根因兜底 + 强证据整单覆盖」（improvement_recommender.py）
+    detail: >-
+      重写 _categorize_root_cause 为**已修正的逐根因关键词兜底**（优先级改为 性能/数据库 > 违规 >
+      设计 > 代码 > 测试 > 运维 > 需求；移除需求类的"遗漏/缺失/不明确"泛化词）；新增
+      evidence_override_category(rec)：仅**具体高信号**证据具整单覆盖权——standard_matches /
+      violations 的 database_design/sql → 性能/数据库类，security → 违规类，sql_change_summary
+      的 create_index/drop_index>0 → 性能/数据库类；宽泛 java_coding 不覆盖（保护多因单粒度，
+      DR-006/007）。当且仅当本单无任何 std/violation/sql 时，labels 环节作弱证据兜底。
+      root_causes[].cause_type 仅经修正后的关键词兜底参与逐根因分类，不再有用例优先错配。
+  - id: REQ-2
+    title: regenerate_improvements 接入证据覆盖 + LLM 措辞（improvement_recommender.py）
+    detail: >-
+      读取 rec 的 standard_matches / labels / violations / sql_change_summary /
+      actionable_improvements（缺省全部兼容旧调用与存量脚本）；类目 = evidence_override_category(rec)
+      覆盖整单（若该单有具体强证据），否则逐根因关键词兜底；保留"证据不足"过滤、
+      violation→rule_id 关联、top_n=5、空返回宁缺毋滥；rule_ids 合并 standard_matches + violations
+      去重；actionable_improvements 非空且 action 有效时用作措施措辞（LLM 主驱动），
+      **类目仍以证据/兜底为准**（LLM 不改类目、不臆造 rule_ids）。
+  - id: REQ-3
+    title: pipeline._generate_improvements 接线证据与 LLM（pipeline.py）
+    detail: >-
+      调用 regenerate_improvements 时传入 result.standard_matches / result.labels /
+      result.violations / result.sql_change_summary / result.root_causes；在线增强：
+      若 result.deep_root_causes 含非空 actionable_improvements 且校验通过则作为措施措辞。
+      保留"已被复用结论填充过就不覆盖"的既有编排判断。
+  - id: REQ-4
+    title: 持久化 LLM 改进项（使离线重算也能走 LLM 主路径）
+    status: deferred
+    deferred_reason: >-
+      DR-011：非本 bug 修复所必需（在线 LLM 措辞已由 REQ-3 消费，离线由 REQ-2 证据兜底）；
+      实现需扩展 _ANALYSIS_PAYLOAD_RESULT_FIELDS，而 payload 键集被
+      tests/analyzer/test_analysis_payload.py 锁定 == _ANALYSIS_FIELDS 读/渲染契约，
+      会扩散到渲染链与契约测试（本 sprint 刻意回避的敏感面）。单列 follow-up sprint。
+    detail: >-
+      确保 review_*.json 序列化时写入 deep_root_causes（含 actionable_improvements 与
+      deep_root_causes[].layer）。定位当前把 deep_root_causes 写为 {} 的序列化点并修正，
+      使新跑批次的 review JSON 携带 LLM 改进项；legacy 181 单缺该字段时由 REQ-2 兜底走证据路径。
+  - id: REQ-5
+    title: sql_change_analyzer ALTER ADD INDEX 归 create_index（sql_change_analyzer.py）
+    detail: >-
+      _CLASSIFY_RULES 新增 ALTER ... ADD [UNIQUE] INDEX/KEY → CREATE_INDEX；
+      同步使 _build_db_measure_detail 能据此识别索引动作。修正 #73 DB 强化逻辑拿不到索引信号的缺陷。
+  - id: REQ-6
+    title: 契约测试修正与新增证据驱动测试（tests）
+    detail: >-
+      test_improvement_recommender.py:331 的"设计遗漏、测试遗漏→需求评审checklist"断言改为
+      证据驱动下的正确类目；新增 _categorize_from_evidence 系列单测（DB证据→DB类、设计环节→设计类、
+      需求环节→需求类、无信号→兜底）与 regenerate_improvements 注入 actionable_improvements 的单测。
+
+acceptance_criteria:
+  - id: AC1
+    scenario: 12028333 重算
+    expected: >-
+      类目==性能/数据库类（非需求类）；措施落到 mcc_offer_fulfill 索引/SQL 访问路径；
+      rule_ids 含 DB-00007/J000112/DB-00008；标准匹配为 database_design 时类目不得为需求类。
+  - id: AC2
+    scenario: 泛化根因不再错配
+    expected: "设计遗漏/测试遗漏/SQL性能/缺索引 根因不再归需求类"
+  - id: AC3
+    scenario: 在线 LLM 措辞
+    expected: "result.deep_root_causes 含 actionable_improvements 时，improvements[] 措施文本为其措辞（不丢弃）"
+  - id: AC4
+    scenario: 181 单影响面
+    expected: "重算报告需求类占比显著下降、DB/设计/测试归位；无回归崩溃"
+  - id: AC5
+    scenario: SQL 解析
+    expected: "ALTER TABLE t ADD INDEX ... 归 create_index（category_counts.create_index>=1）"
+
+test_plan:
+  - tests/analysis/test_improvement_recommender.py: >-
+      _categorize_from_evidence 系列；regenerate_improvements 注入 actionable_improvements；
+      契约测试 331 修正
+  - tests/analysis/test_sql_change_analyzer.py: >-
+      ALTER ADD INDEX → CREATE_INDEX
+  - 集成: >-
+      用 output/batch-20261013/12028333/review_12028333.json 经 regenerate_improvements 重算，
+      断言类目与 rule_ids（AC1/AC2）
+
+backward_compatibility:
+  - regenerate_improvements 新增可选入参（standard_matches/labels/actionable_improvements），
+    旧调用（仅 root_causes/violations/sql_change_summary）仍可用
+  - MEASURE_TEMPLATES 保留作为证据兜底的模板来源，未删除
+  - review_*.json 新增字段为追加，不破坏既有读取

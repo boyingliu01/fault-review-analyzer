@@ -1,0 +1,115 @@
+{
+  "sprint": "sprint-20261012-235834",
+  "mode": "ralph-loop",
+  "slices": [
+    {
+      "id": "SLICE-1",
+      "title": "取数面：SqlScript 模型 + client.get_task_sql + 契约门禁",
+      "requirements": ["REQ-1"],
+      "invariants": ["INV-API-1 复用 _request/_unwrap_envelope/_classify_business_failure，不新造前缀"],
+      "files": [
+        "src/api/models.py（SqlScript pydantic BaseModel）",
+        "src/api/client.py（get_task_sql + X-Operate-User-Code env 注入）"
+      ],
+      "tests": [
+        "tests/api/（MockTransport 四态 + 头注入）",
+        "契约 grep 门禁测试（sqlContent 等字段命中 & 0 悬空 $ref）"
+      ],
+      "acceptance": "AC-1 全绿；契约门禁测试进 CI"
+    },
+    {
+      "id": "SLICE-2",
+      "title": "判据5 fixture 红测先行（TDD red）",
+      "requirements": ["REQ-5"],
+      "invariants": ["INV-FIX-1 合成样本禁真实数据入仓"],
+      "files": [
+        "sample_data/ 合成样本×2（无 Java+仅SQL；Java+SQL 共存）",
+        "tests/analyzer/ 或 tests/fixtures/ 红测（引用未实现模块/import 即红）"
+      ],
+      "tests": ["红态运行证明（pytest 输出留档 .sprint-state/phase-outputs/red-evidence.md）"],
+      "acceptance": "红态证据留存；转绿在 SLICE-5 完成"
+    },
+    {
+      "id": "SLICE-3",
+      "title": "sql_evidence 辅助阶段 + PipelineResult 字段 + 锁面 12 项",
+      "requirements": ["REQ-2"],
+      "invariants": [
+        "INV-STAGE-1 step 内捕获异常登记 degradations 正常返回（degraded 非 failed）",
+        "INV-STAGE-2 缺口 degradations + probe_chain 贯通产物本体",
+        "INV-STAGE-3 编排位置 code_change 之后 analysis 之前 + 就绪断言"
+      ],
+      "files": [
+        "src/analyzer/pipeline.py（STAGE_SQL_EVIDENCE/_run_sql_evidence_stage/字段/聚合）",
+        "src/api/client.py 或新模块（三级回退 probe chain）",
+        "src/cli/review_entry.py（--sql-task-no）",
+        "src/report/templates/single.html.j2 + single.md.j2（数据库脚本证据内容节）",
+        "src/report/generator.py / single_render.py（读侧）"
+      ],
+      "tests": [
+        "tests/analyzer/（三态/编排/probe_chain/payload 映射）",
+        "tests/report/（内容节渲染断言 + SINGLE_PAYLOAD_KEYS + section_table）",
+        "snapshots 基线重生"
+      ],
+      "acceptance": "AC-2/AC-3 全绿；锁面 12 项逐项勾对"
+    },
+    {
+      "id": "SLICE-4",
+      "title": "DDL 确定性解析器",
+      "requirements": ["REQ-3"],
+      "invariants": ["INV-SQL-1 字面量/注释内文本不参与类别匹配", "INV-SQL-2 isRollback=Y 排除出引入变更"],
+      "files": ["src/analysis/sql_change_analyzer.py（切分器+11枚举+SqlChangeSummary）"],
+      "tests": ["tests/analysis/（正例 + 三类反例 + 回滚排除）"],
+      "acceptance": "AC-4 全绿"
+    },
+    {
+      "id": "SLICE-5",
+      "title": "类目扩展 + LLM 注入 + fixture 转绿",
+      "requirements": ["REQ-4", "REQ-5"],
+      "invariants": ["INV-CAT-1 违规轴本期不动"],
+      "files": [
+        "src/rules/categories.py（CAUSE_TYPES + database_model_change）",
+        "src/analyzer/reasoning/generator.py + labeling（segments 注入 + 截断预算）",
+        "Delphi 结论复审输入（结论域复审构造点）"
+      ],
+      "tests": ["SLICE-2 红测转绿 + AC-5 mock 断言"],
+      "acceptance": "AC-5/AC-6 全绿（红-绿闭环）"
+    },
+    {
+      "id": "SLICE-6",
+      "title": "规范面 database_design production 落位",
+      "requirements": ["REQ-6"],
+      "invariants": ["INV-STD-1 规则 applies_to ⊆ 解析器枚举全集"],
+      "files": [
+        "data/standards/production/database_design_standards.json（≥10条）",
+        "data/standards/standards_provenance.json（来源）"
+      ],
+      "tests": ["结构/加载对齐/applies_to/wheel 打包断言"],
+      "acceptance": "AC-7 全绿"
+    },
+    {
+      "id": "SLICE-7",
+      "title": "#69 别名移除 + v0.8.0",
+      "requirements": ["REQ-7"],
+      "invariants": ["INV-REL-1 全仓 grep fault-review-single 清零后才删"],
+      "files": [
+        "pyproject.toml（scripts 删别名 + version 0.8.0）",
+        "CHANGELOG.md（breaking 条目）",
+        "skills/fault-review/使用说明.md §1.3 删除"
+      ],
+      "tests": ["tests/test_dependency_hygiene.py 断言更新；版本一致性"],
+      "acceptance": "AC-8 全绿"
+    },
+    {
+      "id": "SLICE-8",
+      "title": "手册与 SKILL.md 同步",
+      "requirements": ["REQ-8"],
+      "invariants": [],
+      "files": [
+        "skills/fault-review/使用说明.md（§2.0/§3.1/§5.1/§9）",
+        "skills/fault-review/SKILL.md（载荷键清单）"
+      ],
+      "tests": ["tests/test_skill_docs_sync.py 全绿"],
+      "acceptance": "docs_sync 全绿"
+    }
+  ]
+}
