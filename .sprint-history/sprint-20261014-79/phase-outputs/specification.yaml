@@ -1,0 +1,120 @@
+# #51+#69 数据库模型变更脚本进链路 — 规格说明书 (sprint-20261012-235834)
+# 详见 docs/plans/2026-10-12-db-script-evidence-design.md（Delphi 3/3 APPROVED，R2 共 3 轮）
+# 与 .sprint-state/phase-outputs/requirements-statement.md（D1-D10 裁定 + AC-51-1-1~9）。
+
+goal: >-
+  数据库模型变更脚本成为单故障复盘一等公民证据：独立辅助阶段 sql_evidence
+  （三级回退取数 → 确定性 DDL 解析 → 类目表达 → 规范面最小落位 → 红-绿回归
+  fixture），取不到时显式缺口贯通产物（#32/#49 同构）；同时移除 deprecated
+  别名 fault-review-single（#69），发布 v0.8.0。
+
+requirements:
+  - id: REQ-51-1
+    title: 取数面（src/api/models.py + client.py）
+    detail: >-
+      SqlScript pydantic BaseModel（sql_content/db_type/script_type_name/
+      is_red/is_rollback/comments/update_date，对齐契约键）；client.get_task_sql
+      (task_no) 走 code_api_prefix + /devspace/rpc/v3/task/{taskNo}/sql，复用
+      _unwrap_envelope/_classify_business_failure；可选 X-Operate-User-Code
+      头（env DEVCLOUD_OPERATE_USER_CODE 请求时读取）；MockTransport 四态单测；
+      契约 grep 门禁测试（≥5 字段命中 & 0 悬空 $ref）。
+  - id: REQ-51-2
+    title: sql_evidence 辅助阶段（pipeline.py）
+    detail: >-
+      PipelineResult 新增 sql_scripts / sql_change_summary / sql_probe_chain
+      （SqlProbeAttempt: level∈{fault,introduce,relationship}, request, outcome∈
+      {hit,empty,error,skipped}, detail）+ STAGE_SQL_EVIDENCE 第八键；三级回退
+      （故障单 → 引入单 → main-trunk-list 关系解析）；step 内捕获异常登记
+      degradations + probe_chain 后正常返回（degraded），调用方按产物空性改写
+      no_material；编排位置 fetch→preprocess→code_change→sql_evidence→analysis
+      加就绪断言；锁面 12 项同步（R-5 清单）；CLI --sql-task-no 兜底。
+  - id: REQ-51-3
+    title: DDL 确定性解析器（src/analysis/sql_change_analyzer.py）
+    detail: >-
+      切分器：注释剥离 → 字符串字面量状态机 → 按;切分（PL/SQL 块归 other）；
+      语句类别 11 枚举（add_column/modify_column/alter_type/drop_column/
+      create_index/drop_index/add_constraint/update_backfill/create_table/
+      drop_table/other）；输出 SqlChangeSummary（类别计数/表/列/回滚计数）；
+      isRollback=Y 排除出引入变更分析、单独计数；反例集三类（字面量/注释伪
+      DDL、PL/SQL 块）；不判定收窄方向。
+  - id: REQ-51-4
+    title: 类目表达与 LLM 注入
+    detail: >-
+      src/rules/categories.py CAUSE_TYPES 新增 database_model_change（违规轴
+      不动，database_ops 常量保留注明）；脚本原文（每脚本头部 ≤2000 字符）+
+      sql_change_summary 注入 segments（build_segment_details）进 reasoning/
+      labeling prompt；Delphi 结论复审输入含脚本原文；CI 仅断言输入包含（mock）。
+  - id: REQ-51-5
+    title: 判据5 红-绿回归 fixture（tests 先行）
+    detail: >-
+      合成样本×2（禁真实数据）：①无 Java 变更+仅 SQL；②Java+SQL 共存（两类
+      证据独立并列断言）；红态先落地（引用未实现模块跑红）→ 实现后转绿固化；
+      绿态断言 = sql_change_summary 确定性断言 + mock provider 铸造
+      cause_type=database_model_change（仅验通道接线）。
+  - id: REQ-51-6
+    title: 规范面最小落位
+    detail: >-
+      data/standards/production/database_design_standards.json ≥10 条，rule ID
+      前缀对齐 database_design 常量，每条 applies_to 引用解析器枚举（对齐断言）；
+      standards_provenance.json 记来源；StandardsManager 加载对齐断言（category
+      ==database_design、≥10 条、进 StandardsMatcher 候选集）；wheel 打包含文件
+      断言；database_ops 常量保留并 CHANGELOG 注明。
+  - id: REQ-69-1
+    title: #69 别名移除 + v0.8.0
+    detail: >-
+      全仓 grep fault-review-single 清零后：pyproject scripts 删别名；版本
+      0.7.0→0.8.0；test_dependency_hygiene 别名断言移除（保主名+check）；手册
+      §1.3 提示块删除；CHANGELOG breaking 条目（命令别名+DB 证据特性）。
+  - id: REQ-51-7
+    title: 文档同步
+    detail: >-
+      手册 §2.0 凭据表加 X-Operate-User-Code 说明、§3.1 参数表 --sql-task-no、
+      §5.1 键表 sql_evidence 行、排障表衔接；SKILL.md 载荷键清单同步（R-5 第9项）。
+
+acceptance_criteria:
+  - id: AC-51-1-1
+    scenario: get_task_sql 四态（成功/空/超时/4xx）+ 可选头注入
+    expected: MockTransport 单测全绿；端点前缀与既有 client 同构
+  - id: AC-51-2-1
+    scenario: 产物字段与锁面
+    expected: sql_scripts/sql_change_summary/sql_probe_chain 进写读两侧 + 12 项锁面全绿；旧缓存缺字段确定性空值
+  - id: AC-51-3-1
+    scenario: sql_evidence 三态映射
+    expected: success/no_material/degraded 按机制落位；缺口 degradations 贯通产物本体（可断言）
+  - id: AC-51-4-1
+    scenario: DDL 解析器正反例
+    expected: 11 枚举正例 + 三类反例（字面量/注释/PL-SQL）单测；回滚排除可测
+  - id: AC-51-5-1
+    scenario: 类目与注入
+    expected: CAUSE_TYPES 含 database_model_change；mock 断言 prompt 与 Delphi 输入含脚本原文/摘要
+  - id: AC-51-6-1
+    scenario: 判据5 fixture 红-绿
+    expected: 红态先证 → 实现后绿固化；共存样本两类证据并列不吞并
+  - id: AC-51-7-1
+    scenario: 规范面
+    expected: ≥10 条 + ID 前缀 + applies_to 对齐 + 加载器对齐 + wheel 打包断言
+  - id: AC-69-1-1
+    scenario: #69 与版本
+    expected: 全仓 grep 清零；版本一致性 + CHANGELOG Gate 0 过；全量回归绿
+  - id: AC-9
+    scenario: 真实复跑 11844486（手动，不进 CI）
+    expected: 产物含脚本证据，或显式缺口声明且 probe_chain 完整记录三级尝试
+
+manual_verification:
+  - id: AC-51-8-1
+    scenario: 真实复跑 11844486（手动，不进 CI）
+    expected: 产物含脚本证据，或显式缺口声明且 probe_chain 完整记录三级尝试
+
+test_plan:
+  - tests/api/: get_task_sql 四态 + 头注入
+  - tests/analysis/: DDL 切分器/枚举/反例/回滚排除
+  - tests/analyzer/: sql_evidence 三态/编排断言/probe_chain/payload 映射
+  - tests/fixtures 或 sample_data: 合成样本×2 红-绿
+  - tests/report/: 内容节渲染断言 + 锁面
+  - tests/standards|test_dependency_hygiene: 规范面结构/加载/wheel 断言
+  - 契约门禁: grep 字段命中 & 0 悬空 $ref
+
+backward_compatibility:
+  - 旧缓存缺 sql_* 字段 → 确定性空值，读侧不炸
+  - stage_status 七键消费者（外部脚本）需感知第八键（CHANGELOG 注明）
+  - v0.8.0 breaking：fault-review-single 别名移除（v0.7.0 文档留迁移路径）

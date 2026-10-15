@@ -73,8 +73,8 @@ class TestRegenerateImprovementsScript:
             for i in after["improvements"]
             for part in str(i["root_cause"]).split("、")
         ), "建议引用的根因（合并文本按顿号拆分）必须 ⊆ 当前 cause_type 集合"
-        assert all("强化代码审查" not in i["measure"] for i in after["improvements"]), (
-            "旧建议（引用已不存在的'数据问题'）必须消失"
+        assert all("数据问题" not in i["root_cause"] for i in after["improvements"]), (
+            "旧建议引用的'数据问题'根因（已不在当前 cause_type）必须消失"
         )
         assert "更新 1" in out
 

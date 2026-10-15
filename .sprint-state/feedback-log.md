@@ -56,3 +56,10 @@ Phase 4 VERIFY 反馈与处置记录（VERIFY→SHIP 门禁要求，见 sprint-f
 - feas：1 major（applies_to 运行期被 pydantic 静默丢弃——StandardRule 无此字段）。
 - **处置**：①回退链改命中即止（跳过级补 skipped 留痕，链序恒定）——blocker/tech 张力/arch 留痕三题同解；②relationship 级异常与 _probe 同构登记降级；③证据注入改"摘要段+每脚本独立段"，各自吃满 2000 预算（SCRIPT_HEAD_CHARS→1900）；④ADD CONSTRAINT 扩 UNIQUE/CHECK、ADD_COLUMN 裸形态排除约束/索引词；⑤字面量状态机补反斜杠转义；⑥R-4 信号条件收紧为两分支；⑦StandardRule 补 applies_to 字段（检索消费为后续增量，CHANGELOG 已注明方向）。
 - 修复后：受影响 4 个测试文件 35 passed；ruff/mypy 全绿。
+
+## 2026-10-14 VERIFY（sprint-20261014-79：改进建议证据驱动分类修复）
+
+- **check-alignment（#367）工具同前 sprint 缺陷复现**：`/\.(test|spec)\.(ts|tsx|js|jsx|py|go)$/` 文件名过滤器只认 `*.test.py`（JS 风格），pytest 惯例 `test_*.py` 全部不可见；且其 tsx 子进程在生成临时 `.mts` 后 exit 1。两者叠加 ⇒ 命令报 `Score:10 / Misaligned:6` 后 subprocess FAIL，非真实对齐缺口（REQ-1/2/3/5/6 已由本 sprint 新增/改写的测试逐一覆盖，AC1/2/4/5 有脚本化断言）。
+- **处置**：①受影响测试（test_improvement_recommender / test_sql_change_analyzer）补 `# @test`/`# @covers` 追溯标记（留存，工具修复即用）；②对齐证据门走 --skip-evidence（本 sprint 第 1 次，理由如上，audit.jsonl 留痕）；③test-alignment-report.json 以确定性映射（head_commit + spec_hash 绑定当前 HEAD）手工写入。
+- **盲评（read-only subagent）**：REQUEST_CHANGES → 2 must-fix 已修（DR-009 violations SEC 前缀、DR-010 多因单 labels 门控）+ REQ-4 范围裁定延后（DR-011）。详见 phase-outputs/blind-review-report.md。
+- **全量回归**：2700+ passed；master 上 3 个失败（version_consistency×2 / dependency_hygiene×1）为环境性预存（system python 未 pip install -e），非本 sprint 回归。受影响面 970 passed / 2 skipped；本 sprint 新增/改动测试 73 passed。

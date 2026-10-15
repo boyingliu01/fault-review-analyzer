@@ -1249,10 +1249,18 @@ class AnalysisPipeline:
         """
         if result.improvements is not None:
             return
+        # 在线增强（DR-002/DR-003）：deep_root_causes 携带 LLM 证据化改进项，
+        # 校验通过则作为措施措辞（LLM 主驱动），类目仍由下方标准/标签证据推导。
+        deep = result.deep_root_causes or {}
+        actionable_improvements = deep.get("actionable_improvements") or []
         result.improvements = regenerate_improvements(
             {
                 "root_causes": result.root_causes or [],
                 "violations": result.violations or [],
+                # 证据驱动分类（修复核心）：标准匹配 / 标签环节 / 违规 决定类目，
+                # 彻底替代对 root_causes[].cause_type 的关键词扫描。
+                "standard_matches": result.standard_matches or [],
+                "labels": result.labels or [],
                 # #73：把数据库脚本证据摘要喂给改进建议生成器——性能/数据库类
                 # 根因据此落到具体索引/SQL 动作，而非"代码审查+静态分析"错配。
                 "sql_change_summary": (
@@ -1260,6 +1268,8 @@ class AnalysisPipeline:
                     if result.sql_change_summary
                     else None
                 ),
+                # LLM 主驱动措辞（缺省/离线走证据模板兜底）
+                "actionable_improvements": actionable_improvements,
             }
         )
 
