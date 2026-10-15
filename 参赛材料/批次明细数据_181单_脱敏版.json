@@ -1,0 +1,5369 @@
+{
+  "_summary": {
+    "generated_at": "2026-09-06 09:11:09",
+    "source_xlsx": "<本机路径已脱敏>/xlsx/leak_defect/新电泄漏缺陷完整复盘结论.xlsx",
+    "total": 181,
+    "stage_consistency": {
+      "strict": {
+        "comparable": 89,
+        "matched": 36,
+        "rate": 0.4045
+      },
+      "lenient": {
+        "comparable": 89,
+        "matched": 55,
+        "rate": 0.618
+      },
+      "by_product_line": {
+        "数渠": {
+          "strict_comparable": 80,
+          "strict_matched": 33,
+          "strict_rate": 0.4125,
+          "lenient_comparable": 80,
+          "lenient_matched": 50,
+          "lenient_rate": 0.625
+        },
+        "电商": {
+          "strict_comparable": 9,
+          "strict_matched": 3,
+          "strict_rate": 0.3333,
+          "lenient_comparable": 9,
+          "lenient_matched": 5,
+          "lenient_rate": 0.5556
+        }
+      },
+      "confusion": {
+        "Code->发布环节": 2,
+        "Code->需求环节": 1,
+        "HLD->编码环节": 9,
+        "HLD->运维环节": 2,
+        "HLD->需求环节": 1,
+        "SRS/PRD->编码环节": 22,
+        "TestCase->发布环节": 1,
+        "TestCase->编码环节": 9,
+        "TestCase->运维环节": 1,
+        "环境->编码环节": 5
+      }
+    },
+    "manual_stage_blank": {
+      "count": 83,
+      "ai_covered": 83
+    },
+    "manual_flow_stage": 9,
+    "manual_reason_blank": 1,
+    "dup_reason_groups": {
+      "count": 31,
+      "units": 101
+    },
+    "ai_problem_category": {
+      "开发引入": 106,
+      "需求问题": 47,
+      "外部依赖": 25,
+      "证据不足": 2,
+      "测试泄露": 1
+    },
+    "ai_cause_types_top": {
+      "正常场景遗漏": 61,
+      "设计遗漏": 40,
+      "编码错误": 35,
+      "设计缺陷": 28,
+      "边界条件未处理": 20,
+      "空值未处理": 17,
+      "异常处理不当": 15,
+      "配置错误": 13,
+      "性能问题": 12,
+      "接口问题": 11
+    },
+    "ai_verdicts": {
+      "confirmed": 232,
+      "diverged": 80,
+      "insufficient_evidence": 25
+    },
+    "ai_has_deep": 181,
+    "ai_processing_time": {
+      "count": 181,
+      "mean_sec": 17.8,
+      "median_sec": 17.6
+    }
+  },
+  "detail": [
+    {
+      "urId": "CASE-0001",
+      "title": "子品牌B-业务X 号码为子品牌B的号码接口报错",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "portIn开户涉及多品牌场景需求遗漏，最开始需求只涉及OOTB，只支持品牌D",
+      "manual_improvement": "已经在TestHub上维护相关用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "测试遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 23.243829500002903,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0002",
+      "title": "子品牌B-业务X 号码为子品牌B的号码接口报错（产品线C_模块DRM_Product_R9.0_运营商A-1024）",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "portIn开户涉及多品牌场景需求遗漏，最开始需求只涉及OOTB，只支持品牌D",
+      "manual_improvement": "已经在TestHub上维护相关用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "运维环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "测试遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 15.62157180000213,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0003",
+      "title": "aws资源 zip包同步，快照差异处理，需要先排除不需要同步的目录，然后再进行差异化比较",
+      "product_line": "数渠",
+      "manual_stage": "环境",
+      "manual_reason": "所内无aws测试条件，需要现场验证",
+      "manual_improvement": "生产端到端验证",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 22.47807820000162,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0004",
+      "title": "aws资源 zip包同步，快照差异处理，需要先排除不需要同步的目录，然后再进行差异化比较   //1024",
+      "product_line": "数渠",
+      "manual_stage": "环境",
+      "manual_reason": "所内无aws测试条件，需要现场验证",
+      "manual_improvement": "生产端到端验证",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 21.299088799991296,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0005",
+      "title": "新电运营商A - Campaign Canvas 中SELECT节点上传文件后删除按钮无法删除",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "基础场景遗漏",
+      "manual_improvement": "Test-Hub 自动化用例维护",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "编码错误"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged",
+        "insufficient_evidence"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 21.383942699991167,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0006",
+      "title": "新电运营商A - Campaign Canvas 中SELECT节点上传文件后删除按钮无法删除（产品线C_模块M_Product_R9.1_运营商A-1024）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "异常关闭忽略",
+      "manual_improvement": "Test-Hub 自动化用例维护",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "编码错误"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged",
+        "insufficient_evidence"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 10.483193399995798,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0007",
+      "title": "广告相关修改-ios",
+      "product_line": "数渠",
+      "manual_stage": "流程",
+      "manual_reason": "无代码提交，验证单",
+      "manual_improvement": "Test-Hub iOS APP调试建设，自动化用例维护",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节"
+      ],
+      "ai_cause_types": [
+        "需求不明确"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 13.31245779999881,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0008",
+      "title": "新电运营商A - Coupon Instance只输入Coupon SN 无法查询到已经送给用户的Coupon记录",
+      "product_line": "数渠",
+      "manual_stage": "TestCase",
+      "manual_reason": "基础场景遗漏",
+      "manual_improvement": "Test-Hub 自动化用例维护",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "数据问题",
+        "设计缺陷",
+        "编码错误"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 16.546584800002165,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0009",
+      "title": "子品牌B GLC 无实际GLC动作，RLC执行失败，导致流程未结束",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "需求变更",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "空值未处理",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 19.045081099990057,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0010",
+      "title": "新电客户P - 子品牌B port in 到hi，在hiapp上set up SIM页面输子品牌B号码做激活，预校验报错",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "基础场景遗漏",
+      "manual_improvement": "Test-Hub 自动化用例维护；开发代码及方案补充 PR 走查场景",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "空值未处理",
+        "接口问题"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 20.402510700005223,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0011",
+      "title": "客户G--Template management中sms和email的test功能异常（sms和email的send account相同）--前端",
+      "product_line": "数渠",
+      "manual_stage": "TestCase",
+      "manual_reason": "产品功能上项目前测试不充分，基础场景遗漏",
+      "manual_improvement": "Test-Hub 自动化用例维护",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "设计缺陷",
+        "接口问题"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged",
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 18.169180800003232,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0012",
+      "title": "客户G--Template management中sms和email的test功能异常（sms和email的send account相同）--后端",
+      "product_line": "数渠",
+      "manual_stage": "TestCase",
+      "manual_reason": "产品功能上项目前测试不充分，基础场景遗漏",
+      "manual_improvement": "Test-Hub 自动化用例维护",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "设计缺陷",
+        "接口问题"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged",
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 18.466585299989674,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0013",
+      "title": "dmc banner在ios点击不跳转",
+      "product_line": "数渠",
+      "manual_stage": "TestCase",
+      "manual_reason": "基础场景遗漏",
+      "manual_improvement": "Test-Hub iOS APP调试建设，自动化用例维护",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 15.706940900010522,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0014",
+      "title": "Coupon instance 导出excel失败",
+      "product_line": "数渠",
+      "manual_stage": "流程",
+      "manual_reason": "无代码提交",
+      "manual_improvement": "Test-Hub 自动化用例维护",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "数据问题",
+        "设计缺陷",
+        "编码错误"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 15.83926259999862,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0015",
+      "title": "子品牌B启动页更换",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "APP在不同设备的兼容性不足",
+      "manual_improvement": "PR走查加强兼容性相关代码巡检",
+      "ai_main_stage": "需求环节",
+      "ai_stage_labels": [
+        "需求环节",
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "需求不明确"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "insufficient_evidence"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 13.160732500007725,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0016",
+      "title": "子品牌B-mnp-订单失败展示resubmit 按钮 -proxyname维护",
+      "product_line": "数渠",
+      "manual_stage": "环境",
+      "manual_reason": "所内环境不涉及proxyname，所以没有该问题",
+      "manual_improvement": "开发代码及方案补充 PR 走查场景",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 16.47467389999656,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0017",
+      "title": "子品牌B Mobile- 模块SIC 调用 APENGetMobilePagerNumResult接口的时候需要额外增加 ic_acc_nbr.is_cur_carrier_flag 的判断",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "模块SIC调用APENGetMobilePagerNumResult接口时仅判断OC传入的MNP Flag，未判断is_cur_carrier_flag，导致Fusion内部子品牌B↔hi互转时错误触发NGNIS通知并报错",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏",
+        "需求理解偏差"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 17.771504199990886,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0018",
+      "title": "子品牌B-app偶现需要支付pin码（产品线C_模块DRM_Product_R9.0_运营商A-0122）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "APP兼容问题",
+      "manual_improvement": "PR走查加强兼容性相关代码巡检",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "并发问题",
+        "设计缺陷"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "diverged",
+        "diverged"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 17.989980700003798,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0019",
+      "title": "运营商A邮箱登录,当客户原本默认登录号码active，被terminate，客户下拉刷新白屏（产品线C_模块ceeSDK_Product_R9.0_运营商A-0122）",
+      "product_line": "数渠",
+      "manual_stage": "TestCase",
+      "manual_reason": "边界场景遗漏",
+      "manual_improvement": "Test-Hub 自动化用例维护；使用AI辅助生成测试用例，关注异常及边界场景",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏",
+        "异常处理不当"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 25.202399800007697,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0020",
+      "title": "运营商A邮箱登录,当客户原本默认登录号码active，被terminate，客户下拉刷新白屏（产品线C_模块ceeSDK_Product_R9.0_运营商A-0122）",
+      "product_line": "数渠",
+      "manual_stage": "TestCase",
+      "manual_reason": "边界场景遗漏",
+      "manual_improvement": "Test-Hub 自动化用例维护；使用AI辅助生成测试用例，关注异常及边界场景",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏",
+        "异常处理不当"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 18.470416700001806,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0021",
+      "title": "新电运营商A - 模块M Points节点赠送积分配置项修改（产品线C_模块M_Product_R9.1_运营商A-0122）",
+      "product_line": "数渠",
+      "manual_stage": "TestCase",
+      "manual_reason": "基础场景遗漏",
+      "manual_improvement": "Test-Hub 自动化用例维护，需要关注端到端的数据结果",
+      "ai_main_stage": "运维环节",
+      "ai_stage_labels": [
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "配置错误",
+        "设计缺陷"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 14.81827190000331,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0022",
+      "title": "[P4] EXT-0001 - unable to publish the coupon upon amendment（产品线C_模块SIC_Product_R9.2_主分支）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "产品历史代码有问题 下架把之前放的优惠卷批次号清掉了",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "编码错误",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 17.22212170000421,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0023",
+      "title": "[P4] EXT-0001 - unable to publish the coupon upon amendment",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "产品历史代码有问题 下架把之前放的优惠卷批次号清掉了",
+      "manual_improvement": "增加自动化用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "编码错误",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 15.090954400002374,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0024",
+      "title": "运营商A cx 日志告警处理(promotion)（产品线C_模块GCP_运营商A_R9.0_主分支）",
+      "product_line": "数渠",
+      "manual_stage": "HLD",
+      "manual_reason": "产品配置项取值产品优化整改，场景验证不充分",
+      "manual_improvement": "Test-Hub 自动化用例维护；产品整改开发代码及方案补充 PR 走查场景 ，SA充分评估并传递影响范围",
+      "ai_main_stage": "运维环节",
+      "ai_stage_labels": [
+        "运维环节",
+        "发布环节"
+      ],
+      "ai_cause_types": [
+        "配置错误",
+        "监控告警"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 17.423315699998057,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0025",
+      "title": "运营商A cx 日志告警处理(promotion)",
+      "product_line": "数渠",
+      "manual_stage": "HLD",
+      "manual_reason": "产品配置项取值产品优化整改，场景验证不充分",
+      "manual_improvement": "Test-Hub 自动化用例维护；产品整改开发代码及方案补充 PR 走查场景 ，SA充分评估并传递影响范围",
+      "ai_main_stage": "运维环节",
+      "ai_stage_labels": [
+        "运维环节",
+        "编码环节",
+        "发布环节"
+      ],
+      "ai_cause_types": [
+        "配置错误",
+        "监控告警"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 16.59843290000572,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0026",
+      "title": "EXT-0002 - GLC 换套餐 送deregister问题（产品线C_模块COC_运营商A_R9.2_主分支）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "原逻辑判断data only套餐的逻辑有问题，默认将新套餐认为是data only，导致切换套餐后送来deregister",
+      "manual_improvement": "GLC自动化测试专题",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏",
+        "编码错误"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 17.882073100001435,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0027",
+      "title": "mnp order resubmit增加校验是否可以重新提交",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "边界场景遗漏",
+      "manual_improvement": "Test-Hub 自动化用例维护；使用AI辅助生成测试用例，关注异常及边界场景",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "边界条件未处理",
+        "空值未处理"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 14.697349000009126,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0028",
+      "title": "子品牌B-现网portin问题记录",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "需求及方案考虑不全",
+      "manual_improvement": "已经在TestHub上维护相关用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "边界条件未处理",
+        "空值未处理"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 18.84621290001087,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0029",
+      "title": "子品牌B-现网portin问题记录（产品线C_模块DRM_Product_R9.0_运营商A-0122）",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "需求及方案考虑不全",
+      "manual_improvement": "已经在TestHub上维护相关用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "边界条件未处理",
+        "空值未处理"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 22.703152999994927,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0030",
+      "title": "子品牌B-主分支修改客户报错-需要维护app config",
+      "product_line": "数渠",
+      "manual_stage": "TestCase",
+      "manual_reason": "所内测试发现的问题，主动提单修复.由于后面产品+定制分离，CD环境构建流程未修改，最新修复代码未同步至生产。",
+      "manual_improvement": "已经在TestHub上维护相关用例",
+      "ai_main_stage": "发布环节",
+      "ai_stage_labels": [
+        "发布环节"
+      ],
+      "ai_cause_types": [
+        "配置错误"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 15.487494399989373,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0031",
+      "title": "新电 flash message 查询不到，因为查询的时候带了spid=0 的条件（产品线C_模块CUSTC_运营商A_R9.2_主分支）//产品拆单（产品线C_模块CUSTC_Core_R9.2_运营商A-0122）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "割接数据问题",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "空值未处理",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 15.938372899996466,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0032",
+      "title": "子品牌B-生产开户查询addon 不展示",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "为了提升查询offer的效率，后端代码使用了并行模式，并行模式中会去取当前登录的渠道，当前登录渠道如果是在主线程里面就能正常获取到3 (APP)，如果是在非主线程取到的就是默认值2 (Web)，新电这边没有上Web，渠道只有3的这个渠道，所以传入渠道2就获取不到对应的offer数。所内正常单线程串行执行，不会复现该问题",
+      "manual_improvement": "已补充性能压测验证",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "并发问题",
+        "设计缺陷"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed",
+        "insufficient_evidence"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 19.961544200006756,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0033",
+      "title": "子品牌B-生产开户查询addon 不展示（产品线C_模块DRM_Product_R9.0_运营商A-0122）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "为了提升查询offer的效率，后端代码使用了并行模式，并行模式中会去取当前登录的渠道，当前登录渠道如果是在主线程里面就能正常获取到3 (APP)，如果是在非主线程取到的就是默认值2 (Web)，新电这边没有上Web，渠道只有3的这个渠道，所以传入渠道2就获取不到对应的offer数。所内正常单线程串行执行，不会复现该问题",
+      "manual_improvement": "已补充性能压测验证",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "并发问题",
+        "设计缺陷"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed",
+        "insufficient_evidence"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 25.951329500006977,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0034",
+      "title": "新电 现场告警，GLC告警问题，场景优化",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "空值未处理"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "insufficient_evidence"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 18.3913493,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0035",
+      "title": "账单月份展示不全（产品线C_模块MobileSC_运营商A_RN_R9.0_运营商A-0122）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "APP在不同设备的兼容性不足",
+      "manual_improvement": "已经在TestHub上维护相关用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "编码错误"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 16.730372599995462,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0036",
+      "title": "子品牌B-现网portin问题记录-H5单",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "需求及方案考虑不全",
+      "manual_improvement": "已经在TestHub上维护相关用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "边界条件未处理",
+        "空值未处理"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 19.663633699994534,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0037",
+      "title": "子品牌B-现网portin问题记录-H5单（产品线C_模块DRM_Product_R9.0_运营商A-0122）",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "需求及方案考虑不全",
+      "manual_improvement": "已经在TestHub上维护相关用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "测试环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "边界条件未处理",
+        "空值未处理"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 20.637303399998927,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0038",
+      "title": "mnp order resubmit增加校验是否可以重新提交",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "边界场景遗漏",
+      "manual_improvement": "Test-Hub 自动化用例维护；使用AI辅助生成测试用例，关注异常及边界场景",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "边界条件未处理",
+        "空值未处理"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 17.536486500001047,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0039",
+      "title": "[P4] EXT-0003 - [HIGH IMPACT] Should not display \"Monthly Subscription\" under Review Order for Hi! Tourist plan.（产品线C_产品线F_Product_R9.0_主分支）",
+      "product_line": "电商",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "一次性付费(tourist)套餐在订单审核页误显示“月度订阅”标题。根因：标题渲染未按产品付费类型(一次性付费/订阅)区分，被默认按订阅展示",
+      "manual_improvement": "1. 修复该订单审核页的错误文案，将订阅相关字样替换为一次性付费对应的正确文案；\n2. 针对一次性付费产品的全展示入口做全面排查，修复同类问题；\n3. 补充完善 UI 设计稿，覆盖一次性付费 / 订阅两类产品的所有展示场景；\n4. 补充测试用例，增加全场景 UI 展示断言。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏",
+        "需求理解偏差"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 18.87253690000216,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0040",
+      "title": "[P4] EXT-0003 - [HIGH IMPACT] Should not display \"Monthly Subscription\" under Review Order for Hi! Tourist plan.",
+      "product_line": "电商",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "一次性付费(tourist)套餐在订单审核页误显示“月度订阅”标题。根因：标题渲染未按产品付费类型(一次性付费/订阅)区分，被默认按订阅展示",
+      "manual_improvement": "1. 修复该订单审核页的错误文案，将订阅相关字样替换为一次性付费对应的正确文案；\n2. 针对一次性付费产品的全展示入口做全面排查，修复同类问题；\n3. 补充完善 UI 设计稿，覆盖一次性付费 / 订阅两类产品的所有展示场景；\n4. 补充测试用例，增加全场景 UI 展示断言。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏",
+        "需求理解偏差"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 16.0773385999928,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0041",
+      "title": "[P3] EXT-0004-Fusion Hi! Post Portal T C Displaying Incorrect Information",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "非问题",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "配置错误"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "confirmed",
+        "insufficient_evidence"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 13.369082300006994,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0042",
+      "title": "三星键盘重复输入问题",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "APP机型兼容问题",
+      "manual_improvement": "PR走查加强兼容性相关代码巡检",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "证据不足"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 13.442245700003696,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0043",
+      "title": "修改账户邮箱或联系电话，收不到OTP信息",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "重复单",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "接口问题",
+        "设计遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 15.329830999995465,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0044",
+      "title": "子品牌B-getAttribute接口调用没有维护",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "不影响实际业务，apig接口的报错",
+      "manual_improvement": "已经在TestHub上维护相关用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "配置错误"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "diverged"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 14.739134500006912,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0045",
+      "title": "新电 hi 品牌订购addon，记录的话单有点问题，eventend time 不对",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "在查询subs_upp_inst 的时候，存在订购多个offer的情况下，取值会失败，状态未过滤",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "编码错误",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 18.75160639999376,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0046",
+      "title": "[P4] EXT-0005-子品牌B Delivery Issue, delivery address should be right.",
+      "product_line": "电商",
+      "manual_stage": "Code",
+      "manual_reason": "eShop传递正确寄送地址，POS却展示错误，属跨系统字段映射/同步不一致",
+      "manual_improvement": "1. 修复 eShop 与 POS 系统的地址字段映射逻辑，确保地址跨系统同步一致；\n2. 针对跨系统字段同步场景做全面排查，修复同类映射错误问题；\n3. 补充完善跨系统字段映射的 UI 设计规范，明确关键字段的展示规则；\n4. 补充测试用例，增加跨系统字段一致性的校验断言。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "测试环节",
+        "发布环节",
+        "设计环节",
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "编码错误"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 15.591629100003047,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0047",
+      "title": "【子品牌B Mobile】- NGNIS APEN接口对接改为异步调用 0",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "第三方接口太慢影响到我们的业务处理，改成异步",
+      "manual_improvement": "",
+      "ai_main_stage": "设计环节",
+      "ai_stage_labels": [
+        "设计环节",
+        "编码环节",
+        "运维环节",
+        "发布环节"
+      ],
+      "ai_cause_types": [
+        "设计缺陷",
+        "异常处理不当"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 16.56414610000502,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0048",
+      "title": "新电运营商A - Refer a friend领取奖品不发送通知问题修复（产品线C_模块GCP_Product_R9.0_运营商A-0313）",
+      "product_line": "数渠",
+      "manual_stage": "TestCase",
+      "manual_reason": "基础场景遗漏",
+      "manual_improvement": "Test-Hub 自动化用例维护；使用AI辅助生成测试用例，关注异常及边界场景",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "设计缺陷",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged",
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 16.13940710001043,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0049",
+      "title": "新电 mnp port out 的时候，如果来了多个port out 请求，nporder 没有校验住",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "需求补充",
+      "manual_improvement": "MNP 自动化用例专题整理",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏",
+        "并发问题"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 18.556880399992224,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 3
+    },
+    {
+      "urId": "CASE-0050",
+      "title": "新电运营商A - 编辑分享活动前端promotionEventActionList传参有问题（产品线C_模块GCP_Product_R9.0_运营商A-0313）",
+      "product_line": "数渠",
+      "manual_stage": "TestCase",
+      "manual_reason": "基础场景遗漏",
+      "manual_improvement": "Test-Hub 自动化用例维护，配置态需要关注数据配置入表及接口返回结果",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "测试环节",
+        "需求环节",
+        "设计环节",
+        "发布环节",
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "设计缺陷",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged",
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 17.98990749999939,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0051",
+      "title": "V9--模块COC- 表格配置项 business param参数的value值展示依旧是转义字符非正确特殊符号",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "ConfigItemManager.java 对配置参数 value 未正确反转义特殊字符，前端 ParamDetail.js 直接显示了原始转义字符串而非实际符号",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "配置错误"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "confirmed",
+        "insufficient_evidence"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 17.19352849999268,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0052",
+      "title": "子品牌B-OC 订单取消场景- DSCM渠道的订单取消场景（产品线C_模块DRM_Product_R9.0_运营商A-0313）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "版本改造导致的新问题引入",
+      "manual_improvement": "已经在TestHub上维护相关用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "编码错误"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 21.157163500000024,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0053",
+      "title": "创建客户时使用port-in号码建联系人，port-in订单处理时报错",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "同CASE-0054",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "测试环节",
+        "需求环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏",
+        "边界条件未处理"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 19.36236430000281,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0054",
+      "title": "创建客户时使用port-in号码建联系人，port-in订单处理时报错（产品线C_模块COC_运营商A_R9.2_运营商A-0313）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "MNP的时候，如果Port in 的号码作为联系人号码会被校验住，原来产品的功能",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏",
+        "边界条件未处理"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 17.573779500002274,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0055",
+      "title": "界面或者接口修改客户证件需要调用GLC操作，在调用GLC之前对证件做全量的校验，避免有修改校验不成功但调用了GLC操作（产品线C_模块CUSTC_运营商A_R9.2_运营商A-0313）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "接口逻辑同界面逻辑不一致，界面是先校验证件类型，再调用GLC，接口是先调用GLC，再校验证件类型，虽然可以同样校验住证件类型，但是GLC侧的证件会不对",
+      "manual_improvement": "增加自动化用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "测试环节",
+        "设计环节",
+        "发布环节",
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 16.013473600003636,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0056",
+      "title": "子品牌B-app获取config接口异常，前缀应该和项目自身配置保持一致，而不是默认展示60（产品线C_模块DRM_运营商A_R9.0_运营商A-0313）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "线网接口限流导致接口获取不到配置项，所内正常场景不会出现此问题，特殊场景测试遗漏",
+      "manual_improvement": "APP已针对预置部分配置项的默认取值进行统一整改",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "配置错误",
+        "异常处理不当",
+        "设计遗漏"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 20.872413399993093,
+      "has_deep": true,
+      "n_improvements": 3,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0057",
+      "title": "子品牌B-Non Fusion Order Query etopup接口返回慢点击两次Confirm 就会支付两笔（产品线C_模块DRM_Product_R9.0_运营商A-0313）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "测试环境接口返回较快，没有遇到返回慢导致的此问题",
+      "manual_improvement": "APP统一走查所有页面，长期治理",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "并发问题",
+        "测试遗漏"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 27.79336450000119,
+      "has_deep": true,
+      "n_improvements": 0,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0058",
+      "title": "子品牌B-Non Fusion Order Query etopup接口返回慢点击两次Confirm 就会支付两笔（产品线C_模块DRM_Product_R9.0_运营商A-0313）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "测试环境接口返回较快，没有遇到返回慢导致的此问题",
+      "manual_improvement": "APP统一走查所有页面，长期治理",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "并发问题",
+        "测试遗漏"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 19.260710299990023,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0059",
+      "title": "[P4] EXT-0006-Order Query Report Issue",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "产品Oracle修改了，但是没有改Mysql",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "测试环节",
+        "需求环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 15.835688799998024,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0060",
+      "title": "[P4] EXT-0006-Order Query Report Issue",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "产品Oracle修改了，但是没有改Mysql",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 13.33324160000484,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 3
+    },
+    {
+      "urId": "CASE-0061",
+      "title": "job - StandardAddressSynchronization 同步更新的地址信息数据问题修复（产品线C_模块CUSTC_运营商A_R9.2_运营商A-0313）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "地址信息同步到模块DRM的时候，没有针对更新接口做好字段的定义",
+      "manual_improvement": "增加自动化用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 15.620259699993767,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0062",
+      "title": "app上报相对路径没有拼占位符（产品线C_模块MobileSC_Product_RN_R9.0_运营商A-0313）",
+      "product_line": "数渠",
+      "manual_stage": "HLD",
+      "manual_reason": "产品逻辑整改，场景验证不充分",
+      "manual_improvement": "Test-Hub 自动化用例维护；产品整改开发代码及方案补充 PR 走查场景 ，SA充分评估并传递影响范围",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "发布环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "配置错误"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 16.953061599997454,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0063",
+      "title": "app上报相对路径没有拼占位符--配置项脚本（产品线C_WebSC_运营商A_R9.0_运营商A-0313）",
+      "product_line": "数渠",
+      "manual_stage": "HLD",
+      "manual_reason": "产品逻辑整改，端到端场景，场景验证不充分",
+      "manual_improvement": "Test-Hub 自动化用例维护；产品整改开发代码及方案补充 PR 走查场景 ，SA充分评估并传递影响范围",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "配置错误"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 14.414497499994468,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0064",
+      "title": "新电运营商A - Coupon Instance菜单查出的日期格式问题（产品线C_ceeAPP_Product_R9.0_运营商A-0313）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "日期格式统一性问题",
+      "manual_improvement": "开发代码及方案补充 PR 走查场景",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "编码错误",
+        "设计缺陷"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged",
+        "confirmed"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 17.448419100008323,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0065",
+      "title": "新电运营商A - UTM短链被点击后未发送MQ给模块M 需要解密再发MQ（产品线C_模块GCP_Product_R9.0_运营商A-0313）",
+      "product_line": "数渠",
+      "manual_stage": "HLD",
+      "manual_reason": "UTM模板支持扩展参数的加密功能，避免客户点击链接看到subsId等信息。\n加密之后影响发送的UTM_LINK_SUBSCRIPTION_TOPIC消息内容，无法解析SUBS_ID。\n新方案未考虑到这个影响点",
+      "manual_improvement": "Test-Hub 自动化用例维护；UTM Link 专项治理；产品功能首次上项目前需要跟SC/产品经理评估功能覆盖率，明确验证场景。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "编码错误",
+        "设计遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 21.00042160000885,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0066",
+      "title": "客户360视图查询eKyc历史Remarks展示了异常信息",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "同CASE-0084",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "空值未处理",
+        "异常处理不当"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 18.133342300003278,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0067",
+      "title": "纯实物订单-- 触发after_payment_advice事件，补充参数servType",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "同CASE-0068",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 16.813927800001693,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0068",
+      "title": "纯实物订单-- 触发after_payment_advice事件，补充参数servType（产品线C_模块COC_运营商A_R9.2_运营商A-0313）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "需求补充",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 18.49992740000016,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0069",
+      "title": "【子品牌B Mobile】- 360 View修改客户证件ID导致其他客户信息被加密传输",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "项目初始化使用了TM界面，TM界面本身有问题",
+      "manual_improvement": "增加自动化用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏",
+        "异常处理不当",
+        "设计遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 21.790875300008338,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0070",
+      "title": "新电项目-运维能力提升-exception management的rest类型需要支持占位符的url处理",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "需求补充",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "diverged"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 15.415950499998871,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0071",
+      "title": "新电运营商A - App Push 要支持UTM_LINK宏参数 （产品线C_ceePlat_Product_R9.0_运营商A-0313）",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "utm_link首次商用测试不充分，所内无法端到端测试",
+      "manual_improvement": "Test-Hub 自动化用例维护；UTM Link 专项治理；产品功能首次上项目前需要跟SC/产品经理评估功能覆盖率，明确验证场景。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "编码错误",
+        "需求理解偏差",
+        "测试遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 22.610390299989376,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0072",
+      "title": "新电运营商A - UTM_LINK引用的linkcode 对应link template过期时，应直接中断流程（产品线C_ceePlat_Product_R9.0_运营商A-0313）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "utm_link首次商用测试不充分",
+      "manual_improvement": "Test-Hub 自动化用例维护；UTM Link 专项治理；产品功能首次上项目前需要跟SC/产品经理评估功能覆盖率，明确验证场景。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "异常处理不当",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 18.21593120000034,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0073",
+      "title": "模块GCP短链比对需要将shortlink地址中?及后面的去掉后比对（产品线C_模块GCP_Product_R9.0_运营商A-0313）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "utm_link首次商用测试不充分",
+      "manual_improvement": "Test-Hub 自动化用例维护；UTM Link 专项治理；产品功能首次上项目前需要跟SC/产品经理评估功能覆盖率，明确验证场景。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "测试环节",
+        "发布环节",
+        "设计环节",
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "编码错误"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "diverged"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 15.459524100006092,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0074",
+      "title": "模块GCP短链比对需要将shortlink地址中?及后面的去掉后比对-后端（产品线C_模块GCP_Product_R9.0_运营商A-0313）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "utm_link首次商用测试不充分",
+      "manual_improvement": "Test-Hub 自动化用例维护；UTM Link 专项治理；产品功能首次上项目前需要跟SC/产品经理评估功能覆盖率，明确验证场景。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "编码错误"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "diverged"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 18.312713799998164,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0075",
+      "title": "新电运营商A - UTM_LINK引用的linkcode 对应link template过期时，应直接中断流程// DMC trunk",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "utm_link首次商用测试不充分",
+      "manual_improvement": "Test-Hub 自动化用例维护；UTM Link 专项治理；产品功能首次上项目前需要跟SC/产品经理评估功能覆盖率，明确验证场景。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "异常处理不当",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 19.091225999989547,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0076",
+      "title": "新电运营商A - App Push 要支持UTM_LINK宏参数// 前端",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "utm_link首次商用测试不充分，所内无法端到端测试",
+      "manual_improvement": "Test-Hub 自动化用例维护；UTM Link 专项治理；产品功能首次上项目前需要跟SC/产品经理评估功能覆盖率，明确验证场景。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节"
+      ],
+      "ai_cause_types": [
+        "编码错误",
+        "需求理解偏差",
+        "测试遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 18.329804399996647,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0077",
+      "title": "MSISDN Reserve密码预留的号码与实际返回的号码不一致",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "产品OOTB缺陷，选号弹窗切换选号方式时，查询参数的accNbrClassId未被清楚，但是Nbr Grade被切换到ALL",
+      "manual_improvement": "增加自动化用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 18.00453249999555,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0078",
+      "title": "子品牌B BB - 客户订单详情点击Notification查不到通知详情白屏//0313分支",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "cic提供的嵌入界面，如果隐藏查询条件则只能，查询当前订单号，和传入的triggerTime当天的event,\n 如果放开隐藏查询条件，则查询的时间选择框默认加载时间为当天，但是可以自行选择时间，感觉交互好一点这种方式",
+      "manual_improvement": "增加自动化用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节",
+        "需求环节",
+        "发布环节",
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "接口问题",
+        "设计缺陷"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 21.013239300009445,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0079",
+      "title": "子品牌B BB -取消订单通知只需要固网通知，移网不需要发",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "需求补充",
+      "manual_improvement": "",
+      "ai_main_stage": "需求环节",
+      "ai_stage_labels": [
+        "需求环节",
+        "编码环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "需求不明确",
+        "设计遗漏",
+        "编码错误"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "diverged",
+        "diverged",
+        "diverged"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 22.566037600001437,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0080",
+      "title": "【子品牌B SMB】- waiver 费用后数据库已经生产adjust费用，但是页面没有展示，总费用没有变化",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "同CASE-0083",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "编码错误",
+        "设计缺陷"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 16.941630599991186,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0081",
+      "title": "配置读取失败",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "产品改造未兼容AWS环境，导致遗漏",
+      "manual_improvement": "生产端到端验证",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "并发问题"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "diverged"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 15.736408699987805,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 3
+    },
+    {
+      "urId": "CASE-0082",
+      "title": "子品牌B BB - FE ORDER QUERY导出联系人邮箱号码要为安装联系人邮箱号码",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "实现与设计不符合",
+      "manual_improvement": "增加自动化用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "设计缺陷",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 16.961762199993245,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0083",
+      "title": "[P3] EXT-0008 - Cannot Apply Waiver .",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "Waiver功能使用了TM的界面，使用的精度配置项不一致",
+      "manual_improvement": "增加自动化用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "编码错误",
+        "设计缺陷"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 17.349478400006774,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0084",
+      "title": "[P4] EXT-0007-子品牌B : eKYC Verification History",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "接口返回对象 没有判空",
+      "manual_improvement": "1.接口文档需要规范\n2.生成用例的时候需要AI针对接口文档进行省查\n3.开发在写代码的时候，增加checklist，针对fastjson转换的对象，需要进行判空",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "空值未处理",
+        "异常处理不当"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 18.142158799993922,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0085",
+      "title": "【子品牌B】- APP下Modify Offer,第三方支付失败立即取消订单，订单未成功取消",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "同CASE-0086",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节",
+        "需求环节"
+      ],
+      "ai_cause_types": [
+        "并发问题",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 20.029544799996074,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0086",
+      "title": "[P4] EXT-0009-Modify Offer order not completely cancelled",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "订单流程，异步的时候，上个流程还没有走完，下游就发消息过来推送流程了",
+      "manual_improvement": "1.增加checklist，针对增加\n新节点的场景，需要考虑异步操作的流程是否可以正常推下去\n2.CompleteOrder 目前Sleep 10S，需要找产品确认\n3.自动化增加接口测试，针对订单流程中涉及的接口，增加整体流程的测试\n4.开发提供下目前有哪些环节会有这样的问题，测试来补充用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "insufficient_evidence"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 18.803272800010745,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0087",
+      "title": "Payment Conter 环节卡单优化//模块COC定制（产品线C_模块COC_运营商A_R9.2_运营商A-0313）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "订单提交过程中，第三方调用paymentConfirm接口推流程，此时paymentcounter工单还未生成，导致推流程失败",
+      "manual_improvement": "1.增加checklist，针对增加\n新节点的场景，需要考虑异步操作的流程是否可以正常推下去\n2.CompleteOrder 目前Sleep 10S，需要找产品确认\n3.自动化增加接口测试，针对订单流程中涉及的接口，增加整体流程的测试\n4.开发提供下目前有哪些环节会有这样的问题，测试来补充用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "diverged",
+        "diverged"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 14.027356699996744,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0088",
+      "title": "Payment Conter 环节卡单优化//模块COC 产品（产品线C_模块COC_Core_R9.2_运营商A-0313）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "订单提交过程中，第三方调用paymentConfirm接口推流程，此时paymentcounter工单还未生成，导致推流程失败",
+      "manual_improvement": "同CASE-0087",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "diverged",
+        "diverged"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 17.47162959999696,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0089",
+      "title": "运营商A RetailerAPP 交易日志查询报错（产品线C_模块COC_运营商A_R9.2_主分支）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "引入单HLD已经提醒有性能问题，实际上项目还是使用了该功能",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "性能问题",
+        "设计缺陷"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 18.6629632999975,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0090",
+      "title": "运营商A 现场问题，生命周期job SIM_CARD_LOST_NOTIFY 通知问题",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "产品Oracle修改了，但是没有改Mysql",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "需求环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "需求理解偏差",
+        "测试遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 19.59149370000523,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0091",
+      "title": "子品牌B heya转子品牌B时候子品牌B订户在途单校验",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "异常场景遗漏，针对子品牌B转heya时候，如果子品牌B是其他未完成port in订单的临时号码，未进行校验",
+      "manual_improvement": "MNP 自动化用例专题整理",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 19.44353969999065,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0092",
+      "title": "客户名称内含有特殊字符，创建客户报错‘Invalid cust name’",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "需求补充",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "测试环节",
+        "发布环节",
+        "运维环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "设计缺陷",
+        "需求理解偏差"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 17.154126000008546,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 3
+    },
+    {
+      "urId": "CASE-0093",
+      "title": "运营商A 模块SIC coupon file上传时校验pinCode长度（产品线C_模块SIC_Product_R9.2_运营商A-0313）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "没有考虑到新电的pinCode会那么长",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 13.859530400004587,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0094",
+      "title": "[Hi! Postpaid Consumer (Mobile)] Annual PenTest: Sensitive information disclosure [iOS] [Android]",
+      "product_line": "数渠",
+      "manual_stage": "流程",
+      "manual_reason": "常规安全测试",
+      "manual_improvement": "安全团队需要建立自动化测试机制",
+      "ai_main_stage": "需求环节",
+      "ai_stage_labels": [
+        "需求环节",
+        "设计环节",
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "安全漏洞"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 11.637567700003274,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0095",
+      "title": "[Hi! Postpaid Consumer (Mobile)] Annual PenTest: M03—Coupon Id enumeration [iOS] [Android]",
+      "product_line": "数渠",
+      "manual_stage": "流程",
+      "manual_reason": "常规安全测试",
+      "manual_improvement": "安全团队需要建立自动化测试机制",
+      "ai_main_stage": "设计环节",
+      "ai_stage_labels": [
+        "设计环节",
+        "编码环节",
+        "测试环节",
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "安全漏洞"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 14.51197819999652,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0096",
+      "title": "[Hi! Postpaid Consumer (Mobile)] Annual PenTest: M04—Lack of Input Validation [iOS] [Android]",
+      "product_line": "数渠",
+      "manual_stage": "流程",
+      "manual_reason": "常规安全测试",
+      "manual_improvement": "安全团队需要建立自动化测试机制",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "安全漏洞"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 14.143106000003172,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0097",
+      "title": "[Hi! Postpaid Consumer (Mobile)] Annual PenTest: M05—Username Enumeration [iOS] [Android]",
+      "product_line": "数渠",
+      "manual_stage": "流程",
+      "manual_reason": "常规安全测试",
+      "manual_improvement": "安全团队需要建立自动化测试机制",
+      "ai_main_stage": "设计环节",
+      "ai_stage_labels": [
+        "设计环节",
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "安全漏洞"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 13.402780699994764,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0098",
+      "title": "[Hi! Postpaid Consumer (Mobile)] Annual PenTest: M10—Sensitive Data Leakage Via Log Files [Android]",
+      "product_line": "数渠",
+      "manual_stage": "流程",
+      "manual_reason": "常规安全测试",
+      "manual_improvement": "安全团队需要建立自动化测试机制",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "安全漏洞"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 14.601677600003313,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 4
+    },
+    {
+      "urId": "CASE-0099",
+      "title": "[Hi! Postpaid Consumer (Mobile)] Annual PenTest: M11—Sensitive Information Exposed through Local Files [iOS] [Android]",
+      "product_line": "数渠",
+      "manual_stage": "流程",
+      "manual_reason": "常规安全测试",
+      "manual_improvement": "安全团队需要建立自动化测试机制",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "安全漏洞"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 14.910336199987796,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0100",
+      "title": "[Hi! Postpaid Consumer (Mobile)] Annual PenTest: M12—Excessive Application Permissions [iOS] [Android]",
+      "product_line": "数渠",
+      "manual_stage": "流程",
+      "manual_reason": "常规安全测试",
+      "manual_improvement": "安全团队需要建立自动化测试机制",
+      "ai_main_stage": "测试环节",
+      "ai_stage_labels": [
+        "测试环节",
+        "编码环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "安全漏洞"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 15.55728850000014,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0101",
+      "title": "修改订单寄送地址、传给crm的adddressName取值修改-- spi接口",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "特殊数据场景考虑缺失",
+      "manual_improvement": "开发代码及方案补充pr走查场景",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "编码错误"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 16.115896799994516,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0102",
+      "title": "子品牌B Redemption Management菜单批量导出重复问题修复",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "导出时候代码分页有问题",
+      "manual_improvement": "导出框架默认分页1000，测试需要关注大于1000的导出是否重复",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "接口问题",
+        "设计遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 18.8693273000099,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0103",
+      "title": "子品牌B 换号port in流程失效（产品线C_模块COC_运营商A_R9.2_运营商A-0508）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "FBF提升改造的影响了项目上的逻辑",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "测试环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "需求变更管理"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "insufficient_evidence"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 23.96317750000162,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0104",
+      "title": "子品牌B 标准配置包配置维护",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "产品增加了一个功能开发，项目上没有加上，默认是关的，当项目需要使用这个功能的时候，发现没有配置",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "配置错误",
+        "编码错误"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 20.066495699997176,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0105",
+      "title": "升级firebase 的SDK 库（产品线C_模块MobileSC_运营商A_RN_R9.0_运营商A-0508）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "未做加签安装包测试",
+      "manual_improvement": "生产端到端验证",
+      "ai_main_stage": "发布环节",
+      "ai_stage_labels": [
+        "发布环节",
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "第三方依赖"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 15.452347600003122,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0106",
+      "title": "升级firebase 的SDK 库-hi（产品线C_模块MobileSC_运营商A_RN_R9.0_运营商A-0508）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "未做加签安装包测试",
+      "manual_improvement": "生产端到端验证",
+      "ai_main_stage": "发布环节",
+      "ai_stage_labels": [
+        "发布环节",
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "第三方依赖"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 15.444348999997601,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0107",
+      "title": "[P4] EXT-0011 - Fusion 子品牌B: 360 View OTP Dropdown List Showing Inconsistent Mobile Numbers",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "360界面的下拉列表有问题，没有过滤失效的号码",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "编码错误",
+        "边界条件未处理"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 17.327539299993077,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0108",
+      "title": "子品牌B topic：CRM_SUBSCRIBER_UPDATE 相关规则下线",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "出厂的时候带了这个TOPIC，实际现场用不到",
+      "manual_improvement": "",
+      "ai_main_stage": "需求环节",
+      "ai_stage_labels": [
+        "需求环节",
+        "编码环节",
+        "发布环节"
+      ],
+      "ai_cause_types": [
+        "需求变更管理",
+        "设计遗漏",
+        "监控告警"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 21.96526260000246,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0109",
+      "title": "hi 的live person 接口方法调用失败",
+      "product_line": "数渠",
+      "manual_stage": "环境",
+      "manual_reason": "转入人工客服所内无验证条件，调用的是第三方的API从上线一直有问题",
+      "manual_improvement": "生产端到端验证",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "接口问题"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 12.770638299989514,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0110",
+      "title": "hi 的live person 接口方法调用失败（产品线C_模块MobileSC_运营商A_RN_R9.0_运营商A-0508）",
+      "product_line": "数渠",
+      "manual_stage": "环境",
+      "manual_reason": "转入人工客服所内无验证条件，调用的是第三方的API从上线一直有问题",
+      "manual_improvement": "生产端到端验证",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "接口问题"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 15.014676399994642,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0111",
+      "title": "子品牌B order entry 跳转360页面，OTP验证默认展示contact number",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "同CASE-0121",
+      "manual_improvement": "",
+      "ai_main_stage": "需求环节",
+      "ai_stage_labels": [
+        "需求环节",
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "编码错误",
+        "边界条件未处理"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 15.473156600011862,
+      "has_deep": true,
+      "n_improvements": 3,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0112",
+      "title": "子品牌B-esim开户 占用号码要在otp输入之前",
+      "product_line": "数渠",
+      "manual_stage": "HLD",
+      "manual_reason": "方案考虑不全",
+      "manual_improvement": "开发代码及方案补充 PR 走查场景",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 20.248177700006636,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0113",
+      "title": "子品牌B-esim开户 占用号码要在otp输入之前（产品线C_模块DRM_运营商A_R9.0_运营商A-0508）",
+      "product_line": "数渠",
+      "manual_stage": "HLD",
+      "manual_reason": "方案考虑不全",
+      "manual_improvement": "开发代码及方案补充 PR 走查场景",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 20.311413000003085,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0114",
+      "title": "新电运营商A - Hi App 推送Push 展示问题修复（产品线C_模块MobileSC_运营商A_RN_R9.0_运营商A-0508）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "所内无法端到端测试",
+      "manual_improvement": "生产端到端验证",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "空值未处理",
+        "配置错误"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 17.41248359999736,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0115",
+      "title": "[P4] EXT-0010 Order Didnt Go Through page",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "需求变更",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "空值未处理",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 12.455715700009023,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0116",
+      "title": "客户G，后端兼容前端用户手动添加宏变量的情况，将宏变量参数值兼容处理（产品线C_ceePlat_Product_R9.0_运营商A-0508）",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "utm_link首次商用测试不充分",
+      "manual_improvement": "Test-Hub 自动化用例维护；UTM Link 专项治理；产品功能首次上项目前需要跟SC/产品经理评估功能覆盖率，明确验证场景。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 15.881375700002536,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0117",
+      "title": "template 使用inbox 和app push 类型配合utm link 使用问题汇总",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "定期分析上报给GA的日志，有闪退的进行治理",
+      "manual_improvement": "生产 App Crash 长期治理",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "编码错误",
+        "设计遗漏",
+        "异常处理不当",
+        "测试遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed",
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 22.070833499994478,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0118",
+      "title": "区分IDD账本（产品线C_ceeAPP_运营商A_R9.0_主分支）",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "客户需求变更",
+      "manual_improvement": "生产端到端验证",
+      "ai_main_stage": "需求环节",
+      "ai_stage_labels": [
+        "需求环节",
+        "设计环节",
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "需求不明确"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 13.009510799995041,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0119",
+      "title": "区分IDD账本",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "客户需求变更",
+      "manual_improvement": "生产端到端验证",
+      "ai_main_stage": "需求环节",
+      "ai_stage_labels": [
+        "需求环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "需求不明确"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 12.406296499990276,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0120",
+      "title": "page builder上传超过750的图片裁剪页面图片空白（产品线C_ceePlat_Product_R9.0_运营商A-0508）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "异常场景处理缺失",
+      "manual_improvement": "开发代码及方案补充pr走查场景",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "需求不明确"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 19.288890299998457,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0121",
+      "title": "子品牌B order entry 跳转360页面，OTP验证默认展示contact number（产品线C_模块CUSTC_运营商A_R9.2_运营商A-0508）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "1.补充checklist，job扫描，SQL查询，考虑状态限制，比如：subs_upp_inst,prod,order_item,cust_order,deliver_order\n2.增加需求单code，在Edo提单的时候对于同一类的需要明确需求code",
+      "manual_improvement": "",
+      "ai_main_stage": "需求环节",
+      "ai_stage_labels": [
+        "需求环节",
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "编码错误",
+        "边界条件未处理"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 19.26910140000109,
+      "has_deep": true,
+      "n_improvements": 3,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0122",
+      "title": "子品牌B 订单使用多个优惠券，order query菜单导出数据重复",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "同CASE-0123",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "设计缺陷"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 18.71660120000888,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0123",
+      "title": "子品牌B 订单使用多个优惠券，order query菜单导出数据重复（产品线C_模块COC_Core_R9.2_运营商A-0508）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "产品Oracle修改了，但是没有改Mysql",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "设计缺陷"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 17.224588999990374,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0124",
+      "title": "[P4] EXT-0012 - 子品牌B Mobile  \"Cancellation of New Connection MNP Orders in Waiting for Payment Status（产品线C_模块COC_运营商A_R9.2_主分支）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "需求变更",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "需求环节"
+      ],
+      "ai_cause_types": [
+        "需求理解偏差",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 18.050817399998778,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0125",
+      "title": "[P4] EXT-0012 - 子品牌B Mobile  \"Cancellation of New Connection MNP Orders in Waiting for Payment Status",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "需求变更",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "需求理解偏差",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 16.534892000010586,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0126",
+      "title": "子品牌B BB-对于已经有流水的订单，做cancel order生成新的费用，收银台页面不允许对cancel order产生的这笔费用做waiver操作（产品线C_模块COC_运营商A_R9.2_运营商A-0508）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "需求变更",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "需求环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 23.932758199996897,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0127",
+      "title": "生物识别指纹登录，打开短链就会报错：Invalid token（产品线C_WebSC_运营商A_R9.0_运营商A-0508）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "特殊场景测试",
+      "manual_improvement": "生产端到端验证",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏",
+        "需求理解偏差"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 15.079711500002304,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0128",
+      "title": "创意中配置多个短链时， 客户G解析短链赋值成一个了",
+      "product_line": "数渠",
+      "manual_stage": "HLD",
+      "manual_reason": "utm_link首次商用测试不充分",
+      "manual_improvement": "Test-Hub 自动化用例维护；UTM Link 专项治理；产品功能首次上项目前需要跟SC/产品经理评估功能覆盖率，明确验证场景。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "编码错误",
+        "边界条件未处理"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged",
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 20.56377330000396,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0129",
+      "title": "运营商A 创意模版为email时，选择html builder后配置UTM_LINK的运行态解析问题",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "产品功能上项目前测试不充分，场景遗漏",
+      "manual_improvement": "Test-Hub 自动化用例维护；UTM Link 专项治理；产品功能首次上项目前需要跟SC/产品经理评估功能覆盖率，明确验证场景。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节",
+        "发布环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "insufficient_evidence"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 19.819201599995722,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0130",
+      "title": "iOS在已经打开的情况下，DEEPLINK不生效，杀掉APP，Deeplink生效-子品牌B（产品线C_模块MobileSC_运营商A_RN_R9.0_运营商A-0508）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "代码少了热启动的deeplink的处理 只处理了冷启动；iOS测试场景遗漏",
+      "manual_improvement": "开发代码及方案补充pr走查场景，需要维护TestHub用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 16.29351730000053,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0131",
+      "title": "[P4] EXT-0013 MIMP3 - Unable to allocate Sim to Distributor Sales",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "修改喀麦隆的分库分表引入的问题",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged",
+        "insufficient_evidence"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 17.63020410000172,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0132",
+      "title": "换卡选择发货方式没有默认地址限制不允许提交",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "现场割接出现特殊数据，场景考虑缺失",
+      "manual_improvement": "开发代码及方案补充pr走查场景",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏",
+        "边界条件未处理"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 20.387412099997164,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0133",
+      "title": "子品牌B-DISSA000001安卓Retail eload Transfer 可以重复选择Account",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "所内主分支已提前发现，未及时关闭给现场拆单发版本",
+      "manual_improvement": "PR加强相关走查",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 12.800045800002408,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0134",
+      "title": "mnp retry功能",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "现网存在在app和portal那个地方两个人同时去retry mnp业务的操作，会导致请求mnp两次，导致mnpgateway这个订单异常，后续在这个<历史单号>单子上做了并发预防的逻辑，以及np order状态的限制。但是retry时候状态的限制也影响影响到了自动retry的逻辑。",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "diverged"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 16.823768500005826,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0135",
+      "title": "新电 Crash log分析-CX APP",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "定期分析上报给GA的日志，有闪退的进行治理",
+      "manual_improvement": "生产 App Crash 长期治理",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "测试环节",
+        "发布环节"
+      ],
+      "ai_cause_types": [
+        "异常处理不当",
+        "边界条件未处理",
+        "测试不足"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged",
+        "insufficient_evidence",
+        "confirmed",
+        "insufficient_evidence",
+        "insufficient_evidence",
+        "insufficient_evidence",
+        "diverged"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 30.316698099995847,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0136",
+      "title": "新电 Crash log分析-BX APP",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "定期分析上报给GA的日志，有闪退的进行治理",
+      "manual_improvement": "生产 App Crash 长期治理",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "测试环节",
+        "发布环节"
+      ],
+      "ai_cause_types": [
+        "异常处理不当",
+        "边界条件未处理",
+        "测试不足"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged",
+        "insufficient_evidence",
+        "confirmed",
+        "insufficient_evidence",
+        "insufficient_evidence",
+        "insufficient_evidence",
+        "diverged"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 19.8632590000052,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0137",
+      "title": "mnp retry功能",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "同CASE-0134",
+      "manual_improvement": "",
+      "ai_main_stage": "需求环节",
+      "ai_stage_labels": [
+        "需求环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "diverged"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 17.362224099997547,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0138",
+      "title": "[P4] EXT-0016-MNP order stuck at \"SEND OUT\" after \"MNP Receive CAN Request\", no option to retry--分支",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "原始单号考虑了并发异常场景添加了并发校验，但是忽略了自动处理的的场景， 导致自动重处理的场景也被校验到",
+      "manual_improvement": "MNP增加设置自动化用例专题，增加用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏",
+        "设计遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 18.706575299991528,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0139",
+      "title": "[P3] EXT-0018 - Port In Error",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "出厂的时候从TM拷贝的时候就有问题",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "diverged"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 15.457680899999104,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0140",
+      "title": "并发情况下话单数据错乱（产品线C_模块COC_运营商A_R9.2_运营商A-0508）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "增加到checklist中，如果涉及到冷热库分离的时候，会导致获取到的DAO对象有问题，需要同步到周云",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "并发处理"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 20.376156700003776,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0141",
+      "title": "运营商A 创意模版为email时，选择html builder后配置UTM_LINK的运行态解析问题（产品线C_ceePlat_Product_R9.0_运营商A-0508）",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "产品功能上项目前测试不充分，场景遗漏",
+      "manual_improvement": "Test-Hub 自动化用例维护；UTM Link 专项治理；产品功能首次上项目前需要跟SC/产品经理评估功能覆盖率，明确验证场景。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节",
+        "发布环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "编码错误"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged",
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 20.012667600007262,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0142",
+      "title": "物流状态变更，未给用户发通知",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "同CASE-0151",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "发布环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "编码错误"
+      ],
+      "ai_problem_category": "证据不足",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 15.099880399997346,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0143",
+      "title": "模块GCP 短链转长链，需将schemaurl作为最后的参数",
+      "product_line": "数渠",
+      "manual_stage": "HLD",
+      "manual_reason": "utm_link首次商用测试不充分",
+      "manual_improvement": "Test-Hub 自动化用例维护；UTM Link 专项治理；产品功能首次上项目前需要跟SC/产品经理评估功能覆盖率，明确验证场景。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "编码错误",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 17.672853900003247,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0144",
+      "title": "apppush创意 button需支持跳转到utmlink短链",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "utm_link首次商用测试不充分，所内无法端到端测试",
+      "manual_improvement": "UTM Link 专项治理，现场测试需要关注端到端的数据结果；产品功能首次上项目前需要跟SC/产品经理评估功能覆盖率，明确验证场景。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "需求环节",
+        "测试环节",
+        "发布环节",
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏",
+        "设计遗漏"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 19.856644600004074,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0145",
+      "title": "[P4] EXT-0019 - when NLT is down/ timeout, customer is not able to move to Eform  after X mins.",
+      "product_line": "电商",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "第三方宕机，新电超时时间过短导致业务层面阻塞",
+      "manual_improvement": "1. 优化第三方依赖异常场景的 UI 展示逻辑，增加友好的兜底提示和降级方案；\n2. 针对所有外部依赖的异常场景做全面排查，补充对应的兜底提示；\n3. 补充完善异常场景的 UI 设计规范，明确各类异常的展示规则；\n4. 补充测试用例，增加异常场景的 UI 展示断言。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "接口问题",
+        "异常处理不当"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 17.69522930000676,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0146",
+      "title": "[P4] EXT-0019 - when NLT is down/ timeout, customer is not able to move to Eform  after X mins.（产品线C_产品线F_Product_R9.0_运营商A-0508）",
+      "product_line": "电商",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "第三方宕机，新电超时时间过短导致业务层面阻塞",
+      "manual_improvement": "1. 优化第三方依赖异常场景的 UI 展示逻辑，增加友好的兜底提示和降级方案；\n2. 针对所有外部依赖的异常场景做全面排查，补充对应的兜底提示；\n3. 补充完善异常场景的 UI 设计规范，明确各类异常的展示规则；\n4. 补充测试用例，增加异常场景的 UI 展示断言。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "接口问题",
+        "异常处理不当"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 17.415190999992774,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0147",
+      "title": "apppush创意 button需支持跳转到utmlink短链【后端】（产品线C_ceePlat_Product_R9.0_运营商A-0508）",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "utm_link首次商用测试不充分，所内无法端到端测试",
+      "manual_improvement": "UTM Link 专项治理，现场测试需要关注端到端的数据结果；产品功能首次上项目前需要跟SC/产品经理评估功能覆盖率，明确验证场景。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏",
+        "设计遗漏"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 20.21254459999909,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0148",
+      "title": "[P4] EXT-0010 Order Didnt Go Through page",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "需求变更",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "空值未处理",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 18.72796269999526,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0149",
+      "title": "[P4] EXT-0015 - Distributor rep trf 1 x $1500 but trf to retaoker was 2 x within 8s",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "所内主分支已提前发现，未及时关闭给现场拆单发版本",
+      "manual_improvement": "版本未及时发布",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节",
+        "发布环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 21.19249589998799,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0150",
+      "title": "[P4] EXT-0014-#子品牌B / Line Pause / <外部单号>",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "同CASE-0090",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "测试环节",
+        "需求环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "需求理解偏差",
+        "测试遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 19.914042999997037,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0151",
+      "title": "[P4] EXT-0021-[High Impact] Verification of 子品牌B SMS Delivery Records",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "修改事务未提交时，就进行回单，下一环节查不到表里数据的问题， 把逻辑改漏了",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "发布环节",
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "编码错误"
+      ],
+      "ai_problem_category": "证据不足",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 17.114738100004615,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0152",
+      "title": "[P3] EXT-0018 - Port In Error",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "出厂的时候从TM拷贝的时候就有问题",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节",
+        "发布环节",
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "diverged"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 19.77528610000445,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0153",
+      "title": "[P4] EXT-0022 [Azure-Database] cpu_percent is 91% on resourceName=运营商A-sg-cbs-fscr-od-prd-sea-mysql-flex-01",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "非代码问题，提供的监控脚本查询工单表比较慢",
+      "manual_improvement": "",
+      "ai_main_stage": "运维环节",
+      "ai_stage_labels": [
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "性能问题",
+        "监控告警"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 16.84362100000726,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0154",
+      "title": "EXT-0020 取消订单二次支付成功，发送给客户的支付提醒使用的卡与实际支付的卡不一致（产品线C_模块COC_Core_R9.2_运营商A-0508）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "产品Oracle修改了，但是没有改Mysql",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "设计缺陷"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 14.547603700004402,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0155",
+      "title": "MNP接口性能优化",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "随着用户量的增加，对原有接口进行优化，原有接口只支持100以内的号码处理，如果超过100，会超过15s，导致接口超时，本次主要是对接口进行优化",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "性能问题",
+        "设计缺陷"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 17.850791800010484,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0156",
+      "title": "MNP接口性能优化//0508",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "随着用户量的增加，对原有接口进行优化，原有接口只支持100以内的号码处理，如果超过100，会超过15s，导致接口超时，本次主要是对接口进行优化",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "性能问题",
+        "设计缺陷"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 20.88080020000052,
+      "has_deep": true,
+      "n_improvements": 3,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0157",
+      "title": "运营商A 创意模版为email时，选择html builder 编辑问题——CMS前端（产品线C_ceePlat_Product_R9.0_主分支）（产品线C_ceePlat_Product_R9.0_运营商A-0508）",
+      "product_line": "数渠",
+      "manual_stage": "TestCase",
+      "manual_reason": "产品功能上项目前测试不充分，场景遗漏",
+      "manual_improvement": "Test-Hub 自动化用例维护；UTM Link 专项治理；产品功能首次上项目前需要跟SC/产品经理评估功能覆盖率，明确验证场景。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "编码错误"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged",
+        "diverged"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 23.006460100004915,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0158",
+      "title": "SMS发送utm短链， 模块M缓存写入未去重，活动运行缓慢（产品线C_模块M_Product_R9.1_运营商A-0508）",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "utm_link首次商用测试不充分",
+      "manual_improvement": "Test-Hub 自动化用例维护；UTM Link 专项治理；产品功能首次上项目前需要跟SC/产品经理评估功能覆盖率，明确验证场景。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "编码错误",
+        "性能问题"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged",
+        "diverged"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 15.771556100007729,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0159",
+      "title": "新电email客户登录看不到站内信问题修复-- 客户P接口",
+      "product_line": "数渠",
+      "manual_stage": "HLD",
+      "manual_reason": "方案设计遗漏，需求尽量描述完善，避免 PR 无法识别具体场景",
+      "manual_improvement": "开发代码及方案补充 PR 走查场景",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 15.889445300010266,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 3
+    },
+    {
+      "urId": "CASE-0160",
+      "title": "新电 renew offer 的时候，如果存在promotion 会报错",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "异常场景考虑不全，没有考虑到现场会在对影子包进行配置promtion",
+      "manual_improvement": "增加这个场景的自动化用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "空值未处理",
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 23.226286399993114,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0161",
+      "title": "apppush创意 button需支持跳转到utmlink短链",
+      "product_line": "数渠",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "utm_link首次商用测试不充分，所内无法端到端测试",
+      "manual_improvement": "UTM Link 专项治理，现场测试需要关注端到端的数据结果；产品功能首次上项目前需要跟SC/产品经理评估功能覆盖率，明确验证场景。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏",
+        "设计遗漏"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 19.875321300001815,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0162",
+      "title": "子品牌B-买包对接第三方返回慢l loading时不能返回",
+      "product_line": "数渠",
+      "manual_stage": "HLD",
+      "manual_reason": "APP兼容问题",
+      "manual_improvement": "已经在TestHub上维护相关用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏",
+        "边界条件未处理"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "diverged",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 19.18496490000689,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0163",
+      "title": "子品牌B-eload transfre-搜索成功，搜索出来的组织很多，可能有17个第一页放不下，滑动到第二页找到目标组织 ，选择第二页的目标组织，app传的参数是空的",
+      "product_line": "数渠",
+      "manual_stage": "Code",
+      "manual_reason": "整倍数翻页的极端测试场景遗漏",
+      "manual_improvement": "已经在TestHub上维护相关用例",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "编码错误",
+        "边界条件未处理"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 19.774765900001512,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0164",
+      "title": "[P4] EXT-0017-PRVS接口返回详细的供应商信息之后 才会继续接下来的mnp流程（产品线C_模块COC_运营商A_R9.2_主分支）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "正常场景遗漏，在判断返回的时候未判断DNO返回参数",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "设计环节",
+        "测试环节",
+        "发布环节",
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "设计缺陷",
+        "边界条件未处理"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 21.599729900000966,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 3
+    },
+    {
+      "urId": "CASE-0165",
+      "title": "[P4] EXT-0017-PRVS接口返回详细的供应商信息之后 才会继续接下来的mnp流程",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "同CASE-0164",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "需求环节"
+      ],
+      "ai_cause_types": [
+        "设计缺陷",
+        "边界条件未处理"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "diverged",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 19.993012199993245,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0166",
+      "title": "【RE-REG】通过RE-REG做过户 + 复机的业务，过户成功，OSS测激活成功，CRM测没有完成激活",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "过户复机会导致状态变更，没有考虑",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "测试环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "测试泄露",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 18.56732830000692,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0167",
+      "title": "AutoReactive4Lost这个规则要失效掉，新电没有卡丢失自动强制复机的场景",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "出厂的时候从TM拷贝的时候就带了这个功能，但是这个功能新电不需要",
+      "manual_improvement": "",
+      "ai_main_stage": "需求环节",
+      "ai_stage_labels": [
+        "需求环节",
+        "编码环节",
+        "发布环节"
+      ],
+      "ai_cause_types": [
+        "需求变更管理",
+        "配置错误"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 19.972471900007804,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0168",
+      "title": "[P4] EXT-0027-Wrong display of promo",
+      "product_line": "电商",
+      "manual_stage": "Code",
+      "manual_reason": "促销描述字段金额取整逻辑在边际场景显示错误，属边界/异常场景覆盖不足",
+      "manual_improvement": "1. 修复促销金额取整的边界场景展示逻辑，确保边际场景下金额展示正确；\n2. 针对金额展示的所有边界场景做全面排查，修复同类问题；\n3. 补充完善金额展示的 UI 设计规范，明确各类边界场景的展示规则；\n4. 补充测试用例，增加金额边界场景的 UI 展示断言。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "编码错误"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 15.422075799986487,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0169",
+      "title": "[P4] EXT-0026 [New pSIM Promo issue] unable to use promo code though config is correct",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "方案设计问题，部分场景为考虑",
+      "manual_improvement": "",
+      "ai_main_stage": "设计环节",
+      "ai_stage_labels": [
+        "设计环节",
+        "测试环节",
+        "编码环节",
+        "需求环节",
+        "发布环节",
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "设计缺陷"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "insufficient_evidence"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 14.33558109999285,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0170",
+      "title": "[P3] EXT-0023 运营商A 项目 dabasease 使用 cpu超过优化单（EXT-0023 已经创建这故障单，但CPU问题未解决全部，再建这个单子跟踪）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "非问题",
+      "manual_improvement": "",
+      "ai_main_stage": "运维环节",
+      "ai_stage_labels": [
+        "运维环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "性能问题",
+        "监控告警"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 12.836977999992087,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0171",
+      "title": "[P4] EXT-0024 - Order cancelled but retailer wallet being deducted the $15.",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "非问题",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "insufficient_evidence"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 12.343227100005606,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0172",
+      "title": "EXT-0025 Ekyc 需要保存ekyc method，沒有post code 不需要提示",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "需求补充",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏",
+        "空值未处理",
+        "设计遗漏"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 20.784222100002808,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0173",
+      "title": "V9E 模块COC  payment接口逻辑优化",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "缴费的时候没有考虑订单状态，导致取消的订单还能缴费成功",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "需求环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "正常场景遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "insufficient_evidence"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 17.56352589999733,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 3
+    },
+    {
+      "urId": "CASE-0174",
+      "title": "[P4] 新家坡项目客户侧-优化promo逻辑",
+      "product_line": "电商",
+      "manual_stage": "HLD",
+      "manual_reason": "客户侧优化promo逻辑时才暴露B侧接口性能问题，性能基线/压测未前置",
+      "manual_improvement": "1. 更换 OC 接口为可支撑高配置量场景的新接口；\n2. 针对 CPC 配置量增大的场景，做全场景接口性能压测，验证新接口的性能表现，确保可支撑业务峰值流量；\n3. 补充接口性能监控，建立性能基线；\n4. 针对高配置量场景做容量规划，提前预判性能风险。",
+      "ai_main_stage": "需求环节",
+      "ai_stage_labels": [
+        "需求环节",
+        "编码环节",
+        "发布环节",
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "需求变更管理",
+        "数据问题"
+      ],
+      "ai_problem_category": "需求问题",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed",
+        "insufficient_evidence"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 17.39653410000028,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0175",
+      "title": "[P5] EXT-0028-子品牌B BB : EDGE BROWSER customer in external website is not able to click on \"next\" button( web buyflow) when browser is in \" View desktop site\" mode .",
+      "product_line": "电商",
+      "manual_stage": "Code",
+      "manual_reason": "子品牌B BB外部网站在Edge浏览器“桌面站点”模式下无法点击next，属浏览器兼容bug",
+      "manual_improvement": "1. 修复 Edge 浏览器桌面站点模式下的按钮点击交互问题，确保全浏览器兼容；\n2. 针对主流浏览器的多视图模式做全面兼容性排查，修复同类交互问题；\n3. 补充完善跨浏览器兼容的 UI 设计规范，明确全环境的交互规则；\n4. 补充测试用例，增加主流浏览器、多视图模式的兼容性测试。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "设计缺陷"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": "一致",
+      "stage_match_lenient": "一致",
+      "processing_time": 15.091454299996258,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    },
+    {
+      "urId": "CASE-0176",
+      "title": "[P4] EXT-0029-Rectification Required for POP Station Postal Code Validation Message",
+      "product_line": "电商",
+      "manual_stage": "SRS/PRD",
+      "manual_reason": "POP Station邮编校验异常场景交互逻辑欠佳，属异常交互未优化",
+      "manual_improvement": "1. 优化邮编校验异常时的交互提示，增加友好的错误说明和引导操作；\n2. 针对所有表单校验的异常场景做全面排查，优化交互提示；\n3. 补充完善表单校验异常场景的 UI 设计规范，明确各类错误的展示规则；\n4. 补充测试用例，增加表单校验异常场景的 UI 展示断言。",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "异常处理不当",
+        "边界条件未处理"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": "不一致",
+      "stage_match_lenient": "不一致",
+      "processing_time": 17.605198600009317,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0177",
+      "title": "[P3] EXT-0023 运营商A 项目 dabasease 使用 cpu过高，这次针对COMC，ECOM 数据库的优化",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "非问题",
+      "manual_improvement": "",
+      "ai_main_stage": "运维环节",
+      "ai_stage_labels": [
+        "运维环节",
+        "设计环节"
+      ],
+      "ai_cause_types": [
+        "性能问题"
+      ],
+      "ai_problem_category": "外部依赖",
+      "ai_verdicts": [
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 15.967692400008673,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0178",
+      "title": "[P3] EXT-0023 运营商A 项目 APIG dabasease 使用 cpu过高(拆单给 apig)",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "非问题",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "性能问题",
+        "性能问题"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 12.272104400006356,
+      "has_deep": true,
+      "n_improvements": 1,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0179",
+      "title": "[P3] EXT-0023 运营商A 项目 APIG dabasease 使用 cpu过高 (拆单给 BTC)",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "产品OOTB缺陷，本身性能有问题",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节"
+      ],
+      "ai_cause_types": [
+        "性能问题",
+        "性能问题"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 15.067175900010625,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 1
+    },
+    {
+      "urId": "CASE-0180",
+      "title": "新电 指标上报SQL 优化",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "提供的监控脚本没有考虑现场的表数据，导致查询比较慢",
+      "manual_improvement": "",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "运维环节"
+      ],
+      "ai_cause_types": [
+        "性能问题",
+        "设计缺陷",
+        "测试遗漏"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "confirmed",
+        "diverged"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 19.707151099995826,
+      "has_deep": true,
+      "n_improvements": 3,
+      "n_violations": 0,
+      "n_standard_matches": 2
+    },
+    {
+      "urId": "CASE-0181",
+      "title": "EXT-0030 EKYC 大表优化后，360展示的ekyc 历史记录需要整合历史表（产品线C_模块CUSTC_运营商A_R9.2_运营商A-0730）",
+      "product_line": "BSS",
+      "manual_stage": "",
+      "manual_reason": "漏改了360界面的查询",
+      "manual_improvement": "世平输出360，模块COC和模块CUSTC 相关的页面",
+      "ai_main_stage": "编码环节",
+      "ai_stage_labels": [
+        "编码环节",
+        "设计环节",
+        "测试环节"
+      ],
+      "ai_cause_types": [
+        "设计遗漏",
+        "接口问题"
+      ],
+      "ai_problem_category": "开发引入",
+      "ai_verdicts": [
+        "confirmed",
+        "diverged",
+        "insufficient_evidence"
+      ],
+      "stage_match": null,
+      "stage_match_lenient": null,
+      "processing_time": 20.887859299997217,
+      "has_deep": true,
+      "n_improvements": 2,
+      "n_violations": 0,
+      "n_standard_matches": 0
+    }
+  ]
+}
