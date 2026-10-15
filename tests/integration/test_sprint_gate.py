@@ -10,6 +10,14 @@ from typing import Any
 
 import pytest
 
+#: 本文件全是子进程 + 临时 git 仓库 + 环境构造类用例（sprint-gate 门禁集成测试），
+#: 并发敏感：Windows Git Bash 启动会重置 PATH，`shutil.which("git"/"bash")` 在 WorkBuddy
+#: 沙箱里可能解析到内置 PortableGit（自带 `/usr/bin/python3`）而非系统 Git，导致
+#: `test_gate_blocks_by_naming_missing_python` 的"无 python"判据被 bash 自带解释器悄悄破坏
+#: （全量并发偶发红、单条/单文件通过）。用 xdist_group 把整文件钉在同一 worker 串行执行，
+#: 消除跨 worker 的 PATH/工具链解析漂移；`_env_without_any_python` 再做运行时实跑兜底 skip。
+pytestmark = pytest.mark.xdist_group("sprint_gate")
+
 #: 一个真实存在的**空** gitconfig，供 `GIT_CONFIG_GLOBAL` 指向。
 #: ⚠️ Delphi architecture 第 1 轮指出用 `os.devnull` 可移植性存疑（Windows 下它是设备名
 #: `'nul'`，git 各版本对"把设备名当配置文件读"的处理不保证一致）。本机实测 git 2.54 能忽略它，
@@ -72,21 +80,39 @@ def _clean_git_env() -> dict[str, str]:
     return env
 
 
+def _gate_bash() -> str:
+    """门禁脚本最终经由哪个 bash 执行（与 `_run_gate` 保持一致，避免探针用错解释器）。
+
+    实测在 WorkBuddy 沙箱里 `shutil.which("bash")` 可能解析到**内置 PortableGit**
+    （自带 `/usr/bin/python3`，启动时还会把自己的 `/usr/bin` 塞回 PATH），而系统 Git 的
+    `C:\\Program Files\\Git\\bin\\bash.exe` 不带 python。`_env_without_any_python` 必须探测
+    与 `_run_gate` **同一个** bash，否则"无 python"判据会被 bash 自己的 PATH 重置悄悄破坏
+    （#54 全量并发 flaky 的真根因）。这里把选择逻辑收敛到一处，两边共用。
+    """
+    git_bash = Path(os.environ.get("PROGRAMFILES", "")) / "Git" / "bin" / "bash.exe"
+    return str(git_bash) if git_bash.exists() else (shutil.which("bash") or "")
+
+
 def _env_without_any_python() -> dict[str, str] | None:
     """反向判据用的环境：保留 git 与 bash，但 PATH 上**任何**可执行的 python 都不留。
 
     判据是"该目录里有没有 `python.exe`/`python3.exe`"，不是目录名——写死目录名就变成
     一条只在本机成立的假设（本仓反复踩过的"本机绿、别处红"）。
-    返回 `None` 表示这台机器组不出这样的环境（例如 git 与 python 装在同一个目录），
-    调用方据此 skip，而不是给出一条假绿断言。
+    返回 `None` 表示这台机器组不出这样的环境（例如 git 与 python 装在同一个目录，或
+    bash 自带/重置 PATH 后又找到 python），调用方据此 skip，而不是给出一条假绿断言。
+
+    为什么还要在 bash 里**实跑一遍**：Python 进程从 PATH 剔 python 只对"本进程直接拉起"
+    的子进程有效；Windows Git Bash 启动时会**重置 PATH**（把自己的 `/usr/bin` 塞回），
+    若那个 bash 恰好自带 `/usr/bin/python3`（如 WorkBuddy 内置 PortableGit），门禁脚本仍会
+    找到 python 而静默放行。所以必须用 `_run_gate` 将要用的那个 bash 实跑探测，探到就 skip。
     """
     env = _clean_git_env()
     git_path = shutil.which("git")
-    bash_path = shutil.which("bash")
-    if git_path is None:
+    bash = _gate_bash()
+    if git_path is None or not bash:
         return None
     kept: list[str] = []
-    for part in (git_path, bash_path) if bash_path else (git_path,):
+    for part in (git_path, bash):
         parent = str(Path(part).resolve().parent)
         if parent not in kept:
             kept.append(parent)
@@ -105,6 +131,16 @@ def _env_without_any_python() -> dict[str, str] | None:
             kept.append(str(resolved))
     env["PATH"] = os.pathsep.join(kept)
     if shutil.which("python", path=env["PATH"]) or shutil.which("python3", path=env["PATH"]):
+        return None
+    # bash 启动会重置 PATH——用实际执行门禁的同一个 bash 实跑探测，仍能探到 python 就组不出
+    # 这样的环境，必须 skip，否则断言会因 bash 自带解释器而假红。
+    probe = subprocess.run(
+        [bash, "-c", "command -v python3 || command -v python || true"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if probe.stdout.strip():
         return None
     return env
 
@@ -128,9 +164,8 @@ def _run_gate(
     >= 4 时触发）。`fresh_alignment_evidence` 则顺手把一份**属于本临时仓库**的对齐证据
     摆好（spec_hash 与 head_commit 都对得上），用来验"新鲜证据不报警"的反向判据。
     """
-    git_bash = Path(os.environ.get("PROGRAMFILES", "")) / "Git" / "bin" / "bash.exe"
-    bash = str(git_bash) if git_bash.exists() else shutil.which("bash")
-    if bash is None:
+    bash = _gate_bash()
+    if not bash:
         pytest.skip("bash is required for sprint gate tests")
 
     if env is None:
