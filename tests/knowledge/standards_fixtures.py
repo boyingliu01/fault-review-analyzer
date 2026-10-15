@@ -51,6 +51,19 @@ MIN_RULES: dict[str, int] = {
     "security_standards.json": 40,
     # #51 REQ-6（v0.8.0）：人工拟定的数据库设计规范，实测入库条数（非余量）。
     "database_design_standards.json": 12,
+    # 2026-10-14：浩鲸在线规范库（bookId=299）经 parse_online_standards.py 落库的各分册。
+    # 全部为 online_pipeline 来源、100% 可由登记输入（online-source/docs/*.md）复现。
+    "sql_development_standards.json": 204,
+    "database_ops_standards.json": 87,
+    "database_design_online_standards.json": 22,
+    "java_runtime_standards.json": 19,
+    "cpp_coding_standards.json": 94,
+    "ios_coding_standards.json": 146,
+    "android_coding_standards.json": 86,
+    "rn_coding_standards.json": 48,
+    "react_coding_standards.json": 60,
+    "vue_coding_standards.json": 40,
+    "framework_dev_standards.json": 35,
 }
 
 #: #63 的出处清单（由 `scripts/gen_standards_provenance.py --write` 生成）。
