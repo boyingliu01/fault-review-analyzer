@@ -70,6 +70,18 @@
   `hooks/lib/` 只有 6 份，缺该文件及 `coverage-total.sh`/`python-incremental-typecheck.sh`）
   ⇒ 每次跑钩子都在 stderr 报 `No such file or directory`，且 `select_python_test_strategy`
   调用无 `|| true` 兜底（`:2422`），智能测试选择降级。
+- **新增 `docs/ROADMAP.md` §8.3**：登记 **Delphi 走查席位模型与用户意图脱节**（用户现场发现）。
+  2026-10-16 那次 code-walkthrough 实际调用的是**网关云端**三模型
+  （`g-deepseek-v4-pro` / `doubao-seed-2.0-pro` / `g-qwen3.7-plus`），而用户意图是
+  **三个本地 Flash**。根因：`.delphi-config.json` 是本机文件（gitignore，仓库内无第二份），
+  由 2026-10-02 的上一轮 agent 写入云端三模型，此后**无任何机制比对"配置的模型"与
+  "用户想要的模型"**——走查脚本只校验"三个 distinct model"这条结构不变量，对选型中立；
+  实测 10-03 历史产物 `requested_model = g-deepseek-v4-pro` ⇒ 偏差至少自 10-03 持续。
+  **风险不在"选错模型"，而在授权链**：Gate MW 是推送前唯一智能评审闸门，用非用户指定的
+  席位出具放行结论，即便内容合理，批准人也是错的。**处置**：配置改为
+  `local-qwen3.8-flash` / `local-deepseek-v4-flash` / `local-qwen3.8-27b`
+  （实测网关解析 `Qwen3_8-flash-next` / `DeepSeek-V4-Flash-0731` / `Qwen3_8-27B`，三者互异），
+  用错模型的证据**已作废重跑**。防复发方向见 §8.3（把用户意图变成可判假的结构断言）。
 
 ## [0.9.0] - 2026-10-15
 

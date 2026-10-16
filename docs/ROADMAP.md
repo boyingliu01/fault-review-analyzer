@@ -272,6 +272,39 @@ EXIT=0            # 且零输出、报告未产出
 且 `select_python_test_strategy`（`pre-commit:2422`）**调用时没有 `|| true` 兜底**，
 `PY_STRATEGY` 落空串 ⇒ 测试选择降级（本机实测未阻断提交，但门禁行为与设计意图不一致）。
 
+### 8.3 🟠 Delphi 走查席位模型与用户意图**脱节近两周**（2026-10-16 用户发现并更正）
+
+**现象**：用户核对 2026-10-16 那次 code-walkthrough 的产物时发现，三个专家席位实际调用的
+是**网关云端**模型（`g-deepseek-v4-pro` / `doubao-seed-2.0-pro` / `g-qwen3.7-plus`），
+而用户意图是**三个本地 Flash**（千问 3.8 Flash / DeepSeek Flash / 千问 3.8 27B）。
+
+**根因**：`.delphi-config.json` 是**本机文件**（`.gitignore` 覆盖，仓库内无第二份），
+由 2026-10-02 20:33 的上一轮 agent（qoder/workbuddy 时期）写入云端三模型。
+此后**没有任何机制比对"配置里的模型"与"用户想要的模型"** —— 走查脚本本身只校验
+"三个 distinct model"这条**结构**不变量（`validateDistinctModels`），
+对"选哪些模型"完全中立。实测 2026-10-03 的历史产物（`.delphi-expert-r3-architecture.json`）
+`requested_model = g-deepseek-v4-pro` ⇒ 偏差**至少自 10-03 起持续**，本次只是被用户看见。
+
+**为什么危险（不是"选错模型"这么轻）**：Gate MW 是**推送前唯一的人工智能评审闸门**，
+它放行的 12 个提交会直达 `origin/master`。用**非用户指定**的席位跑，等于
+"用别人挑的评委出具放行结论"——即便结论内容合理，**授权链也是断的**。
+本次三份 R1 结论（云端席位）与更正后三份 R1 结论（本地席位）恰好在 verdict 上一致
+（都是 APPROVED、零 Critical），但这**不能**用来论证"用错模型无所谓"：
+正确性不是本次要证明的东西，**"谁批准"才是**。
+
+**处置（已完成）**：`.delphi-config.json` 三个席位改为
+`local-qwen3.8-flash` / `local-deepseek-v4-flash` / `local-qwen3.8-27b`
+（用户确认仍走同一 whalecloud 网关）。实测网关解析为
+`Qwen3_8-flash-next` / `DeepSeek-V4-Flash-0731` / `Qwen3_8-27B`，三者互异，
+满足 distinct-model 硬不变量。用错模型生成的那份证据**已作废并重跑**。
+
+**防复发（重启条件）**：现状是"配置正确靠人记得"。可判假的加固方向：
+① 在 `.delphi-config.json` 里加 `expected_resolved_models` 断言，脚本解析后比对，
+不一致即拒（把"用户意图"变成**可判假的结构**，而不是注释）；
+② 在走查产物里**落盘 `resolved_model`**（现已落盘）并让 pre-push 回显三个 resolved 名，
+使"用的是哪三个"在推送那一刻**可见**，不必事后翻 JSON。
+在此之前，**每次走查前必须显式确认席位模型**，不得默认沿用上一次的配置。
+
 ## 9. 统计图表与可解释性归因（#60 删除后的重启条件 · 2026-10-06）
 
 2026-10-06 处置零读者存量账时删了两块"实现完整、测试齐全、生产无人调用"的能力面。
