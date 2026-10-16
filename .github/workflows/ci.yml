@@ -51,6 +51,29 @@ jobs:
       # 判据从两个文件里抽出来比对，不重抄命令字符串（见该测试模块 docstring）。
       run: pytest tests/test_gate_mypy_scope.py -q -p no:cacheprovider
 
+    - name: Delphi 席位模型守卫（本地模型白名单）
+      # 2026-10-03 事故：某项目的 .delphi-config.json 把 architecture 席位设成
+      # b-claude-4.8-opus、feasibility 设成 gpt-5.5，26 轮 × 3 席位 = 78 次调用
+      # 打穿 100 元/天配额，全平台无模型可用。
+      #
+      # 为什么 CI 要跑这条：DSH 侧的白名单只约束 DSH 自己的 agent 调用；Delphi 走
+      # `delphi-external-review.cjs` 直连网关，把配置里的 model 原样发出、零校验，
+      # 而网关暴露 203 个模型（含 49 个海外贵模型）⇒ 配置文件写什么就能打到什么。
+      # 这条检查是本仓侧唯一能拦它的地方。
+      #
+      # 判据与形状兼容性见脚本 docstring；本步骤自带 21 条行为锁测试。
+      #
+      # ⚠️ CI 上这条命令本身会走「配置不存在 → 跳过 → exit 0」：`.delphi-config.json`
+      # 是**本机文件**（.gitignore 覆盖），runner 上没有。这是**有意**的，不是假绿
+      # —— 它是给**本机**开发者/agent 用的当场拦截；CI 的真实防护面是上面的
+      # 21 条行为锁测试（用临时 fixture 构造 profile/flat 两种形状 + 事故配置，
+      # 真值判据不依赖任何本机状态）。与 `sync_xp_gate.py --check` 那条
+      # 「不能把在 runner 上必然空跑的判据当绿」的教训一致，这里把两者的
+      # 分工写在旁边，而不是让读者以为命令本身在 CI 上判了什么。
+      run: |
+        pytest tests/scripts/test_check_delphi_local_models.py -q -p no:cacheprovider
+        python scripts/check_delphi_local_models.py
+
   type:
     runs-on: ubuntu-latest
     steps:
