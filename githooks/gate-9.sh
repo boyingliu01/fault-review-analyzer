@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # ============================================================================
 # GATE 9: Semgrep SAST Security Scan
 # Detects security vulnerabilities (SQL injection, XSS, etc.) in staged files

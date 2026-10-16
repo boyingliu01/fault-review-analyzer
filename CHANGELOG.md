@@ -6,6 +6,31 @@
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-10-16
+
+### fix(lint): ruff format 门禁红修复——`ef99e55` 提交时未跑格式化（CI lint job 已红）
+
+- `src/rules/engine.py` 两处 `re.search(...)` 调用与
+  `tests/rules/test_issue72_engine_false_positives.py` 三处断言/字符串拼接**本可放进一行**，
+  但保留着折行形态 ⇒ `ruff format --check src/ tests/ scripts/`（CI `lint` job 第 30 行）
+  以 exit 1 失败。**该红灯自 `ef99e55` 起就在 `origin/master` 上**（脏文件不在本批未推送提交里），
+  属"本地只跑 `ruff check`、未跑 `ruff format --check`"造成的漂移。
+- 修复为**纯格式化**，零语义变化；判据：`ruff format --check src/ tests/ scripts/`
+  → `380 files already formatted`（exit 0），`ruff check` 全通过，`tests/rules/` 57 passed。
+
+### fix(gates): 补齐 `githooks/gate-{3,4,7,9}.sh` 的 `# shellcheck shell=bash` 指令
+
+- 按 `AGENTS.md:187` 留的待办（"同族 `githooks/gate-{3,4,7,9}.sh` 同样缺该指令，
+  本次未一并改，下次动它们时补"）补齐。`gate-8.sh` 早已有该指令，此前只有它被核过。
+- 实测效果（逐文件 shellcheck 计数）：`gate-3.sh` 70→**1**、`gate-4.sh` 85→**4**、
+  `gate-7.sh` 46→**1**、`gate-9.sh` 87→**1**，合计 **288→7**；**SC2148 全部消除**
+  （4 份），剩余 7 条均为 info 级（SC2086 ×6 / SC1091 ×1），非 error。
+- ⚠️ **本机 Gate 1 会因此判红，属基线口径问题、不是改动引入的告警**：`.xp-gate/lint-baseline.json`
+  实测是空对象 `{}`（该目录被 `.gitignore:94` 覆盖，是本机状态、不入库），而 Gate 1 的判据是
+  `CURRENT_WARNINGS > BASELINE_WARNINGS`（`pre-commit:1425`）⇒ 变更的 `.sh` 文件上任何非零计数
+  都会阻断，**即便改动把计数从 288 降到 7**。处置口径：确认无新增 error 后
+  `xp-gate baseline reset` 重建基线（钩子 `:1433` 的提示同此）。
+
 ### chore(desensitize): 修复脱敏脚本 CJK 相邻单号与客户中文简称残留
 
 - **A-C2**：单号提取/替换/残差改用 `(?<![0-9])1\d{6,8}(?![0-9])` lookaround（替代 `\b`），
@@ -25,6 +50,26 @@
     报不可漏检）；实测本数据集无 `Music`/`basic` 类英文词，裸扫不产生假阳性，独立复扫 CLEAN。
   - m-B3：`新电` 无条件替换注释改为明确"残差只兜漏替、不兜误替"，纠正原注释"一旦误伤即硬失败"误导。
   - INC 残差左锚与替换侧对齐（`(?<![A-Za-z0-9])INC\s*(\d+)`），消除语义不对称。
+
+### docs(roadmap): 更正 #18 文档漂移 + 登记两处上游 xp-gate 缺陷（v0.20.0）
+
+- **#18 文档漂移更正**（`docs/ROADMAP.md` §7）：该行原写"剩两条仍开：无文本搜索入口、
+  报告不可预览/下载"，但两条**均已实现**——`feat(#18)` 于 **0.8.0** 落地
+  （`CHANGELOG.md:197`），实测 `src/ui/streamlit_app.py:668` 文本搜索框（纯数字按 urId
+  精确匹配）、`:1045` 报告预览 expander、`:1062` `st.download_button`，并有
+  `src/report/single_render.py` 作为 CLI 与 UI 的同源渲染链。原行会让"按面板清债"的人
+  对着已完成的活重复开单。§7 该行已改为三条缺口**均已落地**并注明更正日期。
+- **新增 `docs/ROADMAP.md` §8.2**：登记两项上游 npm 包缺陷（仓库内不可修，含根因与重启条件）——
+  ① `xp-gate check-alignment` 静默失败（#57）**在 v0.20.0 复发**：实测
+  `xp-gate check-alignment --spec <不存在> --output <路径>` 返回 **exit 0 + 零输出 + 无报告**，
+  根因定位到 `bin/xp-gate.js:49-65` 退回 `npx tsx -e "<内联多行>"`（#57 要求的临时 `.mts`
+  写法在包内 0 命中）⇒ `tests/test_gate_alignment_cli.py` 两条锁面测试同时判红
+  （v0.5.1 时为"1 passed 1 skipped"，`CHANGELOG.md:363`）。**测试是对的，不要改它掩盖**；
+  仓库侧补偿 `scripts/check_alignment_evidence.py` 不依赖它，CI 上两条按设计 skip。
+  ② `pre-commit:240` source 的 `lib/python-test-selection.sh` **未随包发布**（包内
+  `hooks/lib/` 只有 6 份，缺该文件及 `coverage-total.sh`/`python-incremental-typecheck.sh`）
+  ⇒ 每次跑钩子都在 stderr 报 `No such file or directory`，且 `select_python_test_strategy`
+  调用无 `|| true` 兜底（`:2422`），智能测试选择降级。
 
 ## [0.9.0] - 2026-10-15
 

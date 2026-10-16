@@ -433,15 +433,11 @@ class RulesEngine:
                         rule.pattern, rule.context_pattern, code_content, rule.flags
                     ):
                         continue
-                elif not re.search(
-                    rule.context_pattern, code_content, rule.flags
-                ):
+                elif not re.search(rule.context_pattern, code_content, rule.flags):
                     continue
             # #72：exclude_pattern 是负向排除——命中即不触发（防 java-001
             # getter 链、java-003 已关闭资源等安全形态误报）。
-            if rule.exclude_pattern and re.search(
-                rule.exclude_pattern, code_content, rule.flags
-            ):
+            if rule.exclude_pattern and re.search(rule.exclude_pattern, code_content, rule.flags):
                 continue
 
             if rule.pattern:

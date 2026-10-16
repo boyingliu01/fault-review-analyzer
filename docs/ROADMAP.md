@@ -200,7 +200,7 @@ lint/mypy/覆盖率面上，合计约 2189 行。它们的共同形态是"当时
 | #2 端到端冒烟（真实数据） | 批次 11 的 CI `smoke` job 是**离线**冒烟：只跑 `gen_sample_fixtures.py` + `align_duplicate_conclusions.py --dry-run` 的内容断言（合成 fixture，假 urId 900001+），**不含** `fault-analyzer fetch/analyze/report` 三件套，更不碰真实 API |
 | #3 ~ #6 人工验收 | 从未执行；关单等于谎称已验收 |
 | #17 复发检测引擎 | 出口已可用（`d1f491a`：修路由遮蔽、事件循环阻塞、静默退化），但算法级缺陷未清 → #38 |
-| #18 Streamlit UI 缺口 | 原四条 AC 实测为"1 达成 / 3 未达成"，已把标题与正文**收窄**成剩余三条。其中**聚类散点图接线（#43）已于 2026-10-02 完成**（`ClusterScatterVisualizer` 进 `src/ui/`，带 `on_select` 联动与 UI 层锁面测试），剩两条仍开：无文本搜索入口、报告不可预览/下载（无 `download_button`） |
+| #18 Streamlit UI 缺口 | 原四条 AC 实测为"1 达成 / 3 未达成"，已把标题与正文**收窄**成剩余三条。三条缺口**均已落地**：**聚类散点图接线（#43）于 2026-10-02 完成**（`ClusterScatterVisualizer` 进 `src/ui/`，带 `on_select` 联动与 UI 层锁面测试）；**文本搜索与报告预览/下载于 0.8.0 完成**（`feat(#18)`，`CHANGELOG.md:197`）——实测 `src/ui/streamlit_app.py:668` 文本搜索框（纯数字按 urId 精确匹配）、`:1045` 报告预览 expander、`:1062` `st.download_button`，且新增 `src/report/single_render.py` 作为 CLI 与 UI 的同源渲染链。⚠️ **本行此前写"剩两条仍开"是文档漂移**（代码已实现而文档未同步，2026-10-16 实测更正）。面板上 #18 的 open 状态应在人工复核 UI 后按面板纪律关单 |
 | #26 skill 封装分发 | 用户明确要求保留为 issue；决策与预研事实已写在其正文 |
 | #27 之后的编号段 | 工程债与缺陷账，本仓库当前主要工作量；**本表故意不写上界**，新立的债直接落在这里 |
 
@@ -227,6 +227,50 @@ lint/mypy/覆盖率面上，合计约 2189 行。它们的共同形态是"当时
 会杀 `count>=50` 的批量删除）或 gitleaks 进程时序有关。**重启条件**：再次出现全量偶发失败时，
 先用 `--basetemp=<仓内目录>` 排除宿主守卫，再抓失败当次的 `result.stdout` 全量输出
 （该测试的断言信息里已经带了 STDOUT，直接看即可）。
+
+### 8.2 🔴 `xp-gate check-alignment` 静默失败**在 v0.20.0 复发**（#57 上游回退，2026-10-16 实测）
+
+**现象（本机实测，可复现）**：`tests/test_gate_alignment_cli.py` 的两条锁面测试**同时判红**
+（v0.5.1 记录的状态是"1 passed 1 skipped"，`CHANGELOG.md:363`）：
+
+```
+$ xp-gate check-alignment --spec ./no-such-spec.yaml --output ./out.json
+EXIT=0            # 且零输出、报告未产出
+```
+
+即 #57 描述的三连（"给了 `--output` 却没写出文件""`tsx` 起不来""specPath 解析失败"
+三者与成功同外观）**在上游重新成立**。`tests/test_gate_alignment_cli.py` 正确地报了红
+—— 它锁的就是 CLI 行为契约，**不要改测试掩盖**。
+
+**根因（已定位到行）**：v0.20.0 的 `bin/xp-gate.js:49-65` 退回 `npx tsx -e "<多行脚本>"`
+内联形态，而 #57 修复记录（该测试模块 docstring）明确把"经 cmd.exe 引号地狱 ⇒ 静默 exit 0"
+列为根因③、要求**改写临时 `.mts`**。实测该包内 `git grep "\.mts\|tmpdir\|tempFile"` 于
+`bin/xp-gate.js` **0 命中** ⇒ 修复已从包里消失（v0.19.x → v0.20.0 回退）。
+
+**影响面（不是"测试红了而已"）**：
+- 本机 pre-push / pre-commit 链路**不依赖**它 —— 仓库侧已有 fail-closed 补偿
+  `scripts/check_alignment_evidence.py`（接在 `githooks/sprint-gate.sh:143` 的 Gate MS Check 4），
+  它独立核对报告存在 / 属于当前规范 / head_commit 在当前线上 / `alignment_status=PASS`。
+- CI **不受影响**：`xp-gate` CLI 不是仓库依赖（`pyproject.toml` 无声明）、CI `setup-env` 不装 npm 包
+  ⇒ `shutil.which("xp-gate")` 为 `None` ⇒ 两条测试 **skip**（skip 在 CI 算绿）。
+- 真正风险是**人工用 `xp-gate check-alignment` 时拿到假绿**：退出码 0、零输出、无报告，
+  与"对齐通过"外观完全一致。
+
+**为什么不在仓库内修**：修复本体在 npm 包（仓库外）。仓库侧可判假的那一半已由上述脚本承担。
+
+**重启条件**：① 上游发布含 tempfile 写法的版本后，重跑两条锁面测试应转绿（判据命令
+`pytest tests/test_gate_alignment_cli.py -q`，宿主无 CLI 时按设计 skip）；
+② 若长期不修，考虑把"本机 xp-gate 版本 + 该 CLI 行为"纳入 `xp-gate doctor` 类自检，
+但**不要在仓库里重写一份 alignment 实现**（那是同族重复实现，见 §10 的形态）。
+
+**⚠️ 第二个上游打包缺陷（同批实测）**：`~/.config/xp-gate/hooks/pre-commit:240` source
+`lib/python-test-selection.sh`（#399 的智能测试选择库），但该文件**在 npm 包内不存在**
+（实测包内 `hooks/lib/` 只有 6 份，缺 `python-test-selection.sh` / `coverage-total.sh` /
+`python-incremental-typecheck.sh`；本机 `~/.config/xp-gate/hooks/lib/` 有 8 份、仍缺前者）。
+后果：每次跑 pre-commit 都在 stderr 打
+`line 240: .../lib/python-test-selection.sh: No such file or directory`，
+且 `select_python_test_strategy`（`pre-commit:2422`）**调用时没有 `|| true` 兜底**，
+`PY_STRATEGY` 落空串 ⇒ 测试选择降级（本机实测未阻断提交，但门禁行为与设计意图不一致）。
 
 ## 9. 统计图表与可解释性归因（#60 删除后的重启条件 · 2026-10-06）
 
