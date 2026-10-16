@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # ============================================================================
 # GATE 7: IaC Security Scanning (Terraform, Kubernetes, Docker)
 # Detects security issues in Infrastructure as Code files

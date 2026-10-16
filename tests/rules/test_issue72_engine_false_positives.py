@@ -16,18 +16,14 @@ from src.rules.engine import RulesEngine
 def _java_rules(code: str) -> set[str]:
     """运行引擎，返回命中的 java-001/003/004 规则 id 集合。"""
     engine = RulesEngine()
-    violations = engine.check(
-        {"development": {"commits": [{"message": "", "diff": code}]}}
-    )
+    violations = engine.check({"development": {"commits": [{"message": "", "diff": code}]}})
     return {v.rule_id for v in violations if v.rule_id in ("java-001", "java-003", "java-004")}
 
 
 class TestJava001ChainNullCheck:
     def test_getter_chain_not_flagged(self):
         """#72：obj.getConfig().getValue() 是约定判空安全的 getter 链，不报。"""
-        assert "java-001" not in _java_rules(
-            'String s = obj.getConfig().getValue();'
-        )
+        assert "java-001" not in _java_rules("String s = obj.getConfig().getValue();")
 
     def test_genuine_chain_still_flagged(self):
         """非 getter 形态的链式调用仍应命中（保留对潜在 NPE 的召回）。"""
@@ -37,20 +33,18 @@ class TestJava001ChainNullCheck:
 class TestJava003ResourceClose:
     def test_bare_resource_without_close_flagged(self):
         """无关闭形态的资源创建仍报 java-003。"""
-        assert "java-003" in _java_rules(
-            'InputStream in = new FileInputStream(file);'
-        )
+        assert "java-003" in _java_rules("InputStream in = new FileInputStream(file);")
 
     def test_try_with_resources_not_flagged(self):
         """已用 try-with-resources 管理，不报 java-003。"""
         assert "java-003" not in _java_rules(
-            'try (InputStream in = new FileInputStream(file)) { read(in); }'
+            "try (InputStream in = new FileInputStream(file)) { read(in); }"
         )
 
     def test_explicit_close_not_flagged(self):
         """有显式 .close()，不报 java-003。"""
         assert "java-003" not in _java_rules(
-            'InputStream in = new FileInputStream(file);\nin.close();'
+            "InputStream in = new FileInputStream(file);\nin.close();"
         )
 
 
@@ -64,15 +58,11 @@ class TestJava004Concurrency:
 
     def test_single_thread_local_collection_not_flagged(self):
         """单线程方法内局部集合不再误报 java-004。"""
-        assert "java-004" not in _java_rules(
-            "List<String> l = new ArrayList<>();"
-        )
+        assert "java-004" not in _java_rules("List<String> l = new ArrayList<>();")
 
     def test_thread_safe_collection_not_flagged(self):
         """new ConcurrentHashMap<>() 不被子串误判为 java-004。"""
-        assert "java-004" not in _java_rules(
-            "Map<String, Object> m = new ConcurrentHashMap<>();"
-        )
+        assert "java-004" not in _java_rules("Map<String, Object> m = new ConcurrentHashMap<>();")
 
     def test_thread_safe_collection_in_concurrent_context_not_flagged(self):
         """即使有并发上下文，线程安全集合也不报（排除优先级最高）。"""
@@ -91,10 +81,11 @@ class TestJava004Concurrency:
         """
         code = (
             "public void singleThreadMethod() {\n"
-            "    List<String> l = new ArrayList<>();\n"      # 单线程局部集合
+            "    List<String> l = new ArrayList<>();\n"  # 单线程局部集合
             "    Map<String, Object> m = new HashMap<>();\n"
             "}\n"
-            + ("\n".join(f"    // filler {i} doNothing();" for i in range(80))) + "\n"
+            + ("\n".join(f"    // filler {i} doNothing();" for i in range(80)))
+            + "\n"
             + "public void parallelMethod() {\n"
             "    ExecutorService pool = Executors.newFixedThreadPool(4);\n"  # 远距离并发信号
             "}\n"
