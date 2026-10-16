@@ -27,7 +27,10 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "output" / "ai_vs_manual_comparison.json"
 OUT_DIR = ROOT / "参赛材料"
 OUT_JSON = OUT_DIR / "批次明细数据_181单_脱敏版.json"
-MAP_DIR = OUT_DIR / "脱敏映射表"
+# 映射表（含真实单号/客户名明文）**不得落在参赛提交载荷目录内**（盲评 A-ARCH-1 Critical）：
+# 放到 `.sprint-state/`（delivery_policy.EXCLUDE_DIRS 已将其排除出交付代码包，目录名语义即
+# "审计记录"，不会随手动打包 `参赛材料/` 外泄）。映射表仅评审存档，供私有 GitHub 审计。
+MAP_DIR = ROOT / ".sprint-state" / "脱敏映射表"
 MAP_JSON = MAP_DIR / "脱敏替换映射表.json"
 MAP_MD = MAP_DIR / "脱敏替换映射表.md"
 
@@ -107,10 +110,11 @@ def _build_brand_map(blob: str) -> list[tuple[re.Pattern[str], str]]:
     ]
 
     # 独立 token 替换。顺序关键（盲评 A-C3 复现后定案）：
-    #   **拉丁 token 必须排在中文 `新电` 之前**。源数据大量 `新电X`（X=Singtel/CLP/email...）
-    #   直接拼接，若先替 `新电` -> `运营商A`，会得到 `运营商ASingtel`，尾随的 `A` 命中拉丁
-    #   token 的左词边界 `(?<![A-Za-z0-9])` 导致 Singtel 等漏替（residual 兜底拦下）。
-    #   拉丁先替 => `新电Singtel` -> `新电运营商A`，`新电` 再替为 `运营商A`（无泄漏，语义正确）。
+    #   **所有拉丁 token（含模块名）必须排在中文 `新电` 之前**。源数据大量 `新电X`
+    #   （X=Singtel/CLP/SIC/email...）直接拼接，若先替 `新电` -> `运营商A`，会得到
+    #   `运营商ASIC`，尾随的 `A` 命中拉丁 token 的左词边界 `(?<![A-Za-z0-9])` 导致
+    #   Singtel/SIC 等漏替（残差兜底拦下，属盲评 A-ARCH-2 复现的顺序副作用）。拉丁先替
+    #   => `新电SIC` -> `新电模块MOD5`，`新电` 再替为 `运营商A`（无泄漏，语义正确）。
     standalone: list[tuple[str, str]] = [
         ("ZSmart", "产品线C"),
         ("Singtel", "运营商A"),
@@ -122,14 +126,15 @@ def _build_brand_map(blob: str) -> list[tuple[re.Pattern[str], str]]:
         ("BXportin", "业务X"),
         ("Hi品牌", "品牌D"),
         ("hi品牌", "品牌D"),
+        # 模块名（ceeSDK/MobileSC/MCCM/DRM/SIC/GCP/COC/CUSTC）同为拉丁 token，
+        # **必须也排在中文 `新电` 之前**（否则 `新电SIC` -> `运营商ASIC` 中 SIC 漏替）。
+        *list(module_placeholders.items()),
         # 纯中文 token（新电信/新电）排在最后；**不能用英文词边界**（CJK 属 `\w`，
         # `新电S` 中 `电` 与 `S` 无 `\b` 边界），且 `新电超时`/`新电故障复盘` 这类中文后续
         # 也要替，故只锚**左中文字符边界**、右不设约束。
         ("新电信", "运营商A"),
         ("新电", "运营商A"),
     ]
-    for name, repl in module_placeholders.items():
-        standalone.append((name, repl))
 
     compiled: list[tuple[re.Pattern[str], str]] = []
     for raw_token, repl in composite + standalone:
@@ -142,7 +147,9 @@ def _build_brand_map(blob: str) -> list[tuple[re.Pattern[str], str]]:
             # 前后可能紧邻英文（新电Singtel）、中文（新电超时）、或处于句中（...功能新电不需要）。
             # CJK 属 `\w`，英文词边界完全失效；即便只锚左中文边界，也会漏掉"…到新电的…"
             # 这类**前一字符是中文**的句中用法。因源数据无 `新电话` 等"新电≠新电信"的反例，
-            # 无条件替换是唯一能全覆盖且无泄漏的方案（残差检查兜底，一旦误伤即硬失败）。
+            # 无条件替换是唯一能全覆盖且无泄漏的方案。注意：残差检查**只兜漏替、不兜误替**——
+            # 若某处本不应替换却被替换，残差无从发现（见下方残差检查注释），故此处取舍必须以
+            # "不误替"为前提，而源数据 `新电` 恒指客户已满足该前提。
             pattern = re.compile(re.escape(raw_token))
         else:
             # 独立拉丁 token 加英文词边界，避免命中普通英文单词子串（Music 含 sic）。
@@ -159,6 +166,11 @@ def _build_brand_map(blob: str) -> list[tuple[re.Pattern[str], str]]:
 def main() -> None:
     if not SRC.exists():
         sys.exit(f"source not found: {SRC}")
+
+    # 机械守卫（盲评 A-ARCH-1 Critical）：映射表（含真实单号明文）**禁止**写入参赛提交载荷
+    # 目录 `参赛材料/` 内——否则一次手动打包 `参赛材料/` 即可把整套脱敏目的完全逆转。
+    if MAP_DIR.is_relative_to(OUT_DIR):
+        sys.exit(f"refusing to write mapping table inside submission dir {OUT_DIR} -> {MAP_DIR}")
 
     with SRC.open(encoding="utf-8") as f:
         data = json.load(f)
@@ -180,8 +192,14 @@ def main() -> None:
         # 同 `_build_ticket_map`：lookaround 而非 `\b`，兼容 CJK 相邻（"同11834534"）。
         raw = re.sub(rf"(?<![0-9]){re.escape(tk)}(?![0-9])", repl, raw)
     for inc, repl in inc_map.items():
-        # 走同一正则（含 `\s*`），避免 `INC 123`（带空格）形态漏替（盲评 M1）。
-        raw = re.sub(rf"INC\s*{re.escape(inc[3:])}\b", repl, raw)
+        # 同一 lookaround 原则（盲评 A-ARCH-3 复现）：INC 是拉丁 token，左锚
+        # `(?<![A-Za-z0-9])`；数字右界用 `(?![0-9])` 而非 `\b`（`\b` 在数字后紧跟
+        # CJK 时失效，如 `INC3761127号`），兼容 `INC 123`（带空格）形态。
+        raw = re.sub(
+            rf"(?<![A-Za-z0-9])INC\s*(?<![0-9]){re.escape(inc[3:])}(?![0-9])",
+            repl,
+            raw,
+        )
 
     sanitized = json.loads(raw)
 
@@ -204,14 +222,24 @@ def main() -> None:
         if tk not in case_map:
             residual.append(f"ticket-shape:{tk}")
     # (2) INC 形态：`INC<数字>`（允许空格），逐一断言已是 EXT- 占位。
-    for inc_num in sorted(set(re.findall(r"INC\s*(\d+)", check_blob)), key=int):
+    #     左锚 `(?<![A-Za-z0-9])` 与替换侧对齐（盲评 A-ARCH-4 复现：旧实现无左锚，
+    #     与替换侧 `(?<![A-Za-z0-9])INC...` 语义不对称，可能把产物里 EXT- 占位误判）。
+    for inc_num in sorted(set(re.findall(r"(?<![A-Za-z0-9])INC\s*(\d+)", check_blob)), key=int):
         residual.append(f"inc-shape:INC{inc_num}")
-    # (3) 全部品牌/模块/客户 token（含中英文形态）。
-    all_brand_tokens = [
+    # (3) 品牌/模块/客户 token 残差：**独立维护一份原始 token 清单，对产物做裸 substring
+    #     扫描**（盲评 A-ARCH-10 复现：旧实现复用替换侧编译后正则，与替换侧**同盲区**——
+    #     替换正则因词边界漏掉的形态，残差同样不命中，fail-closed 保证名存实亡）。
+    #     残差侧刻意**比替换侧更宽**：替换侧对拉丁 token 用 `(?<![A-Za-z0-9])X(?![A-Za-z0-9])`
+    #     精确边界（避免误替普通英文词），残差侧则用裸 substring（`X in blob`），任何形式
+    #     的真实 token 残留（含替换侧边界漏替的 `运营商ASIC` 类形态）都会命中并硬失败。
+    #     方向 fail-closed（宁可误报不可漏检）；实测本数据集无 `Music`/`basic` 等含
+    #     `sic`/`cp` 的普通英文词，裸扫不产生假阳性。单一 token 数据源（下面这份清单与
+    #     `_build_brand_map` 中的 standalone/composite 同源）驱动替换与残差两侧口径。
+    residual_tokens = [
+        "ZSmart",
         "Singtel",
         "GOMO",
         "gomo",
-        "ZSmart",
         "eShopF",
         "CLP",
         "CEG",
@@ -220,18 +248,19 @@ def main() -> None:
         "hi品牌",
         "新电信",
         "新电",
+        "ceeSDK",
+        "MobileSC",
         "MCCM",
+        "DRM",
         "SIC",
         "GCP",
         "COC",
         "CUSTC",
-        "ceeSDK",
-        "MobileSC",
-        "DRM",
     ]
-    for b in all_brand_tokens:
-        if b.lower() in check_blob.lower():
-            residual.append(f"brand:{b}")
+    check_lower = check_blob.lower()
+    for tok in residual_tokens:
+        if tok.lower() in check_lower:
+            residual.append(f"brand:{tok}")
     if "E:\\\\work" in check_blob or "E:\\work" in check_blob:
         residual.append("source_xlsx-path")
     if "iwhalecloud" in check_blob.lower():
