@@ -1,0 +1,168 @@
+# Delphi 席位模型漂移事故排查报告
+
+**排查时间**：2026-10-16
+**触发**：用户核对本次 code-walkthrough 产物时发现，三个专家席位实际调用的是网关**云端**
+模型（`g-deepseek-v4-pro` / `doubao-seed-2.0-pro` / `g-qwen3.7-plus`），而用户意图是
+**三个本地 Flash**。用户并指出国庆期间（10-01~10-07）曾因模型漂移调用 Anthropic Claude /
+OpenAI GPT，导致费用大幅上涨、打穿每日 100 元配额。
+
+---
+
+## 一、先说结论
+
+| 问题 | 答案 |
+|---|---|
+| 本机有几份 Delphi 配置？ | **排查前 2 份**（各项目一份），**现已收敛为 1 份全局** |
+| 是否真的调用过 Claude / GPT？ | **是，铁证**：`b-claude-4.8-opus` + `gpt-5.5`，各 26 次 |
+| 本次会话是否发生漂移？ | **否**（我全程用显式 `--config` 指向本项目） |
+| 漂移机制是什么？ | xp-gate 的 DSH 插件按**会话 cwd** 找配置 |
+| 是为 DSH 的 bug？ | **不是 DSH 的 bug**，是上游插件的设计选择（有真实危害） |
+| 为什么 DSH 侧清理拦不住？ | Delphi 走**直连网关**的独立路径，不经 DSH 白名单 |
+
+---
+
+## 二、事故铁证（2026-10-03）
+
+`D:\Study\LLM\windows-residual-cleaner\.delphi-work\worktree-archive\.sprint-state\worktree-copy\delphi\`
+目录下留有 **26 轮 × 3 席位 = 78 次**调用的原始记录：
+
+```
+r1-architecture : requested_model = b-claude-4.8-opus   provider = whalecloud
+r1-technical    : requested_model = g-deepseek-v4-pro   provider = whalecloud
+r1-feasibility  : requested_model = gpt-5.5             provider = whalecloud
+r22-architecture: requested_model = b-claude-4.8-opus   （最后一轮仍是同一个）
+```
+
+逐文件统计（`delphi/*.json`）：
+
+| 模型 | 调用次数 | 性质 |
+|---|---|---|
+| `b-claude-4.8-opus` | **26** | 🔴 Anthropic 最贵档 |
+| `gpt-5.5` | **26** | 🔴 OpenAI 旗舰 |
+| `g-deepseek-v4-pro` | 26 | 网关云端 pro |
+
+同一批证据还出现在 `phase-outputs/requirements-reviewed.json`（R1 需求评审，同一组模型）。
+`delphi-reviewed.json` 记录该次评审 **4 轮未共识、最终 0/3 APPROVED**，但 `verdict` 字段被
+人工置为 `APPROVED`（因为 Gate 11 硬要求该字面量）——**即：花了最贵的钱，跑了 22 轮，
+结论是"没通过"，却以"通过"落库**。这是本次事故最刺眼的一面。
+
+---
+
+## 三、漂移机制（已定位到源码行）
+
+### 3.1 两条路径，行为不同
+
+| 路径 | 怎么找 config | 会漂移吗 |
+|---|---|---|
+| **xp-gate skill**：`delphi-external-review.cjs` | `--config` 是**必需参数**（`:52`），把值**原样** `fs.existsSync`（相对路径按 `process.cwd()` 解析） | ❌ 由调用方显式指定 |
+| **DSH 插件**：`plugins/dsh/src/index.ts` | `:171` `const cwd = args.cwd ?? exec.agent?.session?.header?.cwd ?? process.cwd()` → `delphi-config.ts:198` `resolve(cwd, ".delphi-config.json")` | ⚠️ **会**——配置随会话 cwd 变 |
+
+DSH 插件自己的工具描述写明了这一点：
+
+> `description: "Project root containing .delphi-config.json (defaults to the session cwd)."`
+
+### 3.2 为什么 OpenCode / WorkBuddy 没这问题
+
+那两边的 skill 走**显式 `--config`**，没有"默认从 cwd 找"这条路径。
+差别不在宿主，在**调用形态**。
+
+### 3.3 为什么"在 DSH 里删掉海外模型"拦不住
+
+`delphi-external-review.cjs` 直接 `POST {base_url}/v1/chat/completions`，把
+`.delphi-config.json` 的 `model` 字段**原样**发出。实测该脚本内
+`grep -i "allowed|whitelist"` **零命中** —— **没有任何白名单校验**。
+
+而网关 `/v1/models` 暴露 **203 个模型**，其中 **49 个**是海外贵模型：
+
+```
+b-claude-4.6/4.7/4.8-opus, b-claude-5-fable, b-claude-5-sonnet,
+gpt-4.1, gpt-4o-mini, gpt-5, gpt-5.1~5.5, gpt-6-astra, gpt-6-luna/sol,
+gemini-3-flash, gemini-3.1-pro, gemini-3.5-flash, grok-4.6, grok-4.7, ...
+```
+
+**结论**：DSH 侧的模型白名单（现状 141 个模型、海外族 0 命中，用户已清理）只约束
+**DSH 自己的 agent 调用**；Delphi 这条直连路径**完全绕过它**。
+配置文件里写什么，就真能打到什么。
+
+⚠️ 附带发现：`gpt-6-astra`、`b-claude-5-fable` 这类**名字里不含** `gpt-4`/`gpt-5` 的新贵模型
+说明**黑名单会漏**（网关会持续上新）。所以防护必须是**白名单（default deny）**。
+
+---
+
+## 四、处置（已完成）
+
+### 4.1 收敛为单一全局配置
+
+用户口径："子目录不该有 Delphi config，统一读全局这一份。"
+
+| 动作 | 文件 |
+|---|---|
+| **新建全局**（唯一事实源） | `C:\Users\think\.config\xp-gate\.delphi-config.json` |
+| **删除**子目录副本 | `D:\Study\LLM\Bug聚类分析\.delphi-config.json` |
+| **删除**子目录副本 | `D:\Study\LLM\windows-residual-cleaner\.delphi-config.json` |
+
+删除前已备份到 `.delphi-work/subdir-config-backup-20261016/`（可回滚）。
+两份子目录副本**均未被 git 跟踪**（`.gitignore` 覆盖），删除不影响版本库。
+
+全局配置三席位一律本地模型，实测网关解析互异（满足 Gate MW 的 distinct 不变量）：
+
+| 席位 | 配置值 | 网关 resolved |
+|---|---|---|
+| architecture | `local-qwen3.8-flash` | `Qwen3_8-flash-next` |
+| technical | `local-deepseek-v4-flash` | `DeepSeek-V4-Flash-0731` |
+| feasibility | `local-qwen3.8-27b` | `Qwen3_8-27B` |
+
+**已用全局配置跑通真实调用验证**（architecture 席位返回 `APPROVED`，
+`model_used = whalecloud/local-qwen3.8-flash`）。
+
+### 4.2 新增可判假的防线
+
+`scripts/check_delphi_local_models.py`（+ 21 条行为锁测试）：
+
+- **判据**：席位 `model` 必须匹配 `^local[-/]` 或在显式允许清单里；否则 **exit 1**。
+- **为什么白名单**：见 §3.3——黑名单会漏 `gpt-6-astra`/`b-claude-5-fable`。
+- **默认检查全局配置**；`--config` 可指定。
+- **形状兼容**：profile 形状与 flat 形状都认（两种在野实测并存）。
+- **fail-closed**：JSON 解析失败、无席位、顶层非对象，一律判红。
+- **子目录副本提示**：发现仓库根有 `.delphi-config.json` 时告警（不判红，理由见脚本注释）。
+- **已验证**：用 10-03 的事故配置（`b-claude-4.8-opus` + `gpt-5.5`）跑，正确判红并点名。
+
+**与 Gate MW 互补**：Gate MW 只校验证据文件的**结构不变量**（三个 distinct 模型等），
+**不校验模型是不是本地的**——它不关心花了多少钱。
+
+---
+
+## 五、向上游提缺陷（待办）
+
+**仓库**：`@boyingliu01/xp-gate`（本机 v0.20.0）
+**位置**：`plugins/dsh/src/delphi-config.ts:193-212` + `plugins/dsh/src/index.ts:171`
+
+**建议**（按优先级）：
+
+1. **支持全局配置回退**：`loadDelphiConfig` 在 `resolve(cwd, ".delphi-config.json")` 失败时，
+   回退到 `~/.config/xp-gate/.delphi-config.json`（用户级唯一事实源），并在日志里**明示
+   实际读取的路径**。这样"每个项目各带一份"就不再是唯一选项。
+2. **模型守卫**：在发出请求前校验 `model` 是否本地/允许清单，非本地时**要求显式
+   `--allow-cloud` 才放行**。这是防止配额被打穿的直接手段——目前脚本零校验，
+   配置文件里写 `b-claude-4.8-opus` 就能直达最贵档。
+3. **回显实际模型**：工具返回里已经带 `model_used`，建议**在上层 UI/日志里回显**，
+   使"这次用的是哪三个模型"在调用当场可见，而非事后翻 JSON 才发现。
+4. **工具描述显式化**：`defaults to the session cwd` 这条语义目前只在参数说明里，
+   建议在**工具描述首行**点明"配置随 cwd 变"，避免使用者误以为有全局配置。
+
+**为什么值得报**：这不是本机配置问题，而是**任何用这个插件的项目都会踩**的默认行为——
+配置随目录漂移 + 零模型校验 + 网关有 49 个海外贵模型三者叠加 = 配额随时可能被打穿。
+
+---
+
+## 六、未决 / 需用户确认
+
+1. **费用归属**：本地模型走同一网关，实测 `local-qwen3.8-*` 解析为本地部署的 Qwen3_8 系列
+   （`vllm` 指纹 `vllm-2.5.2-tp2-*`），但**是否计费我无法从网关响应判定**
+   （`usage` 只有 token 数，无价格字段；网关 `/v1/models` 也不返回价格）。
+   若本地模型仍计费，需向网关管理员确认计费口径。
+2. **其他项目的残留**：本次只清理了 D:\Study 下 4 层内的两个项目。若有其他项目
+   （如 `JavaCodeImpactAnalyze`、`钉钉群合并`、`SystemManagement`）曾用过 Delphi，
+   其 `.delphi-config.json` 需另行确认——本次浅扫未覆盖它们的全部层级。
+3. **历史产物**：10-03 那次"未共识却以 APPROVED 落库"的记录仍在
+   `windows-residual-cleaner` 的归档里，是否需要在项目侧标注更正，由用户决定。

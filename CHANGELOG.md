@@ -8,6 +8,47 @@
 
 ## [0.9.1] - 2026-10-16
 
+### fix(delphi): 席位模型漂移事故排查 + 收敛为全局配置 + 新增本地模型守卫
+
+**事故**：2026-10-03（国庆期间）`windows-residual-cleaner` 的 Delphi 评审，
+architecture 席位配成 `b-claude-4.8-opus`、feasibility 配成 `gpt-5.5`，
+**26 轮 × 3 席位 = 78 次调用**（逐文件实测：Claude 26 次 / GPT 26 次 / 网关 pro 26 次），
+打穿当日 100 元配额，导致全平台无模型可用。该次评审记录显示 **4 轮未共识、最终 0/3
+APPROVED**，但 `verdict` 因 Gate 11 硬要求被置为 `APPROVED` —— 花最贵的钱、跑 22 轮、
+结论是"没通过"却以"通过"落库。详见 `docs/delphi-model-drift-incident.md`。
+
+**为什么 DSH 侧清理拦不住（本次排查的核心发现）**：两条路径行为不同 ——
+① xp-gate skill 的 `delphi-external-review.cjs` 把 `--config` 值原样 `fs.existsSync`
+（相对路径按 `process.cwd()` 解析），**但 `--config` 是必需参数**，不主动找；
+② DSH 插件 `plugins/dsh/src/index.ts:171`
+`const cwd = args.cwd ?? exec.agent?.session?.header?.cwd ?? process.cwd()` →
+`delphi-config.ts:198` `resolve(cwd, ".delphi-config.json")` ⇒ **配置随会话 cwd 漂移**。
+两条路都**零模型白名单校验**（实测脚本内 `allowed|whitelist` 零命中），而网关
+`/v1/models` 暴露 **203 个模型（含 49 个海外贵模型）** ⇒ 配置里写什么就能打到什么。
+DSH 的白名单（现状 141 模型、海外族 0，用户已清理）只约束 DSH 自己的调用，**管不到这条直连路径**。
+OpenCode / WorkBuddy 无此问题，因其 skill 走**显式 `--config`**，差别在调用形态而非宿主。
+
+**处置**：
+- **收敛为单一全局配置**（用户口径"子目录不该有 Delphi config"）：新建
+  `~/.config/xp-gate/.delphi-config.json` 为唯一事实源，删除
+  `Bug聚类分析/.delphi-config.json` 与 `windows-residual-cleaner/.delphi-config.json`
+  （两份均未被 git 跟踪，删除不影响版本库；已备份至 `.delphi-work/subdir-config-backup-20261016/`）。
+- **三席位一律本地模型**（实测网关解析互异，满足 Gate MW distinct 不变量）：
+  `local-qwen3.8-flash`→`Qwen3_8-flash-next` / `local-deepseek-v4-flash`→`DeepSeek-V4-Flash-0731`
+  / `local-qwen3.8-27b`→`Qwen3_8-27B`。已用全局配置跑通真实调用验证。
+- **新增 `scripts/check_delphi_local_models.py`**（+ 21 条行为锁测试，接入 CI `lint` job）：
+  判据是**白名单 default deny**（席位 model 须匹配 `^local[-/]` 或在显式允许清单内），
+  非本地即 **exit 1**。**为什么不用黑名单**：实测网关已有 `gpt-6-astra`、`b-claude-5-fable`
+  等**名字不含** `gpt-4`/`gpt-5` 的新贵模型，黑名单会漏。
+  兼容 profile 与 flat 两种在野配置形状；JSON 解析失败/无席位一律 fail-closed。
+  已用 10-03 事故配置验证：正确判红并点名 `b-claude-4.8-opus` 与 `gpt-5.5`。
+- **已向上游提缺陷建议**（`@boyingliu01/xp-gate`，见报告 §5）：全局配置回退、
+  发请求前模型守卫（非本地需显式 `--allow-cloud`）、回显实际模型、工具描述显式化
+  "配置随 cwd 变"。
+
+**与 Gate MW 的关系**：Gate MW 只校验 `.code-walkthrough-result.json` 的**结构不变量**
+（三个 distinct 模型等），**不校验模型是不是本地的**——它不关心花了多少钱。两者互补。
+
 ### fix(lint): ruff format 门禁红修复——`ef99e55` 提交时未跑格式化（CI lint job 已红）
 
 - `src/rules/engine.py` 两处 `re.search(...)` 调用与

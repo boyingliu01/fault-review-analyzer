@@ -1,0 +1,235 @@
+"""`scripts/check_delphi_local_models.py` 的行为锁。
+
+## 这个测试防的病灶
+
+2026-10-03（国庆期间）实测事故：Delphi 评审的 architecture 席位配成
+`b-claude-4.8-opus`、feasibility 配成 `gpt-5.5`，78 次调用打穿 100 元/天配额，
+全平台无模型可用。
+
+**为什么 DSH 侧的白名单拦不住**：Delphi 走 `delphi-external-review.cjs` 直连
+`{base_url}/v1/chat/completions`，把配置里的 `model` **原样**发出，实测该脚本内
+零白名单校验。DSH 的模型面（用户已清理到 141 个、海外族 0）只约束 DSH 自己的
+agent 调用，对这条直连路径无效。
+
+所以本模块锁的是"**配置文件里出现非本地模型必须判红**"这条可判假的契约。
+这里的每一条断言都能在改坏检查脚本时当场变红，不依赖任何本机状态。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+SCRIPT = REPO_ROOT / "scripts" / "check_delphi_local_models.py"
+
+
+def _load_module() -> Any:
+    """按路径加载脚本模块（`scripts/` 不是包，不能直接 import）。"""
+    spec = importlib.util.spec_from_file_location("check_delphi_local_models", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def checker() -> Any:
+    return _load_module()
+
+
+def _write_profile_config(path: Path, models: dict[str, str]) -> Path:
+    """写一份 profile 形状的配置（`delphi-external-review.cjs` 读的形状）。"""
+    payload = {
+        "active_profile": "default",
+        "profiles": {
+            "default": {
+                "providers": {
+                    "whalecloud": {
+                        "base_url": "https://lab.iwhalecloud.com/gpt-proxy",
+                        "api_key": "${WHALECLOUD_API_KEY}",
+                    }
+                },
+                "experts": {
+                    seat: {"provider": "whalecloud", "model": model}
+                    for seat, model in models.items()
+                },
+            }
+        },
+    }
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def _write_flat_config(path: Path, models: dict[str, str]) -> Path:
+    """写一份扁平形状的配置（`delphi-run.ps1` 读的形状）。"""
+    payload = {
+        "provider": "whalecloud",
+        "providers": {
+            "whalecloud": {
+                "base_url": "https://lab.iwhalecloud.com/gpt-proxy",
+                "api_key": "${WHALECLOUD_API_KEY}",
+            }
+        },
+        "experts": {
+            seat: {"id": f"Expert {seat}", "model": model} for seat, model in models.items()
+        },
+    }
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+LOCAL_THREE = {
+    "architecture": "local-qwen3.8-flash",
+    "technical": "local-deepseek-v4-flash",
+    "feasibility": "local-qwen3.8-27b",
+}
+
+
+class TestLocalModelsPass:
+    """三个本地席位必须放行——否则这个检查会挡住正常使用而被绕过。"""
+
+    def test_profile_shape_all_local_passes(self, checker: Any, tmp_path: Path) -> None:
+        cfg = _write_profile_config(tmp_path / ".delphi-config.json", LOCAL_THREE)
+        ok, lines = checker.check_config(cfg)
+        assert ok is True, "\n".join(lines)
+
+    def test_flat_shape_all_local_passes(self, checker: Any, tmp_path: Path) -> None:
+        """扁平形状也要认——同机实测两种形状并存，漏一种就漏一个入口。"""
+        cfg = _write_flat_config(tmp_path / ".delphi-config.json", LOCAL_THREE)
+        ok, lines = checker.check_config(cfg)
+        assert ok is True, "\n".join(lines)
+
+    def test_absent_config_is_not_a_failure(self, checker: Any, tmp_path: Path) -> None:
+        """`.delphi-config.json` 被 gitignore 覆盖、是本机文件 ⇒ 不存在是合法状态。"""
+        ok, lines = checker.check_config(tmp_path / "nope.json")
+        assert ok is True, "\n".join(lines)
+        assert "不存在" in "\n".join(lines)
+
+
+class TestOverseasModelsBlock:
+    """非本地模型必须判红——这是本检查存在的**全部理由**。"""
+
+    def test_accident_config_is_blocked(self, checker: Any, tmp_path: Path) -> None:
+        """复现 2026-10-03 真实事故配置：Claude Opus + GPT-5.5。"""
+        cfg = _write_profile_config(
+            tmp_path / ".delphi-config.json",
+            {
+                "architecture": "b-claude-4.8-opus",
+                "technical": "g-deepseek-v4-pro",
+                "feasibility": "gpt-5.5",
+            },
+        )
+        ok, lines = checker.check_config(cfg)
+        report = "\n".join(lines)
+        assert ok is False, "10-03 的事故配置必须判红"
+        assert "b-claude-4.8-opus" in report, "报告要点名肇事模型"
+        assert "gpt-5.5" in report
+
+    def test_cloud_pro_with_local_siblings_still_blocks(self, checker: Any, tmp_path: Path) -> None:
+        """两个本地 + 一个云端 pro：**不能**因为"多数是本地"就放行。
+
+        `g-deepseek-v4-pro` 是最容易被误认为"反正也是 deepseek"的一个——
+        它没有 `local-` 前缀，走的是云端计费。
+        """
+        cfg = _write_profile_config(
+            tmp_path / ".delphi-config.json",
+            {
+                "architecture": "local-qwen3.8-flash",
+                "technical": "local-deepseek-v4-flash",
+                "feasibility": "g-deepseek-v4-pro",
+            },
+        )
+        ok, lines = checker.check_config(cfg)
+        assert ok is False, "\n".join(lines)
+        assert "g-deepseek-v4-pro" in "\n".join(lines)
+
+    @pytest.mark.parametrize(
+        "model",
+        [
+            "b-claude-4.8-opus",
+            "claude-4.6-sonnet",
+            "gpt-5.5",
+            "gpt-6-astra",  # 2026-10-16 实测网关新上，名字不含 gpt-4/gpt-5
+            "b-claude-5-fable",
+            "gemini-3.1-pro",
+            "grok-4.7",
+            "g-deepseek-v4-pro",  # 云端 pro，无 local- 前缀
+            "g-qwen3.7-plus",
+            "doubao-seed-2.0-pro",
+        ],
+    )
+    def test_known_expensive_families_blocked(
+        self, checker: Any, tmp_path: Path, model: str
+    ) -> None:
+        """逐族锁：含黑名单抓不到的 `gpt-6-astra` / `b-claude-5-fable`。
+
+        这两条正是"为什么必须白名单而不是黑名单"的证据——它们的名字里
+        没有 `gpt-4`/`gpt-5`，黑名单会漏。白名单（default deny）能抓到。
+        """
+        cfg = _write_profile_config(
+            tmp_path / ".delphi-config.json", {**LOCAL_THREE, "technical": model}
+        )
+        ok, _lines = checker.check_config(cfg)
+        assert ok is False, f"{model} 必须判红"
+
+    def test_malformed_json_blocks(self, checker: Any, tmp_path: Path) -> None:
+        """解析不了 ⇒ 无法证明安全 ⇒ fail-closed（不给"读不动就跳过"的口子）。"""
+        cfg = tmp_path / ".delphi-config.json"
+        cfg.write_text("{ this is not json", encoding="utf-8")
+        ok, _lines = checker.check_config(cfg)
+        assert ok is False
+
+    def test_missing_seats_blocks(self, checker: Any, tmp_path: Path) -> None:
+        """一个席位都没有 ⇒ 判红，而不是静默放行。"""
+        cfg = tmp_path / ".delphi-config.json"
+        cfg.write_text(json.dumps({"active_profile": "x", "profiles": {}}), encoding="utf-8")
+        ok, _lines = checker.check_config(cfg)
+        assert ok is False
+
+
+class TestGlobalConfigIsLocal:
+    """全局配置必须是本地的——这条锁住"本批修复没被回退"。
+
+    2026-10-16 起 Delphi 配置的**唯一事实源**是全局那一份
+    （`~/.config/xp-gate/.delphi-config.json`）；子目录副本已按用户要求清理。
+    """
+
+    def test_global_delphi_config_all_local(self, checker: Any) -> None:
+        cfg = checker.GLOBAL_CONFIG
+        if not cfg.exists():
+            pytest.skip("本机无全局 .delphi-config.json（属本机文件，未纳入版本库）")
+        ok, lines = checker.check_config(cfg)
+        assert ok is True, "全局 Delphi 席位必须全为本地模型：\n" + "\n".join(lines)
+
+    def test_repo_root_should_not_have_local_config(self, checker: Any) -> None:
+        """仓库根的 `.delphi-config.json` 不应存在（用户口径：子目录不该有配置）。
+
+        这条是**提示性**的：脚本对它的存在只告警不判红（理由见脚本
+        `LEGACY_LOCAL_CONFIG` 的注释）。但清理已完成，这里锁住"没长回来"。
+        """
+        legacy = checker.LEGACY_LOCAL_CONFIG
+        assert not legacy.exists(), (
+            f"{legacy} 又出现了。Delphi 配置的唯一事实源是 {checker.GLOBAL_CONFIG}；"
+            "子目录副本会随 cwd 切换而改变席位模型（xp-gate 的 DSH 插件按会话 cwd 找配置）。"
+        )
+
+
+class TestMainExitCodes:
+    """CLI 退出码契约（CI/门禁按退出码判红，不解析输出）。"""
+
+    def test_main_returns_zero_on_all_local(self, checker: Any, tmp_path: Path) -> None:
+        cfg = _write_profile_config(tmp_path / ".delphi-config.json", LOCAL_THREE)
+        assert checker.main(["--config", str(cfg)]) == 0
+
+    def test_main_returns_one_on_overseas(self, checker: Any, tmp_path: Path) -> None:
+        cfg = _write_profile_config(
+            tmp_path / ".delphi-config.json", {**LOCAL_THREE, "architecture": "gpt-5.5"}
+        )
+        assert checker.main(["--config", str(cfg)]) == 1
