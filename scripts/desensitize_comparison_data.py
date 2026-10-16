@@ -53,7 +53,11 @@ def _collect_texts(data: dict) -> list[str]:
 
 
 def _build_ticket_map(blob: str) -> dict[str, str]:
-    real_tickets = sorted(set(re.findall(r"\b1\d{6,8}\b", blob)), key=int)
+    # 单号形态判定用 `(?<![0-9])(?![0-9])` lookaround，**不用 `\b`**：
+    # Python re 的 `\b` 是 `\w`/非`\w` 边界，CJK 汉字属 `\w`，于是"同11834534"里
+    # `同` 与 `1` 之间无词边界 ⇒ 替换/残差双双漏判（盲评 A-C2 复现）。lookaround
+    # 只按数字邻接判定，兼容 CJK 前后文。
+    real_tickets = sorted(set(re.findall(r"(?<![0-9])1\d{6,8}(?![0-9])", blob)), key=int)
     case_map = OrderedDict()
     for i, tk in enumerate(real_tickets, start=1):
         case_map[tk] = f"CASE-{i:04d}"
@@ -69,41 +73,83 @@ def _build_inc_map(blob: str) -> dict[str, str]:
 
 
 def _build_brand_map(blob: str) -> list[tuple[re.Pattern[str], str]]:
-    """Return list of (pattern, replacement). Longest / most specific first."""
-    # Exact-token replacements (word-boundary aware via regex below).
-    tokens: list[tuple[str, str]] = [
-        # ZSmart product-line composite names FIRST (most specific)
-        ("ZSmart_ceeSDK_Product_R9\\.0_Singtel", "产品线C_ceeSDK_R9.0"),
-        ("ZSmart_MobileSC_Singtel_RN_R9\\.0_Singtel", "产品线C_MobileSC_RN_R9.0"),
-        ("ZSmart_MCCM_Product_R9\\.1_Singtel", "产品线C_MCCM_R9.1"),
-        ("ZSmart_DRM_Product_R9\\.0_Singtel", "产品线C_DRM_R9.0"),
-        ("ZSmart_SIC_Product_R9\\.2", "产品线C_SIC_R9.2"),
-        ("ZSmart_GCP_Singtel_R9\\.0", "产品线C_GCP_R9.0"),
-        ("ZSmart_COC_Singtel_R9\\.2", "产品线C_COC_R9.2"),
-        ("ZSmart_CUSTC_Singtel_R9\\.2", "产品线C_CUSTC_R9.2"),
-        ("ZSmart_CUSTC_Core_R9\\.2_Singtel", "产品线C_CUSTC_Core_R9.2"),
+    """Return list of (pattern, replacement). Longest / most specific first.
+
+    占位符**不得内嵌原 token**：脱敏的判据是"外部读者看不出真实业务标识"，若把
+    `CUSTC` 换成 `模块CUSTC` 等于原样保留产品模块缩写（盲评 critical）。故：
+      - 客户 / 品牌 / 产品线 / 模块名 → 无语义序号占位（运营商A、子品牌B、产品线C、
+        品牌D、业务X、产品线F、客户P、客户G、模块MOD1..N）。
+      - 短英文 token（SIC/GCP/COC/DRM/MCCM/CLP/CEG）必须带**词边界**，否则会命中
+        普通英文单词子串（如 `Music` 含 `sic`）；实测源数据中这些 token 全部以独立
+        词形式出现，词边界替换不丢命中。
+    """
+    # 模块名 → 无语义序号占位（与业务无对应关系，映射表里才记录原 token）。
+    module_names = ["ceeSDK", "MobileSC", "MCCM", "DRM", "SIC", "GCP", "COC", "CUSTC"]
+    module_placeholders: dict[str, str] = {
+        name: f"模块MOD{i + 1}" for i, name in enumerate(module_names)
+    }
+
+    # 复合产品名（ZSmart + 模块 + 客户 + 产品线）须整体替换为无语义形式：
+    # 模块名 → 对应序号占位，客户/产品线名 → 通用占位，版本号保留为通用 R9.x。
+    def _composite_repl(module_token: str, extra: str = "") -> str:
+        return f"产品线C_{module_placeholders[module_token]}{extra}"
+
+    composite: list[tuple[str, str]] = [
+        ("ZSmart_ceeSDK_Product_R9.0_Singtel", _composite_repl("ceeSDK") + "_R9.0"),
+        ("ZSmart_MobileSC_Singtel_RN_R9.0_Singtel", _composite_repl("MobileSC") + "_RN_R9.0"),
+        ("ZSmart_MCCM_Product_R9.1_Singtel", _composite_repl("MCCM") + "_R9.1"),
+        ("ZSmart_DRM_Product_R9.0_Singtel", _composite_repl("DRM") + "_R9.0"),
+        ("ZSmart_SIC_Product_R9.2", _composite_repl("SIC") + "_R9.2"),
+        ("ZSmart_GCP_Singtel_R9.0", _composite_repl("GCP") + "_R9.0"),
+        ("ZSmart_COC_Singtel_R9.2", _composite_repl("COC") + "_R9.2"),
+        ("ZSmart_CUSTC_Singtel_R9.2", _composite_repl("CUSTC") + "_R9.2"),
+        ("ZSmart_CUSTC_Core_R9.2_Singtel", _composite_repl("CUSTC") + "_CORE_R9.2"),
+    ]
+
+    # 独立 token 替换。顺序关键（盲评 A-C3 复现后定案）：
+    #   **拉丁 token 必须排在中文 `新电` 之前**。源数据大量 `新电X`（X=Singtel/CLP/email...）
+    #   直接拼接，若先替 `新电` -> `运营商A`，会得到 `运营商ASingtel`，尾随的 `A` 命中拉丁
+    #   token 的左词边界 `(?<![A-Za-z0-9])` 导致 Singtel 等漏替（residual 兜底拦下）。
+    #   拉丁先替 => `新电Singtel` -> `新电运营商A`，`新电` 再替为 `运营商A`（无泄漏，语义正确）。
+    standalone: list[tuple[str, str]] = [
         ("ZSmart", "产品线C"),
-        # Customer / sub-brand
         ("Singtel", "运营商A"),
         ("GOMO", "子品牌B"),
         ("gomo", "子品牌B"),
         ("eShopF", "产品线F"),
-        ("MCCM", "模块M"),
         ("CLP", "客户P"),
         ("CEG", "客户G"),
         ("BXportin", "业务X"),
-        ("SIC", "模块SIC"),
-        ("GCP", "模块GCP"),
-        ("COC", "模块COC"),
-        ("CUSTC", "模块CUSTC"),
-        ("ceeSDK", "模块ceeSDK"),
-        ("MobileSC", "模块MobileSC"),
-        ("DRM", "模块DRM"),
         ("Hi品牌", "品牌D"),
         ("hi品牌", "品牌D"),
+        # 纯中文 token（新电信/新电）排在最后；**不能用英文词边界**（CJK 属 `\w`，
+        # `新电S` 中 `电` 与 `S` 无 `\b` 边界），且 `新电超时`/`新电故障复盘` 这类中文后续
+        # 也要替，故只锚**左中文字符边界**、右不设约束。
+        ("新电信", "运营商A"),
+        ("新电", "运营商A"),
     ]
-    # Compile to case-insensitive regex, keep order.
-    compiled = [(re.compile(re.escape(a), re.IGNORECASE), b) for a, b in tokens]
+    for name, repl in module_placeholders.items():
+        standalone.append((name, repl))
+
+    compiled: list[tuple[re.Pattern[str], str]] = []
+    for raw_token, repl in composite + standalone:
+        # 复合名（含下划线/数字）匹配原字面。
+        if "_" in raw_token or any(c.isdigit() for c in raw_token):
+            pattern = re.compile(re.escape(raw_token), re.IGNORECASE)
+        elif re.fullmatch(r"[\u4e00-\u9fff]+", raw_token):
+            # 纯中文 token（新电信/新电）：**无条件字面替换**，不做任何边界约束。
+            # 理由（盲评 A-C3 复现后实锤）：本数据里 `新电` 恒指客户（新电信/Singtel），
+            # 前后可能紧邻英文（新电Singtel）、中文（新电超时）、或处于句中（...功能新电不需要）。
+            # CJK 属 `\w`，英文词边界完全失效；即便只锚左中文边界，也会漏掉"…到新电的…"
+            # 这类**前一字符是中文**的句中用法。因源数据无 `新电话` 等"新电≠新电信"的反例，
+            # 无条件替换是唯一能全覆盖且无泄漏的方案（残差检查兜底，一旦误伤即硬失败）。
+            pattern = re.compile(re.escape(raw_token))
+        else:
+            # 独立拉丁 token 加英文词边界，避免命中普通英文单词子串（Music 含 sic）。
+            pattern = re.compile(
+                rf"(?<![A-Za-z0-9]){re.escape(raw_token)}(?![A-Za-z0-9])", re.IGNORECASE
+            )
+        compiled.append((pattern, repl))
     return compiled
 
 
@@ -131,9 +177,11 @@ def main() -> None:
         if n:
             print(f"brand[{pat.pattern} -> {repl}] x{n}")
     for tk, repl in case_map.items():
-        raw = re.sub(rf"\b{re.escape(tk)}\b", repl, raw)
+        # 同 `_build_ticket_map`：lookaround 而非 `\b`，兼容 CJK 相邻（"同11834534"）。
+        raw = re.sub(rf"(?<![0-9]){re.escape(tk)}(?![0-9])", repl, raw)
     for inc, repl in inc_map.items():
-        raw = raw.replace(inc, repl)
+        # 走同一正则（含 `\s*`），避免 `INC 123`（带空格）形态漏替（盲评 M1）。
+        raw = re.sub(rf"INC\s*{re.escape(inc[3:])}\b", repl, raw)
 
     sanitized = json.loads(raw)
 
@@ -144,19 +192,53 @@ def main() -> None:
             name = Path(src).name or "source.xlsx"
             sanitized["_summary"]["source_xlsx"] = f"<本机路径已脱敏>/xlsx/leak_defect/{name}"
 
-    # Sanity check: no residual real ticket numbers / brand tokens / path.
+    # Sanity check: no residual real ticket numbers / brand tokens / path / INC.
+    # 残差检查为**形态式扫描**（盲评 A-C2/A-C3）：不是"枚举已知 token 逐个回查"，而是
+    # 扫出产物中所有疑似真实标识形态，逐一断言已被占位。任一命中即硬失败（exit 1）。
     check_blob = json.dumps(sanitized, ensure_ascii=False)
-    residual = []
-    for tk in case_map:
-        if re.search(rf"\b{tk}\b", check_blob):
-            residual.append(f"ticket:{tk}")
-    for b in ["Singtel", "GOMO", "gomo", "ZSmart", "BXportin", "eShopF"]:
+    residual: list[str] = []
+
+    # (1) 单号形态：扫出所有 8-9 位 1 开头数字串（lookaround，兼容 CJK 相邻），
+    #     逐一断言落在 case_map 已替换的占位之外（即产物里不该再有裸真实单号）。
+    for tk in sorted(set(re.findall(r"(?<![0-9])1\d{6,8}(?![0-9])", check_blob)), key=int):
+        if tk not in case_map:
+            residual.append(f"ticket-shape:{tk}")
+    # (2) INC 形态：`INC<数字>`（允许空格），逐一断言已是 EXT- 占位。
+    for inc_num in sorted(set(re.findall(r"INC\s*(\d+)", check_blob)), key=int):
+        residual.append(f"inc-shape:INC{inc_num}")
+    # (3) 全部品牌/模块/客户 token（含中英文形态）。
+    all_brand_tokens = [
+        "Singtel",
+        "GOMO",
+        "gomo",
+        "ZSmart",
+        "eShopF",
+        "CLP",
+        "CEG",
+        "BXportin",
+        "Hi品牌",
+        "hi品牌",
+        "新电信",
+        "新电",
+        "MCCM",
+        "SIC",
+        "GCP",
+        "COC",
+        "CUSTC",
+        "ceeSDK",
+        "MobileSC",
+        "DRM",
+    ]
+    for b in all_brand_tokens:
         if b.lower() in check_blob.lower():
             residual.append(f"brand:{b}")
     if "E:\\\\work" in check_blob or "E:\\work" in check_blob:
         residual.append("source_xlsx-path")
     if "iwhalecloud" in check_blob.lower():
         residual.append("iwhalecloud")
+    if residual:
+        print("\n".join(f"RESIDUAL: {r}" for r in residual), file=sys.stderr)
+        sys.exit(f"脱敏后仍残留敏感 token（{len(residual)} 处），已阻止写出。")
 
     # 4. Write outputs.
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -207,7 +289,8 @@ def main() -> None:
     print(f"tickets mapped : {len(case_map)}  (first: {list(case_map.items())[:3]})")
     print(f"INC mapped     : {len(inc_map)}")
     print(f"brand rules    : {len(brand_rules)}")
-    print(f"residual check : {residual if residual else 'CLEAN'}")
+    # residual 非空会在上面 sys.exit(1)，能走到这里必然 CLEAN。
+    print("residual check : CLEAN")
     print(f"output json    : {OUT_JSON}  ({OUT_JSON.stat().st_size} bytes)")
     print(f"mapping json   : {MAP_JSON}")
     print(f"mapping md     : {MAP_MD}")

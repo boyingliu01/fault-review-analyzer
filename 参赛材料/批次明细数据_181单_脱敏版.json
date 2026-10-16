@@ -1,7 +1,7 @@
 {
   "_summary": {
     "generated_at": "2026-09-06 09:11:09",
-    "source_xlsx": "<本机路径已脱敏>/xlsx/leak_defect/新电泄漏缺陷完整复盘结论.xlsx",
+    "source_xlsx": "<本机路径已脱敏>/xlsx/leak_defect/运营商A泄漏缺陷完整复盘结论.xlsx",
     "total": 181,
     "stage_consistency": {
       "strict": {
@@ -119,7 +119,7 @@
     },
     {
       "urId": "CASE-0002",
-      "title": "子品牌B-业务X 号码为子品牌B的号码接口报错（产品线C_模块DRM_Product_R9.0_运营商A-1024）",
+      "title": "子品牌B-业务X 号码为子品牌B的号码接口报错（产品线C_模块MOD4_R9.0-1024）",
       "product_line": "数渠",
       "manual_stage": "SRS/PRD",
       "manual_reason": "portIn开户涉及多品牌场景需求遗漏，最开始需求只涉及OOTB，只支持品牌D",
@@ -205,7 +205,7 @@
     },
     {
       "urId": "CASE-0005",
-      "title": "新电运营商A - Campaign Canvas 中SELECT节点上传文件后删除按钮无法删除",
+      "title": "运营商A运营商A - Campaign Canvas 中SELECT节点上传文件后删除按钮无法删除",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "基础场景遗漏",
@@ -232,7 +232,7 @@
     },
     {
       "urId": "CASE-0006",
-      "title": "新电运营商A - Campaign Canvas 中SELECT节点上传文件后删除按钮无法删除（产品线C_模块M_Product_R9.1_运营商A-1024）",
+      "title": "运营商A运营商A - Campaign Canvas 中SELECT节点上传文件后删除按钮无法删除（产品线C_模块MOD3_R9.1-1024）",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "异常关闭忽略",
@@ -286,7 +286,7 @@
     },
     {
       "urId": "CASE-0008",
-      "title": "新电运营商A - Coupon Instance只输入Coupon SN 无法查询到已经送给用户的Coupon记录",
+      "title": "运营商A运营商A - Coupon Instance只输入Coupon SN 无法查询到已经送给用户的Coupon记录",
       "product_line": "数渠",
       "manual_stage": "TestCase",
       "manual_reason": "基础场景遗漏",
@@ -346,7 +346,7 @@
     },
     {
       "urId": "CASE-0010",
-      "title": "新电客户P - 子品牌B port in 到hi，在hiapp上set up SIM页面输子品牌B号码做激活，预校验报错",
+      "title": "运营商A客户P - 子品牌B port in 到hi，在hiapp上set up SIM页面输子品牌B号码做激活，预校验报错",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "基础场景遗漏",
@@ -545,10 +545,10 @@
     },
     {
       "urId": "CASE-0017",
-      "title": "子品牌B Mobile- 模块SIC 调用 APENGetMobilePagerNumResult接口的时候需要额外增加 ic_acc_nbr.is_cur_carrier_flag 的判断",
+      "title": "子品牌B Mobile- 模块MOD5 调用 APENGetMobilePagerNumResult接口的时候需要额外增加 ic_acc_nbr.is_cur_carrier_flag 的判断",
       "product_line": "BSS",
       "manual_stage": "",
-      "manual_reason": "模块SIC调用APENGetMobilePagerNumResult接口时仅判断OC传入的MNP Flag，未判断is_cur_carrier_flag，导致Fusion内部子品牌B↔hi互转时错误触发NGNIS通知并报错",
+      "manual_reason": "模块MOD5调用APENGetMobilePagerNumResult接口时仅判断OC传入的MNP Flag，未判断is_cur_carrier_flag，导致Fusion内部子品牌B↔hi互转时错误触发NGNIS通知并报错",
       "manual_improvement": "",
       "ai_main_stage": "编码环节",
       "ai_stage_labels": [
@@ -575,7 +575,7 @@
     },
     {
       "urId": "CASE-0018",
-      "title": "子品牌B-app偶现需要支付pin码（产品线C_模块DRM_Product_R9.0_运营商A-0122）",
+      "title": "子品牌B-app偶现需要支付pin码（产品线C_模块MOD4_R9.0-0122）",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "APP兼容问题",
@@ -605,7 +605,7 @@
     },
     {
       "urId": "CASE-0019",
-      "title": "运营商A邮箱登录,当客户原本默认登录号码active，被terminate，客户下拉刷新白屏（产品线C_模块ceeSDK_Product_R9.0_运营商A-0122）",
+      "title": "运营商A邮箱登录,当客户原本默认登录号码active，被terminate，客户下拉刷新白屏（产品线C_模块MOD1_R9.0-0122）",
       "product_line": "数渠",
       "manual_stage": "TestCase",
       "manual_reason": "边界场景遗漏",
@@ -635,7 +635,7 @@
     },
     {
       "urId": "CASE-0020",
-      "title": "运营商A邮箱登录,当客户原本默认登录号码active，被terminate，客户下拉刷新白屏（产品线C_模块ceeSDK_Product_R9.0_运营商A-0122）",
+      "title": "运营商A邮箱登录,当客户原本默认登录号码active，被terminate，客户下拉刷新白屏（产品线C_模块MOD1_R9.0-0122）",
       "product_line": "数渠",
       "manual_stage": "TestCase",
       "manual_reason": "边界场景遗漏",
@@ -664,7 +664,7 @@
     },
     {
       "urId": "CASE-0021",
-      "title": "新电运营商A - 模块M Points节点赠送积分配置项修改（产品线C_模块M_Product_R9.1_运营商A-0122）",
+      "title": "运营商A运营商A - 模块MOD3 Points节点赠送积分配置项修改（产品线C_模块MOD3_R9.1-0122）",
       "product_line": "数渠",
       "manual_stage": "TestCase",
       "manual_reason": "基础场景遗漏",
@@ -692,7 +692,7 @@
     },
     {
       "urId": "CASE-0022",
-      "title": "[P4] EXT-0001 - unable to publish the coupon upon amendment（产品线C_模块SIC_Product_R9.2_主分支）",
+      "title": "[P4] EXT-0001 - unable to publish the coupon upon amendment（产品线C_模块MOD5_R9.2_主分支）",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "产品历史代码有问题 下架把之前放的优惠卷批次号清掉了",
@@ -748,7 +748,7 @@
     },
     {
       "urId": "CASE-0024",
-      "title": "运营商A cx 日志告警处理(promotion)（产品线C_模块GCP_运营商A_R9.0_主分支）",
+      "title": "运营商A cx 日志告警处理(promotion)（产品线C_模块MOD6_R9.0_主分支）",
       "product_line": "数渠",
       "manual_stage": "HLD",
       "manual_reason": "产品配置项取值产品优化整改，场景验证不充分",
@@ -807,7 +807,7 @@
     },
     {
       "urId": "CASE-0026",
-      "title": "EXT-0002 - GLC 换套餐 送deregister问题（产品线C_模块COC_运营商A_R9.2_主分支）",
+      "title": "EXT-0002 - GLC 换套餐 送deregister问题（产品线C_模块MOD7_R9.2_主分支）",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "原逻辑判断data only套餐的逻辑有问题，默认将新套餐认为是data only，导致切换套餐后送来deregister",
@@ -897,7 +897,7 @@
     },
     {
       "urId": "CASE-0029",
-      "title": "子品牌B-现网portin问题记录（产品线C_模块DRM_Product_R9.0_运营商A-0122）",
+      "title": "子品牌B-现网portin问题记录（产品线C_模块MOD4_R9.0-0122）",
       "product_line": "数渠",
       "manual_stage": "SRS/PRD",
       "manual_reason": "需求及方案考虑不全",
@@ -952,7 +952,7 @@
     },
     {
       "urId": "CASE-0031",
-      "title": "新电 flash message 查询不到，因为查询的时候带了spid=0 的条件（产品线C_模块CUSTC_运营商A_R9.2_主分支）//产品拆单（产品线C_模块CUSTC_Core_R9.2_运营商A-0122）",
+      "title": "运营商A flash message 查询不到，因为查询的时候带了spid=0 的条件（产品线C_模块MOD8_R9.2_主分支）//产品拆单（产品线C_模块MOD8_CORE_R9.2-0122）",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "割接数据问题",
@@ -985,7 +985,7 @@
       "title": "子品牌B-生产开户查询addon 不展示",
       "product_line": "数渠",
       "manual_stage": "Code",
-      "manual_reason": "为了提升查询offer的效率，后端代码使用了并行模式，并行模式中会去取当前登录的渠道，当前登录渠道如果是在主线程里面就能正常获取到3 (APP)，如果是在非主线程取到的就是默认值2 (Web)，新电这边没有上Web，渠道只有3的这个渠道，所以传入渠道2就获取不到对应的offer数。所内正常单线程串行执行，不会复现该问题",
+      "manual_reason": "为了提升查询offer的效率，后端代码使用了并行模式，并行模式中会去取当前登录的渠道，当前登录渠道如果是在主线程里面就能正常获取到3 (APP)，如果是在非主线程取到的就是默认值2 (Web)，运营商A这边没有上Web，渠道只有3的这个渠道，所以传入渠道2就获取不到对应的offer数。所内正常单线程串行执行，不会复现该问题",
       "manual_improvement": "已补充性能压测验证",
       "ai_main_stage": "编码环节",
       "ai_stage_labels": [
@@ -1013,10 +1013,10 @@
     },
     {
       "urId": "CASE-0033",
-      "title": "子品牌B-生产开户查询addon 不展示（产品线C_模块DRM_Product_R9.0_运营商A-0122）",
+      "title": "子品牌B-生产开户查询addon 不展示（产品线C_模块MOD4_R9.0-0122）",
       "product_line": "数渠",
       "manual_stage": "Code",
-      "manual_reason": "为了提升查询offer的效率，后端代码使用了并行模式，并行模式中会去取当前登录的渠道，当前登录渠道如果是在主线程里面就能正常获取到3 (APP)，如果是在非主线程取到的就是默认值2 (Web)，新电这边没有上Web，渠道只有3的这个渠道，所以传入渠道2就获取不到对应的offer数。所内正常单线程串行执行，不会复现该问题",
+      "manual_reason": "为了提升查询offer的效率，后端代码使用了并行模式，并行模式中会去取当前登录的渠道，当前登录渠道如果是在主线程里面就能正常获取到3 (APP)，如果是在非主线程取到的就是默认值2 (Web)，运营商A这边没有上Web，渠道只有3的这个渠道，所以传入渠道2就获取不到对应的offer数。所内正常单线程串行执行，不会复现该问题",
       "manual_improvement": "已补充性能压测验证",
       "ai_main_stage": "编码环节",
       "ai_stage_labels": [
@@ -1042,7 +1042,7 @@
     },
     {
       "urId": "CASE-0034",
-      "title": "新电 现场告警，GLC告警问题，场景优化",
+      "title": "运营商A 现场告警，GLC告警问题，场景优化",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "",
@@ -1069,7 +1069,7 @@
     },
     {
       "urId": "CASE-0035",
-      "title": "账单月份展示不全（产品线C_模块MobileSC_运营商A_RN_R9.0_运营商A-0122）",
+      "title": "账单月份展示不全（产品线C_模块MOD2_RN_R9.0-0122）",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "APP在不同设备的兼容性不足",
@@ -1126,7 +1126,7 @@
     },
     {
       "urId": "CASE-0037",
-      "title": "子品牌B-现网portin问题记录-H5单（产品线C_模块DRM_Product_R9.0_运营商A-0122）",
+      "title": "子品牌B-现网portin问题记录-H5单（产品线C_模块MOD4_R9.0-0122）",
       "product_line": "数渠",
       "manual_stage": "SRS/PRD",
       "manual_reason": "需求及方案考虑不全",
@@ -1355,7 +1355,7 @@
     },
     {
       "urId": "CASE-0045",
-      "title": "新电 hi 品牌订购addon，记录的话单有点问题，eventend time 不对",
+      "title": "运营商A hi 品牌订购addon，记录的话单有点问题，eventend time 不对",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "在查询subs_upp_inst 的时候，存在订购多个offer的情况下，取值会失败，状态未过滤",
@@ -1447,7 +1447,7 @@
     },
     {
       "urId": "CASE-0048",
-      "title": "新电运营商A - Refer a friend领取奖品不发送通知问题修复（产品线C_模块GCP_Product_R9.0_运营商A-0313）",
+      "title": "运营商A运营商A - Refer a friend领取奖品不发送通知问题修复（产品线C_模块MOD6_Product_R9.0_运营商A-0313）",
       "product_line": "数渠",
       "manual_stage": "TestCase",
       "manual_reason": "基础场景遗漏",
@@ -1477,7 +1477,7 @@
     },
     {
       "urId": "CASE-0049",
-      "title": "新电 mnp port out 的时候，如果来了多个port out 请求，nporder 没有校验住",
+      "title": "运营商A mnp port out 的时候，如果来了多个port out 请求，nporder 没有校验住",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "需求补充",
@@ -1507,7 +1507,7 @@
     },
     {
       "urId": "CASE-0050",
-      "title": "新电运营商A - 编辑分享活动前端promotionEventActionList传参有问题（产品线C_模块GCP_Product_R9.0_运营商A-0313）",
+      "title": "运营商A运营商A - 编辑分享活动前端promotionEventActionList传参有问题（产品线C_模块MOD6_Product_R9.0_运营商A-0313）",
       "product_line": "数渠",
       "manual_stage": "TestCase",
       "manual_reason": "基础场景遗漏",
@@ -1540,7 +1540,7 @@
     },
     {
       "urId": "CASE-0051",
-      "title": "V9--模块COC- 表格配置项 business param参数的value值展示依旧是转义字符非正确特殊符号",
+      "title": "V9--模块MOD7- 表格配置项 business param参数的value值展示依旧是转义字符非正确特殊符号",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "ConfigItemManager.java 对配置参数 value 未正确反转义特殊字符，前端 ParamDetail.js 直接显示了原始转义字符串而非实际符号",
@@ -1567,7 +1567,7 @@
     },
     {
       "urId": "CASE-0052",
-      "title": "子品牌B-OC 订单取消场景- DSCM渠道的订单取消场景（产品线C_模块DRM_Product_R9.0_运营商A-0313）",
+      "title": "子品牌B-OC 订单取消场景- DSCM渠道的订单取消场景（产品线C_模块MOD4_R9.0-0313）",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "版本改造导致的新问题引入",
@@ -1626,7 +1626,7 @@
     },
     {
       "urId": "CASE-0054",
-      "title": "创建客户时使用port-in号码建联系人，port-in订单处理时报错（产品线C_模块COC_运营商A_R9.2_运营商A-0313）",
+      "title": "创建客户时使用port-in号码建联系人，port-in订单处理时报错（产品线C_模块MOD7_R9.2_运营商A-0313）",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "MNP的时候，如果Port in 的号码作为联系人号码会被校验住，原来产品的功能",
@@ -1656,7 +1656,7 @@
     },
     {
       "urId": "CASE-0055",
-      "title": "界面或者接口修改客户证件需要调用GLC操作，在调用GLC之前对证件做全量的校验，避免有修改校验不成功但调用了GLC操作（产品线C_模块CUSTC_运营商A_R9.2_运营商A-0313）",
+      "title": "界面或者接口修改客户证件需要调用GLC操作，在调用GLC之前对证件做全量的校验，避免有修改校验不成功但调用了GLC操作（产品线C_模块MOD8_R9.2_运营商A-0313）",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "接口逻辑同界面逻辑不一致，界面是先校验证件类型，再调用GLC，接口是先调用GLC，再校验证件类型，虽然可以同样校验住证件类型，但是GLC侧的证件会不对",
@@ -1687,7 +1687,7 @@
     },
     {
       "urId": "CASE-0056",
-      "title": "子品牌B-app获取config接口异常，前缀应该和项目自身配置保持一致，而不是默认展示60（产品线C_模块DRM_运营商A_R9.0_运营商A-0313）",
+      "title": "子品牌B-app获取config接口异常，前缀应该和项目自身配置保持一致，而不是默认展示60（产品线C_模块MOD4_运营商A_R9.0_运营商A-0313）",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "线网接口限流导致接口获取不到配置项，所内正常场景不会出现此问题，特殊场景测试遗漏",
@@ -1717,7 +1717,7 @@
     },
     {
       "urId": "CASE-0057",
-      "title": "子品牌B-Non Fusion Order Query etopup接口返回慢点击两次Confirm 就会支付两笔（产品线C_模块DRM_Product_R9.0_运营商A-0313）",
+      "title": "子品牌B-Non Fusion Order Query etopup接口返回慢点击两次Confirm 就会支付两笔（产品线C_模块MOD4_R9.0-0313）",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "测试环境接口返回较快，没有遇到返回慢导致的此问题",
@@ -1746,7 +1746,7 @@
     },
     {
       "urId": "CASE-0058",
-      "title": "子品牌B-Non Fusion Order Query etopup接口返回慢点击两次Confirm 就会支付两笔（产品线C_模块DRM_Product_R9.0_运营商A-0313）",
+      "title": "子品牌B-Non Fusion Order Query etopup接口返回慢点击两次Confirm 就会支付两笔（产品线C_模块MOD4_R9.0-0313）",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "测试环境接口返回较快，没有遇到返回慢导致的此问题",
@@ -1832,10 +1832,10 @@
     },
     {
       "urId": "CASE-0061",
-      "title": "job - StandardAddressSynchronization 同步更新的地址信息数据问题修复（产品线C_模块CUSTC_运营商A_R9.2_运营商A-0313）",
+      "title": "job - StandardAddressSynchronization 同步更新的地址信息数据问题修复（产品线C_模块MOD8_R9.2_运营商A-0313）",
       "product_line": "BSS",
       "manual_stage": "",
-      "manual_reason": "地址信息同步到模块DRM的时候，没有针对更新接口做好字段的定义",
+      "manual_reason": "地址信息同步到模块MOD4的时候，没有针对更新接口做好字段的定义",
       "manual_improvement": "增加自动化用例",
       "ai_main_stage": "编码环节",
       "ai_stage_labels": [
@@ -1858,7 +1858,7 @@
     },
     {
       "urId": "CASE-0062",
-      "title": "app上报相对路径没有拼占位符（产品线C_模块MobileSC_Product_RN_R9.0_运营商A-0313）",
+      "title": "app上报相对路径没有拼占位符（产品线C_模块MOD2_Product_RN_R9.0_运营商A-0313）",
       "product_line": "数渠",
       "manual_stage": "HLD",
       "manual_reason": "产品逻辑整改，场景验证不充分",
@@ -1917,7 +1917,7 @@
     },
     {
       "urId": "CASE-0064",
-      "title": "新电运营商A - Coupon Instance菜单查出的日期格式问题（产品线C_ceeAPP_Product_R9.0_运营商A-0313）",
+      "title": "运营商A运营商A - Coupon Instance菜单查出的日期格式问题（产品线C_ceeAPP_Product_R9.0_运营商A-0313）",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "日期格式统一性问题",
@@ -1947,7 +1947,7 @@
     },
     {
       "urId": "CASE-0065",
-      "title": "新电运营商A - UTM短链被点击后未发送MQ给模块M 需要解密再发MQ（产品线C_模块GCP_Product_R9.0_运营商A-0313）",
+      "title": "运营商A运营商A - UTM短链被点击后未发送MQ给模块MOD3 需要解密再发MQ（产品线C_模块MOD6_Product_R9.0_运营商A-0313）",
       "product_line": "数渠",
       "manual_stage": "HLD",
       "manual_reason": "UTM模板支持扩展参数的加密功能，避免客户点击链接看到subsId等信息。\n加密之后影响发送的UTM_LINK_SUBSCRIPTION_TOPIC消息内容，无法解析SUBS_ID。\n新方案未考虑到这个影响点",
@@ -2032,7 +2032,7 @@
     },
     {
       "urId": "CASE-0068",
-      "title": "纯实物订单-- 触发after_payment_advice事件，补充参数servType（产品线C_模块COC_运营商A_R9.2_运营商A-0313）",
+      "title": "纯实物订单-- 触发after_payment_advice事件，补充参数servType（产品线C_模块MOD7_R9.2_运营商A-0313）",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "需求补充",
@@ -2092,7 +2092,7 @@
     },
     {
       "urId": "CASE-0070",
-      "title": "新电项目-运维能力提升-exception management的rest类型需要支持占位符的url处理",
+      "title": "运营商A项目-运维能力提升-exception management的rest类型需要支持占位符的url处理",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "需求补充",
@@ -2120,7 +2120,7 @@
     },
     {
       "urId": "CASE-0071",
-      "title": "新电运营商A - App Push 要支持UTM_LINK宏参数 （产品线C_ceePlat_Product_R9.0_运营商A-0313）",
+      "title": "运营商A运营商A - App Push 要支持UTM_LINK宏参数 （产品线C_ceePlat_Product_R9.0_运营商A-0313）",
       "product_line": "数渠",
       "manual_stage": "SRS/PRD",
       "manual_reason": "utm_link首次商用测试不充分，所内无法端到端测试",
@@ -2152,7 +2152,7 @@
     },
     {
       "urId": "CASE-0072",
-      "title": "新电运营商A - UTM_LINK引用的linkcode 对应link template过期时，应直接中断流程（产品线C_ceePlat_Product_R9.0_运营商A-0313）",
+      "title": "运营商A运营商A - UTM_LINK引用的linkcode 对应link template过期时，应直接中断流程（产品线C_ceePlat_Product_R9.0_运营商A-0313）",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "utm_link首次商用测试不充分",
@@ -2182,7 +2182,7 @@
     },
     {
       "urId": "CASE-0073",
-      "title": "模块GCP短链比对需要将shortlink地址中?及后面的去掉后比对（产品线C_模块GCP_Product_R9.0_运营商A-0313）",
+      "title": "模块MOD6短链比对需要将shortlink地址中?及后面的去掉后比对（产品线C_模块MOD6_Product_R9.0_运营商A-0313）",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "utm_link首次商用测试不充分",
@@ -2213,7 +2213,7 @@
     },
     {
       "urId": "CASE-0074",
-      "title": "模块GCP短链比对需要将shortlink地址中?及后面的去掉后比对-后端（产品线C_模块GCP_Product_R9.0_运营商A-0313）",
+      "title": "模块MOD6短链比对需要将shortlink地址中?及后面的去掉后比对-后端（产品线C_模块MOD6_Product_R9.0_运营商A-0313）",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "utm_link首次商用测试不充分",
@@ -2241,7 +2241,7 @@
     },
     {
       "urId": "CASE-0075",
-      "title": "新电运营商A - UTM_LINK引用的linkcode 对应link template过期时，应直接中断流程// DMC trunk",
+      "title": "运营商A运营商A - UTM_LINK引用的linkcode 对应link template过期时，应直接中断流程// DMC trunk",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "utm_link首次商用测试不充分",
@@ -2269,7 +2269,7 @@
     },
     {
       "urId": "CASE-0076",
-      "title": "新电运营商A - App Push 要支持UTM_LINK宏参数// 前端",
+      "title": "运营商A运营商A - App Push 要支持UTM_LINK宏参数// 前端",
       "product_line": "数渠",
       "manual_stage": "SRS/PRD",
       "manual_reason": "utm_link首次商用测试不充分，所内无法端到端测试",
@@ -2601,7 +2601,7 @@
     },
     {
       "urId": "CASE-0087",
-      "title": "Payment Conter 环节卡单优化//模块COC定制（产品线C_模块COC_运营商A_R9.2_运营商A-0313）",
+      "title": "Payment Conter 环节卡单优化//模块MOD7定制（产品线C_模块MOD7_R9.2_运营商A-0313）",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "订单提交过程中，第三方调用paymentConfirm接口推流程，此时paymentcounter工单还未生成，导致推流程失败",
@@ -2631,7 +2631,7 @@
     },
     {
       "urId": "CASE-0088",
-      "title": "Payment Conter 环节卡单优化//模块COC 产品（产品线C_模块COC_Core_R9.2_运营商A-0313）",
+      "title": "Payment Conter 环节卡单优化//模块MOD7 产品（产品线C_模块MOD7_Core_R9.2_运营商A-0313）",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "订单提交过程中，第三方调用paymentConfirm接口推流程，此时paymentcounter工单还未生成，导致推流程失败",
@@ -2661,7 +2661,7 @@
     },
     {
       "urId": "CASE-0089",
-      "title": "运营商A RetailerAPP 交易日志查询报错（产品线C_模块COC_运营商A_R9.2_主分支）",
+      "title": "运营商A RetailerAPP 交易日志查询报错（产品线C_模块MOD7_R9.2_主分支）",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "引入单HLD已经提醒有性能问题，实际上项目还是使用了该功能",
@@ -2784,10 +2784,10 @@
     },
     {
       "urId": "CASE-0093",
-      "title": "运营商A 模块SIC coupon file上传时校验pinCode长度（产品线C_模块SIC_Product_R9.2_运营商A-0313）",
+      "title": "运营商A 模块MOD5 coupon file上传时校验pinCode长度（产品线C_模块MOD5_R9.2_运营商A-0313）",
       "product_line": "BSS",
       "manual_stage": "",
-      "manual_reason": "没有考虑到新电的pinCode会那么长",
+      "manual_reason": "没有考虑到运营商A的pinCode会那么长",
       "manual_improvement": "",
       "ai_main_stage": "编码环节",
       "ai_stage_labels": [
@@ -2810,7 +2810,7 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0094",
+      "urId": "CASE-0095",
       "title": "[Hi! Postpaid Consumer (Mobile)] Annual PenTest: Sensitive information disclosure [iOS] [Android]",
       "product_line": "数渠",
       "manual_stage": "流程",
@@ -2838,7 +2838,7 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0095",
+      "urId": "CASE-0096",
       "title": "[Hi! Postpaid Consumer (Mobile)] Annual PenTest: M03—Coupon Id enumeration [iOS] [Android]",
       "product_line": "数渠",
       "manual_stage": "流程",
@@ -2867,7 +2867,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0096",
+      "urId": "CASE-0097",
       "title": "[Hi! Postpaid Consumer (Mobile)] Annual PenTest: M04—Lack of Input Validation [iOS] [Android]",
       "product_line": "数渠",
       "manual_stage": "流程",
@@ -2895,7 +2895,7 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0097",
+      "urId": "CASE-0098",
       "title": "[Hi! Postpaid Consumer (Mobile)] Annual PenTest: M05—Username Enumeration [iOS] [Android]",
       "product_line": "数渠",
       "manual_stage": "流程",
@@ -2922,7 +2922,7 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0098",
+      "urId": "CASE-0099",
       "title": "[Hi! Postpaid Consumer (Mobile)] Annual PenTest: M10—Sensitive Data Leakage Via Log Files [Android]",
       "product_line": "数渠",
       "manual_stage": "流程",
@@ -2950,7 +2950,7 @@
       "n_standard_matches": 4
     },
     {
-      "urId": "CASE-0099",
+      "urId": "CASE-0100",
       "title": "[Hi! Postpaid Consumer (Mobile)] Annual PenTest: M11—Sensitive Information Exposed through Local Files [iOS] [Android]",
       "product_line": "数渠",
       "manual_stage": "流程",
@@ -2977,7 +2977,7 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0100",
+      "urId": "CASE-0101",
       "title": "[Hi! Postpaid Consumer (Mobile)] Annual PenTest: M12—Excessive Application Permissions [iOS] [Android]",
       "product_line": "数渠",
       "manual_stage": "流程",
@@ -3005,7 +3005,7 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0101",
+      "urId": "CASE-0102",
       "title": "修改订单寄送地址、传给crm的adddressName取值修改-- spi接口",
       "product_line": "数渠",
       "manual_stage": "Code",
@@ -3031,7 +3031,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0102",
+      "urId": "CASE-0103",
       "title": "子品牌B Redemption Management菜单批量导出重复问题修复",
       "product_line": "BSS",
       "manual_stage": "",
@@ -3061,8 +3061,8 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0103",
-      "title": "子品牌B 换号port in流程失效（产品线C_模块COC_运营商A_R9.2_运营商A-0508）",
+      "urId": "CASE-0104",
+      "title": "子品牌B 换号port in流程失效（产品线C_模块MOD7_R9.2_运营商A-0508）",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "FBF提升改造的影响了项目上的逻辑",
@@ -3090,7 +3090,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0104",
+      "urId": "CASE-0105",
       "title": "子品牌B 标准配置包配置维护",
       "product_line": "BSS",
       "manual_stage": "",
@@ -3118,8 +3118,8 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0105",
-      "title": "升级firebase 的SDK 库（产品线C_模块MobileSC_运营商A_RN_R9.0_运营商A-0508）",
+      "urId": "CASE-0106",
+      "title": "升级firebase 的SDK 库（产品线C_模块MOD2_RN_R9.0-0508）",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "未做加签安装包测试",
@@ -3145,8 +3145,8 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0106",
-      "title": "升级firebase 的SDK 库-hi（产品线C_模块MobileSC_运营商A_RN_R9.0_运营商A-0508）",
+      "urId": "CASE-0107",
+      "title": "升级firebase 的SDK 库-hi（产品线C_模块MOD2_RN_R9.0-0508）",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "未做加签安装包测试",
@@ -3172,7 +3172,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0107",
+      "urId": "CASE-0108",
       "title": "[P4] EXT-0011 - Fusion 子品牌B: 360 View OTP Dropdown List Showing Inconsistent Mobile Numbers",
       "product_line": "BSS",
       "manual_stage": "",
@@ -3200,7 +3200,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0108",
+      "urId": "CASE-0109",
       "title": "子品牌B topic：CRM_SUBSCRIBER_UPDATE 相关规则下线",
       "product_line": "BSS",
       "manual_stage": "",
@@ -3232,7 +3232,7 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0109",
+      "urId": "CASE-0110",
       "title": "hi 的live person 接口方法调用失败",
       "product_line": "数渠",
       "manual_stage": "环境",
@@ -3258,8 +3258,8 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0110",
-      "title": "hi 的live person 接口方法调用失败（产品线C_模块MobileSC_运营商A_RN_R9.0_运营商A-0508）",
+      "urId": "CASE-0111",
+      "title": "hi 的live person 接口方法调用失败（产品线C_模块MOD2_RN_R9.0-0508）",
       "product_line": "数渠",
       "manual_stage": "环境",
       "manual_reason": "转入人工客服所内无验证条件，调用的是第三方的API从上线一直有问题",
@@ -3284,11 +3284,11 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0111",
+      "urId": "CASE-0112",
       "title": "子品牌B order entry 跳转360页面，OTP验证默认展示contact number",
       "product_line": "BSS",
       "manual_stage": "",
-      "manual_reason": "同CASE-0121",
+      "manual_reason": "同CASE-0122",
       "manual_improvement": "",
       "ai_main_stage": "需求环节",
       "ai_stage_labels": [
@@ -3313,7 +3313,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0112",
+      "urId": "CASE-0113",
       "title": "子品牌B-esim开户 占用号码要在otp输入之前",
       "product_line": "数渠",
       "manual_stage": "HLD",
@@ -3343,8 +3343,8 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0113",
-      "title": "子品牌B-esim开户 占用号码要在otp输入之前（产品线C_模块DRM_运营商A_R9.0_运营商A-0508）",
+      "urId": "CASE-0114",
+      "title": "子品牌B-esim开户 占用号码要在otp输入之前（产品线C_模块MOD4_运营商A_R9.0_运营商A-0508）",
       "product_line": "数渠",
       "manual_stage": "HLD",
       "manual_reason": "方案考虑不全",
@@ -3373,8 +3373,8 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0114",
-      "title": "新电运营商A - Hi App 推送Push 展示问题修复（产品线C_模块MobileSC_运营商A_RN_R9.0_运营商A-0508）",
+      "urId": "CASE-0115",
+      "title": "运营商A运营商A - Hi App 推送Push 展示问题修复（产品线C_模块MOD2_RN_R9.0-0508）",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "所内无法端到端测试",
@@ -3401,7 +3401,7 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0115",
+      "urId": "CASE-0116",
       "title": "[P4] EXT-0010 Order Didnt Go Through page",
       "product_line": "BSS",
       "manual_stage": "",
@@ -3430,7 +3430,7 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0116",
+      "urId": "CASE-0117",
       "title": "客户G，后端兼容前端用户手动添加宏变量的情况，将宏变量参数值兼容处理（产品线C_ceePlat_Product_R9.0_运营商A-0508）",
       "product_line": "数渠",
       "manual_stage": "SRS/PRD",
@@ -3458,7 +3458,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0117",
+      "urId": "CASE-0118",
       "title": "template 使用inbox 和app push 类型配合utm link 使用问题汇总",
       "product_line": "数渠",
       "manual_stage": "SRS/PRD",
@@ -3492,7 +3492,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0118",
+      "urId": "CASE-0119",
       "title": "区分IDD账本（产品线C_ceeAPP_运营商A_R9.0_主分支）",
       "product_line": "数渠",
       "manual_stage": "SRS/PRD",
@@ -3520,7 +3520,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0119",
+      "urId": "CASE-0120",
       "title": "区分IDD账本",
       "product_line": "数渠",
       "manual_stage": "SRS/PRD",
@@ -3547,7 +3547,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0120",
+      "urId": "CASE-0121",
       "title": "page builder上传超过750的图片裁剪页面图片空白（产品线C_ceePlat_Product_R9.0_运营商A-0508）",
       "product_line": "数渠",
       "manual_stage": "Code",
@@ -3574,8 +3574,8 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0121",
-      "title": "子品牌B order entry 跳转360页面，OTP验证默认展示contact number（产品线C_模块CUSTC_运营商A_R9.2_运营商A-0508）",
+      "urId": "CASE-0122",
+      "title": "子品牌B order entry 跳转360页面，OTP验证默认展示contact number（产品线C_模块MOD8_R9.2_运营商A-0508）",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "1.补充checklist，job扫描，SQL查询，考虑状态限制，比如：subs_upp_inst,prod,order_item,cust_order,deliver_order\n2.增加需求单code，在Edo提单的时候对于同一类的需要明确需求code",
@@ -3603,11 +3603,11 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0122",
+      "urId": "CASE-0123",
       "title": "子品牌B 订单使用多个优惠券，order query菜单导出数据重复",
       "product_line": "BSS",
       "manual_stage": "",
-      "manual_reason": "同CASE-0123",
+      "manual_reason": "同CASE-0124",
       "manual_improvement": "",
       "ai_main_stage": "编码环节",
       "ai_stage_labels": [
@@ -3629,8 +3629,8 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0123",
-      "title": "子品牌B 订单使用多个优惠券，order query菜单导出数据重复（产品线C_模块COC_Core_R9.2_运营商A-0508）",
+      "urId": "CASE-0124",
+      "title": "子品牌B 订单使用多个优惠券，order query菜单导出数据重复（产品线C_模块MOD7_Core_R9.2_运营商A-0508）",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "产品Oracle修改了，但是没有改Mysql",
@@ -3655,8 +3655,8 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0124",
-      "title": "[P4] EXT-0012 - 子品牌B Mobile  \"Cancellation of New Connection MNP Orders in Waiting for Payment Status（产品线C_模块COC_运营商A_R9.2_主分支）",
+      "urId": "CASE-0125",
+      "title": "[P4] EXT-0012 - 子品牌B Mobile  \"Cancellation of New Connection MNP Orders in Waiting for Payment Status（产品线C_模块MOD7_R9.2_主分支）",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "需求变更",
@@ -3685,7 +3685,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0125",
+      "urId": "CASE-0126",
       "title": "[P4] EXT-0012 - 子品牌B Mobile  \"Cancellation of New Connection MNP Orders in Waiting for Payment Status",
       "product_line": "BSS",
       "manual_stage": "",
@@ -3715,8 +3715,8 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0126",
-      "title": "子品牌B BB-对于已经有流水的订单，做cancel order生成新的费用，收银台页面不允许对cancel order产生的这笔费用做waiver操作（产品线C_模块COC_运营商A_R9.2_运营商A-0508）",
+      "urId": "CASE-0127",
+      "title": "子品牌B BB-对于已经有流水的订单，做cancel order生成新的费用，收银台页面不允许对cancel order产生的这笔费用做waiver操作（产品线C_模块MOD7_R9.2_运营商A-0508）",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "需求变更",
@@ -3746,7 +3746,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0127",
+      "urId": "CASE-0128",
       "title": "生物识别指纹登录，打开短链就会报错：Invalid token（产品线C_WebSC_运营商A_R9.0_运营商A-0508）",
       "product_line": "数渠",
       "manual_stage": "Code",
@@ -3776,7 +3776,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0128",
+      "urId": "CASE-0129",
       "title": "创意中配置多个短链时， 客户G解析短链赋值成一个了",
       "product_line": "数渠",
       "manual_stage": "HLD",
@@ -3806,7 +3806,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0129",
+      "urId": "CASE-0130",
       "title": "运营商A 创意模版为email时，选择html builder后配置UTM_LINK的运行态解析问题",
       "product_line": "数渠",
       "manual_stage": "SRS/PRD",
@@ -3836,8 +3836,8 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0130",
-      "title": "iOS在已经打开的情况下，DEEPLINK不生效，杀掉APP，Deeplink生效-子品牌B（产品线C_模块MobileSC_运营商A_RN_R9.0_运营商A-0508）",
+      "urId": "CASE-0131",
+      "title": "iOS在已经打开的情况下，DEEPLINK不生效，杀掉APP，Deeplink生效-子品牌B（产品线C_模块MOD2_RN_R9.0-0508）",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "代码少了热启动的deeplink的处理 只处理了冷启动；iOS测试场景遗漏",
@@ -3864,7 +3864,7 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0131",
+      "urId": "CASE-0132",
       "title": "[P4] EXT-0013 MIMP3 - Unable to allocate Sim to Distributor Sales",
       "product_line": "BSS",
       "manual_stage": "",
@@ -3893,7 +3893,7 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0132",
+      "urId": "CASE-0133",
       "title": "换卡选择发货方式没有默认地址限制不允许提交",
       "product_line": "数渠",
       "manual_stage": "Code",
@@ -3922,7 +3922,7 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0133",
+      "urId": "CASE-0134",
       "title": "子品牌B-DISSA000001安卓Retail eload Transfer 可以重复选择Account",
       "product_line": "数渠",
       "manual_stage": "SRS/PRD",
@@ -3950,11 +3950,11 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0134",
+      "urId": "CASE-0135",
       "title": "mnp retry功能",
       "product_line": "BSS",
       "manual_stage": "",
-      "manual_reason": "现网存在在app和portal那个地方两个人同时去retry mnp业务的操作，会导致请求mnp两次，导致mnpgateway这个订单异常，后续在这个<历史单号>单子上做了并发预防的逻辑，以及np order状态的限制。但是retry时候状态的限制也影响影响到了自动retry的逻辑。",
+      "manual_reason": "现网存在在app和portal那个地方两个人同时去retry mnp业务的操作，会导致请求mnp两次，导致mnpgateway这个订单异常，后续在这个CASE-0094单子上做了并发预防的逻辑，以及np order状态的限制。但是retry时候状态的限制也影响影响到了自动retry的逻辑。",
       "manual_improvement": "",
       "ai_main_stage": "编码环节",
       "ai_stage_labels": [
@@ -3977,8 +3977,8 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0135",
-      "title": "新电 Crash log分析-CX APP",
+      "urId": "CASE-0136",
+      "title": "运营商A Crash log分析-CX APP",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "定期分析上报给GA的日志，有闪退的进行治理",
@@ -4013,8 +4013,8 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0136",
-      "title": "新电 Crash log分析-BX APP",
+      "urId": "CASE-0137",
+      "title": "运营商A Crash log分析-BX APP",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "定期分析上报给GA的日志，有闪退的进行治理",
@@ -4049,11 +4049,11 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0137",
+      "urId": "CASE-0138",
       "title": "mnp retry功能",
       "product_line": "BSS",
       "manual_stage": "",
-      "manual_reason": "同CASE-0134",
+      "manual_reason": "同CASE-0135",
       "manual_improvement": "",
       "ai_main_stage": "需求环节",
       "ai_stage_labels": [
@@ -4076,7 +4076,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0138",
+      "urId": "CASE-0139",
       "title": "[P4] EXT-0016-MNP order stuck at \"SEND OUT\" after \"MNP Receive CAN Request\", no option to retry--分支",
       "product_line": "BSS",
       "manual_stage": "",
@@ -4106,7 +4106,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0139",
+      "urId": "CASE-0140",
       "title": "[P3] EXT-0018 - Port In Error",
       "product_line": "BSS",
       "manual_stage": "",
@@ -4134,8 +4134,8 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0140",
-      "title": "并发情况下话单数据错乱（产品线C_模块COC_运营商A_R9.2_运营商A-0508）",
+      "urId": "CASE-0141",
+      "title": "并发情况下话单数据错乱（产品线C_模块MOD7_R9.2_运营商A-0508）",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "增加到checklist中，如果涉及到冷热库分离的时候，会导致获取到的DAO对象有问题，需要同步到周云",
@@ -4161,7 +4161,7 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0141",
+      "urId": "CASE-0142",
       "title": "运营商A 创意模版为email时，选择html builder后配置UTM_LINK的运行态解析问题（产品线C_ceePlat_Product_R9.0_运营商A-0508）",
       "product_line": "数渠",
       "manual_stage": "SRS/PRD",
@@ -4192,11 +4192,11 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0142",
+      "urId": "CASE-0143",
       "title": "物流状态变更，未给用户发通知",
       "product_line": "BSS",
       "manual_stage": "",
-      "manual_reason": "同CASE-0151",
+      "manual_reason": "同CASE-0152",
       "manual_improvement": "",
       "ai_main_stage": "编码环节",
       "ai_stage_labels": [
@@ -4220,8 +4220,8 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0143",
-      "title": "模块GCP 短链转长链，需将schemaurl作为最后的参数",
+      "urId": "CASE-0144",
+      "title": "模块MOD6 短链转长链，需将schemaurl作为最后的参数",
       "product_line": "数渠",
       "manual_stage": "HLD",
       "manual_reason": "utm_link首次商用测试不充分",
@@ -4248,7 +4248,7 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0144",
+      "urId": "CASE-0145",
       "title": "apppush创意 button需支持跳转到utmlink短链",
       "product_line": "数渠",
       "manual_stage": "SRS/PRD",
@@ -4281,11 +4281,11 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0145",
+      "urId": "CASE-0146",
       "title": "[P4] EXT-0019 - when NLT is down/ timeout, customer is not able to move to Eform  after X mins.",
       "product_line": "电商",
       "manual_stage": "SRS/PRD",
-      "manual_reason": "第三方宕机，新电超时时间过短导致业务层面阻塞",
+      "manual_reason": "第三方宕机，运营商A超时时间过短导致业务层面阻塞",
       "manual_improvement": "1. 优化第三方依赖异常场景的 UI 展示逻辑，增加友好的兜底提示和降级方案；\n2. 针对所有外部依赖的异常场景做全面排查，补充对应的兜底提示；\n3. 补充完善异常场景的 UI 设计规范，明确各类异常的展示规则；\n4. 补充测试用例，增加异常场景的 UI 展示断言。",
       "ai_main_stage": "编码环节",
       "ai_stage_labels": [
@@ -4311,11 +4311,11 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0146",
+      "urId": "CASE-0147",
       "title": "[P4] EXT-0019 - when NLT is down/ timeout, customer is not able to move to Eform  after X mins.（产品线C_产品线F_Product_R9.0_运营商A-0508）",
       "product_line": "电商",
       "manual_stage": "SRS/PRD",
-      "manual_reason": "第三方宕机，新电超时时间过短导致业务层面阻塞",
+      "manual_reason": "第三方宕机，运营商A超时时间过短导致业务层面阻塞",
       "manual_improvement": "1. 优化第三方依赖异常场景的 UI 展示逻辑，增加友好的兜底提示和降级方案；\n2. 针对所有外部依赖的异常场景做全面排查，补充对应的兜底提示；\n3. 补充完善异常场景的 UI 设计规范，明确各类异常的展示规则；\n4. 补充测试用例，增加异常场景的 UI 展示断言。",
       "ai_main_stage": "编码环节",
       "ai_stage_labels": [
@@ -4341,7 +4341,7 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0147",
+      "urId": "CASE-0148",
       "title": "apppush创意 button需支持跳转到utmlink短链【后端】（产品线C_ceePlat_Product_R9.0_运营商A-0508）",
       "product_line": "数渠",
       "manual_stage": "SRS/PRD",
@@ -4370,7 +4370,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0148",
+      "urId": "CASE-0149",
       "title": "[P4] EXT-0010 Order Didnt Go Through page",
       "product_line": "BSS",
       "manual_stage": "",
@@ -4400,7 +4400,7 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0149",
+      "urId": "CASE-0150",
       "title": "[P4] EXT-0015 - Distributor rep trf 1 x $1500 but trf to retaoker was 2 x within 8s",
       "product_line": "数渠",
       "manual_stage": "SRS/PRD",
@@ -4429,8 +4429,8 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0150",
-      "title": "[P4] EXT-0014-#子品牌B / Line Pause / <外部单号>",
+      "urId": "CASE-0151",
+      "title": "[P4] EXT-0014-#子品牌B / Line Pause / 98233100",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "同CASE-0090",
@@ -4461,7 +4461,7 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0151",
+      "urId": "CASE-0152",
       "title": "[P4] EXT-0021-[High Impact] Verification of 子品牌B SMS Delivery Records",
       "product_line": "BSS",
       "manual_stage": "",
@@ -4489,7 +4489,7 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0152",
+      "urId": "CASE-0153",
       "title": "[P3] EXT-0018 - Port In Error",
       "product_line": "BSS",
       "manual_stage": "",
@@ -4519,7 +4519,7 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0153",
+      "urId": "CASE-0154",
       "title": "[P4] EXT-0022 [Azure-Database] cpu_percent is 91% on resourceName=运营商A-sg-cbs-fscr-od-prd-sea-mysql-flex-01",
       "product_line": "BSS",
       "manual_stage": "",
@@ -4547,8 +4547,8 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0154",
-      "title": "EXT-0020 取消订单二次支付成功，发送给客户的支付提醒使用的卡与实际支付的卡不一致（产品线C_模块COC_Core_R9.2_运营商A-0508）",
+      "urId": "CASE-0155",
+      "title": "EXT-0020 取消订单二次支付成功，发送给客户的支付提醒使用的卡与实际支付的卡不一致（产品线C_模块MOD7_Core_R9.2_运营商A-0508）",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "产品Oracle修改了，但是没有改Mysql",
@@ -4574,7 +4574,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0155",
+      "urId": "CASE-0156",
       "title": "MNP接口性能优化",
       "product_line": "BSS",
       "manual_stage": "",
@@ -4602,7 +4602,7 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0156",
+      "urId": "CASE-0157",
       "title": "MNP接口性能优化//0508",
       "product_line": "BSS",
       "manual_stage": "",
@@ -4630,7 +4630,7 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0157",
+      "urId": "CASE-0158",
       "title": "运营商A 创意模版为email时，选择html builder 编辑问题——CMS前端（产品线C_ceePlat_Product_R9.0_主分支）（产品线C_ceePlat_Product_R9.0_运营商A-0508）",
       "product_line": "数渠",
       "manual_stage": "TestCase",
@@ -4658,8 +4658,8 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0158",
-      "title": "SMS发送utm短链， 模块M缓存写入未去重，活动运行缓慢（产品线C_模块M_Product_R9.1_运营商A-0508）",
+      "urId": "CASE-0159",
+      "title": "SMS发送utm短链， 模块MOD3缓存写入未去重，活动运行缓慢（产品线C_模块MOD3_R9.1-0508）",
       "product_line": "数渠",
       "manual_stage": "Code",
       "manual_reason": "utm_link首次商用测试不充分",
@@ -4686,8 +4686,8 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0159",
-      "title": "新电email客户登录看不到站内信问题修复-- 客户P接口",
+      "urId": "CASE-0160",
+      "title": "运营商Aemail客户登录看不到站内信问题修复-- 客户P接口",
       "product_line": "数渠",
       "manual_stage": "HLD",
       "manual_reason": "方案设计遗漏，需求尽量描述完善，避免 PR 无法识别具体场景",
@@ -4714,8 +4714,8 @@
       "n_standard_matches": 3
     },
     {
-      "urId": "CASE-0160",
-      "title": "新电 renew offer 的时候，如果存在promotion 会报错",
+      "urId": "CASE-0161",
+      "title": "运营商A renew offer 的时候，如果存在promotion 会报错",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "异常场景考虑不全，没有考虑到现场会在对影子包进行配置promtion",
@@ -4743,7 +4743,7 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0161",
+      "urId": "CASE-0162",
       "title": "apppush创意 button需支持跳转到utmlink短链",
       "product_line": "数渠",
       "manual_stage": "SRS/PRD",
@@ -4772,7 +4772,7 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0162",
+      "urId": "CASE-0163",
       "title": "子品牌B-买包对接第三方返回慢l loading时不能返回",
       "product_line": "数渠",
       "manual_stage": "HLD",
@@ -4802,7 +4802,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0163",
+      "urId": "CASE-0164",
       "title": "子品牌B-eload transfre-搜索成功，搜索出来的组织很多，可能有17个第一页放不下，滑动到第二页找到目标组织 ，选择第二页的目标组织，app传的参数是空的",
       "product_line": "数渠",
       "manual_stage": "Code",
@@ -4832,8 +4832,8 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0164",
-      "title": "[P4] EXT-0017-PRVS接口返回详细的供应商信息之后 才会继续接下来的mnp流程（产品线C_模块COC_运营商A_R9.2_主分支）",
+      "urId": "CASE-0165",
+      "title": "[P4] EXT-0017-PRVS接口返回详细的供应商信息之后 才会继续接下来的mnp流程（产品线C_模块MOD7_R9.2_主分支）",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "正常场景遗漏，在判断返回的时候未判断DNO返回参数",
@@ -4865,11 +4865,11 @@
       "n_standard_matches": 3
     },
     {
-      "urId": "CASE-0165",
+      "urId": "CASE-0166",
       "title": "[P4] EXT-0017-PRVS接口返回详细的供应商信息之后 才会继续接下来的mnp流程",
       "product_line": "BSS",
       "manual_stage": "",
-      "manual_reason": "同CASE-0164",
+      "manual_reason": "同CASE-0165",
       "manual_improvement": "",
       "ai_main_stage": "编码环节",
       "ai_stage_labels": [
@@ -4895,7 +4895,7 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0166",
+      "urId": "CASE-0167",
       "title": "【RE-REG】通过RE-REG做过户 + 复机的业务，过户成功，OSS测激活成功，CRM测没有完成激活",
       "product_line": "BSS",
       "manual_stage": "",
@@ -4923,11 +4923,11 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0167",
-      "title": "AutoReactive4Lost这个规则要失效掉，新电没有卡丢失自动强制复机的场景",
+      "urId": "CASE-0168",
+      "title": "AutoReactive4Lost这个规则要失效掉，运营商A没有卡丢失自动强制复机的场景",
       "product_line": "BSS",
       "manual_stage": "",
-      "manual_reason": "出厂的时候从TM拷贝的时候就带了这个功能，但是这个功能新电不需要",
+      "manual_reason": "出厂的时候从TM拷贝的时候就带了这个功能，但是这个功能运营商A不需要",
       "manual_improvement": "",
       "ai_main_stage": "需求环节",
       "ai_stage_labels": [
@@ -4953,7 +4953,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0168",
+      "urId": "CASE-0169",
       "title": "[P4] EXT-0027-Wrong display of promo",
       "product_line": "电商",
       "manual_stage": "Code",
@@ -4980,7 +4980,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0169",
+      "urId": "CASE-0170",
       "title": "[P4] EXT-0026 [New pSIM Promo issue] unable to use promo code though config is correct",
       "product_line": "BSS",
       "manual_stage": "",
@@ -5012,7 +5012,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0170",
+      "urId": "CASE-0171",
       "title": "[P3] EXT-0023 运营商A 项目 dabasease 使用 cpu超过优化单（EXT-0023 已经创建这故障单，但CPU问题未解决全部，再建这个单子跟踪）",
       "product_line": "BSS",
       "manual_stage": "",
@@ -5041,7 +5041,7 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0171",
+      "urId": "CASE-0172",
       "title": "[P4] EXT-0024 - Order cancelled but retailer wallet being deducted the $15.",
       "product_line": "BSS",
       "manual_stage": "",
@@ -5070,7 +5070,7 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0172",
+      "urId": "CASE-0173",
       "title": "EXT-0025 Ekyc 需要保存ekyc method，沒有post code 不需要提示",
       "product_line": "BSS",
       "manual_stage": "",
@@ -5102,8 +5102,8 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0173",
-      "title": "V9E 模块COC  payment接口逻辑优化",
+      "urId": "CASE-0174",
+      "title": "V9E 模块MOD7  payment接口逻辑优化",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "缴费的时候没有考虑订单状态，导致取消的订单还能缴费成功",
@@ -5131,7 +5131,7 @@
       "n_standard_matches": 3
     },
     {
-      "urId": "CASE-0174",
+      "urId": "CASE-0175",
       "title": "[P4] 新家坡项目客户侧-优化promo逻辑",
       "product_line": "电商",
       "manual_stage": "HLD",
@@ -5163,7 +5163,7 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0175",
+      "urId": "CASE-0176",
       "title": "[P5] EXT-0028-子品牌B BB : EDGE BROWSER customer in external website is not able to click on \"next\" button( web buyflow) when browser is in \" View desktop site\" mode .",
       "product_line": "电商",
       "manual_stage": "Code",
@@ -5189,7 +5189,7 @@
       "n_standard_matches": 0
     },
     {
-      "urId": "CASE-0176",
+      "urId": "CASE-0177",
       "title": "[P4] EXT-0029-Rectification Required for POP Station Postal Code Validation Message",
       "product_line": "电商",
       "manual_stage": "SRS/PRD",
@@ -5219,7 +5219,7 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0177",
+      "urId": "CASE-0178",
       "title": "[P3] EXT-0023 运营商A 项目 dabasease 使用 cpu过高，这次针对COMC，ECOM 数据库的优化",
       "product_line": "BSS",
       "manual_stage": "",
@@ -5246,7 +5246,7 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0178",
+      "urId": "CASE-0179",
       "title": "[P3] EXT-0023 运营商A 项目 APIG dabasease 使用 cpu过高(拆单给 apig)",
       "product_line": "BSS",
       "manual_stage": "",
@@ -5275,7 +5275,7 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0179",
+      "urId": "CASE-0180",
       "title": "[P3] EXT-0023 运营商A 项目 APIG dabasease 使用 cpu过高 (拆单给 BTC)",
       "product_line": "BSS",
       "manual_stage": "",
@@ -5303,8 +5303,8 @@
       "n_standard_matches": 1
     },
     {
-      "urId": "CASE-0180",
-      "title": "新电 指标上报SQL 优化",
+      "urId": "CASE-0181",
+      "title": "运营商A 指标上报SQL 优化",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "提供的监控脚本没有考虑现场的表数据，导致查询比较慢",
@@ -5335,12 +5335,12 @@
       "n_standard_matches": 2
     },
     {
-      "urId": "CASE-0181",
-      "title": "EXT-0030 EKYC 大表优化后，360展示的ekyc 历史记录需要整合历史表（产品线C_模块CUSTC_运营商A_R9.2_运营商A-0730）",
+      "urId": "CASE-0182",
+      "title": "EXT-0030 EKYC 大表优化后，360展示的ekyc 历史记录需要整合历史表（产品线C_模块MOD8_R9.2_运营商A-0730）",
       "product_line": "BSS",
       "manual_stage": "",
       "manual_reason": "漏改了360界面的查询",
-      "manual_improvement": "世平输出360，模块COC和模块CUSTC 相关的页面",
+      "manual_improvement": "世平输出360，模块MOD7和模块MOD8 相关的页面",
       "ai_main_stage": "编码环节",
       "ai_stage_labels": [
         "编码环节",
