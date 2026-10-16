@@ -4,7 +4,7 @@
   "id": "sprint-20261014-79",
   "task_description": "修复改进建议生成逻辑：根因文本关键词匹配错配 + pipeline 丢弃 LLM 证据化改进项",
   "phase": 6,
-  "status": "in_progress",
+  "status": "closed",
   "started_at": "2026-10-14T03:54:24.411Z",
   "phase_history": [
     {
@@ -48,13 +48,15 @@
     {
       "phase": 6,
       "phase_name": "CLOSE",
-      "status": "in_progress",
-      "started_at": "2026-10-14T08:44:23.489Z"
+      "status": "completed",
+      "started_at": "2026-10-14T08:44:23.489Z",
+      "completed_at": "2026-10-15T23:55:07.000Z"
     }
   ],
   "isolation": {
     "worktree_path": "D:\\Study\\LLM\\Bug聚类分析\\.worktrees\\sprint-20261014-111000",
-    "branch": "sprint/2026-10-14-01"
+    "branch": "sprint/2026-10-14-01",
+    "merged": true
   },
   "outputs": {
     "blind_review": "REQUEST_CHANGES to fixed",
