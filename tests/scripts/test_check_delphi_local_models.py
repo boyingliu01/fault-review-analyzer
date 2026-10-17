@@ -233,3 +233,88 @@ class TestMainExitCodes:
             tmp_path / ".delphi-config.json", {**LOCAL_THREE, "architecture": "gpt-5.5"}
         )
         assert checker.main(["--config", str(cfg)]) == 1
+
+
+class TestRunnerExecutableShape:
+    """锁 2026-10-17 **第三次**外部改写事故：形状被改成 runner 执行不了的。
+
+    ## 事故原貌
+
+    `~/.config/xp-gate/.delphi-config.json` 被外部进程改写，`experts` 由**对象**
+    变成**数组**。`delphi-external-review.cjs:157` 是
+    `Object.entries(profile.experts || {})` —— 数组会让**下标**当 role，
+    于是三次 Delphi 调用全部失败：
+        [delphi-review] ERROR: Missing required expert role: architecture.
+
+    ## 为什么"模型白名单"拦不住
+
+    这次改写**没有**把模型换成海外（仍是本地）⇒ 只查模型会判绿，
+    而评审其实一次都跑不起来。所以必须有独立的**形状**检查。
+    """
+
+    def _array_shaped(self, path: Path) -> Path:
+        """复刻事故现场：experts 是数组，但模型全是本地。"""
+        payload = {
+            "active_profile": "default",
+            "profiles": {
+                "default": {
+                    "providers": {
+                        "whalecloud": {
+                            "base_url": "https://lab.iwhalecloud.com/gpt-proxy",
+                            "api_key": "${WHALECLOUD_API_KEY}",
+                        }
+                    },
+                    "experts": [
+                        {"role": seat, "model": model, "provider": "whalecloud"}
+                        for seat, model in LOCAL_THREE.items()
+                    ],
+                }
+            },
+        }
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def test_array_experts_is_rejected_even_when_all_local(
+        self, checker: Any, tmp_path: Path
+    ) -> None:
+        """模型全是本地但形状是数组 ⇒ **必须判红**（否则评审静默瘫痪）。"""
+        cfg = self._array_shaped(tmp_path / ".delphi-config.json")
+        ok, lines = checker.check_config(cfg)
+        joined = "\n".join(lines)
+        assert ok is False, "数组形状的 experts 必须判红：\n" + joined
+        assert "Object.entries" in joined, "没有点出 runner 的真实实现原因"
+
+    def test_main_exits_one_on_array_shape(self, checker: Any, tmp_path: Path) -> None:
+        """退出码契约：形状不可执行 ⇒ exit 1。"""
+        cfg = self._array_shaped(tmp_path / ".delphi-config.json")
+        assert checker.main(["--config", str(cfg)]) == 1
+
+    def test_shape_problem_reports_missing_seat(self, checker: Any) -> None:
+        """缺必需席位也要被点名（runner 硬要求三个 role）。"""
+        raw = {
+            "active_profile": "default",
+            "profiles": {
+                "default": {
+                    "experts": {"architecture": {"model": "local-qwen3.8-flash"}},
+                }
+            },
+        }
+        problem = checker._shape_problem(raw)
+        assert problem is not None and "technical" in problem, f"没有点名缺失席位：{problem}"
+
+    def test_shape_problem_none_for_valid_object(self, checker: Any) -> None:
+        """正确形状不得误报。"""
+        raw = {
+            "active_profile": "default",
+            "profiles": {
+                "default": {
+                    "experts": {seat: {"model": model} for seat, model in LOCAL_THREE.items()},
+                }
+            },
+        }
+        assert checker._shape_problem(raw) is None
+
+    def test_shape_problem_none_for_valid_flat(self, checker: Any) -> None:
+        """扁平形状同样不得误报（`delphi-run.ps1` 用它）。"""
+        raw = {"experts": {seat: {"model": model} for seat, model in LOCAL_THREE.items()}}
+        assert checker._shape_problem(raw) is None

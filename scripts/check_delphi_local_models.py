@@ -124,7 +124,23 @@ def _seats_from_flat(raw: dict) -> list[tuple[str, str]]:
 
 
 def _pair_seats(experts: object) -> list[tuple[str, str]]:
-    """把 experts 映射折成 [(席位, model), ...]，跳过无 model 的条目。"""
+    """把 experts 映射折成 [(席位, model), ...]，跳过无 model 的条目。
+
+    ## 为什么必须是 dict，而不是 list（2026-10-17 第三次外部改写事故）
+
+    `delphi-external-review.cjs:157` 的实现是::
+
+        Object.entries(profile.experts || {}).map(([role, expert]) => [role, ...])
+
+    它**只认对象**（`{"architecture": {...}}`）。若 `experts` 是**数组**
+    （`[{"role": "architecture", ...}]`），`Object.entries` 会把**下标**当 role
+    ⇒ 得到 `{"0": ..., "1": ..., "2": ...}` ⇒ 校验器报
+    `Missing required expert role: architecture.`，**评审直接跑不起来**。
+
+    初版本函数对非 dict 一律返回 `[]`，于是这种"runner 执行不了的形状"被报成
+    笼统的"未找到任何席位"，掩盖了真正的原因。现在由 `_shape_problem()` 单独
+    给出精确诊断。这里保持返回 `[]`，让调用方决定怎么报。
+    """
     if not isinstance(experts, dict):
         return []
     out: list[tuple[str, str]] = []
@@ -136,6 +152,47 @@ def _pair_seats(experts: object) -> list[tuple[str, str]]:
         if isinstance(model, str) and model.strip():
             out.append((seat, model.strip()))
     return out
+
+
+def _shape_problem(raw: dict) -> str | None:
+    """诊断"结构上就无法被 runner 执行"的配置，返回人话说明；没问题返回 None。
+
+    为什么要单独做这件事：**"席位都是本地模型"与"runner 跑得起来"是两件事**。
+    实测 2026-10-17 第三次外部改写把 `experts` 从对象改成了数组 ——
+    席位模型**仍然全是本地**（我的模型白名单会判绿），但评审**根本跑不起来**。
+    只查模型会让这种损坏溜过去，所以这里补一道形状检查。
+    """
+    profiles = raw.get("profiles")
+    profile_name = raw.get("active_profile")
+
+    if isinstance(profiles, dict) and isinstance(profile_name, str) and profile_name in profiles:
+        experts = (profiles.get(profile_name) or {}).get("experts")
+    else:
+        experts = raw.get("experts")
+
+    if experts is None:
+        return None  # 交给"未找到任何席位"那条报。
+
+    if isinstance(experts, list):
+        return (
+            "`experts` 是**数组**，而 runner 要求**对象**。\n"
+            "     `delphi-external-review.cjs:157` 用 `Object.entries(profile.experts)`：\n"
+            '     数组会让下标（"0"/"1"/"2"）变成 role ⇒ 评审报\n'
+            "     `Missing required expert role: architecture.` 并退出 1。\n"
+            '     正确形状：`{"architecture": {"model": ...}, ...}`'
+        )
+
+    if not isinstance(experts, dict):
+        return f"`experts` 的类型是 {type(experts).__name__}，runner 要求 JSON 对象。"
+
+    missing = [s for s in SEATS if s not in experts]
+    if missing:
+        return (
+            f"`experts` 缺少必需席位：{', '.join(missing)}。\n"
+            "     runner 的三个必需 role 是 architecture / technical / feasibility。"
+        )
+
+    return None
 
 
 def check_config(path: Path) -> tuple[bool, list[str]]:
@@ -155,6 +212,18 @@ def check_config(path: Path) -> tuple[bool, list[str]]:
 
     if not isinstance(raw, dict):
         return False, [f"❌ {path} 顶层不是 JSON 对象"]
+
+    # 先查"runner 能不能执行这个形状"，再查"席位是不是本地"（2026-10-17 第三次改写）。
+    # 顺序有讲究：形状坏了的时候，席位模型可能仍然全是本地 —— 只查模型会判绿，
+    # 而评审其实一次都跑不起来。
+    problem = _shape_problem(raw)
+    if problem is not None:
+        return False, [
+            f"❌ {path} 的结构 runner 无法执行：",
+            f"     {problem}",
+            "",
+            "   （注：即使席位模型全是本地，这种配置也会让 Delphi 评审直接失败。）",
+        ]
 
     profile_name, seats = _seats_from_profile(raw)
     shape = f"profile={profile_name}" if seats else ""
