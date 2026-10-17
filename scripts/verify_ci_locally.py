@@ -440,11 +440,17 @@ def _explain_host_dep_note(results: dict[str, list[tuple[str, bool, str]]]) -> N
 
     1. 先看本地**是否**有 `xp-gate`。没有 ⇒ 本地与 CI 环境一致，不存在这个差异，
        **不提示**（此时任何失败都是真失败）。
-    2. 若有，则**实跑**一次"无 xp-gate 环境"下的该模块，看它是否真 skip。
-       只有观测到 skip，才能说"这条在 CI 上不会红"。
+    2. 若有，则对**每条失败用例**做**差分实测**：在"无 xp-gate 环境"下重跑它，
+       仍然失败 ⇒ 归给本仓（CI 也会红）；不再失败（skip/passed）⇒ 归给宿主差异。
 
-    这样判据是**观测结果**，不是对输出文本的猜测；本仓真缺陷会让第 2 步观测到
-    失败（而非 skip），于是**不会**被误判。
+    ## 为什么不用"整域 skip"（评审 R3 CR-01）
+
+    R2 版探测的是"该**模块**在无 xp-gate 时是否整域 skip"，然后按**文件名**归类。
+    R3 指出并被我实测复现的洞：同一模块里若混有宿主差异失败与本仓真缺陷失败，
+    两条都会被归成宿主差异 —— **本仓真缺陷被掩盖**。
+
+    差分判据（逐用例对比"去掉 xp-gate 后是否仍红"）不依赖文件名、也不依赖
+    任何文本模式，直接观测因果。探测异常时一律归本仓（保守）。
     """
     if not _reported_test_failure(results):
         return
@@ -458,20 +464,15 @@ def _explain_host_dep_note(results: dict[str, list[tuple[str, bool, str]]]) -> N
     if not target.exists():
         return
 
-    skipped = _probe_module_skips_without_xp_gate(target)
-    if not skipped:
-        print()
-        print("ℹ️  注：本机装有 xp-gate，但 `tests/test_gate_alignment_cli.py` 在")
-        print("    **无 xp-gate 环境**下并没有整域 skip ⇒ 这次失败**不能**归给宿主差异，")
-        print("    请按本仓缺陷处理。")
-        return
-
-    # 逐项列出归属（评审 R2 MAJ-02）：只给一句"不排除还有别的"太笼统，
-    # 读者仍要自己猜哪条是哪类。这里把每个**具体失败用例**按归属分组点名。
+    # ── 归属：按**实测差异**判定，而不是按文件名（评审 R3 CR-01）────────────────
     #
-    # 注意点名的是**用例**而不是**步骤名**：步骤名（如 "pytest"）对定位没有帮助，
-    # 本仓有自己的测试也在这一步里失败时，只写 "pytest" 等于没说。
-    target_rel = target.relative_to(REPO_ROOT).as_posix()
+    # R3 指出的洞：R2 版把 test id 里含 `test_gate_alignment_cli.py` 的一律归为宿主差异。
+    # 实测反例：同一模块里既有宿主差异失败、又有本仓真缺陷失败时，**两条都被归错**。
+    #
+    # 正确判据是**差分**：一条用例算「宿主依赖」当且仅当它在
+    #   · 本机当前环境 **失败**，且
+    #   · CI 同款环境（PATH 去掉 xp-gate）**不失败**（skip 或 passed）
+    # 这直接观测"去掉宿主差异后它是否还红"，不依赖文件名、也不依赖提示文字。
     host_dep: list[str] = []
     repo: list[str] = []
     for job, rows in results.items():
@@ -479,22 +480,26 @@ def _explain_host_dep_note(results: dict[str, list[tuple[str, bool, str]]]) -> N
             if ok:
                 continue
             failing_ids = _extract_failing_test_ids(out)
-            bucket = host_dep if _output_touches_host_dep_target(out, target) else repo
-            if failing_ids:
-                for tid in failing_ids:
-                    (host_dep if target.name in tid else repo).append(f"[{job}] {tid}")
-            else:
-                # 抽不出用例名（例如非 pytest 步骤失败）⇒ 用步骤名兜底。
-                bucket.append(f"[{job}] {name}")
+            if not failing_ids:
+                # 抽不出用例名（非 pytest 步骤）⇒ 无法差分，按本仓处理（保守）。
+                repo.append(f"[{job}] {name}")
+                continue
+            still_red = _probe_which_ids_still_fail_without_xp_gate(failing_ids)
+            for tid in failing_ids:
+                label = f"[{job}] {tid}"
+                if tid in still_red:
+                    repo.append(label)
+                else:
+                    host_dep.append(label)
 
     print()
-    print("ℹ️  失败项归属（逐项判定，不是笼统的『可能』）：")
+    print("ℹ️  失败项归属（**实测差分**：去掉 xp-gate 后仍红的算本仓）：")
     if host_dep:
         print(f"    · 归给宿主差异（{len(host_dep)} 项）—— CI 上不会出现：")
         for item in host_dep:
             print(f"        - {item}")
-        print(f"      依据：**实测** `{target_rel}` 在无 xp-gate 环境下整域 skip，")
-        print("      而 CI 不装 xp-gate npm 包（本机装了 ⇒ 比 CI 多跑这一模块）。")
+        print("      依据：实测这些用例在无 xp-gate 环境下**不再失败**（skip/passed），")
+        print("      而 CI 不装 xp-gate npm 包 ⇒ 依赖它的测试在 CI 上不会跑到。")
     if repo:
         print(f"    · 归给本仓（{len(repo)} 项）—— **CI 也会红**，必须处理：")
         for item in repo:
@@ -505,6 +510,71 @@ def _explain_host_dep_note(results: dict[str, list[tuple[str, bool, str]]]) -> N
     print("    结论：只有『归给本仓』为空时，才能认为「本仓在 CI 上会绿」。")
     print("    ⚠️ 退出码一律为 1（**不豁免**）：CI 已不可用，本地是唯一防线，")
     print("       自动豁免会重演『掩盖真缺陷』。归给宿主差异的项请人工判断。")
+
+
+def _probe_which_ids_still_fail_without_xp_gate(test_ids: list[str]) -> set[str]:
+    """在「PATH 去掉 xp-gate」的环境里重跑这些用例，返回**仍然失败**的 id 集合。
+
+    差分判据：仍红 ⇒ 与本仓有关（CI 也会红）；不红（skip/passed）⇒ 差异由宿主造成。
+
+    ## 探测无效时必须保守（评审 R3 CR-01 的延伸）
+
+    若这批 id **在探测里一个都没被收集到**（例如 id 拼错、被 deselect、收集错误），
+    那就证明不了"它们因为宿主差异才不红" —— 此时返回**全部** id，
+    让调用方归给本仓。否则会出现"探测没跑起来 ⇒ 全部算宿主差异 ⇒ 掩盖缺陷"。
+
+    同理，探测异常（超时/OSError）也返回全部 id。
+    """
+    if not test_ids:
+        return set()
+
+    try:
+        proc = subprocess.run(
+            [
+                _py(),
+                "-m",
+                "pytest",
+                *test_ids,
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                "--no-cov",
+                "-n0",
+            ],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=900,
+            env=_xp_gate_free_env(),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return set(test_ids)
+
+    out = (proc.stdout or "") + (proc.stderr or "")
+    # 探测有效性：确认 pytest **确实收集并处理**了这些 id。
+    # 抽不到任何「passed/failed/skipped/error」形迹 ⇒ 探测没跑起来 ⇒ 保守归本仓。
+    if not _probe_actually_ran(out):
+        return set(test_ids)
+
+    still_red = set(_extract_failing_test_ids(out))
+    if not still_red and not _probe_reports_non_failure(out):
+        # 既没红、也看不到"通过/skip"的证据 ⇒ 同样视为探测无效。
+        return set(test_ids)
+    return still_red
+
+
+def _probe_actually_ran(output: str) -> bool:
+    """探测运行是否产生了可辨识的 pytest 结果（收集数、通过/skip/失败任一）。"""
+    if re.search(r"\b\d+\s+(passed|failed|skipped|error|deselected|no tests ran)", output):
+        return True
+    return bool(re.search(r"^FAILED\s+", output, re.MULTILINE))
+
+
+def _probe_reports_non_failure(output: str) -> bool:
+    """探测里是否出现了"没红"的证据（passed / skipped）。"""
+    return bool(re.search(r"\b(passed|skipped)\b", output))
 
 
 def _extract_failing_test_ids(output: str) -> list[str]:
@@ -521,52 +591,18 @@ def _extract_failing_test_ids(output: str) -> list[str]:
     return ids
 
 
-def _output_touches_host_dep_target(output: str, target: Path) -> bool:
-    """该步骤的输出里是否出现宿主依赖目标模块（用于无法抽出用例名时归类）。"""
-    return target.name in output
-
-
 def _reported_test_failure(results: dict[str, list[tuple[str, bool, str]]]) -> bool:
     """test job 里是否有失败。"""
     return any(not ok for _n, ok, _o in results.get("test", []))
 
 
-def _probe_module_skips_without_xp_gate(target: Path) -> bool:
-    """实跑一次：在 PATH 去掉 xp-gate 的环境下，该模块是否整域 skip。
-
-    判据取 pytest 的 `skipped` 计数 —— 是**观测**，不是对文本的猜测。
-    """
+def _xp_gate_free_env() -> dict[str, str]:
+    """返回一份 PATH 里**摘掉 xp-gate 所在目录**的环境（复刻 CI 不装该 npm 包）。"""
     env = dict(os.environ)
-    # 把 xp-gate 所在目录从 PATH 摘掉，复刻 CI 的"没装这个 npm 包"。
     env["PATH"] = os.pathsep.join(
         p for p in env.get("PATH", "").split(os.pathsep) if p and not _has_xp_gate(p)
     )
-    try:
-        proc = subprocess.run(
-            [
-                _py(),
-                "-m",
-                "pytest",
-                str(target),
-                "-q",
-                "-p",
-                "no:cacheprovider",
-                "--no-cov",
-                "-n0",
-            ],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=600,
-            env=env,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    out = (proc.stdout or "") + (proc.stderr or "")
-    # 「整域 skip」= 有 skipped 且**没有** failed。
-    return "skipped" in out and "failed" not in out
+    return env
 
 
 def _has_xp_gate(dir_path: str) -> bool:

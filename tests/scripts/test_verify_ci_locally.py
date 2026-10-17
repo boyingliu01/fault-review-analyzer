@@ -208,52 +208,114 @@ class TestHostDepNoteDoesNotHideRealRegressions:
     def test_real_regression_still_warns_it_may_be_repo_bug(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """装了 xp-gate 但探测显示**不**整域 skip ⇒ 必须提示按本仓缺陷处理。"""
+        """探测显示"去掉 xp-gate 后**仍红**" ⇒ 必须归给本仓。
+
+        R3 的关键：一条用例若在无 xp-gate 环境下照样失败，它就不是宿主差异。
+        """
         vci = _load("verify_ci_locally", VERIFY_CI)
         monkeypatch.setattr(vci.shutil, "which", lambda _name: "C:/fake/xp-gate.cmd")
-        monkeypatch.setattr(vci, "_probe_module_skips_without_xp_gate", lambda _t: False)
+        monkeypatch.setattr(
+            vci,
+            "_probe_which_ids_still_fail_without_xp_gate",
+            lambda ids: set(ids),  # 全部仍红
+        )
         results = {
-            "test": [("pytest", False, "FAILED tests/test_gate_alignment_cli.py - repo bug")]
+            "test": [
+                (
+                    "pytest",
+                    False,
+                    "FAILED tests/test_gate_alignment_cli.py::T::test_x - AssertionError\n",
+                )
+            ]
         }
         vci._explain_host_dep_note(results)
         out = capsys.readouterr().out
-        assert "不能" in out and "本仓缺陷" in out, "探测到不 skip 时，必须明确说不能归给宿主差异"
+        assert "归给本仓" in out and "CI 也会红" in out, "仍红的用例没有归给本仓"
+        assert "test_x" in out, "没有点名具体用例"
 
     def test_probe_confirmed_skip_still_warns_others_may_fail(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """探测确认 skip ⇒ 可以说明，但**必须**逐项列出归属（评审 R2 MAJ-02）。
-
-        只给一句"不排除还有别的"太笼统，读者仍要自己猜哪条是哪类。
-        现在要求把每个失败项按『归给宿主差异』/『归给本仓』**分两组点名**，
-        并明确"只有『归给本仓』为空时才可认为本仓会绿"。
-        """
+        """探测确认"去掉 xp-gate 后不红了" ⇒ 归宿主差异，且必须分组点名（R2 MAJ-02）。"""
         vci = _load("verify_ci_locally", VERIFY_CI)
         monkeypatch.setattr(vci.shutil, "which", lambda _name: "C:/fake/xp-gate.cmd")
-        monkeypatch.setattr(vci, "_probe_module_skips_without_xp_gate", lambda _t: True)
-        results = {"test": [("pytest", False, "FAILED tests/test_gate_alignment_cli.py")]}
+        monkeypatch.setattr(
+            vci,
+            "_probe_which_ids_still_fail_without_xp_gate",
+            lambda _ids: set(),  # 都不红了
+        )
+        results = {
+            "test": [
+                (
+                    "pytest",
+                    False,
+                    "FAILED tests/test_gate_alignment_cli.py::T::test_host - AssertionError\n",
+                )
+            ]
+        }
         vci._explain_host_dep_note(results)
         out = capsys.readouterr().out
         assert "归给宿主差异" in out, "没有把宿主差异项分组点名"
         assert "归给本仓" in out, "没有把本仓项分组点名"
         assert "只有" in out and "为空" in out, "没有给出可判假的结论条件"
 
-    def test_repo_failure_is_listed_under_repo_group(
+    def test_mixed_module_splits_correctly(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """本仓真缺陷必须出现在『归给本仓』组里 —— 这是防掩盖的关键。"""
+        """**同一模块内**混有宿主差异与本仓缺陷时，必须正确分流。
+
+        这是 R3 CR-01 实测复现的反例：R2 版按文件名归类，两条都会被归成宿主差异。
+        现在按**实测差分**分流。
+        """
         vci = _load("verify_ci_locally", VERIFY_CI)
         monkeypatch.setattr(vci.shutil, "which", lambda _name: "C:/fake/xp-gate.cmd")
-        monkeypatch.setattr(vci, "_probe_module_skips_without_xp_gate", lambda _t: True)
+        repo_id = "tests/test_gate_alignment_cli.py::T::test_repo_bug"
+        monkeypatch.setattr(
+            vci,
+            "_probe_which_ids_still_fail_without_xp_gate",
+            lambda _ids: {repo_id},  # 只有这条仍红
+        )
         results = {
             "test": [
-                ("pytest", False, "FAILED tests/test_something_else.py - AssertionError: repo bug")
+                (
+                    "pytest",
+                    False,
+                    "FAILED tests/test_gate_alignment_cli.py::T::test_host - xp-gate\n"
+                    f"FAILED {repo_id} - repo bug\n",
+                )
             ]
         }
         vci._explain_host_dep_note(results)
         out = capsys.readouterr().out
-        assert "test_something_else.py" in out, "本仓缺陷没有被点名"
-        assert "CI 也会红" in out, "本仓缺陷没有标注 CI 也会红"
+        # 本仓组里必须出现 test_repo_bug，宿主组里必须出现 test_host。
+        repo_group = out.split("归给本仓")[1] if "归给本仓" in out else ""
+        assert "test_repo_bug" in repo_group, "同模块内的本仓缺陷没有被分流到本仓组"
+        assert "test_host" not in repo_group, "宿主差异项被误放进本仓组"
+
+    def test_probe_invalid_falls_back_to_repo(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """探测无效（id 拼错/没收集到）⇒ 保守归本仓，**不得**算宿主差异。
+
+        否则"探测没跑起来"会变成"全部算宿主差异"⇒ 掩盖缺陷。
+        """
+        vci = _load("verify_ci_locally", VERIFY_CI)
+        monkeypatch.setattr(vci.shutil, "which", lambda _name: "C:/fake/xp-gate.cmd")
+        monkeypatch.setattr(
+            vci, "_probe_which_ids_still_fail_without_xp_gate", lambda ids: set(ids)
+        )
+        results = {
+            "test": [
+                (
+                    "pytest",
+                    False,
+                    "FAILED tests/test_gate_alignment_cli.py::T::test_nonexistent - AssertionError\n",
+                )
+            ]
+        }
+        vci._explain_host_dep_note(results)
+        out = capsys.readouterr().out
+        assert "归给本仓：无" not in out, "探测无效时不该声称没有本仓缺陷"
 
     def test_no_failure_no_note(self, capsys: pytest.CaptureFixture[str]) -> None:
         """test job 全过 ⇒ 不该打印任何说明。"""
