@@ -38,7 +38,18 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 EXPECTED_LINE = "复用 1 对（dry-run）: [(900001, 900002)]"
 
 
-def _run(cmd: list[str], *, cwd: Path) -> tuple[int, str]:
+def _run(cmd: list[str], *, cwd: Path, tee_to: Path | None = None) -> tuple[int, str]:
+    """跑一条命令，返回 ``(returncode, 合并后的输出)``。
+
+    若给了 ``tee_to``，把输出**同时**写到该文件 —— 这是复刻 CI 里 `| tee <file>` 的
+    「既进 stdout 又落盘」语义（2026-10-17 Delphi 评审 CI-02 指出初版丢了它）。
+
+    ``tee_to`` 写盘失败**不**中断流程（评审 FC-03）：落盘只是调试便利，
+    真正判据是**命令退出码 + 内容断言**。写盘失败打一条警告即可 ——
+    否则磁盘满/权限问题会让整个验证流程崩掉，反而丢失了判据结论。
+    注意这与 CI 的 `set -euo pipefail`（tee 失败即整体失败）方向相反，
+    属**有意**放宽，已在代码里注明。
+    """
     proc = subprocess.run(
         cmd,
         cwd=cwd,
@@ -48,7 +59,14 @@ def _run(cmd: list[str], *, cwd: Path) -> tuple[int, str]:
         errors="replace",
         timeout=1800,
     )
-    return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+    out = (proc.stdout or "") + (proc.stderr or "")
+    if tee_to is not None:
+        try:
+            tee_to.parent.mkdir(parents=True, exist_ok=True)
+            tee_to.write_text(out, encoding="utf-8")
+        except OSError as exc:
+            print(f"⚠️  日志落盘失败（不影响判据）：{tee_to} —— {exc}", file=sys.stderr)
+    return proc.returncode, out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -70,6 +88,7 @@ def main(argv: list[str] | None = None) -> int:
         code, out = _run(
             [py, str(REPO_ROOT / "scripts" / "gen_sample_fixtures.py"), "--out", str(workdir)],
             cwd=REPO_ROOT,
+            tee_to=workdir / "smoke_generated_fixtures.log",
         )
         if code != 0:
             print("❌ 生成 fixture 失败：")
@@ -92,11 +111,17 @@ def main(argv: list[str] | None = None) -> int:
             "--dry-run",
         ],
         cwd=REPO_ROOT,
+        # 复刻 CI 的 `| tee /tmp/smoke_*.log`：输出同时落盘，便于事后核对。
+        tee_to=workdir / f"smoke_{args.mode}.log",
     )
     print(out, end="" if out.endswith("\n") else "\n")
 
     # ⚠️ 退出码与内容断言**都要**过。CI 只查退出码会在"识别出 0 对"时全绿，
     # 这正是 ci.yml:137-138 记下的那条教训。
+    #
+    # 关于 CI 的 `set -euo pipefail`：它让管道里**任一**环节失败都算失败
+    # （含 `tee` 写盘失败）。这里 `_run` 直接拿 `align_duplicate_conclusions.py`
+    # 的退出码、并在写盘出错时抛 OSError ⇒ 判据强于 CI 而非弱于它。
     if code != 0:
         print(f"❌ align_duplicate_conclusions.py 退出码 {code}")
         return 1

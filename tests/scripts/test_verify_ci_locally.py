@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -105,14 +106,36 @@ class TestSmokeAssertionIsContentBased:
     """smoke 判据的核心是**内容断言**，不是退出码。"""
 
     def test_expected_line_matches_ci_grep(self) -> None:
-        """`EXPECTED_LINE` 必须与 ci.yml 里 `grep -F` 的那个字面串一致。
+        """`EXPECTED_LINE` 必须与 ci.yml 里那条 `grep -F` 的期望串一致。
 
         这条是双向锁：改 ci.yml 的断言串而不同步脚本 ⇒ 本测试当场判红。
+
+        ## 为什么从 YAML 结构里取，而不是断言原始文本
+        ## （2026-10-17 Delphi 评审 MAJ-01 / MN-01 / FC-05）
+
+        初版直接 `assert f'grep -F "{LINE}"' in ci_yml_text`，三个专家都指出这**过脆**：
+        任何排版微调（缩进、引号风格、yamllint 格式化）都会误报，制造维护噪音，
+        最终会被当成"又一条碍事的测试"而绕过。
+
+        现在改为：**解析 YAML → 取 smoke job 各步骤的 `run` → 正则提取 `grep -F "..."` 的
+        实参**。判据锚在"CI 到底在断言什么"上，而不是"CI 文件长什么样"。
         """
         module = _load("verify_smoke_offline", VERIFY_SMOKE)
-        yml = CI_YML.read_text(encoding="utf-8")
-        assert f'grep -F "{module.EXPECTED_LINE}"' in yml, (
-            f"ci.yml 里找不到对 {module.EXPECTED_LINE!r} 的 grep -F 断言；两处判据已经漂移"
+        yaml = pytest.importorskip("yaml")
+        ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+
+        runs = [
+            step["run"]
+            for step in ci["jobs"]["smoke"]["steps"]
+            if isinstance(step, dict) and isinstance(step.get("run"), str)
+        ]
+        assert runs, "smoke job 里没有 run 步骤 —— ci.yml 结构变了，本测试需更新"
+
+        grepped = [m.group(1) for run in runs for m in re.finditer(r'grep\s+-F\s+"([^"]+)"', run)]
+        assert grepped, 'smoke job 里找不到 `grep -F "..."` 断言'
+        assert module.EXPECTED_LINE in grepped, (
+            f"ci.yml 的 smoke 断言是 {grepped}，但脚本硬编码的是 "
+            f"{module.EXPECTED_LINE!r} —— 两处判据已漂移"
         )
 
     def test_content_assertion_fails_when_line_absent(self, tmp_path: Path) -> None:
@@ -125,6 +148,21 @@ class TestSmokeAssertionIsContentBased:
         module = _load("verify_smoke_offline", VERIFY_SMOKE)
         assert (module.REPO_ROOT / "sample_data").is_dir(), "sample_data/ 不在仓库里"
 
+    def test_tee_writes_log_to_disk(self, tmp_path: Path) -> None:
+        """`_run(tee_to=...)` 必须把输出落盘 —— 复刻 CI 的 `| tee <file>`。
+
+        2026-10-17 评审 CI-02 指出初版丢了 tee 语义 ⇒ 调试时看不到中间状态。
+        """
+        module = _load("verify_smoke_offline", VERIFY_SMOKE)
+        log = tmp_path / "tee.log"
+        code, out = module._run(
+            [sys.executable, "-c", "print('hello-tee')"], cwd=tmp_path, tee_to=log
+        )
+        assert code == 0
+        assert "hello-tee" in out, "输出没有返回给调用方"
+        assert log.is_file(), "tee_to 指定的文件没有落盘"
+        assert "hello-tee" in log.read_text(encoding="utf-8"), "落盘内容不含输出"
+
 
 class TestReportEnvironmentIsHonest:
     """结论必须显式标注与 CI 的差异，不能自称"等价"。"""
@@ -135,3 +173,120 @@ class TestReportEnvironmentIsHonest:
         out = capsys.readouterr().out
         assert "3.10" in out and "3.11" in out, "没提到 CI 的 Python 矩阵差异"
         assert "不假装等价" in out or "已知差异" in out, "没显式声明与 CI 的差异"
+
+
+class TestHostDepNoteDoesNotHideRealRegressions:
+    """锁死 2026-10-17 Delphi 评审 CR-01 / CI-01 指出的 critical 缺陷。
+
+    ## 缺陷原貌
+
+    初版 `_looks_like_host_dep_only(results)` 用
+    `"test_gate_alignment_cli.py" in output` 判定。若该文件因**本仓真实缺陷**而失败，
+    子串照样命中 ⇒ 脚本打印"CI 会绿"，**掩盖真实回归**。
+
+    ## 修复方向
+
+    不再猜文本，而是**实测**：CI 与本地在这一项的唯一真实差异是"CI 不装 xp-gate"。
+    所以先看本地有没有 xp-gate；有的话再**实跑**一次无 xp-gate 环境下的该模块，
+    观测到 skip 才能说"这条在 CI 上不会红"。
+    """
+
+    def test_no_host_dep_note_when_xp_gate_absent(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """本机没装 xp-gate ⇒ 与 CI 环境一致 ⇒ 不该给"宿主依赖"的说明。
+
+        否则任何时候 test 失败都会被安慰成"CI 会绿"。
+        """
+        vci = _load("verify_ci_locally", VERIFY_CI)
+        monkeypatch.setattr(vci.shutil, "which", lambda _name: None)
+        results = {"test": [("pytest", False, "FAILED tests/whatever.py - boom")]}
+        vci._explain_host_dep_note(results)
+        out = capsys.readouterr().out
+        assert "宿主依赖型" not in out, "没装 xp-gate 却仍给了宿主依赖说明"
+
+    def test_real_regression_still_warns_it_may_be_repo_bug(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """装了 xp-gate 但探测显示**不**整域 skip ⇒ 必须提示按本仓缺陷处理。"""
+        vci = _load("verify_ci_locally", VERIFY_CI)
+        monkeypatch.setattr(vci.shutil, "which", lambda _name: "C:/fake/xp-gate.cmd")
+        monkeypatch.setattr(vci, "_probe_module_skips_without_xp_gate", lambda _t: False)
+        results = {
+            "test": [("pytest", False, "FAILED tests/test_gate_alignment_cli.py - repo bug")]
+        }
+        vci._explain_host_dep_note(results)
+        out = capsys.readouterr().out
+        assert "不能" in out and "本仓缺陷" in out, "探测到不 skip 时，必须明确说不能归给宿主差异"
+
+    def test_probe_confirmed_skip_still_warns_others_may_fail(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """探测确认 skip ⇒ 可以说明，但**必须**逐项列出归属（评审 R2 MAJ-02）。
+
+        只给一句"不排除还有别的"太笼统，读者仍要自己猜哪条是哪类。
+        现在要求把每个失败项按『归给宿主差异』/『归给本仓』**分两组点名**，
+        并明确"只有『归给本仓』为空时才可认为本仓会绿"。
+        """
+        vci = _load("verify_ci_locally", VERIFY_CI)
+        monkeypatch.setattr(vci.shutil, "which", lambda _name: "C:/fake/xp-gate.cmd")
+        monkeypatch.setattr(vci, "_probe_module_skips_without_xp_gate", lambda _t: True)
+        results = {"test": [("pytest", False, "FAILED tests/test_gate_alignment_cli.py")]}
+        vci._explain_host_dep_note(results)
+        out = capsys.readouterr().out
+        assert "归给宿主差异" in out, "没有把宿主差异项分组点名"
+        assert "归给本仓" in out, "没有把本仓项分组点名"
+        assert "只有" in out and "为空" in out, "没有给出可判假的结论条件"
+
+    def test_repo_failure_is_listed_under_repo_group(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """本仓真缺陷必须出现在『归给本仓』组里 —— 这是防掩盖的关键。"""
+        vci = _load("verify_ci_locally", VERIFY_CI)
+        monkeypatch.setattr(vci.shutil, "which", lambda _name: "C:/fake/xp-gate.cmd")
+        monkeypatch.setattr(vci, "_probe_module_skips_without_xp_gate", lambda _t: True)
+        results = {
+            "test": [
+                ("pytest", False, "FAILED tests/test_something_else.py - AssertionError: repo bug")
+            ]
+        }
+        vci._explain_host_dep_note(results)
+        out = capsys.readouterr().out
+        assert "test_something_else.py" in out, "本仓缺陷没有被点名"
+        assert "CI 也会红" in out, "本仓缺陷没有标注 CI 也会红"
+
+    def test_no_failure_no_note(self, capsys: pytest.CaptureFixture[str]) -> None:
+        """test job 全过 ⇒ 不该打印任何说明。"""
+        vci = _load("verify_ci_locally", VERIFY_CI)
+        vci._explain_host_dep_note({"test": [("pytest", True, "2778 passed")]})
+        assert capsys.readouterr().out == ""
+
+
+class TestVersionDriftCheck:
+    """版本漂移自检（2026-10-17 评审 MC-02 / FC-02 / MAJ-03）。"""
+
+    def test_reports_current_python_and_ruff(self) -> None:
+        vci = _load("verify_ci_locally", VERIFY_CI)
+        lines = vci.check_version_drift(strict=False)
+        joined = "\n".join(lines)
+        assert str(sys.version_info.major) in joined, "没报出当前 Python 版本"
+        assert "ruff" in joined.lower(), "没报出 ruff 相关漂移"
+
+    def test_mentions_ci_matrix(self) -> None:
+        vci = _load("verify_ci_locally", VERIFY_CI)
+        joined = "\n".join(vci.check_version_drift(strict=False))
+        assert "3.10" in joined and "3.12" in joined, "没点出 CI 的矩阵范围"
+
+    def test_strict_mode_marks_low_python_as_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """strict 下低版本 Python 要变成 ❌ 而不是 ⚠️。"""
+        vci = _load("verify_ci_locally", VERIFY_CI)
+
+        class _FakeVer(tuple):  # noqa: N801
+            major, minor, micro = 3, 9, 0
+
+            def __new__(cls) -> _FakeVer:  # noqa: N805
+                return super().__new__(cls, (3, 9, 0))
+
+        monkeypatch.setattr(vci.sys, "version_info", _FakeVer())
+        joined = "\n".join(vci.check_version_drift(strict=True))
+        assert "❌" in joined, "strict 模式下低版本 Python 没有判红"

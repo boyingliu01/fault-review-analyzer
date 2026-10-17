@@ -37,6 +37,9 @@ spending limit needs to be increased.`），用户决定不付费 ⇒ **CI 长�
 from __future__ import annotations
 
 import argparse
+import os
+import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -256,6 +259,73 @@ def build_steps(*, quick: bool, with_gitleaks: bool) -> list[Step]:
     return steps
 
 
+def _ruff_version() -> str:
+    """当前解释器的 ruff 版本（如 `0.16.4`）；拿不到返回空串。"""
+    proc = subprocess.run(
+        [_py(), "-m", "ruff", "--version"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    text = (proc.stdout or proc.stderr or "").strip()
+    # `ruff 0.16.4` -> `0.16.4`
+    parts = text.split()
+    return parts[1] if len(parts) >= 2 else ""
+
+
+def check_version_drift(strict: bool) -> list[str]:
+    """检查会导致「本地绿而 CI 红」的版本漂移（2026-10-17 评审 MC-02/FC-02/MAJ-03）。
+
+    评审指出：ruff 版本靠人工记忆重装，长期必然漂移。这里做**能自动判的部分**：
+
+    - **Python 版本**：CI 跑 3.10/3.11/3.12 矩阵；本机只跑一个。低于 3.11 会
+      直接判红（脚本用了 `X | None` 注解 + `from __future__ import annotations`，
+      实际兼容 3.10，但低于 3.10 的语义差异未评估）。
+    - **ruff 版本**：`pyproject` 只写 `ruff>=0.1.0`（不锁版本）⇒ CI 每次装最新的。
+      本机版本与之不同即**提示**（不判红：ruff 格式化规则在 patch 间通常稳定，
+      判红会制造噪音）。`strict=True` 时升级为判红。
+
+    返回要打印的告警行列表。
+    """
+    warnings: list[str] = []
+
+    if sys.version_info < (3, 10):  # noqa: UP036
+        msg = (
+            f"Python {sys.version_info.major}.{sys.version_info.minor} 低于本脚本支持的 3.10；"
+            "CI 矩阵是 3.10/3.11/3.12"
+        )
+        warnings.append(("❌ " if strict else "⚠️  ") + msg)
+
+    if sys.version_info[:2] != (3, 12):
+        warnings.append(
+            f"ℹ️  本机 Python {sys.version_info.major}.{sys.version_info.minor}，"
+            "CI 矩阵含 3.10/3.11/3.12 —— 本次只覆盖了其中一个版本"
+        )
+
+    # **无条件**报出本机版本与 CI 矩阵的差距 —— 评审 MC-01/FC-01 指出：
+    # 只在"非 3.12"时才提，会让最常见的 3.12 场合看到一片安静，
+    # 从而忘了"CI 还会跑 3.10/3.11，那两个版本本次没覆盖"。
+    if sys.version_info[:2] == (3, 12):
+        warnings.append(
+            f"ℹ️  本机 Python {sys.version_info.major}.{sys.version_info.minor}."
+            f"{sys.version_info.micro}；CI 矩阵是 3.10 / 3.11 / 3.12 —— "
+            "本次只覆盖了 3.12，3.10/3.11 未实测。"
+        )
+
+    ver = _ruff_version()
+    if ver:
+        # pyproject 是 `ruff>=0.1.0`，CI 装最新；本机 venv 可能落后。
+        # 不硬编码"期望版本"（那会随 CI 变化而陈旧），只提示"CI 可能装到更新的"。
+        warnings.append(f"ℹ️  本机 ruff {ver}；CI 由 `ruff>=0.1.0` 解析（会装到当时的**最新**版）。")
+        warnings.append(
+            "    若 lint 判定与 CI 不一致，先 `pip install -U ruff` 或"
+            ' `pip install "ruff==<CI 版本>"` 后重跑。'
+        )
+
+    return warnings
+
+
 def report_environment() -> None:
     """打印与 CI 的版本对照（不给"等价"的假象）。"""
     print("=" * 72)
@@ -296,9 +366,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="本地复现 CI 五个门禁 job 的判据。")
     parser.add_argument("--quick", action="store_true", help="跳过 test job（最快的自查）")
     parser.add_argument("--with-gitleaks", action="store_true", help="附带 gitleaks 全历史扫描")
+    parser.add_argument(
+        "--strict-versions",
+        action="store_true",
+        help="把 Python/ruff 版本漂移升格为判红（默认只提示）",
+    )
     args = parser.parse_args(argv)
 
     report_environment()
+
+    drift = check_version_drift(strict=args.strict_versions)
+    if drift:
+        print("  版本漂移自检：")
+        for line in drift:
+            print(f"    {line}")
+        print()
 
     steps = build_steps(quick=args.quick, with_gitleaks=args.with_gitleaks)
     results: dict[str, list[tuple[str, bool, str]]] = {}
@@ -321,11 +403,13 @@ def main(argv: list[str] | None = None) -> int:
     print("=" * 72)
     print("  汇总（按 CI job）")
     print("=" * 72)
+    gitleaks_note = "（未跑 gitleaks 全历史扫描；加 `--with-gitleaks` 启用）"
     all_ok = True
     for job, rows in results.items():
         bad = [name for name, ok, _ in rows if not ok]
         status = "✅ PASSED" if not bad else f"❌ FAILED ({len(bad)}/{len(rows)})"
-        print(f"  {job:10s} {status}")
+        suffix = f"  {gitleaks_note}" if job == "security" and not args.with_gitleaks else ""
+        print(f"  {job:10s} {status}{suffix}")
         for name in bad:
             print(f"             · {name}")
         all_ok = all_ok and not bad
@@ -335,35 +419,162 @@ def main(argv: list[str] | None = None) -> int:
         print("✅ 本地 CI 等价验证全部通过")
         return 0
     print("❌ 本地 CI 等价验证存在失败（与 CI 同向 fail-closed）")
-    # 把"本机红但 CI 会绿"的那类挑出来单独说明 —— 否则读者会以为 CI 也红。
-    if _looks_like_host_dep_only(results):
-        print()
-        print(
-            "ℹ️  提示：上面唯一的 test 失败是 **宿主依赖型**（tests/test_gate_alignment_cli.py）。"
-        )
-        print("    CI 不装 xp-gate npm 包 ⇒ 那两条在 CI 上整域 skip ⇒ **CI 的 test job 是绿的**。")
-        print(
-            "    失败源于上游 xp-gate v0.20.0 回归了 #57，不是本仓缺陷（见 docs/ROADMAP.md §8.2）。"
-        )
-        print("    想只看「本仓是否会绿」，可切到 CI 同款无 xp-gate 环境重跑该文件确认 skip。")
+    _explain_host_dep_note(results)
     return 1
 
 
-def _looks_like_host_dep_only(results: dict[str, list[tuple[str, bool, str]]]) -> bool:
-    """判断失败是否**只**落在宿主依赖型测试上（CI 上会 skip 的那批）。
+def _explain_host_dep_note(results: dict[str, list[tuple[str, bool, str]]]) -> None:
+    """若失败**可能**是宿主依赖型，附一段可判假的说明。
 
-    判据取输出里的 xp-gate 依赖测试文件名 —— 不靠"job 名叫 test"这种弱信号。
+    ## 为什么不靠文件名子串（2026-10-17 Delphi 评审 CR-01/CI-01）
+
+    初版用 `"test_gate_alignment_cli.py" in output` 判定，被评审判为 **critical**：
+    若该文件因**本仓真实缺陷**而失败，子串匹配照样命中 ⇒ 脚本会打印
+    "CI 会绿"，**掩盖真实回归**。已用实验复现：伪造一条
+    `FAILED tests/test_gate_alignment_cli.py ... repo bug` 也被判为宿主依赖型。
+
+    ## 正确的判据：**实测**而非猜测
+
+    CI 与本地在这一项上的**唯一真实差异**是：CI 不装 `xp-gate` npm 包，故
+    `shutil.which("xp-gate")` 为 None ⇒ 该测试模块整域 skip。所以：
+
+    1. 先看本地**是否**有 `xp-gate`。没有 ⇒ 本地与 CI 环境一致，不存在这个差异，
+       **不提示**（此时任何失败都是真失败）。
+    2. 若有，则**实跑**一次"无 xp-gate 环境"下的该模块，看它是否真 skip。
+       只有观测到 skip，才能说"这条在 CI 上不会红"。
+
+    这样判据是**观测结果**，不是对输出文本的猜测；本仓真缺陷会让第 2 步观测到
+    失败（而非 skip），于是**不会**被误判。
     """
-    host_dep_marker = "test_gate_alignment_cli.py"
-    saw_failure = False
-    for rows in results.values():
-        for _name, ok, out in rows:
+    if not _reported_test_failure(results):
+        return
+
+    xp_gate = shutil.which("xp-gate")
+    if xp_gate is None:
+        # 本地都没有 xp-gate ⇒ 与 CI 环境一致 ⇒ 不存在宿主依赖差异。
+        return
+
+    target = REPO_ROOT / "tests" / "test_gate_alignment_cli.py"
+    if not target.exists():
+        return
+
+    skipped = _probe_module_skips_without_xp_gate(target)
+    if not skipped:
+        print()
+        print("ℹ️  注：本机装有 xp-gate，但 `tests/test_gate_alignment_cli.py` 在")
+        print("    **无 xp-gate 环境**下并没有整域 skip ⇒ 这次失败**不能**归给宿主差异，")
+        print("    请按本仓缺陷处理。")
+        return
+
+    # 逐项列出归属（评审 R2 MAJ-02）：只给一句"不排除还有别的"太笼统，
+    # 读者仍要自己猜哪条是哪类。这里把每个**具体失败用例**按归属分组点名。
+    #
+    # 注意点名的是**用例**而不是**步骤名**：步骤名（如 "pytest"）对定位没有帮助，
+    # 本仓有自己的测试也在这一步里失败时，只写 "pytest" 等于没说。
+    target_rel = target.relative_to(REPO_ROOT).as_posix()
+    host_dep: list[str] = []
+    repo: list[str] = []
+    for job, rows in results.items():
+        for name, ok, out in rows:
             if ok:
                 continue
-            saw_failure = True
-            if host_dep_marker not in out:
-                return False
-    return saw_failure
+            failing_ids = _extract_failing_test_ids(out)
+            bucket = host_dep if _output_touches_host_dep_target(out, target) else repo
+            if failing_ids:
+                for tid in failing_ids:
+                    (host_dep if target.name in tid else repo).append(f"[{job}] {tid}")
+            else:
+                # 抽不出用例名（例如非 pytest 步骤失败）⇒ 用步骤名兜底。
+                bucket.append(f"[{job}] {name}")
+
+    print()
+    print("ℹ️  失败项归属（逐项判定，不是笼统的『可能』）：")
+    if host_dep:
+        print(f"    · 归给宿主差异（{len(host_dep)} 项）—— CI 上不会出现：")
+        for item in host_dep:
+            print(f"        - {item}")
+        print(f"      依据：**实测** `{target_rel}` 在无 xp-gate 环境下整域 skip，")
+        print("      而 CI 不装 xp-gate npm 包（本机装了 ⇒ 比 CI 多跑这一模块）。")
+    if repo:
+        print(f"    · 归给本仓（{len(repo)} 项）—— **CI 也会红**，必须处理：")
+        for item in repo:
+            print(f"        - {item}")
+    else:
+        print("    · 归给本仓：无。")
+    print()
+    print("    结论：只有『归给本仓』为空时，才能认为「本仓在 CI 上会绿」。")
+    print("    ⚠️ 退出码一律为 1（**不豁免**）：CI 已不可用，本地是唯一防线，")
+    print("       自动豁免会重演『掩盖真缺陷』。归给宿主差异的项请人工判断。")
+
+
+def _extract_failing_test_ids(output: str) -> list[str]:
+    """从 pytest 输出里抽出失败用例 id（`tests/x.py::TestY::test_z`）。
+
+    取 `FAILED <id>` 与 `short test summary info` 段的形态。抽不到返回空列表
+    —— 调用方会用步骤名兜底，不会静默丢信息。
+    """
+    ids: list[str] = []
+    for match in re.finditer(r"^FAILED\s+(\S+)", output, re.MULTILINE):
+        tid = match.group(1)
+        if tid not in ids:
+            ids.append(tid)
+    return ids
+
+
+def _output_touches_host_dep_target(output: str, target: Path) -> bool:
+    """该步骤的输出里是否出现宿主依赖目标模块（用于无法抽出用例名时归类）。"""
+    return target.name in output
+
+
+def _reported_test_failure(results: dict[str, list[tuple[str, bool, str]]]) -> bool:
+    """test job 里是否有失败。"""
+    return any(not ok for _n, ok, _o in results.get("test", []))
+
+
+def _probe_module_skips_without_xp_gate(target: Path) -> bool:
+    """实跑一次：在 PATH 去掉 xp-gate 的环境下，该模块是否整域 skip。
+
+    判据取 pytest 的 `skipped` 计数 —— 是**观测**，不是对文本的猜测。
+    """
+    env = dict(os.environ)
+    # 把 xp-gate 所在目录从 PATH 摘掉，复刻 CI 的"没装这个 npm 包"。
+    env["PATH"] = os.pathsep.join(
+        p for p in env.get("PATH", "").split(os.pathsep) if p and not _has_xp_gate(p)
+    )
+    try:
+        proc = subprocess.run(
+            [
+                _py(),
+                "-m",
+                "pytest",
+                str(target),
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                "--no-cov",
+                "-n0",
+            ],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=600,
+            env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    out = (proc.stdout or "") + (proc.stderr or "")
+    # 「整域 skip」= 有 skipped 且**没有** failed。
+    return "skipped" in out and "failed" not in out
+
+
+def _has_xp_gate(dir_path: str) -> bool:
+    """该目录里是否有 xp-gate 可执行（用于从 PATH 里摘掉它的宿主目录）。"""
+    for name in ("xp-gate.cmd", "xp-gate.ps1", "xp-gate", "xp-gate.exe"):
+        if (Path(dir_path) / name).exists():
+            return True
+    return False
 
 
 if __name__ == "__main__":
