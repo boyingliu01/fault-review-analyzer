@@ -39,6 +39,37 @@ ci.yml:137-138 明确记着"只查退出码的门禁会在识别出 0 对重复�
 `verify_smoke_offline.EXPECTED_LINE` 必须与 `ci.yml` 里 `grep -F` 的字面串一致，
 改一边而不同步另一边当场判红。
 
+**四轮 Delphi code-walkthrough 评审迭代**（席位全为本地模型，零配额消耗）：
+R1 `REQUEST_CHANGES`（3 critical）→ R2/R3 同类意见 → **R4 3/3 `APPROVED`（共识 100%）**。
+评审说对了的 two 条真实缺陷已整改并被测试锁住：
+
+- **R1 CR-01**：初版用**文件名子串**判定"宿主依赖型失败"⇒ 本仓真缺陷也会命中共打印
+  "CI 会绿"，**掩盖真实回归**（已用伪造 `FAILED ... repo bug` 实验复现）。
+- **R3 CR-01**：R2 版按文件名归类 ⇒ **同一模块内**混有宿主差异与本仓缺陷时两条都被归错
+  （实测复现）。最终判据改为**逐用例实测差分**：一条用例算宿主依赖当且仅当它在本机失败
+  **且**在"PATH 去掉 xp-gate"（CI 同款）环境下不再失败；探测无效时保守归本仓。
+
+另两条评审意见经核查**不成立**，已给出反驳证据：SIGPIPE（Windows 无此信号，实测
+`hasattr=False`）、"差分探测要跑两遍完整套件"（实测只跑失败的那几条，1 条 7.3 秒）。
+
+### fix(delphi): 席位守卫补 runner 可执行形状校验（第三次外部改写事故）
+
+`~/.config/xp-gate/.delphi-config.json` 于 **12:21:23 第三次被外部进程改写**：
+`experts` 由**对象**变成**数组**。`delphi-external-review.cjs:157` 用
+`Object.entries(profile.experts)` ⇒ 下标成了 role ⇒ 三次 Delphi 调用**全部失败**，
+报 `Missing required expert role: architecture.`。
+
+原守卫**只查"席位模型是不是本地"**，而这次改写没把模型换成海外（仍是本地）⇒ 判绿；
+加上 `_pair_seats()` 对数组返回 `[]`，最终只报笼统的"未找到任何席位"，**掩盖真因**。
+
+新增 `_shape_problem()`：在查模型**之前**先查形状，精确报出 `Object.entries` 的
+真实行为、正确形状与重现的报错原文。顺序有讲究 —— 形状坏了时模型可能仍全是本地。
+
+**危险面修正**：原记录只有"席位被指向海外贵模型（打穿配额）"一种；本次证明
+**"形状被改成 runner 执行不了的样子（评审瘫痪）"**同样会发生，两者都不是本 agent 所为，
+都落在同一个 xp-gate 侧写进程的活动窗口内。另存
+`~/.config/xp-gate/.delphi-config.known-good.json` 作已知良好副本。
+
 ### chore(release): 补 v0.9.0 tag（CHANGELOG 声明发布但版本库无 tag）
 
 `CHANGELOG.md` 有 `## [0.9.0] - 2026-10-15` 段、`pyproject` 曾是 `0.9.0`，但
