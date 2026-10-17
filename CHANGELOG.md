@@ -6,6 +6,46 @@
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-10-17
+
+### chore(ci): GitHub Actions 因计费不可用 ⇒ 新增本地 CI 等价验证
+
+**背景**：本仓 CI 自 **2026-10-14 03:19** 起全部 job 在 2-3 秒被拒启动，GitHub 原话
+`The job was not started because recent account payments have failed or your spending
+limit needs to be increased.`。定位过程：最后一次真正跑起来的 run 是 `38416198252`
+（10-13 14:46，其中 `lint` job 跑了 4m24s 并判红 —— 正是 `e5d3ebd` 修的 ruff format
+问题，CI 日志逐字确认 `--> src/rules/engine.py:436:36`）；从 `38505634615`（10-14 03:19）
+起 job 只能在 2 秒内被拒。**用户决定不在 GitHub 付费** ⇒ CI 长期不可用，
+"CI 是不是绿的"此后必须**本地自证**。详见 `docs/delphi-model-drift-incident.md` §附录。
+
+**新增 `scripts/verify_ci_locally.py`**：把 `ci.yml` 五个门禁 job 的判据逐条搬到本地：
+- `lint`：`ruff check` + `ruff format --check`（`src/ tests/ scripts/`）+ 三条仓库侧测试。
+- `type`：`mypy src/` + `mypy scripts/`。
+- `test`：`pytest tests/ -m "not e2e" --cov=src`（`--quick` 可跳过）。
+- `smoke`：**复刻 ci.yml 的两条 fixture 闭环命令**（不是换一个 pytest 文件跑）。
+- `security`：`gen_secrets_baseline.py --check`（`--with-gitleaks` 附带全历史扫描）。
+- **不假装等价**：结论显式标注与 CI 的差异 —— 本机只跑一个 Python 版本（CI 跑
+  3.10/3.11/3.12 矩阵）、OS 不同、ruff 版本可能不同（CI 由 `ruff>=0.1.0` 解析，
+  实测装到 0.17.0）。
+- **已自证价值**：首跑即抓出本次新增两个脚本自身的 ruff 未格式化与一个未用 import
+  —— 即 CI `lint` job 会判红的东西。
+
+**新增 `scripts/verify_smoke_offline.py`**：跨平台复刻 smoke job（CI 用 bash 的
+`/tmp` + `tee` + `set -euo pipefail`，Windows 不能照搬）。**关键保留**了 CI 的
+`grep -F "复用 1 对（dry-run）: [(900001, 900002)]"` **内容断言** ——
+ci.yml:137-138 明确记着"只查退出码的门禁会在识别出 0 对重复单时全绿"。
+
+**测试**：`tests/scripts/test_verify_ci_locally.py`（9 条）。其中一条是**双向锁**：
+`verify_smoke_offline.EXPECTED_LINE` 必须与 `ci.yml` 里 `grep -F` 的字面串一致，
+改一边而不同步另一边当场判红。
+
+### chore(release): 补 v0.9.0 tag（CHANGELOG 声明发布但版本库无 tag）
+
+`CHANGELOG.md` 有 `## [0.9.0] - 2026-10-15` 段、`pyproject` 曾是 `0.9.0`，但
+`git tag` 序列从 `v0.8.0` 直接跳到 `v0.9.1` —— **`v0.9.0` 从未打过**。已补到发布提交
+`bb49203`（`release(0.9.0): ...`），`git show v0.9.0:pyproject.toml` 确认为 `0.9.0`。
+本次同时发布 `v0.9.1`（指向 `ddbb43f`）。
+
 ## [0.9.1] - 2026-10-16
 
 ### fix(delphi): 席位模型漂移事故排查 + 收敛为全局配置 + 新增本地模型守卫
