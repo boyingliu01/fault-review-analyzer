@@ -166,3 +166,50 @@ gemini-3-flash, gemini-3.1-pro, gemini-3.5-flash, grok-4.6, grok-4.7, ...
    其 `.delphi-config.json` 需另行确认——本次浅扫未覆盖它们的全部层级。
 3. **历史产物**：10-03 那次"未共识却以 APPROVED 落库"的记录仍在
    `windows-residual-cleaner` 的归档里，是否需要在项目侧标注更正，由用户决定。
+
+---
+
+## 附录：排查期间发现的 CI 计费问题
+
+**结论：与本仓代码无关，是 GitHub 账户计费问题；用户决定不付费 ⇒ CI 长期不可用。**
+
+### 时间线（逐 run 核实）
+
+| 时间 | run | 现象 |
+|---|---|---|
+| 2026-10-12 15:43 | `38272355047` | ✅ **最后一次全绿**（8 个 job 全过，lint 4m22s / test 12m17s） |
+| 2026-10-12 18:29 | `38291235058` | ❌ 真跑了（type ✓ 5m39s，test 3.12 跑到测试阶段才失败）|
+| 2026-10-13 14:46 | `38416198252` | ❌ 真跑了：**lint 4m24s 判红**，日志逐字 `--> src/rules/engine.py:436:36` |
+| **2026-10-14 03:19** | `38505634615` | 🔴 **首次 2 秒被拒**（计费）——分界线 |
+| 2026-10-14 05:59 | `38519597064` | 🔴 2 秒被拒 |
+| 2026-10-17 | `38931828741` | 🔴 2 秒被拒（本次推送） |
+
+GitHub 原话：
+
+> `The job was not started because recent account payments have failed or your spending
+> limit needs to be increased. Please check the 'Billing & plans' section in your settings.`
+
+### 一个重要副产品
+
+`38416198252`（10-13 14:46）的 CI 日志**逐字确认**了本批修复的第一条缺陷：
+`lint` job 在 `src/rules/engine.py:436:36` 判"would be reformatted"。
+即 `ef99e55` 提交时未跑 `ruff format` ⇒ **远端 CI lint job 在本次接手前就是红的**。
+该缺陷已在 `e5d3ebd` 修复，并已用 CI 同版本 ruff（0.17.0）本地验证通过。
+
+### 应对：本地 CI 等价验证
+
+因 CI 长期不可用，"CI 是不是绿的"必须本地自证。新增：
+
+- `scripts/verify_ci_locally.py` —— 复现 `ci.yml` 五个门禁 job 的判据。
+- `scripts/verify_smoke_offline.py` —— 跨平台复刻 smoke job（保留 CI 的
+  `grep -F` **内容断言**，见 ci.yml:137-138 的教训）。
+- `tests/scripts/test_verify_ci_locally.py` —— 9 条行为锁，含一条**双向锁**：
+  smoke 期望串必须与 `ci.yml` 的 `grep -F` 字面串一致。
+
+**不假装等价**：脚本在结论里显式标注与 CI 的差异（Python 矩阵、OS、ruff 版本），
+并单独说明**宿主依赖型判据**——CI 不装 `xp-gate` npm 包，故
+`tests/test_gate_alignment_cli.py` 在 CI 上整域 skip（**已实测确认**：清掉 PATH 里的
+npm 后 `2 skipped`）；本机装了它，那两条会真跑，故"本机红而 CI 绿"。
+
+**首跑即自证价值**：该脚本第一次运行就抓出本次新增两个脚本自身的 ruff 未格式化与
+一个未用 import —— 正是 CI `lint` job 会判红的东西。
