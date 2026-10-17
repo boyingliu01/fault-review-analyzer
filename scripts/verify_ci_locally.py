@@ -510,6 +510,10 @@ def _explain_host_dep_note(results: dict[str, list[tuple[str, bool, str]]]) -> N
     print("    结论：只有『归给本仓』为空时，才能认为「本仓在 CI 上会绿」。")
     print("    ⚠️ 退出码一律为 1（**不豁免**）：CI 已不可用，本地是唯一防线，")
     print("       自动豁免会重演『掩盖真缺陷』。归给宿主差异的项请人工判断。")
+    print("    ℹ️ 读法澄清（评审 R4 FC-05）：本脚本的**退出码**不区分两类失败，")
+    print("       两者都是 exit 1；区分只体现在上面这份归属清单里。")
+    print("       即：若清单显示『归给本仓：无』，则**本仓在 CI 上会绿**，")
+    print("       此时 exit 1 是「本机比 CI 多跑了东西」的结果，不是本仓缺陷。")
 
 
 def _probe_which_ids_still_fail_without_xp_gate(test_ids: list[str]) -> set[str]:

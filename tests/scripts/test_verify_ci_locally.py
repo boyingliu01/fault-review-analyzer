@@ -163,6 +163,29 @@ class TestSmokeAssertionIsContentBased:
         assert log.is_file(), "tee_to 指定的文件没有落盘"
         assert "hello-tee" in log.read_text(encoding="utf-8"), "落盘内容不含输出"
 
+    def test_tee_write_failure_only_warns(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """落盘失败必须**只告警**，不中断流程（评审 R2 FC-03 / R3 MIN-01 / R4 FC-03）。
+
+        理由：落盘只是调试便利，真正判据是「命令退出码 + 内容断言」。
+        若磁盘满/权限问题让整个验证流程崩掉，反而丢失了判据结论。
+
+        实现手段：把 `tee_to` 指向一个**目录**（写它会 OSError）——比 mock
+        `Path.write_text` 更接近真实故障（不依赖 mock 的调用形态）。
+        """
+        module = _load("verify_smoke_offline", VERIFY_SMOKE)
+        bad_target = tmp_path / "a-directory"
+        bad_target.mkdir()
+
+        code, out = module._run(
+            [sys.executable, "-c", "print('still-runs')"], cwd=tmp_path, tee_to=bad_target
+        )
+
+        assert code == 0, "落盘失败不应改变命令退出码"
+        assert "still-runs" in out, "落盘失败不应吞掉输出"
+        assert "日志落盘失败" in capsys.readouterr().err, "没有打出告警"
+
 
 class TestReportEnvironmentIsHonest:
     """结论必须显式标注与 CI 的差异，不能自称"等价"。"""
@@ -315,7 +338,9 @@ class TestHostDepNoteDoesNotHideRealRegressions:
         }
         vci._explain_host_dep_note(results)
         out = capsys.readouterr().out
-        assert "归给本仓：无" not in out, "探测无效时不该声称没有本仓缺陷"
+        # 只看**清单段**（读法澄清里也会出现「归给本仓：无」这句话，不能据此判）。
+        listing = out.split("读法澄清")[0]
+        assert "归给本仓（1 项）" in listing, "探测无效时该用例应被归给本仓"
 
     def test_no_failure_no_note(self, capsys: pytest.CaptureFixture[str]) -> None:
         """test job 全过 ⇒ 不该打印任何说明。"""
