@@ -232,3 +232,60 @@ class TestGate5PartialRunIsNotAPass:
             assert got == expected, (
                 f"with {prelude!r} the guard produced {got!r}, expected {expected!r}"
             )
+
+
+@requires_hook
+class TestDegradedIsScoredAsWarnNotFail:
+    """DEGRADED must degrade the verdict to WARN, never to FAIL, never to PASS.
+
+    Measured on commit d50d965: after Gate 5 began reporting DEGRADED, the
+    summary read ``verdict: FAIL`` / ``score 8.9`` for a commit that had no
+    failing test and no gate error — the status fell through the scoring loop's
+    ``*)`` arm, which means "hard failure". Blocking on a condition the hook
+    deliberately tolerates (subset coverage is a normal outcome of #494) teaches
+    people to reach for --no-verify.
+    """
+
+    def test_degraded_arm_exists_and_bumps_warn(self) -> None:
+        text = HOOK.read_text(encoding="utf-8", errors="replace")
+        arm = re.search(r"^\s*DEGRADED\).*$", text, re.MULTILINE)
+        assert arm, "no dedicated DEGRADED arm in the scoring loop"
+        line = arm.group(0)
+        assert "DEGRADED_COUNT" in line, "DEGRADED not counted for the report"
+        assert "WARN_COUNT" in line, (
+            "DEGRADED must increment WARN_COUNT: the verdict is FAIL whenever "
+            "(NONPASS_COUNT - WARN_COUNT) > 0"
+        )
+        assert "NONPASS_COUNT" in line, "DEGRADED must still forbid a PASS verdict"
+
+    def test_executed_verdict_is_warn(self) -> None:
+        import subprocess
+
+        bash = _usable_bash()
+        if not bash:
+            pytest.skip("no usable bash")
+        text = HOOK.read_text(encoding="utf-8", errors="replace")
+        arm = re.search(r"^\s*DEGRADED\).*$", text, re.MULTILINE)
+        assert arm, "no DEGRADED arm"
+        script = (
+            "DEGRADED_COUNT=0\nNONPASS_COUNT=0\nWARN_COUNT=0\n"
+            f"case DEGRADED in\n{arm.group(0)}\n  *) NONPASS_COUNT=$((NONPASS_COUNT+1));;\n esac\n"
+            "PASSED_COUNT=8\nEFFECTIVE_TOTAL=9\nVERDICT=PASS\n"
+            'if [ "$NONPASS_COUNT" -gt 0 ]; then\n'
+            '  if [ "$((NONPASS_COUNT - WARN_COUNT))" -gt 0 ]; then VERDICT=FAIL;'
+            " else VERDICT=WARN; fi\n"
+            "fi\n"
+            'echo "$VERDICT"\n'
+        )
+        completed = subprocess.run(  # noqa: S603 - fixed script, no user input
+            [bash, "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert completed.returncode == 0, completed.stderr
+        assert completed.stdout.strip() == "WARN", (
+            f"a single DEGRADED gate produced verdict {completed.stdout.strip()!r}; "
+            "expected WARN (non-blocking, but never PASS)"
+        )

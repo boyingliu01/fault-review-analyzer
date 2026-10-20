@@ -35,6 +35,25 @@ passed、23%、然后 `❌ BLOCKED - Coverage check FAILED`），已重新修好
 分别得到 DEGRADED / PASS / SKIP），而不只是 grep —— grep 抓不到「状态逻辑走错
 分支」这一类缺陷，而这正是本案的形态。
 
+### fix(quality-gates): DEGRADED 不该被判成 FAIL
+
+上一条改完立刻撞出新问题：Gate 5 如实报 `DEGRADED` 之后，评分循环把它落进
+`*)` 分支（＝硬失败），于是同一个提交的汇总是
+
+```
+Overall Score: 8.9/10 | 8/12 gates passed (effective: 8/9, skipped: 3, verdict: FAIL)
+```
+
+而这个提交没有任何失败测试、没有任何门禁报错，唯一「异常」就是覆盖率来自子集运行
+——而那正是 #494 智能选择的**正常预期结果**。拿 FAIL 去否掉它，只会把人训练成
+找 `--no-verify`。
+
+第一版修法只把 DEGRADED 从 `*)` 里挪出来、只累加 `NONPASS_COUNT`，**实测仍是
+FAIL**：判据是 `(NONPASS_COUNT - WARN_COUNT) > 0` 即 FAIL，所以必须同时累加
+`WARN_COUNT`。改为 DEGRADED 与 WARN 同类：`verdict: WARN`（不阻断，但也绝不
+能是 PASS），并保留 `DEGRADED_COUNT`/`DEGRADED_JSON` 供报告枚举。
+新增 2 条锁，其中一条把评分分支真跑一遍断言结果为 `WARN`。
+
 ## [0.10.0] - 2026-10-20
 
 ### fix(quality-gates): 第二轮全量体检 —— Gate 5 假绿、阈值双源、pre-push 三处静默
