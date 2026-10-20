@@ -54,6 +54,36 @@ FAIL**：判据是 `(NONPASS_COUNT - WARN_COUNT) > 0` 即 FAIL，所以必须同
 能是 PASS），并保留 `DEGRADED_COUNT`/`DEGRADED_JSON` 供报告枚举。
 新增 2 条锁，其中一条把评分分支真跑一遍断言结果为 `WARN`。
 
+### fix(quality-gates): pre-push 三处静默 + 一处横幅漏报
+
+**先说过程教训**：本轮我三次以为「改好了」，实际都没有落盘。
+- `Copy-Item` 恢复备份后，`pre-commit` 里的子集覆盖率修复消失（备份早于修改）；
+- `pre-push` 的补丁脚本**打印了 6 处替换成功**，但 `LastWriteTime` 仍是 14:38，
+  下一次 push 打出来的还是旧文案（"No UI changes detected" / "ALL CHECKS PASSED"）。
+⇒ **改完 `~/.config` 下的文件必须回读断言，脚本自称成功不算证据。**
+
+三处静默（均已实测复现、修复、双向验证）：
+
+1. **Gate UI 从未生效**。判据写成
+   `jq -r '.isUiSprint' 2>/dev/null || echo "false"`，而 `jq -r` 对空输入
+   **打印空串且退出 0**，`|| echo` 永不触发；加上检测器
+   `src/npm-package/lib/ui-detector.ts` 本仓不存在、stderr 被 `2>/dev/null`
+   丢掉 ⇒ 这个门对**每一次 push** 都报 "No UI changes detected"，包括改了
+   `src/ui/` 的 push。改为 verdict 不可判定时退化为路径判据，出现 UI 形态
+   路径即 fail-closed 阻断。双向实测：docs-only 放行、`src/ui/streamlit_app.py` 阻断。
+2. **Gate M (Python) 在超时/异常退出时不记录状态**，末尾汇总无法区分
+   "mutation score 正常" 与 "根本没测"。
+3. **末尾横幅无条件打 "ALL CHECKS PASSED"**，而 Gate MP（镜像一致性）与
+   Gate M (Python) 都没跑。改为逐条列出未跑项及原因，并明说该次 push 上
+   mutation score 与镜像一致性是 UNKNOWN。
+
+修完第 3 条又撞出一个：汇总首版打印 `- M-python:  — unknown`（状态为空）——
+「无 Python 源文件变更」这条最外层的分支恰好是唯一没赋状态的分支。补齐默认值
+与 PASS 分支的清零后，现在是 `- M-python: SKIP — no changed Python source in this push`。
+
+新增 `tests/test_prepush_hook_contract.py` 7 条锁；把三处缺陷重新注入后其中 3 条
+立刻转红（已验证）。
+
 ## [0.10.0] - 2026-10-20
 
 ### fix(quality-gates): 第二轮全量体检 —— Gate 5 假绿、阈值双源、pre-push 三处静默
