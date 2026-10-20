@@ -6,6 +6,71 @@
 
 ## [Unreleased]
 
+### fix(quality-gates): 第二轮全量体检 —— Gate 5 假绿、阈值双源、pre-push 三处静默
+
+上一轮修的是"门禁不写理由"，这一轮把范围扩到 **pre-push 链 + CI 六个 job 等价命令 +
+hook 源码逐分支审计**，又找出 5 处同族缺陷。判据都是当场实测，不是读代码推测。
+
+#### 1. Gate 5 把 SKIP 覆盖成 PASS（本轮最高危）
+
+```bash
+1991  if [ "$PROJECT_LANG" = "documentation-only" ] || ...; then
+1993    GATE_5_STATUS="SKIP"
+3065  GATE_5_STATUS="PASS"        # ← 在 if/else 之外，无条件
+```
+
+docs-only 提交打印 "SKIPPED - Tests & coverage"，随后审计轨迹与质量报告都记 PASS。
+实测产物：`{"status": "PASS", "actual": {"coverage": "N/A"}}`。**"Tests + Coverage:
+PASS" 绝不能描述一次没跑测试的提交**——这是全仓覆盖率结论所在的门。与上一轮 Gate 6
+同一病灶（状态在 skip 分支之后赋值），但影响面最大。修法：改为"未赋值才默认 PASS"，
+三处渲染默认值同步由 PASS 改 SKIP。实测同一提交：`4/12 passed` → `3/12 passed`。
+
+#### 2. Gate 5 报的阈值是写死的 80，实际执行 82
+
+报告里 `"thresholds": { "lines": 80, "functions": 80, ... }` 是**字面量**，而本仓
+`fail_under` 是 82。读者据此以为有 9 个点余量，实际只有 7——而且它和同一次提交上的
+`pyproject.toml`、CI 都矛盾。这正是上一轮在 `coverage-total.sh` 修过的"一个阈值两个
+真相源"。修法：把解析提到钩子顶部做成**唯一**具名解析器，pytest 的两次调用与报告
+读同一个值；in-branch 那份解析器与 `=80` 兜底一并删除（不留影子副本）。
+实测 docs-only 提交（Python 分支根本不跑）现在也报 `"lines": 82`。
+
+#### 3. pre-push Gate UI：`jq` 空输入让门禁永久失效
+
+```bash
+IS_UI_SPRINT=$(echo "$UI_DETECTION" | jq -r '.isUiSprint' 2>/dev/null || echo "false")
+```
+
+`jq -r` 对空输入**打印空串且退出 0**，`|| echo false` 永不触发 ⇒ `IS_UI_SPRINT=""`，
+`[ "" == "true" ]` 为假 ⇒ 报 "No UI changes detected"。而它调用的
+`src/npm-package/lib/ui-detector.ts` 本仓不存在，`npx` 失败、stderr 被 `2>/dev/null`
+丢掉 ⇒ **这个门自建立起对每次 push 都报"无 UI 变更"，包括改了 `src/ui/` 的 push**。
+修法：verdict 无法判定时退化为路径判据，出现 UI 形态路径即 fail-closed 阻断，
+并给出两条明确出路（补 review 或显式带 reason 绕过）。双向实测：docs-only 放行、
+改 `src/ui/streamlit_app.py` 阻断。
+
+#### 4. pre-push 末尾横幅在说"ALL CHECKS PASSED"，实际有两道没跑
+
+Gate MP（镜像一致性）因本仓无 npm 镜像而 SKIP、Gate M (Python) 因 `src/mutation/gate-m.ts`
+缺失而 SKIP，两者都不记录状态，末尾照样打 `ALL CHECKS PASSED`。修法：记录每个
+skip 的原因，横幅改为逐条列出"哪些检查没跑、为什么"，并明说 mutation score 与镜像
+一致性在此次 push 上是 UNKNOWN。此处我自己先写错一版：`for x in $LIST` 按空格切分，
+把带空格的理由拆成了一行一个单词（实测 7 行垃圾），改用 `while IFS= read -r` 后修正。
+
+#### 5. 版本号抬升暴露的本地环境漂移（非代码缺陷）
+
+`0.9.2 → 0.10.0` 后 `tests/test_version_consistency.py` 有 2 条红：`src.__version__`
+仍是 0.9.2。测试自己写明了处置口径——"若因 editable 安装过期，请重装而非放宽本条"。
+按此执行 `pip install -e . --no-deps` 后 6 条全绿。**记录在此是因为它容易被误判成
+代码回归**，而正确动作是重装而不是改断言。
+
+### 验证
+
+`2813 passed, 3 skipped` · 覆盖率 91.05%（门限 82）· `ruff check`/`format` 全绿 ·
+`mypy src/`(123) 与 `scripts/`(53) 干净 · CI 六 job 等价命令逐条本地通过
+（含 `python -m build` 产出 0.10.0 wheel/sdist 且 `twine check` PASSED）·
+pre-push 实跑横幅如实列出 2 项未跑检查 · 新增 `tests/test_gate5_coverage_threshold_contract.py`
+8 条锁，且**把两处缺陷重新注入后其中 3 条立刻转红**（双向验证过）。
+
 ## [0.10.0] - 2026-10-20
 
 ### fix(quality-gates): 全量门禁体检 —— 修掉 6 处"没检查却算通过"
