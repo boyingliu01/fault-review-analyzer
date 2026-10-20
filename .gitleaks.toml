@@ -13,10 +13,28 @@ description = "Volcengine (Doubao) API Key"
 regex = '''(?i)(volcengine|doubao)[\w\-]*.(api_?key|token|secret)[\s]*[=:]\s*['"]?[a-zA-Z0-9\-]{30,}'''
 tags = ["api-key", "volcengine"]
 
+# ---------------------------------------------------------------------------
+# 智谱密钥规则（2026-10-20 收窄）。
+#
+# 原形态是裸 `[a-f0-9]{32}\.[A-Za-z0-9]{16,}` ⇒ **任何**"32 位小写 hex + '.' + 16 位以上
+# 字母数字"都判成智谱密钥。实测命中的不是密钥，而是入库规范文档里的 HBase
+# reference-file 文件名（HBase 的 store file 名本身即 `<id>.<hash>`，两段都是 hex）：
+#   data/standards/online-source/docs/47873.md:348
+#   .../845bec0a19f22e0ea3158679df321ee2/0/4d66fd9bed9244668252aa36ad6d2b6c.3debc7fa9ab89153…
+# 后果不是"多一条报告"：`gitleaks detect --exit-code 1` 的**全历史**扫描在
+# e59464c（2026-10-15 入库在线规范库）之后命中 22 处 ⇒ CI `security` job 恒红，
+# 而本地永远看不出来（本地 Gate 8 只扫 `--staged`，这批文件那之后没再被暂存过）。
+#
+# 判别式改为"关键字上下文 + 形态"：智谱密钥真实形态是 `<32位id>.<secret>`，且必然
+# 出现在 zhipu/bigmodel/glm/api_key/Authorization/Bearer 一类上下文里；裸 hex 对
+# 不构成凭据证据（与同文件 `internal-api-token` 对裸 32-hex 的口径一致）。
+# 值字符类 `[A-Za-z0-9]{16,}` 本身不含 '/'，故路径形态天然不会命中——**不需要**负向
+# 前瞻（RE2 不支持 `(?!)`，见下方 openai-prefix-key 的实测注记）。
 [[rules]]
 id = "zhipu-api-key"
-description = "Zhipu AI API Key"
-regex = '''[a-f0-9]{32}\.[A-Za-z0-9]{16,}'''
+description = "Zhipu AI API Key (requires keyword context; a bare <hex32>.<alnum> pair is a hashed file name, not a credential)"
+regex = '''(?i)(?:zhipu|bigmodel|glm)[\w\-]*.{0,40}?[a-f0-9]{32}\.[A-Za-z0-9]{16,}|(?:api[_-]?key|authorization|bearer)[\s"']{0,8}(?:bearer\s+)?["']?[a-f0-9]{32}\.[A-Za-z0-9]{16,}'''
+keywords = ["zhipu", "bigmodel", "glm", "api_key", "api-key", "authorization", "bearer"]
 tags = ["api-key", "zhipu"]
 
 [[rules]]
@@ -72,7 +90,7 @@ regex = '''\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{24,}(?:[\x60'"\s;]|\\[nr]|$
 entropy = 3.0
 tags = ["api-key", "openai"]
 
-[allowlist]
+[[allowlists]]
 description = "Minimal allowlist, three groups only: (1) tracked placeholder/sample files that intentionally contain fake credentials — no real credentials exist in-tree (includes CLAUDE.md placeholder examples); (2) .qoder/ tool-cache history — AI-generated doc cache, untracked in HEAD, contains localhost curl examples with placeholder auth headers; (3) scan-infrastructure self-references (.gitleaks.toml itself and .secrets.baseline baseline file)"
 paths = [
     '''.env\.example$''',
@@ -91,3 +109,34 @@ regexes = [
     '''<your-.*>''',
 ]
 commits = []
+
+# ---------------------------------------------------------------------------
+# 规范库**反例代码块**里的示例密钥（2026-10-20）。
+#
+# 命中位置：data/standards/online-source/docs/23632.md:1422，是本仓库外购规范
+# 《浩鲸在线规范库》"禁止将密钥进行硬编码存储"一节的
+# `<font color="red">反例</font>` 代码块——那段 AES 代码**存在的目的就是演示错误
+# 写法**，`KEY_STRING` 是一次性教学的假密钥，不指向任何系统。
+#
+# 为什么不用 scrub 而用白名单：
+#   · 删掉它等于删掉这条规范的论点本身；
+#   · 该文件是逐字入库的事实源，与 `data/standards/production/standards_provenance.json`
+#     逐字节绑定（`scripts/gen_standards_provenance.py`），改写它会让规范库与出处失配。
+#
+# 为什么范围这么窄：
+#   · 只放行这一个**文件**里的命中，不是整个 online-source 目录 —— 否则以后真误入库的
+#     凭据会被一并放行；
+#   · `path` 是**精确锚定**该文件，不是前缀（`^data/standards/online-source/`），
+#     故同目录其它文档、以及 src/、.env、config/ 里的同一形态值仍照旧判红。
+# 双向锁在 tests/test_gate8_secret_gate.py：本例必须绿，真实形态密钥必须仍红。
+#
+# ⚠️ 实测（2026-10-20）：只写 `paths = [该文件]` 就把**整个文件**放行了 —— 往同一个
+# 路径塞一个真 GitHub PAT，全历史扫描照样 `no leaks found`（对照组去掉本块后 2 处命中）。
+# 所以 paths 必须与一条**只匹配该示例值字符集**的 regex 同时成立才放行：
+#   · 值是 24 字符的 base64（`[A-Za-z0-9+/]{22}==`），不是任何令牌的形态；
+#   · 该正则不回推 `.+`/`.*`，也不写死那串字面值（写死等于把假密钥抄进仓库）。
+[[allowlists]]
+description = "AES sample inside the 浩鲸 online-standards anti-pattern (反例) code block — deliberately insecure teaching example, not a credential"
+paths = ['''^data/standards/online-source/docs/23632\.md$''']
+regexTarget = "secret"
+regexes = ['''^[A-Za-z0-9+/]{22}==$''']

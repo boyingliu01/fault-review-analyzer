@@ -22,6 +22,7 @@ xp-gate CLI 时才执行 —— CLI 缺席时 skip，不造宿主依赖型假门
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 
@@ -42,15 +43,39 @@ def _run(spec: str, output: str | None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, capture_output=True, text=True, timeout=300)  # noqa: S603
 
 
+# 引擎实际给出的措辞（`lib/test-alignment.ts::parseSpecification`）：
+#   "Specification file not found: <path>"
+# 而本测试原先断言的是 "spec not found" —— 子串**在任何措辞下都不可能出现**，
+# 于是即使工具把原因打出来了，断言也恒假。2026-10-20 实测时，工具侧确实还有**第二层**
+# 缺陷（`check-alignment` 只打 Status/Score/Misaligned，`report.errors` 从不落到
+# stdout/stderr），两层叠在一起，本测试从 #57 落地起就没绿过。
+#
+# 判据的口径仍是 #57 那条："非零退出 **且** 输出里有可读原因"。文案措辞不进判据——
+# 断言一个具体英文句子会把"上游优化了措辞"变成假红。这里改成
+# **正则覆盖规范的说法**（spec…not found），并要求它带着被拒绝的路径。
+_MISSING_SPEC_RE = re.compile(
+    r"spec\w*[^\n]{0,40}not found[^\n]{0,200}$", re.IGNORECASE | re.MULTILINE
+)
+
+
 class TestCheckAlignmentFailClosed:
     def test_missing_spec_exits_nonzero_with_readable_reason(self, tmp_path) -> None:
         """故意传不存在的 specPath ⇒ exit != 0 且 stderr 有可读原因（issue 判据 3）。"""
-        result = _run(str(tmp_path / "no-such-spec.yaml"), str(tmp_path / "out.json"))
+        missing = tmp_path / "no-such-spec.yaml"
+        result = _run(str(missing), str(tmp_path / "out.json"))
         assert result.returncode != 0, (
             f"spec 不存在却 exit 0 —— #57 静默失败复发：{result.stdout!r} {result.stderr!r}"
         )
-        combined = (result.stderr + result.stdout).lower()
-        assert "spec not found" in combined, f"stderr 无可读原因：{result.stderr!r}"
+        combined = result.stderr + result.stdout
+        assert _MISSING_SPEC_RE.search(combined), (
+            f"输出了非零退出，但没有任何可读原因（报错只在 report.errors 里、没落到终端）—— "
+            f"这正是 #57 说的『静默失败与通过外观一致』。stderr={result.stderr!r} "
+            f"stdout={result.stdout!r}"
+        )
+        # 原因必须能定位到**被拒绝的那个路径**，否则等于没说。
+        assert missing.name in combined, (
+            f"原因里没有出现被拒绝的 spec 路径 {missing.name!r}，无法据此排查：{combined!r}"
+        )
 
     def test_output_required_but_missing_must_fail(self, tmp_path) -> None:
         """给了 --output 却没产出报告 ⇒ exit != 0（issue 判据 1）。"""
