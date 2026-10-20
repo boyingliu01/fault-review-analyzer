@@ -252,6 +252,95 @@ def test_hook_without_python_coverage_branch_is_not_required_to_have_marker(
     assert result.returncode == 0, result.stdout
 
 
+# ===========================================================================
+# xp-gate #523：Python 覆盖率分支从 `hooks/pre-commit` 搬进了
+# `hooks/lib/coverage-total.sh`（钩子用 `source_gate_lib` 读进来）。
+#
+# 2026-10-20 实测缺陷：判据只扫 `hooks/pre-commit` 这一个文件，于是
+# **修好的安装**（标记就在钩子确实 source 的那个库里）被判"fail-closed 标记缺失"
+# ——一条**假红**。假红的常见处置是"手工去改进程里根本不存在的那段代码"，
+# 或者干脆给它加 `|| true`，正是本仓在清理的"摆设检查"生成机制。
+#
+# 但修法不能变成假绿：只有**钩子确实 source 的** lib 文件才算数。
+# ===========================================================================
+
+_HOOK_WITH_LIB_SOURCE = (
+    "#!/usr/bin/env bash\n"
+    'LANG_DIR="${AUDIT_SCRIPT_DIR}"\n'
+    'source_gate_lib "${AUDIT_SCRIPT_DIR}/lib/coverage-total.sh"\n'
+    'case "$CURRENT_LANG" in\n'
+    '  "python")\n'
+    "    enforce_python_coverage || exit 1\n"
+    "    ;;\n"
+    "esac\n"
+    "exit 0\n"
+)
+
+
+def _write_hook_with_lib(repo: Path, lib_body: str | None) -> Path:
+    """把钩子写成"覆盖率分支在 lib 里"的形态，lib_body=None 表示该库不存在。"""
+    hooks = repo / ".git" / "hooks"
+    (hooks / "pre-commit").write_text(_HOOK_WITH_LIB_SOURCE, encoding="utf-8")
+    if lib_body is not None:
+        lib_dir = hooks / "lib"
+        lib_dir.mkdir(parents=True, exist_ok=True)
+        (lib_dir / "coverage-total.sh").write_text(lib_body, encoding="utf-8")
+    return hooks
+
+
+def test_fail_closed_marker_in_sourced_lib_is_accepted(fake_repo: Path, fake_home: Path) -> None:
+    """修复在钩子**确实 source** 的 lib 里 ⇒ 必须判绿（否则是真假红）。"""
+    _consistent_home(fake_repo, fake_home)
+    _write_hook_with_lib(
+        fake_repo,
+        "#!/usr/bin/env bash\nenforce_python_coverage() {\n"
+        f"  {FIXED_COVERAGE_LINE}"
+        f"  {FAIL_CLOSED_LINE}"
+        "}\n",
+    )
+
+    result = _run("--check", "--repo-root", str(fake_repo), "--home-config", str(fake_home))
+
+    assert result.returncode == 0, result.stdout
+
+
+def test_marker_in_unrelated_lib_is_not_accepted(fake_repo: Path, fake_home: Path) -> None:
+    """假绿防线：标记在 hooks 里、但**没被 source** 的库中 ⇒ 仍判红。
+
+    否则随手丢一个带那句话的 lib/*.sh 就能让检查通过，而真正跑的覆盖率分支依旧 fail-open。
+    """
+    _consistent_home(fake_repo, fake_home)
+    hooks = _write_hook_with_lib(fake_repo, "#!/usr/bin/env bash\necho nothing\n")
+    (hooks / "lib" / "stray.sh").write_text(
+        f"#!/usr/bin/env bash\n{FAIL_CLOSED_LINE}", encoding="utf-8"
+    )
+
+    result = _run("--check", "--repo-root", str(fake_repo), "--home-config", str(fake_home))
+
+    assert result.returncode == 1, result.stdout
+    assert "fail-closed" in result.stdout
+
+
+def test_sourced_lib_outside_hooks_is_not_trusted(fake_repo: Path, fake_home: Path) -> None:
+    """只有 `hooks/lib/` 下的库参与判定：scope 之外的同名文件不得让检查变绿。"""
+    _consistent_home(fake_repo, fake_home)
+    hooks = _write_hook_with_lib(fake_repo, "#!/usr/bin/env bash\necho nothing\n")
+    elsewhere = fake_repo / ".git" / "hooks-outside"
+    elsewhere.mkdir(parents=True, exist_ok=True)
+    (elsewhere / "coverage-total.sh").write_text(FAIL_CLOSED_LINE, encoding="utf-8")
+    (hooks / "pre-commit").write_text(
+        "#!/usr/bin/env bash\n"
+        'source_gate_lib "${AUDIT_SCRIPT_DIR}/../hooks-outside/coverage-total.sh"\n'
+        'case "$CURRENT_LANG" in\n  "python")\n    enforce_python_coverage || exit 1\n    ;;\nesac\n',
+        encoding="utf-8",
+    )
+
+    result = _run("--check", "--repo-root", str(fake_repo), "--home-config", str(fake_home))
+
+    assert result.returncode == 1, result.stdout
+    assert "fail-closed" in result.stdout
+
+
 class TestHookBodyMypyScopeEndToEnd:
     """#58 端到端：钩子体的 mypy 分支越界时 `--check` 必须 exit 1 并点名。
 

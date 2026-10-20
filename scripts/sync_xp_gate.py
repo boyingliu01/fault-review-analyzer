@@ -61,6 +61,17 @@ _FAILCLOSED_MARKER_RE = re.compile(r"BLOCKED\s*-\s*Could not determine Python co
 _PYTHON_COVERAGE_BRANCH_RE = re.compile(r"""["']python["']\s*\)""")
 _PY_COV_INVOCATION_RE = re.compile(r"coverage\s+report\b")
 
+# 钩子 source 一个 lib 脚本的两种写法（`source X` / `source_gate_lib X`）。
+# 路径里允许 `$VAR` 与 `${VAR}` 之外的展开吗？不允许——没法静态求值。
+# 钩子对 lib 的引用实际都是 `"${AUDIT_SCRIPT_DIR}/lib/x.sh"` 形态，故把
+# 变量前缀归一成 hooks 目录后再判，见 _sourced_lib_lines 与 _HOOK_VAR_PREFIX_RE。
+_SOURCED_LIB_RE = re.compile(
+    r"""(?:source|source_gate_lib)\s+["']?(?P<path>[^"'\s]+lib/[^"'\s]+)["']?"""
+)
+# `${AUDIT_SCRIPT_DIR}/lib/x.sh` 的前缀：一个 shell 变量引用（`${X}` 或 `$X`）+ 可选 `/`。
+# 只接受"变量紧跟 lib 段"这一种形态，不做通用展开。
+_HOOK_VAR_PREFIX_RE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}/?|^\$[A-Za-z_][A-Za-z0-9_]*/?")
+
 # 病灶（issue #58，2026-10-06 加）：钩子体的 mypy 分支把**本次变更的每个 `.py` 文件**逐个喂给
 # mypy，而仓库声明的类型门禁口径只有 `mypy src/` + `mypy scripts/`（`.github/workflows/ci.yml`
 # 的 type job 与 `githooks/adapters/python.sh::run_static_analysis` 逐字同口径）。
@@ -230,6 +241,40 @@ def _mypy_scope_problems(body: Path, live_lines: list[str]) -> list[str]:
     return messages
 
 
+def _sourced_lib_lines(body: Path, hooks_dir: Path, body_lines: list[str]) -> list[str]:
+    """返回钩子**确实 source 的** lib/*.sh 的非注释行（接在钩子体之后一起判）。
+
+    判据是钩子的 source 语句，不是"目录里有什么"：`source_gate_lib "…/lib/x.sh"`
+    与 `source "…/lib/x.sh"` 两种写法都算；语句里没有出现的文件一律不参与判定，
+    这样"放个带标记的空壳文件"不能把判据糊弄过去。
+
+    ⚠️ 钩子里的路径是 `"${AUDIT_SCRIPT_DIR}/lib/x.sh"` 形态（变量 + lib 段）。本函数
+    只接受以 `${VAR}` / `$VAR` 开头、且 lib 段紧跟其后的写法，把变量整体替换成 hooks
+    目录后再解析——不做通用 shell 展开（那等于在检查脚本里跑 shell）。
+    """
+    lib_dir = (hooks_dir / "lib").resolve()
+    out: list[str] = []
+    seen: set[Path] = set()
+    for line in body_lines:
+        for match in _SOURCED_LIB_RE.finditer(line):
+            raw = match.group("path")
+            # `${AUDIT_SCRIPT_DIR}/lib/x.sh` / `$AUDIT_SCRIPT_DIR/lib/x.sh` → `lib/x.sh`
+            raw = _HOOK_VAR_PREFIX_RE.sub("", raw)
+            candidate = Path(raw)
+            if not candidate.is_absolute():
+                candidate = hooks_dir / candidate
+            try:
+                resolved = candidate.resolve()
+            except OSError:
+                continue
+            if resolved in seen or not _is_under(resolved, lib_dir) or not resolved.is_file():
+                continue
+            seen.add(resolved)
+            library_text = resolved.read_text(encoding="utf-8", errors="replace")
+            out.extend(ln for ln in library_text.splitlines() if not ln.lstrip().startswith("#"))
+    return out
+
+
 def hook_body_problems(hooks_dir: Path) -> list[str]:
     """钩子体不可读时返回空（无法判定 ≠ 有问题）；能读到时做**双向**断言。
 
@@ -244,6 +289,13 @@ def hook_body_problems(hooks_dir: Path) -> list[str]:
     text = body.read_text(encoding="utf-8", errors="replace")
     # 注释里提到病灶字符串是允许的（本仓的说明文字就是这么写的），故只看未注释的行。
     live_lines = [ln for ln in text.splitlines() if not ln.lstrip().startswith("#")]
+    # **钩子体 ≠ 单个文件**：xp-gate #523 把 Python 覆盖率分支从 `hooks/pre-commit`
+    # 搬进了 `hooks/lib/coverage-total.sh`，钩子用 `source_gate_lib` 把它读进来。
+    # 只扫 pre-commit 会把"修复就在它 source 的库里"判成"修复被抹掉"——一条**假红**，
+    # 而假红的常见处置是手工去改进程里根本不存在的那段代码。
+    # 反向约束（不能变成假绿）：只有**钩子确实 source 的** lib 文件才算数。
+    # 否则随手丢一个带那句话的 lib/*.sh 就能让检查通过，而真正的覆盖率分支仍旧 fail-open。
+    live_lines = live_lines + _sourced_lib_lines(body, hooks_dir, live_lines)
     for line in live_lines:
         if _KNOWN_BAD_COVERAGE_RE.search(line):
             messages.append(

@@ -552,3 +552,66 @@ class TestHexHighEntropyContextGate:
         assert "fresh = _scan(exe)" in source, (
             "_check 没有走 _scan；两侧过滤路径分叉会让 --check 与生成结果不一致"
         )
+
+
+# ===========================================================================
+# 全历史扫描假红（2026-10-20 实测）
+#
+# 病灶：`.gitleaks.toml` 的 `zhipu-api-key` 规则原写作裸形态
+# `[a-f0-9]{32}\.[A-Za-z0-9]{16,}`，于是 HBase reference-file 名
+# （`<hex id>.<hex hash>`，两段都是 hex）被当成智谱密钥。CI 的
+# `security` job 跑的是 `gitleaks detect --exit-code 1`（**全历史**），
+# 在 e59464c 入库在线规范库之后命中 22 处 ⇒ job 恒红。
+#
+# 为什么本地门禁看不见它：Gate 8 只扫 `--staged`，那批文档早已入库，
+# 再不会出现在暂存区。⇒ "本地全绿 / CI 全红"的分叉，与 #45/#58 同族。
+#
+# 双向锁（与 TestHexHighEntropyContextGate 同一口径）：只验"假红消失"
+# 可以靠**关掉规则**通过；必须同时证明"真密钥仍被抓"。
+# ===========================================================================
+
+
+class TestZhipuRuleNarrowed:
+    """智谱规则收窄：HBase 文件名不再假红，真形态密钥仍然被抓。"""
+
+    @needs_gitleaks
+    def test_hashed_hdfs_file_name_is_not_a_secret(self, tmp_path: Path) -> None:
+        """**应放行**：`<hex32>.<hex>` 的 HBase reference-file 名不是凭据。
+
+        形态取自入库文档实测那一行（`data/standards/online-source/docs/47873.md:348`）：
+        `.../0/4d66fd9bed9244668252aa36ad6d2b6c.<32 hex>`。
+        本测试是 CI `security` job 恒红的回归锁——它一旦变红，就说明
+        `zhipu-api-key` 又被改回了裸形态。
+        """
+        root = tmp_path / "hdfs"
+        root.mkdir()
+        # 值由 hex_of_length 派生而非写字面：本文件自身会被 detect-secrets 扫全树。
+        hbase_line = (
+            "ERROR: Found lingering reference file hdfs://ns1/hbase_bss_n/data/BSS/"
+            f"EVENT_USAGE_C_QUERY_202209/{_hex_of_length(32, seed=11)}/0/"
+            f"{_hex_of_length(32, seed=12)}.{_hex_of_length(32, seed=13)}\n"
+        )
+        hits = _gitleaks_scan_dir(root, tmp_path, {"hbase_error.log": hbase_line})
+        assert "hbase_error.log" not in hits, (
+            "HBase reference-file 名被当成智谱密钥（zhipu-api-key 退回裸形态）——"
+            "这正是 CI security job 恒红的病灶，见本类 docstring"
+        )
+
+    @needs_gitleaks
+    def test_real_shaped_zhipu_key_still_caught(self, tmp_path: Path) -> None:
+        """**应命中**：带 `api_key=` 上下文的 `<hex32>.<secret>` 仍是密钥。
+
+        没有这一条，"收窄"就能退化成"删掉规则"而测试全绿。
+        形态：32 位 hex id + '.' + 16 位以上字母数字 secret，
+        前缀为真实出现过的 `ZHIPU_API_KEY=`。
+        """
+        root = tmp_path / "zhipu"
+        root.mkdir()
+        fake_key = f"{_hex_of_length(32, seed=21)}.{_hex_of_length(24, seed=22)}"
+        hits = _gitleaks_scan_dir(
+            root, tmp_path, {"zhipu_probe.py": f'ZHIPU_API_KEY = "{fake_key}"\n'}
+        )
+        assert "zhipu_probe.py" in hits, (
+            f"真形态智谱密钥漏检（zhipu-api-key 被收窄过头）：{hits}；"
+            "收窄只能收掉**无上下文**的形态，不得连带 api_key 上下文的真密钥一起放行"
+        )

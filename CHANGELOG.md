@@ -6,6 +6,98 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-10-20
+
+### fix(quality-gates): 全量门禁体检 —— 修掉 6 处"没检查却算通过"
+
+**背景**：xp-gate 升级到 0.29.0 后要求做一次全量质量门禁体检。结论是**六处缺陷同属一个
+病灶族**：*某道门其实什么都没查，但报告把它记成"查过且干净"*。这不是"多几条告警"，
+而是"报告在撒谎"——`10.0/10 PASS` 与"6/12 门禁被跳过"同时出现在同一份 master.json 里。
+
+#### 1. `githooks/gate-3.sh` / `gate-4.sh` 从不写 `GATE_*_REASON`
+
+钩子的覆盖率矩阵读 `GATE_3_REASON` / `GATE_4_REASON`（`classify_coverage_reason`），
+再据此把结论解释成 `no_source_files_changed` / `tool_not_installed` / `unknown`。
+全局层那份写，**本仓库这两份从来不写** ⇒ 仓库层被选中执行时矩阵一律落成 `unknown`，
+"工具没装所以什么都没查"与"查过且干净"在报告里长得一模一样。
+现补齐两条门禁的每个分支（8 处 `GATE_4_REASON` + 5 处 `GATE_3_REASON`），
+并由 `tests/test_gate_reason_contract.py` 双向锁住（缺任一取值即红；钩子若不再读也判红，
+防止本仓补的东西变成死代码）。
+
+#### 2. 未赋值的门禁状态被默认算作 PASS（假绿主因）
+
+`pre-commit` 里约 10 处 `${GATE_n_STATUS:-PASS}`：**从未赋过状态**的门禁被渲染成 PASS、
+并被计进分子与分母。实测一次 docs-only 提交：
+
+```
+Gate 2: Duplicate Code    SKIP      <- 门禁自己打印了 SKIPPED
+Gate 6: Architecture      PASS      <- 打印了 SKIPPED - not available，却写死 PASS
+Overall Score: 10.0/10 | 6/12 gates passed (effective: 6/6, verdict: PASS)
+```
+
+两处独立成因：①`GATE_6_STATUS="PASS"` 在两条 skip 分支**之后**无条件赋值；
+②渲染/评分默认值是 PASS。默认方向改为 **SKIP**（"没跑"不等于"通过"；PASS 从此只表示
+"某道检查真的跑了且没发现问题"）。修后同一提交变成 `Gate 6: SKIP`，汇总如实反映。
+
+#### 3. `#45 AC2` 的 fail-closed 被上游升级静默抹掉
+
+xp-gate 0.29.0 把 Python 覆盖率分支搬进 `hooks/lib/coverage-total.sh`，同时带回了
+"解析不到覆盖率只打 ⚠️ 然后 `return 0`"的旧行为 ⇒ **覆盖率未知的提交会通过**。
+已在本机 `~/.config/xp-gate/hooks/lib/coverage-total.sh` 恢复为 `BLOCKED - Could not
+determine Python coverage percentage` + `return 1`（原件备份 `*.bak-pre-45-restore`），
+复验判据：删掉 `.coverage` 后门禁必须非零退出（实测 exit 1）。
+
+同一文件里的阈值同时从硬编码 `80` 改为**读 `pyproject` 的 `fail_under`（现 82）**——
+本仓声明 82 而钩子按 80 判，一份 81% 的提交会"本地过、CI 红"。修后实测：
+仓库内 `python_coverage_threshold` = 82，无 pyproject 时回落 80。
+
+#### 4. `scripts/sync_xp_gate.py --check` exit 1（其中一条是**假红**）
+
+三处问题：`hooks/gate-8.sh`、`hooks/python.sh` 缺失副本（`--sync` 已补建）；
+以及 `--check` 只扫 `hooks/pre-commit` 一个文件——而 xp-gate #523 已把覆盖率分支搬进
+它 `source` 的 `hooks/lib/coverage-total.sh`，于是**修好的安装**被判"标记缺失"。
+假红的常见处置是去改进程里根本不存在的那段代码，或干脆加 `|| true`。
+修法：`--check` 现在把钩子**确实 source 的** `hooks/lib/*.sh` 一并纳入判据
+（按 `source`/`source_gate_lib` 语句判定，不是按目录里有啥；`${AUDIT_SCRIPT_DIR}`
+前缀归一后再解析）。三条新测试分别锁：标记在 source 的库里 ⇒ 绿；标记在**未** source
+的库里 ⇒ 仍红；库在 `hooks/` 之外 ⇒ 不采信。
+
+#### 5. `xp-gate check-alignment` 不打印 `report.errors`（工具缺陷 + 测试双层）
+
+`report.errors` 里明明有 `Failed to parse specification: Specification file not found: …`，
+但 `bin/xp-gate.js` 与 `lib/check-alignment-runner.cjs` 两个启动器都只打
+`Status/Score/Misaligned` ⇒ 操作者看到三个数字，看不到原因。
+同时本仓测试断言的子串是 `"spec not found"`，**在任何措辞下都不可能出现**（引擎实际输出
+`Specification file not found`）⇒ 该测试自 #57 落地起就没绿过，两层缺陷叠在一起。
+已修工具侧（两个启动器都补打 `errors[]`，`--json` 文档逐字节不变），
+并把断言改为正则（`spec\w*…not found` + 必须带出被拒绝的路径），不锁具体英文措辞。
+
+#### 6. 子集测试运行被误拦 + 规范库反例代码块触发密钥门禁
+
+- **子集覆盖率**：`pytest-cov` 会自动读 pyproject 的 `fail_under`，所以"不传
+  `--cov-fail-under`"**并不能**关掉阈值——一次 23% 的子集运行照样 exit 1，
+  而钩子下一行又打印"Partial coverage … not full suite"并打算放行。
+  修法：子集档显式传 `--cov-fail-under=0`（**覆盖**配置值，而不是省略旗标），
+  且 `COV_EXIT` 非零在子集档不再升级成 BLOCK。全量档口径不变。
+  实测同一次提交：修前 `❌ BLOCKED - Coverage check FAILED` → 修后
+  `⚠️ Partial coverage 23%` + `✅ PASSED`，且注入 ruff 缺陷仍能正确 BLOCK。
+- **gitleaks 全历史 23 处 → 0 处**：22 处是 `zhipu-api-key` 规则把 HBase
+  reference-file 文件名（`<hex32>.<hex>`）当成智谱密钥（规则收窄为"关键字上下文 + 形态"，
+  见 `.gitleaks.toml`）；剩下 1 处是外购规范 `23632.md` 里"禁止硬编码密钥"一节的
+  `<font color="red">反例</font>` 代码块。后者用**精确到文件 + 只匹配该示例值字符集**
+  的 allowlist 放行（`^[A-Za-z0-9+/]{22}==$`）。
+  ⚠️ 过程中实测到一个陷阱：只写 `paths = [该文件]` 会把整个文件放行——往同一路径塞一个
+  真 GitHub PAT，全历史扫描照样 `no leaks found`（去掉该块后 2 处命中）。
+  故 paths 必须与一条只匹配该假值形态的正则同时成立，双向锁在
+  `tests/test_gate8_secret_gate.py`。
+
+### 验证
+
+`2805 passed, 3 skipped` · `ruff check` 全绿 · `ruff format --check` 386 文件 · `mypy src/`
+（123 文件）与 `mypy scripts/`（53 文件）· `gitleaks detect` 全历史 `no leaks found` ·
+`gen_secrets_baseline --check` 90/90 在基线内 · `sync_xp_gate --check` exit 0 ·
+真实门禁实跑 9/9 有效门禁 PASS、3 道 SKIP 各有明确理由。
+
 ## [0.9.2] - 2026-10-17
 
 ### chore(ci): GitHub Actions 因计费不可用 ⇒ 新增本地 CI 等价验证
