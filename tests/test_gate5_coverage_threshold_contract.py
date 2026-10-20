@@ -182,3 +182,53 @@ class TestGate5ReportsTheEnforcedThreshold:
             f"{_declared_fail_under()}% — the enforced bar and the declared bar "
             "must be the same number"
         )
+
+
+@requires_hook
+class TestGate5PartialRunIsNotAPass:
+    """A subset run must not report PASS against a percentage far below the bar.
+
+    Measured on commit 3d0caa1: ``Gate 5: Tests + Coverage   PASS (coverage: 23%)``
+    where the bar is 82. The summary is the line people read; a PASS there is a
+    coverage claim the run cannot support.
+    """
+
+    def test_guard_reports_degraded_for_partial_runs(self) -> None:
+        text = HOOK.read_text(encoding="utf-8", errors="replace")
+        assert 'GATE_5_STATUS="DEGRADED"' in text, (
+            "a partial (subset) test run must report DEGRADED, not PASS"
+        )
+
+    def test_status_logic_executes_correctly(self) -> None:
+        """Drive the real guard block; grepping alone cannot prove the branch."""
+        import subprocess
+
+        bash = _usable_bash()
+        if not bash:
+            pytest.skip("no usable bash")
+        text = HOOK.read_text(encoding="utf-8", errors="replace")
+        guard = re.search(
+            r'if \[ -z "\$\{GATE_5_STATUS:-\}" \]; then.*?\nfi\n',
+            text,
+            re.DOTALL,
+        )
+        assert guard, "Gate 5 status guard block not found"
+        snippet = guard.group(0)
+
+        cases = [
+            ('PARTIAL_TEST_RUN="true"\nGATE_5_STATUS=""\n', "DEGRADED"),
+            ('PARTIAL_TEST_RUN="false"\nGATE_5_STATUS=""\n', "PASS"),
+            ('PARTIAL_TEST_RUN="false"\nGATE_5_STATUS="SKIP"\n', "SKIP"),
+        ]
+        for prelude, expected in cases:
+            completed = subprocess.run(  # noqa: S603 - fixed script, no user input
+                [bash, "-c", prelude + snippet + 'echo "$GATE_5_STATUS"'],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            got = completed.stdout.strip()
+            assert got == expected, (
+                f"with {prelude!r} the guard produced {got!r}, expected {expected!r}"
+            )

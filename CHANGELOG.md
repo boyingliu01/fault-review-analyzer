@@ -6,6 +6,37 @@
 
 ## [Unreleased]
 
+### fix(quality-gates): Gate 5 部分运行不许报 PASS
+
+`3d0caa1` 那次提交自己的门禁输出就是证据：
+
+```
+⚠️  Partial coverage 23% (subset test run, not full suite).
+  Gate 5: Tests + Coverage                      PASS (coverage: 23%)
+```
+
+门禁刚说完「23%，只是子集运行」，紧接的汇总行却写 `PASS`——而门槛是 82%。
+汇总行正是人真正会读的那一行，`PASS` 摆在那里就是一句覆盖率主张。
+
+两处成因：①覆盖率解析分支用**字面量 80** 比较（第三份阈值拷贝；顶部已解析的
+`PY_COV_FAIL_UNDER` 在此处根本没被使用）；②子集运行只 `WARN`，随后状态默认
+`PASS`。改为 `DEGRADED`（本钩子既有状态值，不给下游引入新词汇），汇总行不再
+能被扫读成「覆盖率已验证」；该分支的 80 全部换为 `${PY_COV_FAIL_UNDER:-80}`。
+注意 partial 提示文案在 TypeScript / Flutter / 通用三处各有一份，只改通用那份。
+
+**同类但更早的教训（本次一并补记）**：第一轮我修过的子集覆盖率两处
+（显式 `--cov-fail-under=0`、`COV_EXIT` 在 partial 时不升级为 BLOCK）在本次
+「恢复备份」操作中被回滚了 —— 备份早于修改。症状与原始缺陷一模一样（8 tests
+passed、23%、然后 `❌ BLOCKED - Coverage check FAILED`），已重新修好并双向实测：
+省略该旗标在 23% 时 exit 1，传 `=0` 则 exit 0。**教训：拿备份回滚前先确认备份
+是否包含之后的修复。**
+
+新测试含**执行型**断言（把真实 guard 片段抽出来在 bash 里跑三种输入，
+分别得到 DEGRADED / PASS / SKIP），而不只是 grep —— grep 抓不到「状态逻辑走错
+分支」这一类缺陷，而这正是本案的形态。
+
+## [0.10.0] - 2026-10-20
+
 ### fix(quality-gates): 第二轮全量体检 —— Gate 5 假绿、阈值双源、pre-push 三处静默
 
 上一轮修的是"门禁不写理由"，这一轮把范围扩到 **pre-push 链 + CI 六个 job 等价命令 +
@@ -70,8 +101,6 @@ skip 的原因，横幅改为逐条列出"哪些检查没跑、为什么"，并�
 （含 `python -m build` 产出 0.10.0 wheel/sdist 且 `twine check` PASSED）·
 pre-push 实跑横幅如实列出 2 项未跑检查 · 新增 `tests/test_gate5_coverage_threshold_contract.py`
 8 条锁，且**把两处缺陷重新注入后其中 3 条立刻转红**（双向验证过）。
-
-## [0.10.0] - 2026-10-20
 
 ### fix(quality-gates): 全量门禁体检 —— 修掉 6 处"没检查却算通过"
 
