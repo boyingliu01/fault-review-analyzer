@@ -4,6 +4,64 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.8] - 2026-10-22
+
+### refactor(scripts): 再清 2 个文件到 0
+
+| 文件 | 清理前 | 现状 |
+|---|---|---|
+| `scripts/generate_alignment_report.py` | 4 个函数，最高 CCN 17 | **0** |
+| `scripts/verify_ci_locally.py` | 4 个函数，最高 CCN 16 | **0** |
+
+`resolve_scan_paths`（CCN 17）的三级优先级拆成 `_declared_dirs` / `_plan_paths`
+（内含 `_plan_entries` / `_dict_keys` / `_flatten` / `_is_py` / `_existing`）；
+`build_report` 拆出 `_score` / `_scan_path_strings` / `_misaligned`；
+`extract_reqs` 的结构化分支拆出 `_structured_reqs` / `_declared_ids`；
+`collect_test_files` 的路径展开拆出 `_candidates`。
+
+`verify_ci_locally.py`：`main`（CCN 16）拆出 `_build_parser` / `_print_drift` /
+`_print_failure_tail` / `_run_steps` / `_print_summary`；`_explain_host_dep_note`（CCN 14）
+拆出 `_attribute_one` / `_attribute_failures` / `_print_host_dep` / `_print_repo_owned` /
+`_print_reading_notes`；`check_version_drift` 拆出 `_python_version_warnings` /
+`_ruff_version_warnings`；`_probe_which_ids_still_fail_without_xp_gate` 拆出
+`_rerun_without_xp_gate` / `_probe_result`。
+
+### 一次**差点引入**的缺陷（写在这里因为它很隐蔽）
+
+重构 `_print_summary` 时我写成：
+
+```python
+all_ok = all(_print_job(job, rows, with_gitleaks) for job, rows in results.items())
+```
+
+`all()` 对生成器**会短路**：一旦某个 job 红了，后面的 job 就**不会被打印**。
+原代码用的是 `all_ok = all_ok and not bad`（先打印、后累计），行为是"全打印完再判断"。
+换成 `all(generator)` 会让"第一个红 job 之后的明细全部消失"——而这段代码的
+全部价值就是**给出完整归属清单**。已改成先列表推导（逐个执行、全部打印）再 `all()`：
+
+```python
+outcomes = [_print_job(job, rows, with_gitleaks) for job, rows in results.items()]
+return all(outcomes)
+```
+
+**通用教训**：把"逐个执行并累计"改写成 `all()`/`any()` 这类短路算子时，
+副作用（打印、IO、写文件）会被静默跳过。只有当被调用函数**无副作用**时才可这样改。
+
+### 等价比对证据
+
+| 文件 | 比对物 | 结果 |
+|---|---|---|
+| `generate_alignment_report.py` | `build_report()` 产出的报告（去掉 timestamp/head_commit/spec_hash） | 9 字段 / 1022 字节，SHA256 `71f424dd` 相同 |
+| `verify_ci_locally.py` | `--quick` 的完整 stdout（归一化耗时数字） | 1921 字节，SHA256 `8f5013c5` 相同；退出码均 0 |
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 290 | **282** |
+| 涉及文件 | 98 | **96** |
+| 累计超标量 Σ(CCN−5) | 1769 | **1721** |
+
 ## [0.10.7] - 2026-10-22
 
 ### fix(ccn_debt_report): "有测试保护"判据被 docstring 骗过——漏报 7 个无测试文件

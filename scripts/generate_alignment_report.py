@@ -66,22 +66,75 @@ def _load_spec_yaml(spec_content: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _declared_ids(data: dict) -> list[str]:
+    """`requirements[]` 里逐项的 id 字符串（跳过非 dict / 无 id 的项）。"""
+    ids: list[str] = []
+    for item in data["requirements"]:
+        if isinstance(item, dict) and item.get("id"):
+            ids.append(str(item["id"]))
+    return ids
+
+
+def _structured_reqs(data: dict | None) -> list[str] | None:
+    """结构化 `requirements[].id` 面；无该结构返回 None（调用方走 markdown 兜底）。"""
+    if data is None or not isinstance(data.get("requirements"), list):
+        return None
+    return [i for i in _declared_ids(data) if _REQ_ID.fullmatch(i)]
+
+
 def extract_reqs(spec_content: str) -> list[str]:
     """提取 specification.yaml 中的 REQ 列表。
 
     优先结构化 YAML（requirements[].id，当前 sprint 模板的真实格式）；
     无该结构 / YAML 不可解析时兜底 `### REQ-*` markdown 标题（旧格式）。
     """
-    data = _load_spec_yaml(spec_content)
-    if data is not None and isinstance(data.get("requirements"), list):
-        ids = [
-            str(item.get("id"))
-            for item in data["requirements"]
-            if isinstance(item, dict) and item.get("id")
-        ]
-        return [i for i in ids if _REQ_ID.fullmatch(i)]
-
+    structured = _structured_reqs(_load_spec_yaml(spec_content))
+    if structured is not None:
+        return structured
     return re.findall(r"### (REQ-[\w-]+)", spec_content)
+
+
+def _declared_dirs(data: dict | None, root: Path) -> list[Path] | None:
+    """spec 显式声明的扫描目录（相对 root）；未声明返回 None。"""
+    declared = data.get("test_scan_dirs") if data is not None else None
+    if isinstance(declared, list) and declared:
+        return [root / str(d) for d in declared]
+    return None
+
+
+def _dict_keys(item: object) -> list[str]:
+    """一个 test_plan 项贡献的路径字符串（dict 取其键，其余取字面值）。"""
+    if isinstance(item, dict):
+        return [str(k) for k in item]
+    return [str(item)]
+
+
+def _flatten(items: list[object]) -> list[str]:
+    """列表形态的 test_plan：逐项展开成路径字符串。"""
+    return [e for item in items for e in _dict_keys(item)]
+
+
+def _plan_entries(tp: object) -> list[str]:
+    """把 test_plan 的两种真实形态（单键 dict 列表 / dict）统一成"候选路径字符串"。"""
+    if isinstance(tp, list):
+        return _flatten(tp)
+    return [str(k) for k in tp] if isinstance(tp, dict) else []
+
+
+def _is_py(entry: str) -> bool:
+    return entry.endswith(".py")
+
+
+def _existing(paths: list[Path]) -> list[Path]:
+    return [p for p in paths if p.is_file()]
+
+
+def _plan_paths(data: dict | None, root: Path) -> list[Path]:
+    """test_plan 里真实存在的 .py 文件路径。"""
+    if data is None:
+        return []
+    entries = _plan_entries(data.get("test_plan"))
+    return _existing([root / e for e in entries if _is_py(e)])
 
 
 def resolve_scan_paths(spec_content: str, root: Path = ROOT) -> tuple[list[Path], str]:
@@ -94,28 +147,22 @@ def resolve_scan_paths(spec_content: str, root: Path = ROOT) -> tuple[list[Path]
     返回 (路径列表, 采用的来源说明)。
     """
     data = _load_spec_yaml(spec_content)
-    declared = data.get("test_scan_dirs") if data is not None else None
-    if isinstance(declared, list) and declared:
-        return [root / str(d) for d in declared], "test_scan_dirs"
-
-    if data is not None:
-        tp = data.get("test_plan")
-        entries: list[str] = []
-        if isinstance(tp, list):
-            # 真实 spec 形态：单键 dict 的列表（路径/自由文本键 → 描述值）
-            for item in tp:
-                if isinstance(item, dict):
-                    entries.extend(str(k) for k in item)
-                else:
-                    entries.append(str(item))
-        elif isinstance(tp, dict):
-            entries = [str(k) for k in tp]
-        paths = [root / e for e in entries if e.endswith(".py")]
-        existing = [p for p in paths if p.is_file()]
-        if existing:
-            return existing, "test_plan"
-
+    declared = _declared_dirs(data, root)
+    if declared is not None:
+        return declared, "test_scan_dirs"
+    planned = _plan_paths(data, root)
+    if planned:
+        return planned, "test_plan"
     return [root / "tests"], "default"
+
+
+def _candidates(p: Path) -> Iterable[Path]:
+    """单个扫描路径展开成候选文件（目录递归，文件直取，其余为空）。"""
+    if p.is_dir():
+        return p.rglob("*.py")
+    if p.is_file() and p.suffix == ".py":
+        return [p]
+    return []
 
 
 def collect_test_files(scan_paths: list[Path]) -> list[Path]:
@@ -123,14 +170,7 @@ def collect_test_files(scan_paths: list[Path]) -> list[Path]:
     files: list[Path] = []
     seen: set[Path] = set()
     for p in scan_paths:
-        candidates: Iterable[Path]
-        if p.is_dir():
-            candidates = p.rglob("*.py")
-        elif p.is_file() and p.suffix == ".py":
-            candidates = [p]
-        else:
-            continue
-        for fp in sorted(candidates):
+        for fp in sorted(_candidates(p)):
             if "__pycache__" in fp.parts or fp in seen:
                 continue
             seen.add(fp)
@@ -151,6 +191,24 @@ def extract_test_reqs(test_files: list[Path]) -> dict[str, list[str]]:
     return mapping
 
 
+def _score(reqs: list[str], missing: list[str]) -> tuple[float, str]:
+    """覆盖率得分与对齐状态。"""
+    score = round((len(reqs) - len(missing)) / len(reqs) * 100, 1) if reqs else 0.0
+    status = "PASS" if score >= 80 and not missing else "FAIL"
+    return score, status
+
+
+def _scan_path_strings(scan_paths: list[Path], root: Path) -> list[str]:
+    return [str(p.relative_to(root)) if p.is_relative_to(root) else str(p) for p in scan_paths]
+
+
+def _misaligned(missing: list[str]) -> list[dict[str, str]]:
+    return [
+        {"test_name": req, "spec_requirement": req, "gap": "Missing @test annotation"}
+        for req in missing
+    ]
+
+
 def build_report(
     spec_path: Path = SPEC,
     root: Path = ROOT,
@@ -163,12 +221,9 @@ def build_report(
     test_files = collect_test_files(scan_paths)
     test_reqs = extract_test_reqs(test_files)
 
-    # 每个 REQ 是否有测试覆盖
     covered_reqs = {req for reqs_list in test_reqs.values() for req in reqs_list}
     missing = [req for req in reqs if req not in covered_reqs]
-
-    score = round((len(reqs) - len(missing)) / len(reqs) * 100, 1) if reqs else 0.0
-    alignment_status = "PASS" if score >= 80 and not missing else "FAIL"
+    score, alignment_status = _score(reqs, missing)
 
     report = {
         "alignment_status": alignment_status,
@@ -178,14 +233,9 @@ def build_report(
         "spec_hash": get_spec_hash(spec_path),
         "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "scan_scope": scan_source,
-        "scan_paths": [
-            str(p.relative_to(root)) if p.is_relative_to(root) else str(p) for p in scan_paths
-        ],
+        "scan_paths": _scan_path_strings(scan_paths, root),
         "scanned_test_files": len(test_files),
-        "misaligned_tests": [
-            {"test_name": req, "spec_requirement": req, "gap": "Missing @test annotation"}
-            for req in missing
-        ],
+        "misaligned_tests": _misaligned(missing),
         "anti_pattern_detected": False,
         "errors": [],
     }
