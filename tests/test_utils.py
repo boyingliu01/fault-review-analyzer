@@ -1,3 +1,7 @@
+import threading
+
+import pytest
+
 from src.utils.helpers import (
     chunk_text,
     count_tokens_estimate,
@@ -118,3 +122,32 @@ UPDATE users SET name = 'test';
         text = "A" * 2000
         result = chunk_text(text, chunk_size=500, overlap=50)
         assert len(result) > 0
+
+    @pytest.mark.parametrize("overlap", [10, 11, 15, 100])
+    def test_chunk_text_terminates_when_overlap_not_smaller_than_chunk(self, overlap):
+        """overlap >= chunk_size 时必须终止，不能死循环。
+
+        回归：`start = end - overlap` 在 overlap 不小于块长时**游标不前进**，
+        原实现会原地打转（该缺陷在 Gate 3 重构前就存在，无测试覆盖）。
+
+        实现要点：不能用 `with ThreadPoolExecutor(...)`——异常抛出后 `__exit__`
+        会 join 那个仍在死循环的线程，于是测试**整体挂死**而不是报红。
+        这里用 daemon 线程 + Event 轮询，超时后直接判失败并放弃该线程。
+        """
+        text = "abcdefghijklmnopqrstuvwxyz" * 4  # 104 字符，无空格
+        box: dict[str, list[str]] = {}
+
+        def run() -> None:
+            box["chunks"] = chunk_text(text, chunk_size=10, overlap=overlap)
+
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        worker.join(timeout=5)
+
+        assert not worker.is_alive(), f"chunk_text 未在 5 秒内返回（overlap={overlap} 死循环）"
+        chunks = box["chunks"]
+        assert chunks, "切块结果不应为空"
+        # 每块都不能超过 chunk_size（回退只会更短）
+        assert all(len(c) <= 10 for c in chunks)
+        # 分块数量说明游标确实在前进（104 字符 / 每步最多 10 字符）
+        assert len(chunks) >= len(text) // 10

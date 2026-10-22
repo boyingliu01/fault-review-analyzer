@@ -4,6 +4,93 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.16] - 2026-10-23
+
+### 🐛 fix(utils): `chunk_text` 在 overlap 接近块长时**死循环**（既有缺陷）
+
+重构 `helpers.py` 时，等价比对脚本**挂死**了。查下去发现是 `chunk_text` 的
+游标推进有缺陷：
+
+```python
+start = end - overlap if end < len(text) else end
+```
+
+当 `end - overlap <= start` 时游标**不前进**，`while` 永不退出。触发条件比想象的宽得多：
+
+- `overlap >= chunk_size`（最直观）
+- **`overlap` 只比 `chunk_size` 小一点**，且块尾恰好按词边界回退了很多——
+  比如 `chunk_size=10, overlap=9` 遇到 `"hello world"`，回退到 `last_space=5`，
+  于是 `end = start+5`、`start = end-9`，当场打转
+
+实测 88 个参数组合里 **20 个 HANG**，`chunk_size=10/overlap=9`、`5/4`、
+`30/29`、`50/49` 全线挂死。默认参数（1000/100）不触发，所以一直没被发现。
+
+**修复**：`_next_cursor(start, end, total, overlap)` 强制游标至少前进 1 字符。
+修复后同样 88 组全部正常返回，且与旧版的差异**全部集中在原本 HANG 的那 20 项**，
+其余 68 项逐字节相同。
+
+### ✅ 给"会挂死"的缺陷补回归测试：不能用 `ThreadPoolExecutor`
+
+新增 `test_chunk_text_terminates_when_overlap_not_smaller_than_chunk`（4 个参数化用例）。
+
+第一版用 `with ThreadPoolExecutor(...) as pool: future.result(timeout=5)`——
+**反向验证时整个 pytest 挂死**：异常抛出后 `__exit__` 会 join 那个仍在死循环的
+工作线程，超时形同虚设。
+
+改成 `threading.Thread(daemon=True)` + `join(timeout=5)` + `assert not worker.is_alive()`。
+反向验证（把 `max(...)` 去掉）确认：修复版 `FINISHED`/exit=0，
+注入缺陷后 `ALIVE`/exit=2。
+
+> 教训：验证"死循环"类缺陷的测试，**任何会等待工作线程退出的上下文管理器都不能用**。
+> 这类测试本身必须是"能失败"的，否则它只是把一个卡死换成了另一个卡死。
+
+### 🔴 等价比对脚本被死循环拖死，导致 `git stash` 差点丢改动
+
+比对脚本跑到旧版时挂住 → 我 kill 了后台 job → 但**同一条命令里的 `git stash pop`
+还没执行**，三个源文件的改动滞留在 stash 里。及时发现并 `stash pop` 恢复。
+
+**规则**：`git stash push` 与 `stash pop` **不要塞进同一个长命令**，
+尤其当中间步骤可能挂死/被 kill 时。要么分两条命令，要么在 pop 之前先
+`git stash list` 确认。这条和上一轮"`git checkout --` 误伤"是同一类风险。
+
+### refactor(src): 再清 3 个文件
+
+| 文件 | 清理前 | 现状 |
+|---|---|---|
+| `src/utils/helpers.py` | 2 个函数 CCN 10 / 8 | **0** |
+| `src/utils/excel_reader.py` | 2 个函数 CCN 11 / 7 | **0** |
+| `src/analyzer/reasoning/generator.py` | 2 个函数 CCN 10 / 9 | **0** |
+
+### 🟡 又一处"顺手统一"会改日志：`task_id <= 0` 原本**静默**跳过
+
+`excel_reader` 里原实现：解析失败走 `except` 打 warning，而**解析成功但
+`task_id <= 0` 是静默 continue**。我第一版把两者都归成 `None` 并统一打 warning
+——非正数单号会突然开始在日志里刷。
+
+改成三态哨兵：正整数 / `_INVALID`（解析失败，打 warning）/ 其它整数（静默跳过）。
+
+> 这是本轮第 2 次因"合并相似分支"改变**日志序列**（上轮是 `introduce_diff`）。
+
+### 等价比对
+
+- `chunk_text`：88 组参数 × 11 种文本，逐项子进程 + 8s 超时（避免一项挂死拖垮全部）⇒
+  修复版 0 HANG；与旧版差异 20 处，**全部**是旧版 HANG 的那 20 项。
+- `excel_reader` 15 组（含大小写列名、精确 vs 模糊优先级、重复列、非正数、浮点单号、
+  空列名、非 Excel 内容、文件不存在）。
+- `reasoning.generator` 13 组 analyze + 9 组 `_parse_response`，
+  **完整比对 system_prompt / user_prompt 与调用次数**（40 行输出，除临时目录路径外逐字节相同）。
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 244 | **238** |
+| 涉及文件 | 70 | **67** |
+| 累计超标量 Σ(CCN−5) | 1593 | **1568** |
+| 有测试保护的文件 | 38 | **35** |
+
+累计已清零 **38 个文件**。测试 2851 → **2855**，覆盖率 91.20% → **91.23%**。
+
 ## [0.10.15] - 2026-10-23
 
 ### refactor(src): 再清 3 个文件（超额 7 的那批）

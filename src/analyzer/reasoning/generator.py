@@ -100,53 +100,43 @@ class RootCauseAnalyzer:
             raise RuntimeError("LLM provider not configured")
         return self._provider
 
-    async def analyze(
+    @staticmethod
+    def _label_context(labels: list[dict] | None) -> str:
+        """把已有标签拼成 prompt 末尾的一行；无有效标签时返回空串。"""
+        if not labels:
+            return ""
+        label_names = [label.get("name", "") for label in labels if isinstance(label, dict)]
+        if not label_names:
+            return ""
+        return f"\n已有标签: {', '.join(label_names)}"
+
+    def _build_prompts(
         self,
         task_data: dict[str, Any],
-        segments: list[dict] | None = None,
-        labels: list[dict] | None = None,
-    ) -> RootCauseAnalysisResult:
-        """Analyze root cause for a single task."""
-        title = task_data.get("title", "")
-        description = task_data.get("description", "")
-        status = task_data.get("status", "")
-        priority = task_data.get("priority", "")
-        task_id = task_data.get("task_id", 0)
-
-        segment_details = ""
-        if segments:
-            segment_details = build_segment_details(segments)
-
-        label_context = ""
-        if labels:
-            label_names = [label.get("name", "") for label in labels if isinstance(label, dict)]
-            if label_names:
-                label_context = f"\n已有标签: {', '.join(label_names)}"
-
-        user_prompt = (
-            USER_PROMPT_TEMPLATE.format(
-                title=title,
-                description=description,
-                status=status,
-                priority=priority,
-                segment_details=segment_details,
-            )
-            + label_context
-        )
-
+        segments: list[dict] | None,
+        labels: list[dict] | None,
+    ) -> tuple[str, str]:
+        """返回 (system_prompt, user_prompt)。"""
+        segment_details = build_segment_details(segments) if segments else ""
+        user_prompt = USER_PROMPT_TEMPLATE.format(
+            title=task_data.get("title", ""),
+            description=task_data.get("description", ""),
+            status=task_data.get("status", ""),
+            priority=task_data.get("priority", ""),
+            segment_details=segment_details,
+        ) + self._label_context(labels)
         system_prompt = SYSTEM_PROMPT.format(
             cause_types="\n".join(f"- {c}" for c in self._cause_types)
         )
+        return system_prompt, user_prompt
 
-        provider = self._get_provider()
-
-        # 本地 LLM 偶发返回空/不完整 JSON，解析失败时重试，保证根因分析完整性
+    async def _analyze_with_retry(
+        self, provider: Any, task_id: int, system_prompt: str, user_prompt: str
+    ) -> RootCauseAnalysisResult:
+        """本地 LLM 偶发返回空/不完整 JSON，解析失败时重试，保证根因分析完整性。"""
         result: RootCauseAnalysisResult | None = None
-        for _attempt in range(2):
-            response = await provider.generate(
-                system=system_prompt,
-                user=user_prompt,
-            )
+        for attempt in range(2):
+            response = await provider.generate(system=system_prompt, user=user_prompt)
             parsed = self._parse_response(task_id, response)
             if parsed.root_causes:
                 return parsed
@@ -154,12 +144,26 @@ class RootCauseAnalyzer:
             logger.warning(
                 "task_id={} LLM 响应为空/不完整，重试（第 {} 次）",
                 task_id,
-                _attempt + 1,
+                attempt + 1,
             )
             result = parsed
-
         assert result is not None
         return result
+
+    async def analyze(
+        self,
+        task_data: dict[str, Any],
+        segments: list[dict] | None = None,
+        labels: list[dict] | None = None,
+    ) -> RootCauseAnalysisResult:
+        """Analyze root cause for a single task."""
+        system_prompt, user_prompt = self._build_prompts(task_data, segments, labels)
+        # 顺序要与原实现一致：先组装 prompt（build_segment_details 可能抛），
+        # 再取 provider（未配置时抛 RuntimeError）。调换会改变异常优先级。
+        provider = self._get_provider()
+        return await self._analyze_with_retry(
+            provider, task_data.get("task_id", 0), system_prompt, user_prompt
+        )
 
     async def analyze_batch(
         self,
@@ -174,6 +178,54 @@ class RootCauseAnalyzer:
             results.append(result)
         return results
 
+    @staticmethod
+    def _first_line_with(lines: list[str], needle: str) -> int:
+        """首个包含 needle 的行号；没有则 -1。"""
+        for i, line in enumerate(lines):
+            if needle in line:
+                return i
+        return -1
+
+    @classmethod
+    def _strip_code_fence(cls, response: str) -> str:
+        """从 markdown 代码块里剥出 JSON 正文（首个含 `{` 的行到最后一个含 `}` 的行）。
+
+        不是代码块、或找不到成对的花括号时原样返回——交给 json.loads 报错，
+        不要在这里"猜"。
+        """
+        text = response.strip()
+        if not text.startswith("```"):
+            return text
+        lines = text.split("\n")
+        start = cls._first_line_with(lines, "{")
+        last = cls._first_line_with(list(reversed(lines)), "}")
+        end = len(lines) - 1 - last
+        if start < 0 or last < 0 or end <= start:
+            return text
+        return "\n".join(lines[start : end + 1])
+
+    @staticmethod
+    def _root_causes_of(data: dict[str, Any]) -> list[RootCause]:
+        return [
+            RootCause(
+                cause_type=rc.get("cause_type", ""),
+                description=rc.get("description", ""),
+                evidence=rc.get("evidence", []),
+            )
+            for rc in data.get("root_causes", [])
+        ]
+
+    @staticmethod
+    def _empty_result(task_id: int) -> RootCauseAnalysisResult:
+        return RootCauseAnalysisResult(
+            task_id=task_id,
+            root_causes=[],
+            analysis_summary="",
+            technical_factors=[],
+            process_factors=[],
+            management_factors=[],
+        )
+
     def _parse_response(
         self,
         task_id: int,
@@ -182,33 +234,10 @@ class RootCauseAnalyzer:
         """Parse LLM response into structured result."""
         try:
             # 提取 JSON 内容（支持 markdown code block）
-            json_content = response.strip()
-            if json_content.startswith("```"):
-                # 移除 markdown 代码块标记
-                lines = json_content.split("\n")
-                # 找到第一个 { 和最后一个 }
-                start = -1
-                end = -1
-                for i, line in enumerate(lines):
-                    if "{" in line and start == -1:
-                        start = i
-                    if "}" in line:
-                        end = i
-                if start >= 0 and end > start:
-                    json_content = "\n".join(lines[start : end + 1])
-
-            data = json.loads(json_content)
-            root_causes = [
-                RootCause(
-                    cause_type=rc.get("cause_type", ""),
-                    description=rc.get("description", ""),
-                    evidence=rc.get("evidence", []),
-                )
-                for rc in data.get("root_causes", [])
-            ]
+            data = json.loads(self._strip_code_fence(response))
             return RootCauseAnalysisResult(
                 task_id=task_id,
-                root_causes=root_causes,
+                root_causes=self._root_causes_of(data),
                 analysis_summary=data.get("analysis_summary", ""),
                 technical_factors=data.get("technical_factors", []),
                 process_factors=data.get("process_factors", []),
@@ -222,11 +251,4 @@ class RootCauseAnalyzer:
                 e,
                 response[:500],
             )
-            return RootCauseAnalysisResult(
-                task_id=task_id,
-                root_causes=[],
-                analysis_summary="",
-                technical_factors=[],
-                process_factors=[],
-                management_factors=[],
-            )
+            return self._empty_result(task_id)
