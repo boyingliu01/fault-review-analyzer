@@ -4,6 +4,70 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.3] - 2026-10-22
+
+### docs(quality-gates): 制定长期技术债清理计划
+
+新增 `docs/TECH_DEBT_PLAN.md`。目标：让 `xp-gate` 全部门禁对**任意改动**都能一次通过，
+不再出现"改到某个文件就被 Gate 3 拦下"。
+
+计划的关键判断（都是实测得出的，不是估计）：
+
+- **清理单位是「文件」而非「函数」**：Gate 3 用 `lizard -C 5` 按整文件判定，
+  一个文件只要有 1 个函数 CCN 6，改它就会被拦。112 个文件不可能在小批提交里做完。
+- **优先级三条**：有测试保护优先 > 超标幅度小优先 > 文件内函数数少优先。
+- **反向约束**（明确写进计划，防止为了数字好看而破坏可读性）：
+  不把 40 行清晰函数拆成 `_step_1.._step_8` 骗门禁；重构期间不放宽任何判据；
+  不能证明行为的代码先补测试，不赌。
+
+### feat(scripts): 新增圈复杂度债务看板 `ccn_debt_report.py`
+
+```bash
+python scripts/ccn_debt_report.py                 # 总览 + 按风险排序的清理队列
+python scripts/ccn_debt_report.py --target src    # 只看某个目录
+python scripts/ccn_debt_report.py --file <path>   # 单文件明细（规划拆分用）
+python scripts/ccn_debt_report.py --json          # 机器可读
+```
+
+**为什么需要它**：所有"进度"数字都必须出自同一口径。第一版我用正则逐行匹配 lizard 输出，
+把各文件明细里的**全部函数**都误当成超标行，得出 1606 个超标函数的错误数字（真实 331）。
+所以这个脚本严格按 lizard 的 **Warnings 区块**解析，并配了 `tests/scripts/test_ccn_debt_report.py`
+（10 条）把口径锁住：明细区同形行不得计数、阈值为 Gate 3 的 5、风险排序方向、`--json` 自洽。
+
+其中一条测试是**自指**的：`test_self_has_no_oversized_functions` 断言工具自己过 Gate 3。
+它第一版就抓到了我自己新写的 4 个超标函数（`scan` 7 / `_test_face` 7 /
+`_print_overview` 6 / `main` 6），已全部拆到 0 —— 否则我就是在用一个新增债务去清债务。
+
+### refactor(scripts): `check_alignment_evidence.py` 降 0（P1-a 第 1 个）
+
+| 函数 | 清理前 | 处理 |
+|---|---|---|
+| `_is_ancestor` | CCN 6 | 抽出 `_run_merge_base`（子进程与三态映射分离）+ `_ANCESTRY_CODES` 表 |
+| `check_evidence` | CCN 15 | 按五个独立判据拆为 `_load_report` / `_head_problem` / `_spec_problem` / `_status_problem` / `_collect` |
+
+三态语义（True / False / None）原样保留：`None` 仍是"git 本身出了故障"，
+调用方按"未知当红"处置 —— 这条是 #45 AC2 的口径，拆分时没有放宽。
+
+行为验证（不止测试绿）：
+- `tests/` 相关 14 passed；
+- CLI 直接跑：真实证据 → `✅ 对齐证据新鲜且 alignment_status=PASS`、exit 0；
+  指定不存在的 report → `❌ 对齐证据不存在：…` 并指出重跑命令、exit 1。
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 331 | **325** |
+| 涉及文件 | 112 | **110** |
+| 累计超标量 Σ(CCN−5) | 2082 | **2065** |
+
+### 计划修正：`scripts/` 的债务形态与预估不同
+
+原计划估"有测试 + ≤3 个超标函数 ≈ 20 个文件"，**实际只有 4 个**。原因是
+`scripts/` 超标的多是 `main()` 单点大函数（CLI 入口把参数解析、编排、报告打印全塞一起），
+不是"很多小函数各超一点"。所以 `scripts/` 侧改为按**超额总量 Σ(CCN−5)** 排优先级，
+而不是按函数个数。已写入计划文档。
+
 ## [0.10.2] - 2026-10-22
 
 ### fix(xp-gate): `check-alignment` 的补丁纳入可重放脚本（第 8 处修复）
