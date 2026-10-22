@@ -9,14 +9,14 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **244** |
-| 涉及文件 | **70** |
-| 累计超标量 Σ(CCN−5) | **1593** |
-| `src/` | 171 个函数 / 41 个文件 |
+| 超标函数（CCN > 5） | **238** |
+| 涉及文件 | **67** |
+| 累计超标量 Σ(CCN−5) | **1568** |
+| `src/` | 165 个函数 / 38 个文件 |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**） |
-| 有测试保护的文件 | 38 / 70（**32 个无测试**） |
+| 有测试保护的文件 | 35 / 67（**32 个无测试**） |
 
-> 起点是 331 / 112。已清零 **35 个文件**（`src/` 23 个 + `scripts/` 12 个）。
+> 起点是 331 / 112。已清零 **38 个文件**（`src/` 26 个 + `scripts/` 12 个）。
 >
 > ✅ **`scripts/` 中"有测试保护"的文件已全部清零**——剩余 29 个脚本文件全部无测试，
 > 需要先决定"补测试 / 直接删 / 接受手工验证"。
@@ -154,6 +154,42 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-23 | P2-a(4) | `reuse.py`、`job_store.py`、`cli/fetch.py`、`root_cause/prompts.py`、`labeling/generator.py` → 0；43 行快照相同 |
 | 2026-10-23 | P2-a(5) | `introduce_diff.py`、`review/material.py`、`feedback/manager.py` → 0；60 行快照相同 |
 | 2026-10-23 | P2-a(6) | `handlers/review.py`、`cluster_scatter.py`、`conclusion_reviewer.py` → 0；34 行快照相同 |
+| 2026-10-23 | P2-a(7) | `utils/helpers.py`、`utils/excel_reader.py`、`reasoning/generator.py` → 0；**顺带修掉 `chunk_text` 死循环** |
+
+### ✅ 重构挖出的第 1 个真缺陷：`chunk_text` 死循环（既有，非本轮引入）
+
+游标 `start = end - overlap` 在 `end - overlap <= start` 时不前进 ⇒ `while` 永不退出。
+触发面很宽：不只 `overlap >= chunk_size`，**`overlap` 只小一点点时也会中招**
+（块尾按词边界回退 ⇒ `end` 骤减 ⇒ 游标倒退/原地打转）。
+实测 88 组参数 **20 组 HANG**；默认 1000/100 不触发，所以长期潜伏。
+
+修法：`_next_cursor` 强制 `max(end - overlap, start + 1)`。
+修复后 88 组全部返回，且与旧版差异**恰好就是原本 HANG 的 20 项**。
+
+### 🔴 验证"死循环"类缺陷的测试不能用 `ThreadPoolExecutor`
+
+第一版 `with ThreadPoolExecutor(...) as pool: future.result(timeout=5)` 反向验证时
+**整个 pytest 挂死**——`__exit__` 会 join 那个还在死循环的线程，`timeout` 形同虚设。
+
+改用 `threading.Thread(daemon=True)` + `join(timeout=5)` + `assert not is_alive()`。
+
+**规则**：这类测试本身必须"能失败"。任何会等待工作线程退出的上下文管理器都会
+把一个卡死换成另一个卡死。
+
+### 🔴 `git stash` 与可能挂死的步骤不能塞进同一条命令
+
+比对脚本跑到旧版挂住 → `kill` 后台 job → 同一条命令里的 `git stash pop` **没执行**，
+三个源文件改动滞留 stash。已及时发现并恢复。
+
+**规则**：`git stash push` / `stash pop` 分两条命令；pop 前先 `git stash list` 确认。
+与上轮"`git checkout --` 误伤未提交改动"同类。
+
+### 🟡（第 2 次）合并"看起来一样"的分支会改日志序列
+
+`excel_reader`：解析失败打 warning，而**解析成功但 `task_id <= 0` 是静默跳过**。
+我第一版把两者都归成 `None` 统一打 warning ⇒ 非正数单号突然开始刷日志。
+改成三态哨兵（正整数 / `_INVALID` / 其它整数）。
+
 
 ### 🔴 收口"重复的 `or \"\"`" 差点把 `strip()` 加进 prompt
 
