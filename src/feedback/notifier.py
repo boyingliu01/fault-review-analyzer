@@ -75,6 +75,105 @@ def _save_debounce_state(state_file: Path, state: dict[str, float]) -> None:
         logger.warning("复发模式防抖状态写入失败（不影响本次推送）: {err}", err=type(e).__name__)
 
 
+def _is_valid_webhook(url: str) -> bool:
+    """webhook 地址必须是非空的 http(s) URL。"""
+    return bool(url) and url.startswith(("http://", "https://"))
+
+
+def _apply_debounce(
+    patterns: list[RecurrencePattern],
+    state: dict[str, float],
+    debounce_minutes: float,
+) -> list[RecurrencePattern]:
+    """过滤掉窗口内已推送过的模式（按 pattern_id 比对落盘的最近推送时间）。"""
+    now = time.time()
+    window = debounce_minutes * 60
+    return [p for p in patterns if now - state.get(p.pattern_id, 0.0) >= window]
+
+
+def _debounce_skipped_log(total: int, kept: int, debounce_minutes: float) -> None:
+    skipped = total - kept
+    if not skipped:
+        return
+    logger.info(
+        "复发模式 webhook 防抖：{skipped}/{total} 个模式在 {mins} 分钟窗口内已推送过，跳过",
+        skipped=skipped,
+        total=total,
+        mins=debounce_minutes,
+    )
+
+
+def _post_payload(webhook_url: str, content: str, timeout: float) -> bool:
+    """把 JSON 正文 POST 到 webhook；只吞「通知这条路会遇到的异常」。"""
+    try:
+        resp = httpx.post(
+            webhook_url,
+            content=content,
+            headers={"Content-Type": "application/json"},
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+    except (httpx.HTTPError, TypeError, ValueError, OSError) as e:
+        # 传输层 / 序列化。编程错误（AttributeError 等）不吞——吞了会把 bug
+        # 伪装成"webhook 挂了"。
+        logger.warning("复发模式 webhook 通知失败（不影响主流程）: {err}", err=type(e).__name__)
+        return False
+    return True
+
+
+def _mark_pushed(state_file: Path, patterns: list[RecurrencePattern]) -> None:
+    """把本次成功推送的模式时间戳写回防抖状态（失败不更新，下次仍会重试）。"""
+    state = _load_debounce_state(state_file)
+    now_ts = datetime.now(timezone.utc).timestamp()
+    for p in patterns:
+        state[p.pattern_id] = now_ts
+    _save_debounce_state(state_file, state)
+
+
+def _select_to_send(
+    patterns: list[RecurrencePattern],
+    debounce_state_file: Path | None,
+    debounce_minutes: float,
+) -> list[RecurrencePattern]:
+    """按防抖窗口筛出本次要推送的模式（无防抖需求时原样返回）。"""
+    if debounce_state_file is None or debounce_minutes <= 0:
+        return patterns
+    state = _load_debounce_state(debounce_state_file)
+    to_send = _apply_debounce(patterns, state, debounce_minutes)
+    _debounce_skipped_log(len(patterns), len(to_send), debounce_minutes)
+    return to_send
+
+
+def _encode_payload(patterns: list[RecurrencePattern]) -> str | None:
+    """序列化推送正文；失败时记日志并返回 None（与传输失败同口径）。"""
+    payload = {
+        "type": "recurrence_patterns",
+        "total": len(patterns),
+        "patterns": [p.model_dump(mode="json") for p in patterns],
+    }
+    try:
+        return json.dumps(payload, ensure_ascii=False)
+    except (TypeError, ValueError, OSError) as e:
+        logger.warning("复发模式 webhook 通知失败（不影响主流程）: {err}", err=type(e).__name__)
+        return None
+
+
+def _push_and_record(
+    to_send: list[RecurrencePattern],
+    webhook_url: str,
+    timeout: float,
+    debounce_state_file: Path | None,
+) -> list[RecurrencePattern]:
+    """投递 + 成功后记录防抖时间戳；任一环节失败都返回空列表（不抛出）。"""
+    content = _encode_payload(to_send)
+    if content is None or not _post_payload(webhook_url, content, timeout):
+        return []
+    if debounce_state_file is not None:
+        _mark_pushed(debounce_state_file, to_send)
+    logger.info("复发模式 webhook 通知成功: {url}（{n} 个模式）", url=webhook_url, n=len(to_send))
+    return to_send
+
+
 def send_webhook_notification(
     patterns: list[RecurrencePattern],
     webhook_url: str,
@@ -89,55 +188,14 @@ def send_webhook_notification(
     - 失败（传输/序列化）返回空列表且不抛出——但**不更新**防抖时间戳，
       下次运行仍会重试（通知失败不该吃掉后续告警机会）。
     """
-    if not webhook_url or not webhook_url.startswith(("http://", "https://")):
+    if not _is_valid_webhook(webhook_url):
         logger.warning("复发模式 webhook 地址缺失或非 http(s)：跳过推送")
         return []
 
-    to_send = patterns
-    if debounce_state_file is not None and debounce_minutes > 0:
-        state = _load_debounce_state(debounce_state_file)
-        now = time.time()
-        window = debounce_minutes * 60
-        to_send = [p for p in patterns if now - state.get(p.pattern_id, 0.0) >= window]
-        skipped = len(patterns) - len(to_send)
-        if skipped:
-            logger.info(
-                "复发模式 webhook 防抖：{skipped}/{total} 个模式在 {mins} 分钟窗口内已推送过，跳过",
-                skipped=skipped,
-                total=len(patterns),
-                mins=debounce_minutes,
-            )
-        if not to_send:
-            return []
-
-    payload = {
-        "type": "recurrence_patterns",
-        "total": len(to_send),
-        "patterns": [p.model_dump(mode="json") for p in to_send],
-    }
-    try:
-        content = json.dumps(payload, ensure_ascii=False)
-        resp = httpx.post(
-            webhook_url,
-            content=content,
-            headers={"Content-Type": "application/json"},
-            timeout=timeout,
-        )
-        resp.raise_for_status()
-    except (httpx.HTTPError, TypeError, ValueError, OSError) as e:
-        # 只捕「通知这条路会遇到的异常」：传输层 / 序列化。编程错误（AttributeError 等）
-        # 不吞——吞了会把 bug 伪装成"webhook 挂了"。
-        logger.warning("复发模式 webhook 通知失败（不影响主流程）: {err}", err=type(e).__name__)
+    to_send = _select_to_send(patterns, debounce_state_file, debounce_minutes)
+    if not to_send:
         return []
-
-    if debounce_state_file is not None and to_send:
-        state = _load_debounce_state(debounce_state_file)
-        now_ts = datetime.now(timezone.utc).timestamp()
-        for p in to_send:
-            state[p.pattern_id] = now_ts
-        _save_debounce_state(debounce_state_file, state)
-    logger.info("复发模式 webhook 通知成功: {url}（{n} 个模式）", url=webhook_url, n=len(to_send))
-    return to_send
+    return _push_and_record(to_send, webhook_url, timeout, debounce_state_file)
 
 
 def notify_recurrences(
