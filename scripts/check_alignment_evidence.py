@@ -86,6 +86,25 @@ def _git(*args: str, root: Path = ROOT) -> str:
     return proc.stdout.strip()
 
 
+#: `git merge-base --is-ancestor` 的三态退出码语义。
+_ANCESTRY_CODES: dict[int, bool | None] = {0: True, 1: False}
+
+
+def _run_merge_base(commit: str, ref: str, root: Path) -> int | None:
+    """跑 `git merge-base --is-ancestor`，返回退出码；git 本身跑不起来返回 None。"""
+    try:
+        proc = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", commit, ref],
+            cwd=str(root),
+            capture_output=True,
+            check=False,
+            env=_clean_git_env(),
+        )
+    except OSError:
+        return None
+    return proc.returncode
+
+
 def _is_ancestor(commit: str, ref: str, root: Path = ROOT) -> bool | None:
     """`commit` 是否是 `ref` 的祖先（含相等）。
 
@@ -99,21 +118,83 @@ def _is_ancestor(commit: str, ref: str, root: Path = ROOT) -> bool | None:
     """
     if not commit or not ref:
         return None
-    try:
-        proc = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", commit, ref],
-            cwd=str(root),
-            capture_output=True,
-            check=False,
-            env=_clean_git_env(),
-        )
-    except OSError:
+    code = _run_merge_base(commit, ref, root)
+    if code is None:
         return None
-    if proc.returncode == 0:
-        return True
-    if proc.returncode == 1:
-        return False
+    return _ANCESTRY_CODES.get(code)
+
+
+def _load_report(report_path: Path) -> tuple[dict | None, list[str]]:
+    """读证据文件；失败返回 (None, 问题清单)。"""
+    if not report_path.exists():
+        return None, [
+            f"对齐证据不存在：{report_path}（工具静默失败——给了 --output 却没产出文件）。"
+            f"重跑：{REGENERATE_HINT}"
+        ]
+    try:
+        raw: Any = json.loads(report_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        return None, [f"对齐证据不是合法 JSON：{report_path}（{type(e).__name__}）"]
+    if not isinstance(raw, dict):
+        return None, [f"对齐证据顶层不是对象：{report_path}"]
+    return raw, []
+
+
+def _head_problem(recorded_head: str, head_commit_ref: str | None, root: Path) -> str | None:
+    """核对 head_commit 与当前 HEAD 的关系；无问题返回 None。"""
+    if recorded_head in ("", "unknown"):
+        return (
+            f"证据里的 head_commit 是 {recorded_head or '(空)'!r}——生成时没取到提交，"
+            "无法判断它属于哪条提交（未知状态按红，#45 AC2 同口径）"
+        )
+    if not head_commit_ref:
+        return (
+            "无法确定当前 HEAD（git rev-parse 失败）——核对不了证据归属，"
+            "不是证据的错（未知状态按红，#45 AC2 同口径）"
+        )
+    related = _is_ancestor(recorded_head, head_commit_ref, root=root)
+    if related is None:
+        return (
+            f"无法核对证据归属：git merge-base 判定不了 {recorded_head[:12]} 与"
+            f" HEAD（{head_commit_ref[:12]}）的祖先关系——常为该提交不在本仓库历史，"
+            "git 本身出错也会落在这里（未知状态按红，#45 AC2 同口径）"
+        )
+    if not related:
+        return (
+            f"证据已过时：head_commit={recorded_head[:12]} 不是 HEAD"
+            f"（{head_commit_ref[:12]}）的祖先——它不属于当前这条线"
+        )
     return None
+
+
+def _spec_problem(raw: dict, spec_path: Path) -> str | None:
+    """核对 spec_hash 是否描述当前这份规范；无问题返回 None。"""
+    if not spec_path.exists():
+        return f"规范文件不存在，无法核对证据归属：{spec_path}（Phase 4 的证据必须有 specification.yaml）"
+    current_hash = hashlib.sha256(spec_path.read_bytes()).hexdigest()
+    recorded_hash = str(raw.get("spec_hash") or "")
+    if recorded_hash == current_hash:
+        return None
+    return (
+        "证据描述的不是当前这份规范："
+        f"spec_hash={recorded_hash[:12] or '(空)'} ≠ 现算={current_hash[:12]}"
+        f"——这是上一轮 sprint 的报告被当成本轮用（重跑：{REGENERATE_HINT}）"
+    )
+
+
+def _status_problem(raw: dict) -> str | None:
+    """alignment_status 必须为 PASS；无问题返回 None。"""
+    status = str(raw.get("alignment_status") or "")
+    if status == "PASS":
+        return None
+    return (
+        f"对齐未通过：alignment_status={status or '(空)'}"
+        f"（score={raw.get('score')!r}，misaligned={len(raw.get('misaligned_tests') or [])} 项）"
+    )
+
+
+def _collect(*problems: str | None) -> list[str]:
+    return [p for p in problems if p is not None]
 
 
 def check_evidence(
@@ -124,72 +205,15 @@ def check_evidence(
 ) -> list[str]:
     """返回问题清单；**空清单 = 证据可信**。任何读不到的状态都进清单。"""
     head_commit_ref = head if head is not None else _git("rev-parse", "HEAD", root=root)
-    problems: list[str] = []
-
-    if not report_path.exists():
-        problems.append(
-            f"对齐证据不存在：{report_path}（工具静默失败——给了 --output 却没产出文件）。"
-            f"重跑：{REGENERATE_HINT}"
-        )
-        return problems
-
-    try:
-        raw: Any = json.loads(report_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError) as e:
-        problems.append(f"对齐证据不是合法 JSON：{report_path}（{type(e).__name__}）")
-        return problems
-
-    if not isinstance(raw, dict):
-        problems.append(f"对齐证据顶层不是对象：{report_path}")
-        return problems
-
+    raw, load_problems = _load_report(report_path)
+    if raw is None:
+        return load_problems
     recorded_head = str(raw.get("head_commit") or "")
-    if recorded_head in ("", "unknown"):
-        problems.append(
-            f"证据里的 head_commit 是 {recorded_head or '(空)'!r}——生成时没取到提交，"
-            "无法判断它属于哪条提交（未知状态按红，#45 AC2 同口径）"
-        )
-    elif not head_commit_ref:
-        problems.append(
-            "无法确定当前 HEAD（git rev-parse 失败）——核对不了证据归属，"
-            "不是证据的错（未知状态按红，#45 AC2 同口径）"
-        )
-    else:
-        related = _is_ancestor(recorded_head, head_commit_ref, root=root)
-        if related is None:
-            problems.append(
-                f"无法核对证据归属：git merge-base 判定不了 {recorded_head[:12]} 与"
-                f" HEAD（{head_commit_ref[:12]}）的祖先关系——常为该提交不在本仓库历史，"
-                "git 本身出错也会落在这里（未知状态按红，#45 AC2 同口径）"
-            )
-        elif not related:
-            problems.append(
-                f"证据已过时：head_commit={recorded_head[:12]} 不是 HEAD"
-                f"（{head_commit_ref[:12]}）的祖先——它不属于当前这条线"
-            )
-
-    if not spec_path.exists():
-        problems.append(
-            f"规范文件不存在，无法核对证据归属：{spec_path}（Phase 4 的证据必须有 specification.yaml）"
-        )
-    else:
-        current_hash = hashlib.sha256(spec_path.read_bytes()).hexdigest()
-        recorded_hash = str(raw.get("spec_hash") or "")
-        if recorded_hash != current_hash:
-            problems.append(
-                "证据描述的不是当前这份规范："
-                f"spec_hash={recorded_hash[:12] or '(空)'} ≠ 现算={current_hash[:12]}"
-                f"——这是上一轮 sprint 的报告被当成本轮用（重跑：{REGENERATE_HINT}）"
-            )
-
-    status = str(raw.get("alignment_status") or "")
-    if status != "PASS":
-        problems.append(
-            f"对齐未通过：alignment_status={status or '(空)'}"
-            f"（score={raw.get('score')!r}，misaligned={len(raw.get('misaligned_tests') or [])} 项）"
-        )
-
-    return problems
+    return _collect(
+        _head_problem(recorded_head, head_commit_ref, root),
+        _spec_problem(raw, spec_path),
+        _status_problem(raw),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
