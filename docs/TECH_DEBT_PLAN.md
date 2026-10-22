@@ -9,22 +9,19 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **266** |
-| 涉及文件 | **84** |
-| 累计超标量 Σ(CCN−5) | **1664** |
-| `src/` | 193 个函数 / 55 个文件 |
+| 超标函数（CCN > 5） | **262** |
+| 涉及文件 | **81** |
+| 累计超标量 Σ(CCN−5) | **1654** |
+| `src/` | 189 个函数 / 52 个文件 |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**） |
-| 有测试保护的文件 | 52 / 84（**32 个无测试**） |
+| 有测试保护的文件 | 49 / 81（**32 个无测试**） |
 
-> 起点是 331 / 112。已清零（21 个文件）：
-> `scripts/` — `ccn_debt_report.py`、`check_alignment_evidence.py`、`build_delivery_tree.py`、
-> `parse_standards.py`、`scan_zero_reader_assets.py`、`analyze_faults.py`、
-> `gen_standards_provenance.py`、`generate_alignment_report.py`、`verify_ci_locally.py`、
-> `align_duplicate_conclusions.py`、`regenerate_improvements.py`、`rerun_conclusions.py`；
-> `src/` — `analyzer/duplicate/reuser.py`、`analyzer/handlers/fetch.py`、
-> `analyzer/handlers/preprocess.py`、`analyzer/handlers/report.py`、`analyzer/llm_provider.py`、
-> `analyzer/review/delphi_reviewer.py`、`api/routes/clusters.py`、`clustering/analyzer.py`、
-> `config/validator.py`。
+> 起点是 331 / 112。已清零（24 个文件）。
+> `src/` 已清零 12 个：`analyzer/duplicate/reuser.py`、`analyzer/duplicate/issue_map.py`、
+> `analyzer/handlers/fetch.py`、`analyzer/handlers/preprocess.py`、`analyzer/handlers/report.py`、
+> `analyzer/llm_provider.py`、`analyzer/review/delphi_reviewer.py`、`api/routes/analyze.py`、
+> `api/routes/clusters.py`、`clustering/analyzer.py`、`config/validator.py`、
+> `report/standards_wording.py`。
 >
 > ✅ **`scripts/` 中"有测试保护"的文件已全部清零**——剩余 29 个脚本文件全部无测试，
 > 需要先决定"补测试 / 直接删 / 接受手工验证"。
@@ -158,6 +155,40 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-22 | P1-d(3) | `rerun_conclusions.py` 2 → 0；三口径统计与落盘清单相同 |
 | 2026-10-23 | P2-a(1) | `reuser.py`、`fetch.py`、`clusters.py` 各 1 → 0；34 行行为快照相同 |
 | 2026-10-23 | P2-a(2) | `validator.py`、`preprocess.py`、`report.py`、`llm_provider.py`、`delphi_reviewer.py`、`clustering/analyzer.py` → 0；105 行快照相同 |
+| 2026-10-23 | P2-a(3) | `issue_map.py`、`standards_wording.py`、`analyze.py` → 0；44 行快照相同 |
+
+### 🔴 头号高频缺陷：拆函数时把 `@router.*` 装饰器留在 helper 上（犯 3 次）
+
+**症状**：URL 一律 **422**（路径参数被当成缺失查询参数），或更糟——helper 带了
+`config_manager: ConfigManager` 参数，FastAPI 拿它当 pydantic 字段，**模块导入即失败**。
+
+**成因**：文本替换的锚点是 `async def xxx(`，**没有包含上方的装饰器**；而我把新 helper
+插在了装饰器和原函数之间，装饰器就贴到了 helper 上。
+
+**已加结构性防护**（不再靠记性）：
+`tests/api/test_route_decorator_placement.py` 用 AST 扫描 `src/api/routes/*.py`，
+断言 `@router.*` 的目标函数名不得以下划线开头。已反向验证（注入缺陷 → 变红）。
+
+**操作规则**：
+1. 拆分带装饰器的函数时，**先写 helper，再写装饰器 + 原函数**，顺序上让装饰器永远紧邻它
+   的函数；或替换锚点从装饰器那一行开始。
+2. 改完立刻 `grep "^@router" -A1` 肉眼看一遍位置。
+
+### 🔴 `git checkout -- <file>` 会连带冲掉未提交的重构
+
+做反向验证时用 `git checkout -- src/api/routes/analyze.py` 恢复"注入缺陷"的文件，
+但那份重构**尚未提交**，于是连重构一起回滚，白做一遍（也正是在重做时第 3 次踩了装饰器坑）。
+
+**规则**：工作区有未提交改动时，**绝不**用 `git checkout -- <file>`。反向验证要么手工改回，
+要么 `git stash` 后精确 `stash pop`，并把"注入的缺陷"与"要保留的重构"分开暂存。
+
+### ⚠️ Gate 3 也检查测试文件
+
+新建的 `tests/api/test_route_decorator_placement.py` 里 `_routed_functions` CCN 8，
+提交时被 Gate 3 直接拦下（`BLOCKED - 1 functions with CCN > 5`）。
+`githooks/gate-3.sh` 的 `CHANGED_FILES` 过滤是 `\.(ts|tsx|js|jsx|py|go|java|...)$`，
+**测试文件同样在内**。已拆成 `_is_router_call` + `_routed_functions`（CCN 4 / 5）。
+
 
 ### 实测教训：等价性比对脚本若调用"重构后才有"的符号，会静默跳过该段
 
