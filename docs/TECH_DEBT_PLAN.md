@@ -9,19 +9,22 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **274** |
-| 涉及文件 | **90** |
-| 累计超标量 Σ(CCN−5) | **1676** |
-| `src/` | 201 个函数 / 61 个文件 |
+| 超标函数（CCN > 5） | **266** |
+| 涉及文件 | **84** |
+| 累计超标量 Σ(CCN−5) | **1664** |
+| `src/` | 193 个函数 / 55 个文件 |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**） |
-| 有测试保护的文件 | 58 / 90（**32 个无测试**） |
+| 有测试保护的文件 | 52 / 84（**32 个无测试**） |
 
-> 起点是 331 / 112。已清零（15 个文件）：
+> 起点是 331 / 112。已清零（21 个文件）：
 > `scripts/` — `ccn_debt_report.py`、`check_alignment_evidence.py`、`build_delivery_tree.py`、
 > `parse_standards.py`、`scan_zero_reader_assets.py`、`analyze_faults.py`、
 > `gen_standards_provenance.py`、`generate_alignment_report.py`、`verify_ci_locally.py`、
 > `align_duplicate_conclusions.py`、`regenerate_improvements.py`、`rerun_conclusions.py`；
-> `src/` — `analyzer/duplicate/reuser.py`、`analyzer/handlers/fetch.py`、`api/routes/clusters.py`。
+> `src/` — `analyzer/duplicate/reuser.py`、`analyzer/handlers/fetch.py`、
+> `analyzer/handlers/preprocess.py`、`analyzer/handlers/report.py`、`analyzer/llm_provider.py`、
+> `analyzer/review/delphi_reviewer.py`、`api/routes/clusters.py`、`clustering/analyzer.py`、
+> `config/validator.py`。
 >
 > ✅ **`scripts/` 中"有测试保护"的文件已全部清零**——剩余 29 个脚本文件全部无测试，
 > 需要先决定"补测试 / 直接删 / 接受手工验证"。
@@ -154,6 +157,21 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-22 | P1-d(2) | `regenerate_improvements.py` 1 → 0；合成数据输出相同 |
 | 2026-10-22 | P1-d(3) | `rerun_conclusions.py` 2 → 0；三口径统计与落盘清单相同 |
 | 2026-10-23 | P2-a(1) | `reuser.py`、`fetch.py`、`clusters.py` 各 1 → 0；34 行行为快照相同 |
+| 2026-10-23 | P2-a(2) | `validator.py`、`preprocess.py`、`report.py`、`llm_provider.py`、`delphi_reviewer.py`、`clustering/analyzer.py` → 0；105 行快照相同 |
+
+### 实测教训：等价性比对脚本若调用"重构后才有"的符号，会静默跳过该段
+
+本轮比对 `report.py` 时，初版脚本直接调 `ReportHandler._fallback_suggestions`——但这个方法
+是**我这次才抽出来的**，旧版根本没有。于是旧版那一段只输出一行
+`AttributeError`，等于**这段压根没比到**，而其余 77 行又是相同的，很容易误读成"全部等价"。
+
+改成走公开入口 `generate_report` + stub generator 抓实参后，7 组建议的实参才真正被对比。
+
+**规则**：
+1. 比对脚本只调**两版都存在**的符号（公开入口优先）。
+2. 比对结果不能只看"有没有差异行"，必须同时确认旧版输出里**没有** `.FATAL` / `.ERR` 行。
+   "差异为零"和"比到了"是两件事。
+
 
 ### 实测教训：替换带装饰器的函数，锚点要从装饰器那行开始
 
