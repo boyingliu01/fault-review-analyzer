@@ -68,6 +68,21 @@ class ConfigValidator:
 
         return len(errors) == 0, errors
 
+    def _require_prefixed(
+        self,
+        value: Any,
+        *,
+        blank_msg: str,
+        prefix: tuple[str, ...],
+        prefix_msg: str,
+    ) -> list[str]:
+        """ "必填 + 必须以给定前缀之一开头"的通用检查，返回错误列表（空表示通过）。"""
+        if _blank(value):
+            return [blank_msg]
+        if not str(value).startswith(prefix):
+            return [prefix_msg]
+        return []
+
     def _validate_api_config_dict(self, api_config: dict[str, Any]) -> list[str]:
         """Validate API configuration from dict.
 
@@ -81,24 +96,31 @@ class ConfigValidator:
         """
         errors: list[str] = []
 
-        base_url = api_config.get("base_url", "")
-        if _blank(base_url):
-            errors.append(
-                "API base URL is required (设置 API_BASE_URL 环境变量或 config.yaml 的 api.base_url)"
+        errors.extend(
+            self._require_prefixed(
+                api_config.get("base_url", ""),
+                blank_msg=(
+                    "API base URL is required "
+                    "(设置 API_BASE_URL 环境变量或 config.yaml 的 api.base_url)"
+                ),
+                prefix=("http://", "https://"),
+                prefix_msg="API base URL must start with http:// or https://",
             )
-        elif not base_url.startswith(("http://", "https://")):
-            errors.append("API base URL must start with http:// or https://")
+        )
 
         if _blank(api_config.get("api_key", "")):
             errors.append(
                 "API key is required (设置 DEVCLOUD_TOKEN 环境变量，不配则无法访问研发云)"
             )
 
-        api_path_prefix = api_config.get("api_path_prefix", "")
-        if _blank(api_path_prefix):
-            errors.append("API path prefix is required")
-        elif not api_path_prefix.startswith("/"):
-            errors.append("API path prefix must start with /")
+        errors.extend(
+            self._require_prefixed(
+                api_config.get("api_path_prefix", ""),
+                blank_msg="API path prefix is required",
+                prefix=("/",),
+                prefix_msg="API path prefix must start with /",
+            )
+        )
 
         # timeout / retry 的区间约束由 models.APIConfig 的 Field(ge=/le=) 保证
         return errors
@@ -158,12 +180,17 @@ class ConfigValidator:
         if _blank(embedding_config.get("model", "")):
             errors.append("Embedding model is required when the vector channel is enabled")
 
+        # 与 API 段不同：base_url 是**可选项**，只在填了之后才校验前缀
         base_url = embedding_config.get("base_url", "")
-        if not _blank(base_url) and not base_url.startswith(("http://", "https://")):
+        if self._has_bad_prefix(base_url, ("http://", "https://")):
             errors.append("Embedding base URL must start with http:// or https://")
 
         # provider 白名单 / batch_size 区间由 models.EmbeddingConfig 保证
         return errors
+
+    def _has_bad_prefix(self, value: Any, prefix: tuple[str, ...]) -> bool:
+        """ "有值但不以给定前缀开头"——给可选字段用（空值视为合法）。"""
+        return not _blank(value) and not str(value).startswith(prefix)
 
     def _validate_cache_config_dict(self, cache_config: dict[str, Any]) -> list[str]:
         """Validate cache configuration from dict.

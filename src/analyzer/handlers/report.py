@@ -56,6 +56,23 @@ class ReportHandler:
             for v in violations
         ]
 
+    @staticmethod
+    def _fallback_suggestions(
+        improvements: list[dict[str, Any]] | None,
+        root_causes: list[dict] | None,
+    ) -> list[str]:
+        """无结构化行动项时的兜底填充句（取前 3 条根因的类型）。
+
+        improvements 存在就**不用**兜底：结构化措施优先，兜底句只是"什么都没有时
+        别交白卷"。
+        """
+        if improvements or not root_causes:
+            return []
+        return [
+            f"针对{rc.get('cause_type', '未知')}类型问题，建议加强相关环节的质量把控"
+            for rc in root_causes[:3]
+        ]
+
     def generate_report(
         self,
         task_data: dict[str, Any],
@@ -109,12 +126,7 @@ class ReportHandler:
         if self._report_generator is None:
             self._report_generator = ReportGenerator()
 
-        suggestions: list[str] = []
-        if not improvements and root_causes:
-            suggestions = [
-                f"针对{rc.get('cause_type', '未知')}类型问题，建议加强相关环节的质量把控"
-                for rc in root_causes[:3]
-            ]
+        suggestions = self._fallback_suggestions(improvements, root_causes)
 
         return self._report_generator.generate_single(
             task_data=task_data,

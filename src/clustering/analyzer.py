@@ -21,7 +21,8 @@ class ClusterAnalyzer:
         self.metric = metric
         self._model: Any = None
 
-    def fit_predict(self, embeddings: np.ndarray) -> ClusterResult:
+    def _validated_input(self, embeddings: np.ndarray) -> np.ndarray:
+        """校验并把一维输入补成二维（单样本 reshape 成 1×N）。"""
         # #30：抛出类型化异常而不是裸 ValueError——调用方/监控要能按类型聚合
         # "聚类阶段失败"，并与"输入校验失败"分开处置（error_code=CLUSTER_000）。
         if embeddings.size == 0:
@@ -29,21 +30,26 @@ class ClusterAnalyzer:
                 "聚类输入为空：没有可聚类的向量",
                 context={"algorithm": self.algorithm, "min_cluster_size": self.min_cluster_size},
             )
-
         if len(embeddings.shape) == 1:
-            embeddings = embeddings.reshape(1, -1)
+            return embeddings.reshape(1, -1)
+        return embeddings
 
-        if self.algorithm == "hdbscan":
-            try:
-                labels = self._fit_hdbscan(embeddings)
-            except ImportError:
-                labels = self._fit_sklearn(embeddings)
-        else:
+    def _labels_for(self, embeddings: np.ndarray) -> np.ndarray:
+        """按算法分派跑到标签；hdbscan 缺失时退回 sklearn 实现。"""
+        if self.algorithm != "hdbscan":
             raise ClusteringError(
                 f"未知的聚类算法: {self.algorithm}",
                 error_code="CLUSTER_001",
                 context={"algorithm": self.algorithm, "supported": ["hdbscan"]},
             )
+        try:
+            return self._fit_hdbscan(embeddings)
+        except ImportError:
+            return self._fit_sklearn(embeddings)
+
+    def fit_predict(self, embeddings: np.ndarray) -> ClusterResult:
+        embeddings = self._validated_input(embeddings)
+        labels = self._labels_for(embeddings)
 
         clusters = self._build_clusters(labels, embeddings)
         n_noise = sum(1 for label in labels if label == -1)
