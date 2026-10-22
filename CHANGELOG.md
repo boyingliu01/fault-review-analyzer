@@ -4,6 +4,59 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.4] - 2026-10-22
+
+### fix(scripts): 债务看板漏认「脚本 subprocess 式」测试引用
+
+`ccn_debt_report.py` 判断"文件有无测试保护"时只认 `import`，漏掉了本仓相当一批
+**跑脚本 subprocess** 的测试（`tests/knowledge/test_standards_provenance.py` 直接
+`python scripts/gen_standards_provenance.py --check`）。
+
+后果不是显示不准，而是**优先级判据失效**：本该优先清理的文件被排到最后。
+实测漏认 `parse_standards`、`gen_standards_provenance` 等 4 个文件，有测试保护的文件数
+66 → **74**。
+
+补 `PATH_REF_RE` 识别 `scripts/xxx.py` 与 `scripts\temp\xxx.py` 两种路径形态，
+并加 5 条测试锁住（含"文档里提到 `scripts/foo` 但没有 `.py` 不算引用"这条负向断言）。
+
+### refactor(scripts): `build_delivery_tree.py` 降 0（6 个超标函数，超额量 44）
+
+这是 `scripts/` 里「有测试保护 + 超额量最大」的文件，也是 P1 的第一个大目标。
+
+| 函数 | 清理前 | 处理 |
+|---|---|---|
+| `is_excluded` | CCN 14 | 抽 `_matches_pattern` / `_is_suffix_pattern` / `_is_prefix_pattern` / `_in_excluded_dir` |
+| `build` | CCN 20 | 拆成 `_one_file` / `_override_entry` / `_trim_spec_library` / `_rewrite_entry` / `_record_rename` / `_apply_override` / `_backfill_overrides` |
+| `main` | CCN 20 | 拆成 `_parse_args` / `_produce` / `_summarise` / `_paths_by_action` / `_print_summary` / `_write_report` |
+| `regen_secrets_baseline` | CCN 6 | 三个 fail-closed 各拆一支：`_baseline_precheck` / `_rescan_baseline` / `_check_version` |
+| `_scan_residual` | CCN 7 | 抽 `_one_residual` / `_allowlist_for` |
+| `verify` | CCN 7 | 抽 `_classify`（用 `in_built != in_oracle` 表达互斥，而不是两条独立判断） |
+
+**行为等价性是实测证明的，不是"测试绿了"推断的。** 用 `git stash` 拿出重构前的版本，
+两者各跑一次完整构建，逐项对比：
+
+| 对比项 | 结果 |
+|---|---|
+| 退出码 | 都是 2 |
+| 错误条数与错误集 | 都是 42 条，逐条相同 |
+| 文件数 | 都是 669 |
+| **tree hash** | **完全相同** |
+
+（那 42 条错误是仓库既有状态——`CHANGELOG.md` 等处出现未登记进 `TICKET_MAP` 的真实单号
+如 `11834534`，与本次重构无关，且重构前后一模一样。）
+
+`is_excluded` 的四种通配形态（`*suffix` / `prefix*` / `prefix*suffix` / 精确串）
+另有单独的单测式验证，确认判定顺序与旧 if/elif 链一致。
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 331 | **319** |
+| 涉及文件 | 112 | **109** |
+| 累计超标量 Σ(CCN−5) | 2082 | **2021** |
+| 有测试保护的文件 | 66 → 74（判据修正后） | **74** |
+
 ## [0.10.3] - 2026-10-22
 
 ### docs(quality-gates): 制定长期技术债清理计划

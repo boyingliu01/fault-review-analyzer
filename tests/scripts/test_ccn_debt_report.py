@@ -105,6 +105,35 @@ class TestRiskOrdering:
         assert not report.has_tests("src/api/other.py", face)
 
 
+class TestTestFaceRecognisesSubprocessStyle:
+    """测试不 import、而是跑 `scripts/x.py` 的，也必须算"有测试保护"。
+
+    漏认这一类会把本该优先清理的文件排到最后，优先级判据就失效了。
+    实测漏认了 `parse_standards`、`gen_standards_provenance` 等 4 个文件。
+    """
+
+    def test_script_path_reference_is_recognised(self):
+        body = 'cmd = [sys.executable, "scripts/gen_standards_provenance.py", "--check"]'
+        assert "gen_standards_provenance" in report._referenced_names(body)
+
+    def test_backslash_path_is_recognised(self):
+        body = 'cmd = [sys.executable, r"scripts\\parse_standards.py"]'
+        assert "parse_standards" in report._referenced_names(body)
+
+    def test_nested_script_path_is_recognised(self):
+        body = 'run("scripts/temp/verify_e2e.py")'
+        assert "verify_e2e" in report._referenced_names(body)
+
+    def test_import_still_recognised(self):
+        body = "from scripts.sanitize_output import Sanitizer"
+        assert "sanitize_output" in report._referenced_names(body)
+
+    def test_mention_without_py_suffix_is_not_a_reference(self):
+        """文档里提到 `scripts/foo` 但没有 `.py` 不算测试引用。"""
+        body = "由 `scripts/gen_standards_provenance` 生成"
+        assert "gen_standards_provenance" not in report._referenced_names(body)
+
+
 def _run(args: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(SCRIPT), *args],

@@ -9,13 +9,15 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **325** |
-| 涉及文件 | **110** |
-| 累计超标量 Σ(CCN−5) | **2065** |
-| `src/` | 204 个函数 / 64 个文件（61 个有测试保护） |
-| `scripts/` | 121 个函数 / 46 个文件 |
+| 超标函数（CCN > 5） | **319** |
+| 涉及文件 | **109** |
+| 累计超标量 Σ(CCN−5) | **2021** |
+| `src/` | 204 个函数 / 64 个文件 |
+| `scripts/` | 115 个函数 / 45 个文件 |
+| 有测试保护的文件 | 74 / 109 |
 
-> 起点是 331 / 112。已清理：`ccn_debt_report.py`、`check_alignment_evidence.py`。
+> 起点是 331 / 112。已清理：`ccn_debt_report.py`、`check_alignment_evidence.py`、
+> `build_delivery_tree.py`。
 
 其他门禁当前状态：pytest **2820 passed / 3 skipped**、覆盖率 **91.05%**（阈值 82%）、
 ruff / mypy / gitleaks / detect-secrets 全绿。
@@ -122,6 +124,8 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-21 | 上一轮 | 4 个 scripts 文件降 0（15 个函数）；`scripts/` 138 → 123 |
 | 2026-10-22 | P0-1 | `scripts/ccn_debt_report.py` 进仓（量具，自身 0 超标 + 10 条口径测试） |
 | 2026-10-22 | P1-a(1) | `check_alignment_evidence.py` 降 0（`_is_ancestor` 6、`check_evidence` 15）|
+| 2026-10-22 | 判据修正 | 看板漏认「脚本 subprocess 式」测试引用 → 有测试保护文件 66 → 74 |
+| 2026-10-22 | P1-b(1) | `build_delivery_tree.py` 降 0（6 个函数，超额量 44）；用 tree hash 证明行为等价 |
 
 ### P1-a 现状修正
 

@@ -101,6 +101,35 @@ def blob(ref: str, sha: str) -> bytes:
     ).stdout  # sha 已由 ls-tree 给出，非用户输入
 
 
+def _is_suffix_pattern(pat: str) -> bool:
+    return pat.startswith("*") and "*" not in pat[1:]
+
+
+def _is_prefix_pattern(pat: str) -> bool:
+    return pat.endswith("*") and "*" not in pat[:-1]
+
+
+def _matches_pattern(path: str, pat: str) -> bool:
+    """单个通配模式是否命中路径。
+
+    四种形态，语义必须与旧实现逐字一致（避免"清单自一致"检查验证一个不同规则）：
+    ``*suffix`` / ``prefix*`` / ``prefix*suffix``（含内部 `*`）/ 无 `*` 的精确串。
+    注意判定顺序：`*suffix` 优先于 `prefix*`，与旧实现的 if/elif 链一致。
+    """
+    if _is_suffix_pattern(pat):
+        return path.endswith(pat[1:])
+    if _is_prefix_pattern(pat):
+        return path.startswith(pat[:-1])
+    if "*" in pat:
+        prefix, _, suffix = pat.partition("*")
+        return path.startswith(prefix) and path.endswith(suffix)
+    return path == pat
+
+
+def _in_excluded_dir(path: str) -> bool:
+    return any(path == d or path.startswith(d + "/") for d in P.EXCLUDE_DIRS)
+
+
 def is_excluded(path: str) -> bool:
     """路径是否落在交付排除面。
 
@@ -112,18 +141,9 @@ def is_excluded(path: str) -> bool:
         return False
     if path in P.EXCLUDE_FILES:
         return True
-    for pat in P.EXCLUDE_PATTERNS:
-        if pat.startswith("*"):
-            if path.endswith(pat[1:]):
-                return True
-        elif pat.endswith("*") and "*" not in pat[:-1]:
-            if path.startswith(pat[:-1]):
-                return True
-        elif "*" in pat:
-            prefix, _, suffix = pat.partition("*")
-            if path.startswith(prefix) and path.endswith(suffix):
-                return True
-    return any(path == d or path.startswith(d + "/") for d in P.EXCLUDE_DIRS)
+    if any(_matches_pattern(path, pat) for pat in P.EXCLUDE_PATTERNS):
+        return True
+    return _in_excluded_dir(path)
 
 
 class DeliveryBuilder:
@@ -184,79 +204,128 @@ class DeliveryBuilder:
     def _fail(self, msg: str) -> None:
         self.report["errors"].append(msg)
 
+    def _allowlist_for(self, path: str, name: str) -> frozenset[str]:
+        """该路径/规则名对应的放行值集合（无命中则空集）。"""
+        allow: frozenset[str] = frozenset()
+        for apath, aname, avals in P.RESIDUAL_ALLOWLIST:
+            if apath == path and aname == name:
+                allow = avals
+        return allow
+
+    def _one_residual(self, text: str, path: str, name: str, rx: re.Pattern[str]) -> str | None:
+        """单个残留规则的命中描述；无越界命中返回 None。"""
+        hits = {m.group(0) for m in rx.finditer(text)}
+        bad = sorted(hits - self._allowlist_for(path, name))
+        if not bad:
+            return None
+        ellipsis = "…" if len(bad) > 8 else ""
+        return f"{path}: [{name}] 命中 {bad[:8]}{ellipsis}"
+
     def _scan_residual(self, text: str, path: str) -> list[str]:
-        problems: list[str] = []
-        for name, rx in self._residual_rx:
-            hits = {m.group(0) for m in rx.finditer(text)}
-            allow: frozenset[str] = frozenset()
-            for apath, aname, avals in P.RESIDUAL_ALLOWLIST:
-                if apath == path and aname == name:
-                    allow = avals
-            bad = sorted(hits - allow)
-            if bad:
-                problems.append(f"{path}: [{name}] 命中 {bad[:8]}{'…' if len(bad) > 8 else ''}")
-        return problems
+        found = (self._one_residual(text, path, name, rx) for name, rx in self._residual_rx)
+        return [problem for problem in found if problem is not None]
 
     # -- 主流程 ---------------------------------------------------------------
-    def build(self) -> dict[str, BuildEntry]:
-        result: dict[str, BuildEntry] = {}
-        trim = P.SPEC_LIBRARY_TRIM
-        for path, (mode, sha) in sorted(self.src.items()):
-            if is_excluded(path):
-                self.report["actions"][path] = "exclude"
-                continue
-            out_path = self._renamed(path) or path
-            if out_path != path:
-                self.report["actions"][path] = f"rename→{out_path}"
-            if path in P.OVERRIDE_FILES:
-                if path not in self.override_src:
-                    self._fail(f"override 源缺失：{path} 在 {P.OVERRIDE_REF} 中不存在")
-                    continue
-                if self.override_src[path][1] == sha:
-                    # no-op 覆盖今天不改变任何字节，因此不会报错；但它会在源树此后演进时
-                    # 把交付物静默冻结在 pre-share 旧版（那条分支不会跟着主线走）。
-                    # 已实测三个此类条目（ci.yml / .gitleaks.toml / gate-8.sh），故 fail-closed。
-                    self._fail(
-                        f"override 无操作：{path} 在 {P.OVERRIDE_REF} 与源树内容相同——"
-                        "保留它会在源树演进后静默把交付物冻结在旧版，请从 OVERRIDE_FILES 删除"
-                    )
-                    continue
-                result[out_path] = (mode, self.override_src[path][1], "override", None)
-                continue
-            raw = blob(self.source_ref, sha)
-            if b"\0" in raw:
-                result[out_path] = (mode, sha, "binary-verbatim", None)
-                continue
-            text = raw.decode("utf-8", errors="surrogateescape")
-            if path == trim["path"]:
-                if sha != trim["pinned_blob"]:
-                    self._fail(
-                        f"{path} 内容已演进（{sha[:7]} ≠ 钉住 {trim['pinned_blob'][:7]}），"
-                        "裁剪行段失效——需重新推导 keep_ranges（见 delivery_policy.SPEC_LIBRARY_TRIM）"
-                    )
-                    continue
-                lines = text.splitlines(keepends=True)
-                text = "".join(
-                    "".join(lines[s - 1 : e]) for s, e in trim["keep_ranges"] if e <= len(lines)
-                )
-                prelude = trim.get("insert_prelude")
-                if prelude:
-                    text = "\n".join(prelude) + "\n" + text
-            new_text, counts = self._apply_file_replace(text, path)
-            new_text, more = self._apply_tokens(new_text, path)
-            counts.update(more)
-            problems = self._scan_residual(new_text, out_path)
-            if problems:
-                for p in problems:
-                    self._fail(f"残扫命中：{p}")
-            result[out_path] = (
-                mode,
-                new_text,
-                "token-rewrite" if counts else "verbatim",
-                counts or None,
+    def _override_entry(self, path: str, sha: str) -> tuple[BuildEntry | None, str | None]:
+        """处理 OVERRIDE_FILES 里的一条；返回 (条目, 失败原因)。
+
+        两条 fail-closed 都在这里：override 源缺失、override 无操作。
+        """
+        if path not in self.override_src:
+            return None, f"override 源缺失：{path} 在 {P.OVERRIDE_REF} 中不存在"
+        if self.override_src[path][1] == sha:
+            # no-op 覆盖今天不改变任何字节，因此不会报错；但它会在源树此后演进时
+            # 把交付物静默冻结在 pre-share 旧版（那条分支不会跟着主线走）。
+            # 已实测三个此类条目（ci.yml / .gitleaks.toml / gate-8.sh），故 fail-closed。
+            return None, (
+                f"override 无操作：{path} 在 {P.OVERRIDE_REF} 与源树内容相同——"
+                "保留它会在源树演进后静默把交付物冻结在旧版，请从 OVERRIDE_FILES 删除"
             )
-        # override 补漏：交付专属文件（如 githooks/pre-commit）不在 master 树上，
-        # 主循环遍历 self.src 不会命中，这里按 policy 补齐
+        return (self.override_src[path][0], self.override_src[path][1], "override", None), None
+
+    def _pinned_blob_ok(self, path: str, sha: str) -> bool:
+        """规范库 blob 必须等于钉住的那份；否则 fail 并返回 False。"""
+        trim = P.SPEC_LIBRARY_TRIM
+        if sha == trim["pinned_blob"]:
+            return True
+        self._fail(
+            f"{path} 内容已演进（{sha[:7]} ≠ 钉住 {trim['pinned_blob'][:7]}），"
+            "裁剪行段失效——需重新推导 keep_ranges（见 delivery_policy.SPEC_LIBRARY_TRIM）"
+        )
+        return False
+
+    def _cut_ranges(self, text: str) -> str:
+        """按 keep_ranges 裁行段，并在需要时插入 prelude。"""
+        trim = P.SPEC_LIBRARY_TRIM
+        lines = text.splitlines(keepends=True)
+        kept = "".join("".join(lines[s - 1 : e]) for s, e in trim["keep_ranges"] if e <= len(lines))
+        prelude = trim.get("insert_prelude")
+        return "\n".join(prelude) + "\n" + kept if prelude else kept
+
+    def _trim_spec_library(self, path: str, sha: str, text: str) -> str | None:
+        """规范库裁剪；blob 已演进导致裁剪行段失效时返回 None（并已 _fail）。"""
+        if path != P.SPEC_LIBRARY_TRIM["path"]:
+            return text
+        if not self._pinned_blob_ok(path, sha):
+            return None
+        return self._cut_ranges(text)
+
+    def _rewrite_text(self, path: str, out_path: str, trimmed: str) -> tuple[str, dict[str, int]]:
+        """文本改写 + 残扫；返回 (新文本, 替换计数)。"""
+        new_text, counts = self._apply_file_replace(trimmed, path)
+        new_text, more = self._apply_tokens(new_text, path)
+        counts.update(more)
+        for problem in self._scan_residual(new_text, out_path):
+            self._fail(f"残扫命中：{problem}")
+        return new_text, counts
+
+    def _rewrite_entry(self, path: str, out_path: str, mode: str, sha: str) -> BuildEntry | None:
+        """普通文件的改写路径（二进制透传 / 文本改写 + 残扫）。"""
+        raw = blob(self.source_ref, sha)
+        if b"\0" in raw:
+            return (mode, sha, "binary-verbatim", None)
+        trimmed = self._trim_spec_library(path, sha, raw.decode("utf-8", errors="surrogateescape"))
+        if trimmed is None:
+            return None
+        new_text, counts = self._rewrite_text(path, out_path, trimmed)
+        action = "token-rewrite" if counts else "verbatim"
+        return (mode, new_text, action, counts or None)
+
+    def _record_rename(self, path: str) -> str:
+        """算出输出路径并记录重命名动作；返回 out_path。"""
+        out_path = self._renamed(path) or path
+        if out_path != path:
+            self.report["actions"][path] = f"rename→{out_path}"
+        return out_path
+
+    def _apply_override(
+        self, result: dict[str, BuildEntry], out_path: str, path: str, sha: str
+    ) -> None:
+        """处理一条 override 条目（失败已记录，不写 result）。"""
+        entry, reason = self._override_entry(path, sha)
+        if reason is not None:
+            self._fail(reason)
+            return
+        if entry is not None:
+            result[out_path] = entry
+
+    def _one_file(self, result: dict[str, BuildEntry], path: str, mode: str, sha: str) -> None:
+        """构建主循环的单文件处理。"""
+        if is_excluded(path):
+            self.report["actions"][path] = "exclude"
+            return
+        out_path = self._record_rename(path)
+        if path in P.OVERRIDE_FILES:
+            self._apply_override(result, out_path, path, sha)
+            return
+        built = self._rewrite_entry(path, out_path, mode, sha)
+        if built is not None:
+            result[out_path] = built
+
+    def _backfill_overrides(self, result: dict[str, BuildEntry]) -> None:
+        """override 补漏：交付专属文件（如 githooks/pre-commit）不在 master 树上，
+        主循环遍历 self.src 不会命中，这里按 policy 补齐。
+        """
         for path in sorted(P.OVERRIDE_FILES - set(self.src)):
             if path not in self.override_src:
                 self._fail(f"override 源缺失：{path} 在 {P.OVERRIDE_REF} 中不存在")
@@ -268,6 +337,12 @@ class DeliveryBuilder:
                 None,
             )
             self.report["actions"][path] = f"override（master 树无此文件，取自 {P.OVERRIDE_REF}）"
+
+    def build(self) -> dict[str, BuildEntry]:
+        result: dict[str, BuildEntry] = {}
+        for path, (mode, sha) in sorted(self.src.items()):
+            self._one_file(result, path, mode, sha)
+        self._backfill_overrides(result)
         return result
 
     def scan_unknown_tickets(self, built: dict[str, BuildEntry]) -> None:
@@ -344,6 +419,44 @@ class DeliveryBuilder:
                 fp.chmod(0o755)
 
     # -- 交付树自洽：密钥基线重生成 ---------------------------------------------
+    def _baseline_precheck(self, built: dict[str, BuildEntry], rel: str) -> bool:
+        """缺文件 / 列入 OVERRIDE_FILES 两个 fail-closed；通过返回 True。"""
+        if rel not in built:
+            self._fail(
+                f"T' 缺 {rel}：交付仓 security job 的 `--check` 会以 exit 2 判红。"
+                "它必须由本构建器在 T' 内容上重生成，不得排除。"
+            )
+            return False
+        if rel in P.OVERRIDE_FILES:
+            self._fail(
+                f"{rel} 不得列入 OVERRIDE_FILES：取现成副本与本重生成机制互相矛盾，"
+                "且交付侧改写会使副本哈希失效"
+            )
+            return False
+        return True
+
+    def _rescan_baseline(self, built: dict[str, BuildEntry], rel: str) -> dict[str, Any] | None:
+        """在 T' 内容上重跑扫描；工具跑不起来则 fail 并返回 None。"""
+        try:
+            exe = GS._find_detect_secrets()
+            with tempfile.TemporaryDirectory(prefix="tprime-secrets-scan-") as td:
+                self._write_files(built, Path(td))
+                return dict(GS.scan_tree(Path(td), exe))
+        except SystemExit as e:  # scan_tree / _find_detect_secrets 的 fail-closed 出口
+            self._fail(f"{rel} 重生成失败：{e}")
+            return None
+
+    def _check_version(self, fresh: dict[str, Any], pinned: str) -> bool:
+        """本机工具版本必须等于仓库锁定版本，否则 CI 会判 exit 2。"""
+        fresh_version = str(fresh.get("version", ""))
+        if fresh_version == pinned:
+            return True
+        self._fail(
+            f"detect-secrets 版本不一致：本机 {fresh_version} ≠ 仓库锁定 {pinned}。"
+            '请用项目 venv 重建（pip install -e ".[dev]"），否则交付基线会被 CI 判 exit 2'
+        )
+        return False
+
     def regen_secrets_baseline(self, built: dict[str, BuildEntry]) -> None:
         """用 T' 自身内容重生成 `.secrets.baseline`（2026-09-29 #41 实测后落地）。
 
@@ -357,33 +470,11 @@ class DeliveryBuilder:
         以 exit 2 判为版本不一致；根因是 PATH/venv 里装的不是 pyproject 锁的那只）。
         """
         rel = ".secrets.baseline"
-        if rel not in built:
-            self._fail(
-                f"T' 缺 {rel}：交付仓 security job 的 `--check` 会以 exit 2 判红。"
-                "它必须由本构建器在 T' 内容上重生成，不得排除。"
-            )
-            return
-        if rel in P.OVERRIDE_FILES:
-            self._fail(
-                f"{rel} 不得列入 OVERRIDE_FILES：取现成副本与本重生成机制互相矛盾，"
-                "且交付侧改写会使副本哈希失效"
-            )
+        if not self._baseline_precheck(built, rel):
             return
         pinned_version = str(json.loads(built[rel][1]).get("version", ""))
-        try:
-            exe = GS._find_detect_secrets()
-            with tempfile.TemporaryDirectory(prefix="tprime-secrets-scan-") as td:
-                self._write_files(built, Path(td))
-                fresh = GS.scan_tree(Path(td), exe)
-        except SystemExit as e:  # scan_tree / _find_detect_secrets 的 fail-closed 出口
-            self._fail(f"{rel} 重生成失败：{e}")
-            return
-        fresh_version = str(fresh.get("version", ""))
-        if fresh_version != pinned_version:
-            self._fail(
-                f"detect-secrets 版本不一致：本机 {fresh_version} ≠ 仓库锁定 {pinned_version}。"
-                '请用项目 venv 重建（pip install -e ".[dev]"），否则交付基线会被 CI 判 exit 2'
-            )
+        fresh = self._rescan_baseline(built, rel)
+        if fresh is None or not self._check_version(fresh, pinned_version):
             return
         # `generated_at` 是 detect-secrets 打的墙钟时间戳（baseline.py:78），直接沿用会让
         # 同源树两次构建产出**不同 tree hash** —— A5 幂等判红（实测 2a1c2c8e ≠ 9693dfc9）。
@@ -402,85 +493,114 @@ class DeliveryBuilder:
         )
 
     # -- 验证（M1.2 前置）-------------------------------------------------------
+    def _classify(self, built: dict[str, BuildEntry], path: str) -> str:
+        """把单个路径归类为 t_only / o_only / equal / diff。"""
+        in_built, in_oracle = path in built, path in self.oracle
+        if in_built != in_oracle:
+            return "t_only" if in_built else "o_only"
+        same = self._resolve_sha(built[path]) == self.oracle[path][1]
+        return "equal" if same else "diff"
+
     def verify(self, built: dict[str, BuildEntry]) -> dict[str, list[str]]:
-        t_only: list[str] = []
-        o_only: list[str] = []
-        equal: list[str] = []
-        diff: list[str] = []
+        buckets: dict[str, list[str]] = {"equal": [], "diff": [], "t_only": [], "o_only": []}
         for path in sorted(set(built) | set(self.oracle)):
-            if path in built and path not in self.oracle:
-                t_only.append(path)
-            elif path not in built and path in self.oracle:
-                o_only.append(path)
-            else:
-                mine = self._resolve_sha(built[path])
-                theirs = self.oracle[path][1]
-                (equal if mine == theirs else diff).append(path)
-        return {"equal": equal, "diff": diff, "t_only": t_only, "o_only": o_only}
+            buckets[self._classify(built, path)].append(path)
+        return buckets
 
 
-def main() -> int:
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="构建脱敏交付树 T'")
     ap.add_argument("--source", default="HEAD")
     ap.add_argument("--out", default=None, help="staging 目录（可选）")
     ap.add_argument("--report", default="output/delivery-build-report.json")
     ap.add_argument("--verify", action="store_true", help="附加与 a0aedc7 的逐 blob 对比")
     ap.add_argument("--quiet", action="store_true")
-    args = ap.parse_args()
+    return ap.parse_args(argv)
 
+
+def _produce(args: argparse.Namespace) -> tuple[DeliveryBuilder, dict[str, BuildEntry], str]:
+    """跑完整构建链路：账本核对 → 构建 → 票号扫描 → 基线重生成。"""
     b = DeliveryBuilder(args.source)
     for problem in ledger_violations_against_oracle(set(b.oracle)):
         b._fail(problem)
     built = b.build()
     b.scan_unknown_tickets(built)
     b.regen_secrets_baseline(built)
-
     missing = sorted(P.MUST_INCLUDE - set(built))
     if missing:
         b._fail(f"完整性违例：MUST_INCLUDE 缺失 {missing}")
+    return b, built, b.write_tree(built)
 
-    tree = b.write_tree(built)
-    summary = {
-        "source": args.source,
+
+def _count_actions(b: DeliveryBuilder, prefix: str) -> int:
+    return sum(1 for v in b.report["actions"].values() if str(v).startswith(prefix))
+
+
+def _paths_by_action(built: dict[str, BuildEntry], action: str) -> list[str]:
+    return sorted(p for p, (_, _, a, _) in built.items() if a == action)
+
+
+def _summarise(
+    b: DeliveryBuilder, built: dict[str, BuildEntry], tree: str, source: str
+) -> dict[str, Any]:
+    return {
+        "source": source,
         "tree": tree,
         "file_count": len(built),
-        "excluded": sum(1 for v in b.report["actions"].values() if v == "exclude"),
-        "renamed": sum(1 for v in b.report["actions"].values() if str(v).startswith("rename")),
-        "overridden": sorted(p for p, (_, _, a, _) in built.items() if a == "override"),
-        "rewritten": sorted(p for p, (_, _, a, c) in built.items() if a == "token-rewrite"),
-        "verbatim": sorted(p for p, (_, _, a, c) in built.items() if a == "verbatim"),
+        "excluded": _count_actions(b, "exclude"),
+        "renamed": _count_actions(b, "rename"),
+        "overridden": _paths_by_action(built, "override"),
+        "rewritten": _paths_by_action(built, "token-rewrite"),
+        "verbatim": _paths_by_action(built, "verbatim"),
         "errors": b.report["errors"],
     }
-    if args.verify:
-        summary["verify_vs_oracle"] = b.verify(built)
 
-    report_path = Path(args.report)
+
+def _print_detail(v: dict[str, list[str]]) -> None:
+    print(
+        f"vs oracle: equal {len(v['equal'])}, diff {len(v['diff'])}, "
+        f"T'-only {len(v['t_only'])}, oracle-only {len(v['o_only'])}"
+    )
+
+
+def _print_summary(summary: dict[str, Any], report_path: Path) -> None:
+    print(f"tree: {summary['tree']}")
+    print(
+        f"files: {summary['file_count']}  (exclude {summary['excluded']}, "
+        f"rename {summary['renamed']}, rewrite {len(summary['rewritten'])}, "
+        f"override {len(summary['overridden'])})"
+    )
+    v = summary.get("verify_vs_oracle")
+    if v:
+        _print_detail(v)
+    for e in summary["errors"][:20]:
+        print(f"ERROR: {e}")
+    if len(summary["errors"]) > 20:
+        print(f"… 共 {len(summary['errors'])} 条错误，详见 {report_path}")
+
+
+def _write_report(report_path: Path, summary: dict[str, Any], b: DeliveryBuilder) -> None:
     report_path.parent.mkdir(parents=True, exist_ok=True)
     full_report = {**summary, "actions": b.report["actions"]}
     report_path.write_text(
         json.dumps(full_report, ensure_ascii=False, indent=1, default=str),
         encoding="utf-8",
     )
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
+    b, built, tree = _produce(args)
+    summary = _summarise(b, built, tree, args.source)
+    if args.verify:
+        summary["verify_vs_oracle"] = b.verify(built)
+
+    report_path = Path(args.report)
+    _write_report(report_path, summary, b)
     if args.out:
         b.emit_dir(built, Path(args.out))
-
     if not args.quiet:
-        v = summary.get("verify_vs_oracle")
-        print(f"tree: {tree}")
-        print(
-            f"files: {summary['file_count']}  (exclude {summary['excluded']}, "
-            f"rename {summary['renamed']}, rewrite {len(summary['rewritten'])}, "
-            f"override {len(summary['overridden'])})"
-        )
-        if v:
-            print(
-                f"vs oracle: equal {len(v['equal'])}, diff {len(v['diff'])}, "
-                f"T'-only {len(v['t_only'])}, oracle-only {len(v['o_only'])}"
-            )
-        for e in summary["errors"][:20]:
-            print(f"ERROR: {e}")
-        if len(summary["errors"]) > 20:
-            print(f"… 共 {len(summary['errors'])} 条错误，详见 {report_path}")
+        _print_summary(summary, report_path)
     return 2 if summary["errors"] else 0
 
 

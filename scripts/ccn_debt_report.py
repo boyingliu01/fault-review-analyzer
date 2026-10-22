@@ -123,12 +123,33 @@ def scan(targets: list[str]) -> list[Entry]:
 
 
 IMPORT_RE = re.compile(r"from\s+([\w.]+)\s+import|import\s+([\w.]+)")
+#: 测试不 import 模块、而是以 `scripts/foo.py` 路径跑 subprocess 的引用形态。
+PATH_REF_RE = re.compile(r"scripts[/\\]([\w./\\-]+?)\.py")
 
 
 def _module_names(body: str) -> set[str]:
     """从源码里抽出被 import 的末段模块名。"""
     names = {(a or b).split(".")[-1] for a, b in IMPORT_RE.findall(body)}
     return {n for n in names if n}
+
+
+def _path_names(body: str) -> set[str]:
+    """从源码里抽出 `scripts/xxx.py` 形态引用的模块名。
+
+    ## 为什么必须单独认这一种
+
+    本仓有相当一批测试是**跑脚本 subprocess**、断言它的输出/退出码，而不是 import 它
+    （`tests/knowledge/test_standards_provenance.py` 直接 `python scripts/… --check`）。
+    只认 import 会把这类文件误判成"无测试保护"，从而把本该优先清理的文件排到最后
+    —— 优先级判据就失效了。实测漏认了 `parse_standards`、`gen_standards_provenance`
+    等 4 个文件。
+    """
+    return {m.split("/")[-1].split("\\")[-1] for m in PATH_REF_RE.findall(body)}
+
+
+def _referenced_names(body: str) -> set[str]:
+    """测试文件对被测模块的全部引用形态（import + 脚本路径）。"""
+    return _module_names(body) | _path_names(body)
 
 
 def _test_face() -> dict[str, list[str]]:
@@ -140,7 +161,7 @@ def _test_face() -> dict[str, list[str]]:
         except OSError:
             continue
         rel = test_file.relative_to(REPO_ROOT).as_posix()
-        for name in _module_names(body):
+        for name in _referenced_names(body):
             if rel not in face[name]:
                 face[name].append(rel)
     return face
