@@ -116,13 +116,136 @@ def build_fault_info(task_data: dict[str, Any], image_evidence: str = "") -> dic
     return build_conclusion_fault_info(task_data, image_evidence)
 
 
+def _all_opinions_failed(opinions: list[dict[str, Any]]) -> bool:
+    """每条意见都是兜底前缀（全专家连续失败）。"""
+    return all(str(op.get("reason", "")).startswith(FAILURE_REASON_PREFIXES) for op in opinions)
+
+
 def _mark_reviewer_error(review: dict[str, Any]) -> None:
     """全专家连续失败（opinions 全为兜底前缀 reason）→ 可观测标注。"""
     opinions = [op for item in review.get("items", []) for op in item.get("opinions", [])]
-    if opinions and all(
-        str(op.get("reason", "")).startswith(FAILURE_REASON_PREFIXES) for op in opinions
-    ):
+    if opinions and _all_opinions_failed(opinions):
         review["reviewer_error"] = True
+
+
+def _read_progress(fp: Path) -> dict[str, Any] | None:
+    """读 progress 记录；损坏返回 None。"""
+    try:
+        data: dict[str, Any] = json.loads(fp.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 损坏文件不阻断批量流程
+        print(f"[{fp.name}] 解析失败，记入失败清单")
+        return None
+    return data
+
+
+def _urid_of(fp: Path, rec: dict[str, Any]) -> int | None:
+    """取数字 urId；缺失或非数字返回 None（调用方记入失败清单）。"""
+    raw_urid = rec.get("urId")
+    if not raw_urid:
+        print(f"[{fp.name}] 缺 urId，记入失败清单")
+        return None
+    try:
+        return int(raw_urid)
+    except (TypeError, ValueError):
+        print(f"[{fp.name}] urId 非数字: {raw_urid!r}，记入失败清单")
+        return None
+
+
+def _should_skip(rec: dict[str, Any], old_review: dict[str, Any], force: bool) -> bool:
+    """幂等续跑 + 空结论单判定：已复审且非强制 → 跳过。
+
+    全专家失败单据（reviewer_error）不固化，续跑自动重试。
+    """
+    already_reviewed = (
+        old_review.get("reviewed_at") and not old_review.get("reviewer_error") and not force
+    )
+    # 空结论单无复审候选（pending_rebuild 待人工重建后再审）
+    return bool(already_reviewed) or not rec.get("root_causes")
+
+
+def _merge_review(
+    review: dict[str, Any], kept: list[Any], revoked: list[Any], old_review: dict[str, Any]
+) -> None:
+    """把审阅结果并进 review 记录（撤销清单 / 待重建 / 人工终裁保留 / 失败标注）。"""
+    review["revoked"] = revoked
+    if not kept:
+        review["conclusion_status"] = "pending_rebuild"
+    if old_review.get("manual_review"):
+        # 人工终裁叠加：重审迁移保留（人工结论不丢）
+        review["manual_review"] = old_review["manual_review"]
+    _mark_reviewer_error(review)
+
+
+def _write_back(fp: Path, rec: dict[str, Any], kept: list[Any], review: dict[str, Any]) -> None:
+    """字段保护式写回：仅触 root_causes / conclusion_review / improvements 三键。
+
+    （improvements 随新结论重算，防止建议引用已撤销根因）
+    """
+    rec["root_causes"] = kept
+    rec["conclusion_review"] = review
+    rec["improvements"] = regenerate_improvements(rec)
+    atomic_write_json(fp, rec)  # 原子写：中断不留半截 JSON
+
+
+async def _review_one(
+    fp: Path,
+    rec: dict[str, Any],
+    urid: int,
+    old_review: dict[str, Any],
+    reviewer: Any,
+    task_loader: TaskLoader,
+    backup_dir: Path,
+) -> str:
+    """审阅单张单并写回，返回去向：`completed` / `failed`。"""
+    try:
+        task_data = await task_loader(urid)
+        if task_data is None:
+            print(f"[{urid}] 任务数据不可得（缓存/loader 均无），保留原值")
+            return "failed"
+
+        shutil.copyfile(fp, backup_dir / fp.name)
+
+        # 截图 OCR（image_evidence）为故障单自身信息，透传给复审器
+        fault_info = build_fault_info(task_data, rec.get("image_evidence", "") or "")
+        review = await reviewer.review(fault_info, rec["root_causes"])
+        kept, revoked = apply_conclusion_review(rec["root_causes"], review)
+        _merge_review(review, kept, revoked, old_review)
+        _write_back(fp, rec, kept, review)
+        print(
+            f"[{urid}] 完成: 保留 {len(kept)} 条，撤销 {len(revoked)} 条"
+            + ("（全撤，待人工重建）" if not kept else "")
+        )
+        return "completed"
+    except Exception as e:  # noqa: BLE001 单据失败不阻断批量流程
+        print(f"[{urid}] 失败: {type(e).__name__} {e}")
+        return "failed"
+
+
+async def _process_progress(
+    fp: Path,
+    stats: dict[str, list[int]],
+    reviewer: Any,
+    task_loader: TaskLoader,
+    force: bool,
+    backup_dir: Path,
+) -> None:
+    """处理单个 progress 文件，把结果记入三口径统计。"""
+    rec = _read_progress(fp)
+    if rec is None:
+        stats["failed"].append(-1)
+        return
+    urid = _urid_of(fp, rec)
+    if urid is None:
+        stats["failed"].append(-1)
+        return
+
+    old_review = rec.get("conclusion_review") or {}
+    if _should_skip(rec, old_review, force):
+        stats["skipped"].append(urid)
+        return
+
+    outcome = await _review_one(fp, rec, urid, old_review, reviewer, task_loader, backup_dir)
+    stats[outcome].append(urid)
 
 
 async def run_conclusion_review(
@@ -142,70 +265,7 @@ async def run_conclusion_review(
     stats: dict[str, list[int]] = {"completed": [], "skipped": [], "failed": []}
 
     for fp in sorted(out_dir.glob("progress_*.json")):
-        try:
-            rec = json.loads(fp.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001 损坏文件不阻断批量流程
-            print(f"[{fp.name}] 解析失败，记入失败清单")
-            stats["failed"].append(-1)
-            continue
-        raw_urid = rec.get("urId")
-        if not raw_urid:
-            print(f"[{fp.name}] 缺 urId，记入失败清单")
-            stats["failed"].append(-1)
-            continue
-        try:
-            urid = int(raw_urid)
-        except (TypeError, ValueError):
-            print(f"[{fp.name}] urId 非数字: {raw_urid!r}，记入失败清单")
-            stats["failed"].append(-1)
-            continue
-
-        # 幂等续跑：已复审且非强制 → 跳过（中断重跑不重复消费 LLM）；
-        # 全专家失败单据（reviewer_error）不固化，续跑自动重试
-        old_review = rec.get("conclusion_review") or {}
-        if old_review.get("reviewed_at") and not old_review.get("reviewer_error") and not force:
-            stats["skipped"].append(urid)
-            continue
-        # 空结论单无复审候选（pending_rebuild 待人工重建后再审）
-        if not rec.get("root_causes"):
-            stats["skipped"].append(urid)
-            continue
-
-        try:
-            task_data = await task_loader(urid)
-            if task_data is None:
-                stats["failed"].append(urid)
-                print(f"[{urid}] 任务数据不可得（缓存/loader 均无），保留原值")
-                continue
-
-            shutil.copyfile(fp, backup_dir / fp.name)
-
-            # 截图 OCR（image_evidence）为故障单自身信息，透传给复审器
-            fault_info = build_fault_info(task_data, rec.get("image_evidence", "") or "")
-            review = await reviewer.review(fault_info, rec["root_causes"])
-            kept, revoked = apply_conclusion_review(rec["root_causes"], review)
-            review["revoked"] = revoked
-            if not kept:
-                review["conclusion_status"] = "pending_rebuild"
-            if old_review.get("manual_review"):
-                # 人工终裁叠加：重审迁移保留（人工结论不丢）
-                review["manual_review"] = old_review["manual_review"]
-            _mark_reviewer_error(review)
-
-            # 字段保护：仅触 root_causes / conclusion_review / improvements 三键
-            # （improvements 随新结论重算，防止建议引用已撤销根因）
-            rec["root_causes"] = kept
-            rec["conclusion_review"] = review
-            rec["improvements"] = regenerate_improvements(rec)
-            atomic_write_json(fp, rec)  # 原子写：中断不留半截 JSON
-            stats["completed"].append(urid)
-            print(
-                f"[{urid}] 完成: 保留 {len(kept)} 条，撤销 {len(revoked)} 条"
-                + ("（全撤，待人工重建）" if not kept else "")
-            )
-        except Exception as e:  # noqa: BLE001 单据失败不阻断批量流程
-            stats["failed"].append(urid)
-            print(f"[{urid}] 失败: {type(e).__name__} {e}")
+        await _process_progress(fp, stats, reviewer, task_loader, force, backup_dir)
 
     return stats
 

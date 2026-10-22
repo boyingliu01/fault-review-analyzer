@@ -168,6 +168,10 @@ class TestAlign:
         stats = align(tmp_path, borderline_loader, None)
         assert stats["reused"] == []
         assert len(stats["borderline"]) == 1
+        # 三口径互斥：borderline 的对**不得**同时进 skipped（曾因条件表达式
+        # `(reused if verdict == "apply" else skipped).append(link)` 而重复计数，
+        # 58→59 的偏差只在对真实 output/ 跑时暴露，单测全绿）
+        assert stats["skipped"] == []
         pair = stats["borderline"][0]
         assert pair["slave_id"] == 100 and pair["master_id"] == 200
         assert pair["verdict"] == "borderline"

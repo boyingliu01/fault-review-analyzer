@@ -32,7 +32,7 @@ import sys
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -84,17 +84,10 @@ def _candidate_for(
     return candidate_from_task(task_data, rec, issue_no)
 
 
-def align(
+def _load_records(
     out_dir: Path,
-    cache_loader: CacheLoader,
-    issue_map: dict[int, str] | None,
-    dry_run: bool = False,
-) -> dict[str, Any]:
-    """全量扫描 progress 记录并执行一致性校正，返回统计。
-
-    reused/skipped 为 (master_urId, slave_urId) 元组列表；borderline 为
-    RelatedPair 关键字摘要；failed 为解析失败文件名。
-    """
+) -> tuple[dict[int, tuple[Path, dict[str, Any]]], list[str]]:
+    """读全部 progress 记录，返回 ({urId: (路径, 记录)}, 解析失败的文件名)。"""
     records: dict[int, tuple[Path, dict[str, Any]]] = {}
     failed: list[str] = []
     for fp in sorted(out_dir.glob("progress_*.json")):
@@ -106,12 +99,145 @@ def align(
         urid = rec.get("urId")
         if isinstance(urid, int):
             records[urid] = (fp, rec)
+    return records, failed
 
-    candidates = [
+
+def _is_already_reused(slave_rec: dict[str, Any], master_rec: dict[str, Any], pair: Any) -> bool:
+    """该对是否已校正过（幂等，重跑安全）。"""
+    if (slave_rec.get("conclusion_review") or {}).get("reused_from"):
+        return True
+    master_rf = (master_rec.get("conclusion_review") or {}).get("reused_from") or {}
+    # 幂等（主从反转）：复用写回令从单继承复审状态，重跑时 resolve_master 重裁致
+    # 方向反转，原主单被误判为新从单；该对第一轮已按相反方向校正，二次写回会令
+    # 审计链成环。
+    return bool(master_rf.get("master_urId") == pair.slave_id)
+
+
+def _borderline_entry(pair: Any) -> dict[str, Any]:
+    return {
+        "master_id": pair.master_id,
+        "slave_id": pair.slave_id,
+        "title_sim": pair.title_sim,
+        "desc_sim": pair.desc_sim,
+        "diff_sim": pair.diff_sim,
+        "verdict": pair.verdict,
+        "source": pair.source,
+    }
+
+
+def _apply_pair(
+    pair: Any,
+    slave_fp: Path,
+    slave_rec: dict[str, Any],
+    master_rec: dict[str, Any],
+    backup_dir: Path,
+) -> None:
+    """备份从单、写回复用结论。"""
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(slave_fp, backup_dir / slave_fp.name)
+    aligned = apply_reused_conclusion(slave_rec, master_rec, pair)
+    atomic_write_json(slave_fp, aligned)  # 原子写：中断不留半截 JSON
+    print(
+        f"[{pair.slave_id}] 复用主单 {pair.master_id} 结论"
+        f"（source={pair.source}，t={pair.title_sim:.2f}/d={pair.desc_sim:.2f}/"
+        f"f={pair.diff_sim:.2f}）"
+    )
+
+
+def _write_borderline(
+    out_dir: Path, ts: str, borderline: list[dict[str, Any]], dry_run: bool
+) -> None:
+    """把 borderline 清单落成 Markdown 供人工确认（空清单 / dry-run 不落盘）。"""
+    if not borderline or dry_run:
+        return
+    lines = [
+        "# 重复单 borderline 清单（人工确认）",
+        "",
+        "| 从单 | 主单 | source | title_sim | desc_sim | diff_sim |",
+        "|---|---|---|---|---|---|",
+    ]
+    lines.extend(
+        f"| {b['slave_id']} | {b['master_id']} | {b['source']} "
+        f"| {b['title_sim']:.2f} | {b['desc_sim']:.2f} | {b['diff_sim']:.2f} |"
+        for b in borderline
+    )
+    (out_dir / f"duplicate_borderline_{ts}.md").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8"
+    )
+
+
+PairVerdict = Literal["skip", "borderline", "apply"]
+
+
+def _is_actionable(pair: Any, master_rec: dict[str, Any]) -> str:
+    """主单可否写回：`apply` / `borderline` / `skip`（主单结论缺失时宁可重盘不空转）。"""
+    if pair.verdict == "borderline":
+        return "borderline"
+    if pair.verdict == "strong" and master_rec.get("root_causes"):
+        return "apply"
+    return "skip"
+
+
+def _pair_state(
+    pair: Any, records: dict[int, tuple[Path, dict[str, Any]]]
+) -> tuple[str, Path | None, Any]:
+    """判定单对去向，并带回 apply 所需的三元组 (去向, 从单路径, 主单记录)。
+
+    去向为 skip/borderline 时后两项可能为 None。所有"不能写回"的情形
+    （缺记录 / 已复用 / 主单结论缺失）都在这里一次判完，`align` 只做分发。
+    """
+    slave_entry = records.get(pair.slave_id)
+    master_entry = records.get(pair.master_id)
+    if slave_entry is None or master_entry is None:
+        return "skip", None, None
+    slave_fp, slave_rec = slave_entry
+    master_rec = master_entry[1]
+    if _is_already_reused(slave_rec, master_rec, pair):
+        return "skip", slave_fp, master_rec
+    return _is_actionable(pair, master_rec), slave_fp, master_rec
+
+
+def _dispatch_pair(
+    pair: Any,
+    records: dict[int, tuple[Path, dict[str, Any]]],
+    backup_dir: Path,
+    dry_run: bool,
+) -> str:
+    """处理单对，返回去向（`skip` / `borderline` / `apply`）。
+
+    写回成功与否由 `dry_run` 决定，但**去向**不变 —— 调用方据此统计。
+    """
+    verdict, slave_fp, master_rec = _pair_state(pair, records)
+    if verdict == "apply" and not dry_run and slave_fp is not None:
+        slave_rec = records[pair.slave_id][1]
+        _apply_pair(pair, slave_fp, slave_rec, master_rec, backup_dir)
+    return verdict
+
+
+def _build_candidates(
+    records: dict[int, tuple[Path, dict[str, Any]]],
+    cache_loader: CacheLoader,
+    issue_map: dict[int, str] | None,
+) -> list[Any]:
+    return [
         _candidate_for(urid, rec, cache_loader, issue_map)
         for urid, (_, rec) in sorted(records.items())
     ]
-    pairs = DuplicateDetector().find_all_pairs(candidates)
+
+
+def align(
+    out_dir: Path,
+    cache_loader: CacheLoader,
+    issue_map: dict[int, str] | None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """全量扫描 progress 记录并执行一致性校正，返回统计。
+
+    reused/skipped 为 (master_urId, slave_urId) 元组列表；borderline 为
+    RelatedPair 关键字摘要；failed 为解析失败文件名。
+    """
+    records, failed = _load_records(out_dir)
+    pairs = DuplicateDetector().find_all_pairs(_build_candidates(records, cache_loader, issue_map))
 
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     backup_dir = out_dir / f"duplicate_align_backup_{ts}"
@@ -120,69 +246,16 @@ def align(
     skipped: list[tuple[int, int]] = []
 
     for pair in pairs:
-        slave_entry = records.get(pair.slave_id)
-        master_entry = records.get(pair.master_id)
-        if slave_entry is None or master_entry is None:
+        verdict = _dispatch_pair(pair, records, backup_dir, dry_run)
+        # 去向互斥：borderline 只进清单，apply/skip 才进主从元组桶。
+        if verdict == "borderline":
+            borderline.append(_borderline_entry(pair))
+        elif verdict == "apply":
+            reused.append((pair.master_id, pair.slave_id))
+        else:
             skipped.append((pair.master_id, pair.slave_id))
-            continue
-        slave_fp, slave_rec = slave_entry
-        _, master_rec = master_entry
-        if (slave_rec.get("conclusion_review") or {}).get("reused_from"):
-            # 幂等：从单已复用过（重跑安全）
-            skipped.append((pair.master_id, pair.slave_id))
-            continue
-        master_rf = (master_rec.get("conclusion_review") or {}).get("reused_from") or {}
-        if master_rf.get("master_urId") == pair.slave_id:
-            # 幂等（主从反转）：复用写回令从单继承复审状态，重跑时
-            # resolve_master 重裁致方向反转，原主单被误判为新从单；
-            # 该对第一轮已按相反方向校正，二次写回会令审计链成环
-            skipped.append((pair.master_id, pair.slave_id))
-            continue
-        if pair.verdict != "strong" or not master_rec.get("root_causes"):
-            # 主单结论缺失（如缓存清理过）：宁可重盘不空转
-            if pair.verdict == "borderline":
-                borderline.append(
-                    {
-                        "master_id": pair.master_id,
-                        "slave_id": pair.slave_id,
-                        "title_sim": pair.title_sim,
-                        "desc_sim": pair.desc_sim,
-                        "diff_sim": pair.diff_sim,
-                        "verdict": pair.verdict,
-                        "source": pair.source,
-                    }
-                )
-            else:
-                skipped.append((pair.master_id, pair.slave_id))
-            continue
 
-        reused.append((pair.master_id, pair.slave_id))
-        if dry_run:
-            continue
-        backup_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(slave_fp, backup_dir / slave_fp.name)
-        aligned = apply_reused_conclusion(slave_rec, master_rec, pair)
-        atomic_write_json(slave_fp, aligned)  # 原子写：中断不留半截 JSON
-        print(
-            f"[{pair.slave_id}] 复用主单 {pair.master_id} 结论"
-            f"（source={pair.source}，t={pair.title_sim:.2f}/d={pair.desc_sim:.2f}/"
-            f"f={pair.diff_sim:.2f}）"
-        )
-
-    if borderline and not dry_run:
-        list_fp = out_dir / f"duplicate_borderline_{ts}.md"
-        lines = [
-            "# 重复单 borderline 清单（人工确认）",
-            "",
-            "| 从单 | 主单 | source | title_sim | desc_sim | diff_sim |",
-            "|---|---|---|---|---|---|",
-        ]
-        lines.extend(
-            f"| {b['slave_id']} | {b['master_id']} | {b['source']} "
-            f"| {b['title_sim']:.2f} | {b['desc_sim']:.2f} | {b['diff_sim']:.2f} |"
-            for b in borderline
-        )
-        list_fp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _write_borderline(out_dir, ts, borderline, dry_run)
 
     return {
         "reused": reused,
@@ -192,7 +265,7 @@ def align(
     }
 
 
-def main() -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="存量重复单结论一致性校正")
     parser.add_argument("--out-dir", type=Path, default=ROOT / "output")
     parser.add_argument("--cache-db", type=Path, default=ROOT / "data" / "cache" / "cache.db")
@@ -203,20 +276,23 @@ def main() -> int:
         help="泄漏缺陷复盘映射 Excel（Incident sheet，urId->Issue No）；缺省仅内容层",
     )
     parser.add_argument("--dry-run", action="store_true", help="只统计不写回")
-    args = parser.parse_args()
+    return parser
 
-    # 空输入守卫（rank 4）：无 progress_*.json 时非零退出，避免空转被 CI/agent 读作成功。
-    if not any(args.out_dir.glob("progress_*.json")):
-        print(
-            f"[错误] {args.out_dir} 下无 progress_*.json，无可校正记录。"
-            "请先运行 fetch/分析流程生成数据（见 README『首次运行前置步骤』）。",
-            file=sys.stderr,
-        )
-        return 1
 
-    issue_map = load_issue_map(args.issue_map) if args.issue_map else None
-    stats = align(args.out_dir, _load_cache_task(args.cache_db), issue_map, args.dry_run)
-    mode = "（dry-run）" if args.dry_run else ""
+def _no_input_guard(out_dir: Path) -> bool:
+    """空输入守卫（rank 4）：无 progress_*.json 时非零退出，避免空转被读作成功。"""
+    if any(out_dir.glob("progress_*.json")):
+        return False
+    print(
+        f"[错误] {out_dir} 下无 progress_*.json，无可校正记录。"
+        "请先运行 fetch/分析流程生成数据（见 README『首次运行前置步骤』）。",
+        file=sys.stderr,
+    )
+    return True
+
+
+def _print_stats(stats: dict[str, Any], dry_run: bool) -> None:
+    mode = "（dry-run）" if dry_run else ""
     print(f"\n复用 {len(stats['reused'])} 对{mode}: {stats['reused']}")
     print(f"跳过 {len(stats['skipped'])} 对: {stats['skipped']}")
     print(f"borderline {len(stats['borderline'])} 对（见清单）")
@@ -225,15 +301,26 @@ def main() -> int:
             f"  - 从单 {b['slave_id']} ~ 主单 {b['master_id']}（source={b['source']}, "
             f"t={b['title_sim']:.2f}/d={b['desc_sim']:.2f}/f={b['diff_sim']:.2f}）"
         )
-    # 退出码（rank 4）：failed>0 → 非零，显式暴露解析失败而非静默成功。
-    if stats["failed"]:
-        print(f"解析失败 {len(stats['failed'])} 文件: {stats['failed']}")
-        print(
-            f"[错误] {len(stats['failed'])} 个文件解析失败，退出码非零以显式暴露。",
-            file=sys.stderr,
-        )
+
+
+def _report_failed(failed: list[str]) -> int:
+    """退出码（rank 4）：failed>0 → 非零，显式暴露解析失败而非静默成功。"""
+    if not failed:
+        return 0
+    print(f"解析失败 {len(failed)} 文件: {failed}")
+    print(f"[错误] {len(failed)} 个文件解析失败，退出码非零以显式暴露。", file=sys.stderr)
+    return 1
+
+
+def main() -> int:
+    args = _build_parser().parse_args()
+    if _no_input_guard(args.out_dir):
         return 1
-    return 0
+
+    issue_map = load_issue_map(args.issue_map) if args.issue_map else None
+    stats = align(args.out_dir, _load_cache_task(args.cache_db), issue_map, args.dry_run)
+    _print_stats(stats, args.dry_run)
+    return _report_failed(stats["failed"])
 
 
 if __name__ == "__main__":

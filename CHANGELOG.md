@@ -4,6 +4,79 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.9] - 2026-10-22
+
+### refactor(scripts): 最后 3 个"有测试保护"的 scripts 文件清零
+
+`scripts/` 里此前只剩这 3 个还有测试保护，清完它们后 `scripts/` 的
+"有测试"档位归零（其余 32 个文件无测试，另行决策）。
+
+| 文件 | 清理前 | 现状 |
+|---|---|---|
+| `scripts/align_duplicate_conclusions.py` | 2 个函数 / CCN 20 | **0** |
+| `scripts/regenerate_improvements.py` | 1 个函数 / CCN 19 | **0** |
+| `scripts/rerun_conclusions.py` | 2 个函数 / CCN 16 | **0** |
+
+`align`（CCN 20）拆出 `_load_records` / `_is_already_reused` / `_is_actionable` /
+`_pair_state` / `_dispatch_pair` / `_apply_pair` / `_borderline_entry` /
+`_write_borderline` / `_build_candidates`；`main` 拆出 `_build_parser` / `_no_input_guard` /
+`_print_stats` / `_report_failed`。
+
+`regenerate_improvements.main`（CCN 19）引入 `RegenRun` 数据类承载"统计 + 措施覆盖计数 +
+变更样例"，拆出 `_process_one` / `_load_record` / `_count_measures` / `_count_into` /
+`_record_change` / `_write_back` / `_print_coverage` / `_print_summary`。
+
+`rerun_conclusions.run_conclusion_review`（CCN 16）拆出 `_read_progress` / `_urid_of` /
+`_should_skip` / `_review_one` / `_merge_review` / `_write_back` / `_process_progress`；
+`_mark_reviewer_error` 拆出 `_all_opinions_failed`。
+
+### 🔴 抓到一个"单测全绿但产品输出错"的回归
+
+**发现途径**：重构完 `align_duplicate_conclusions.py` 后，我对真实 `output/`（181 个
+progress 文件）分别跑新旧版本的 `--dry-run` 并比对输出。新版 `跳过 59 对`，旧版
+`跳过 58 对`。多出来的那一对是 `(11927203, 11948713)`。
+
+**根因**：我为了把 `align` 的 CCN 降到 5，把三段分发改写成一行条件表达式：
+
+```python
+if verdict == "borderline":
+    borderline.append(_borderline_entry(pair))
+# apply 与 skip 都记成主从元组，只是落进不同的桶
+(reused if verdict == "apply" else skipped).append(link)   # ← borderline 也落到 skipped
+```
+
+`borderline` 的对**同时**进了清单和 `skipped`——58+1 变成 59+1，比总数 59 还多。
+把 `borderline` 当 `skip` 的真实后果是：需要人工确认的 borderline 清单看起来
+"已经被跳过了"，人工复核环节被静默跳过。
+
+**为什么单测没抓住**：`test_borderline_not_written_but_listed` 断言了
+`reused == []`、`len(borderline) == 1`、原文件未改动、清单文件已生成——唯独没断言
+`skipped`。测试只锁了"这个对了"和"那个对了"，没锁"两者互斥"。
+
+**处置**：
+1. 恢复三段互斥判定（`if/elif/else`）；
+2. 补断言 `assert stats["skipped"] == []`；
+3. **反向验证**：把缺陷版本重新注入，确认新测试当场判红
+   （`FAILED test_borderline_not_written_but_listed` / `assert stats["skipped"] == []`），
+   恢复后 7 条全绿。不验证"测试能抓住缺陷"就等于没加测试。
+
+### 等价比对证据
+
+| 文件 | 比对物 | 结果 |
+|---|---|---|
+| `align_duplicate_conclusions.py` | 真实 `output/`（181 文件）+ `--dry-run` 全量输出 | 1395 字节，SHA256 `79b5651c` **相同**；退出码均 0 |
+| `regenerate_improvements.py` | 合成 4 个 progress（含损坏 JSON）的完整 stdout + 统计 | 逐字节相同 |
+| `rerun_conclusions.py` | 假 reviewer/loader 驱动的三口径统计 + 落盘文件清单 | 逐字节相同（备份目录时间戳已归一化） |
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 282 | **277** |
+| 涉及文件 | 96 | **93** |
+| 累计超标量 Σ(CCN−5) | 1721 | **1679** |
+| `scripts/` 有测试但超标 | 3 | **0** |
+
 ## [0.10.8] - 2026-10-22
 
 ### refactor(scripts): 再清 2 个文件到 0
