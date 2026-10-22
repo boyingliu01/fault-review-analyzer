@@ -9,15 +9,21 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **296** |
-| 涉及文件 | **100** |
-| 累计超标量 Σ(CCN−5) | **1824** |
+| 超标函数（CCN > 5） | **290** |
+| 涉及文件 | **98** |
+| 累计超标量 Σ(CCN−5) | **1769** |
 | `src/` | 204 个函数 / 64 个文件 |
-| `scripts/` | 92 个函数 / 36 个文件 |
-| 有测试保护的文件 | 71 / 100 |
+| `scripts/` | 86 个函数 / 34 个文件 |
+| 有测试保护的文件 | 65 / 98（**33 个无测试**） |
 
 > 起点是 331 / 112。已清零：`ccn_debt_report.py`、`check_alignment_evidence.py`、
-> `build_delivery_tree.py`、`parse_standards.py`、`scan_zero_reader_assets.py`。
+> `build_delivery_tree.py`、`parse_standards.py`、`scan_zero_reader_assets.py`、
+> `analyze_faults.py`、`gen_standards_provenance.py`。
+>
+> ⚠️ **"无测试"口径在 2026-10-22 修正过**：此前看板用裸文本正则取测试引用面，被
+> `tests/test_scripts_type_scope.py` 的 docstring 骗过，把 `analyze_faults.py` 等
+> **7 个无测试文件**标成"有测试"。修正后无测试 29 → 36。**看板自身也是被测对象**，
+> 它的判据错了，整张优先级队就都错了。
 
 其他门禁当前状态：pytest **2820 passed / 3 skipped**、覆盖率 **91.05%**（阈值 82%）、
 ruff / mypy / gitleaks / detect-secrets 全绿。
@@ -129,6 +135,30 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-22 | 判据修正(2) | 看板把 gitignored 的 `scripts/temp/` 算进债务 → 改为只扫 git 跟踪文件，总数 -6 |
 | 2026-10-22 | P1-b(2) | `parse_standards.py` 降 0（CCN 43 单函数）；用 8361 行真实文本逐字节证明等价 |
 | 2026-10-22 | P1-b(3) | `scan_zero_reader_assets.py` 13 → 0；13 次改动 13 次输出相同 |
+| 2026-10-22 | P1-c(1) | **修正看板"有测试"判据**（docstring 骗过正则，漏报 7 个无测试文件） |
+| 2026-10-22 | P1-c(2) | `analyze_faults.py` CCN 31 → 0；合成 Excel 驱动报告比对相同 |
+| 2026-10-22 | P1-c(3) | `gen_standards_provenance.py` 5 → 0；重生成 provenance JSON 逐字节相同 |
+
+### 实测教训：看板自己的判据也要被测
+
+`has_tests()` 此前只对 `tests/` 全文做正则。`tests/test_scripts_type_scope.py` 的
+docstring 里列了 `scripts/analyze_faults.py`——**在解释为什么排除它**——于是看板
+认定该文件"有测试保护"。后果不是数字难看，而是**优先级队列排错了**：
+CCN 51 / 50 / 42 / 31 的四个无测试文件全被排进"可放心重构"那一档。
+
+处置：`_strip_docstrings_and_comments()` 走 AST 清空所有 string 常量行区间，
+再剥 `#` 注释。解析失败退回原文（保守方向 = 宁可漏判"有测试"，不可误判"有测试"）。
+
+**通用规则**：任何用于**决策**的度量，其判据本身必须有测试；
+"数字对不对"要和"数字怎么算出来的"一起查。
+
+### 实测教训：依赖外部服务的脚本，用替身 + 故意触发异常来比对
+
+`analyze_faults.py` 要 Excel、要 LLM/embedding 服务，真跑不了。等价性比对的做法：
+pandas 合成一张含 NaN 的 3 行表 → embedding 与 RulesEngine 换成替身 →
+**故意让一条 embedding 抛、一条规则检查抛**，把两条 `except` 分支都走到 →
+比对最终 Markdown 全文。这样错误分支的输出格式（`[Embedding错误]` 等）也在证据内。
+
 
 ### 实测教训：Gate 3 按整文件判定 ⇒ 部分清理无法提交
 

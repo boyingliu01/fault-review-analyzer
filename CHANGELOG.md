@@ -4,6 +4,89 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.7] - 2026-10-22
+
+### fix(ccn_debt_report): "有测试保护"判据被 docstring 骗过——漏报 7 个无测试文件
+
+`tests/test_scripts_type_scope.py` 的模块 docstring 里写着：
+
+```
+- `scripts/analyze_faults.py` / `analyze_faults_v2.py`：早期一次性调研脚本，与
+  `[tool.ruff] exclude` 里同一批文件，无人调用、无测试，……
+```
+
+这是在**解释为什么把它排除**，不是在测它。但看板按裸文本正则取"被引用面"，
+于是把 `analyze_faults.py` 标成"有测试保护"——一句话注释让一个**无测试**文件
+跳进了"可放心重构"的优先级队列。
+
+更糟的是这批文件正是 CCN 最高、风险最大的那批：
+
+| 文件 | 最大 CCN | 之前被误标 |
+|---|---|---|
+| `scripts/generate_client_report.py` | 51 | 有测试 |
+| `scripts/compare_ai_vs_manual_review.py` | 50 | 有测试 |
+| `scripts/export_review_archive.py` | 42 | 有测试 |
+| `scripts/analyze_faults.py` | 31 | 有测试 |
+
+修正：`_strip_docstrings_and_comments()` 走 AST 把所有 string 常量的行区间清空，
+再剥 `#` 注释，**只留代码**作引用面。解析失败时退回原文（方向保守：宁可漏判"有测试"）。
+
+效果：**无测试文件 29 → 36**（多认出 7 个），有测试 72 → 65。
+"先补测试再重构"这条优先级的判断对象这才对上了。
+
+### refactor(scripts): 三个文件整文件清零
+
+| 文件 | 清理前 | 现状 |
+|---|---|---|
+| `scripts/analyze_faults.py` | 1 个函数 CCN 31 | **0** |
+| `scripts/gen_standards_provenance.py` | 5 个函数，最高 CCN 19 | **0** |
+| `scripts/ccn_debt_report.py`（含本轮新增函数） | — | **0** |
+
+`analyze_faults.py`：160 行 / CCN 31 的巨型函数按原有六段（读数据 → 加载配置 →
+初始化组件 → 逐条处理 → 聚类 → 出报告）拆成同名子函数，每段仍是原来那段代码。
+
+`gen_standards_provenance.py`：`build_manifest` 按三个文件族拆成
+`_pdf_pipeline_files` / `_hand_authored_files` / `_online_pipeline_files`；
+`run_stability` 拆出 `_parse_once` / `_check_parse_stability` / `_manifest_stable`；
+`_sha256` 的目录分支拆成 `_sha256_dir`；`main` 拆出 `_build_parser` / `_print_counts` /
+`_check_written` / `_load_or_report` / `_report_problems`。
+
+### 行为等价性证据
+
+| 文件 | 比对物 | 结果 |
+|---|---|---|
+| `analyze_faults.py` | 合成 Excel 驱动的完整 Markdown 报告 | 1111 字节，SHA256 `4175a806` 相同 |
+| `gen_standards_provenance.py` | 重生成的 `standards_provenance.json` | 45436 字节，SHA256 `c8aac4ab` **逐字节相同**；`--check` 与 `--stability` 均通过 |
+
+`analyze_faults.py` 的对照方式值得一提：它依赖 Excel + 外部 LLM/embedding 服务，
+没法真跑。于是用 pandas 合成一张含 NaN 单元格的 3 行表，把 embedding 与
+RulesEngine 替身化，并**故意让其中一条 embedding 抛异常、一条规则检查抛异常**，
+把两条 `except` 分支都走到，再比对最终报告全文——两条错误分支的输出行
+（`[Embedding错误]` / `[规则检查错误]`）也在比对范围内。
+
+### 一处自己挖自己填的坑
+
+新加的 `_strip_docstrings_and_comments` 自己 CCN 10，被
+`test_ccn_debt_report.py::test_self_has_no_oversized_functions` 当场抓红——
+这条自反测试是上一轮特意留下的，这次正好兑现了价值。拆成
+`_is_string_constant` / `_node_span` / `_string_spans` / `_blank_spans` 后归零。
+（第一次拆分后仍报 CCN 6，因为 `and` 短路和 `getattr` 默认值也计入分支。）
+
+### 一个被排除的伪缺陷
+
+`--stability` 报"清单 40341 字节"，而文件是 45436 字节。看着像 bug，实测是
+**字符数 vs UTF-8 字节数**：文件 40341 个字符 / 45436 个字节，中文占多字节。
+用 `git stash` 对未重构版本跑一遍，同样报 40341 ⇒ 既有现象，非本次引入，无需修。
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 296 | **290** |
+| 涉及文件 | 100 | **98** |
+| 累计超标量 Σ(CCN−5) | 1803 | **1769** |
+| 无测试保护的文件 | 33（按修正后口径） | **33** |
+
 ## [0.10.6] - 2026-10-22
 
 ### refactor(scripts): `scan_zero_reader_assets.py` 13 → 8 个超标函数（进行中）
