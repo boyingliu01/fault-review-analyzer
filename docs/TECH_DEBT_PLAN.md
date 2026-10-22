@@ -9,14 +9,14 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **249** |
-| 涉及文件 | **73** |
-| 累计超标量 Σ(CCN−5) | **1615** |
-| `src/` | 176 个函数 / 44 个文件 |
+| 超标函数（CCN > 5） | **244** |
+| 涉及文件 | **70** |
+| 累计超标量 Σ(CCN−5) | **1593** |
+| `src/` | 171 个函数 / 41 个文件 |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**） |
-| 有测试保护的文件 | 41 / 73（**32 个无测试**） |
+| 有测试保护的文件 | 38 / 70（**32 个无测试**） |
 
-> 起点是 331 / 112。已清零 **32 个文件**（`src/` 20 个 + `scripts/` 12 个）。
+> 起点是 331 / 112。已清零 **35 个文件**（`src/` 23 个 + `scripts/` 12 个）。
 >
 > ✅ **`scripts/` 中"有测试保护"的文件已全部清零**——剩余 29 个脚本文件全部无测试，
 > 需要先决定"补测试 / 直接删 / 接受手工验证"。
@@ -153,6 +153,38 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-23 | P2-a(3) | `issue_map.py`、`standards_wording.py`、`analyze.py` → 0；44 行快照相同 |
 | 2026-10-23 | P2-a(4) | `reuse.py`、`job_store.py`、`cli/fetch.py`、`root_cause/prompts.py`、`labeling/generator.py` → 0；43 行快照相同 |
 | 2026-10-23 | P2-a(5) | `introduce_diff.py`、`review/material.py`、`feedback/manager.py` → 0；60 行快照相同 |
+| 2026-10-23 | P2-a(6) | `handlers/review.py`、`cluster_scatter.py`、`conclusion_reviewer.py` → 0；34 行快照相同 |
+
+### 🔴 收口"重复的 `or \"\"`" 差点把 `strip()` 加进 prompt
+
+`_build_material` 里 `fault_description` 原本不 strip，我换成带 strip 的
+`_text_of(...)` ⇒ 超长描述首尾空白被吃掉 ⇒ **prompt 字节改变**。
+测试全绿，因为没人在比 prompt 的首尾空白。
+
+**规则**：收口相似代码前，逐条比对每个相似点的**精确语义**
+（strip / lower / 去重 / 默认值）。被标为"字节级不变"的产物（prompt、报告、快照）
+最怕这种"顺手统一"。
+
+### 🔴（第 3 次）推导式不降 CCN
+
+`apply_conclusion_review` 改成两个带 `if` 的列表推导，CCN **6 → 7**（每个 `if` 都算分支）。
+单次遍历 + 显式 `if/else` 才降到 5。
+
+同一轮 `_trace_for` 也是：8 参数顶到 7，最后靠抽 `_legend_style` + `_hover_pair` 才下去。
+
+**已确证**：`for` 里的 `if` 与推导式里的 `if` 对 lizard **完全等价**。
+降 CCN 只有一条路——把判断移到**独立的具名函数**里。
+
+### ✅ 覆盖率掉了 0.01% 就要查：新增分支要同时补测试
+
+重构引入 `_hover_pair` 的 `not show_hover` 分支，原测试只覆盖 `show_hover=True`，
+覆盖率 91.20% → 91.19%。补 2 条测试（关闭态断言 `text`/`hovertemplate` 同为 `None`，
+开启态作对照组），并**反向验证**（删掉提前返回 → 关闭态那条变红、对照组仍绿）。
+
+> 坑：`prepare_data` 至少要 4 个点才能跑 UMAP（2 个点报
+> `zero-size array to reduction operation maximum`）。
+> 类名是 `ClusterScatterVisualizer`，不是 `ClusterScatterPlot`。
+
 
 ### 🔴 "两个分支都 `return ""`"≠ 等价：副作用序列也会变
 
