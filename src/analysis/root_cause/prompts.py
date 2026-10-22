@@ -167,6 +167,31 @@ _INCIDENT_META_LABELS: dict[str, str] = {
 }
 
 
+def _is_present(value: Any) -> bool:
+    """字段有值（非 None 且 strip 后非空）才算有内容。"""
+    return value is not None and bool(str(value).strip())
+
+
+def _meta_lines(incident_context: dict[str, Any]) -> list[str]:
+    """登记过的元数据字段渲染成 `- 标签: 值`（空值跳过）。"""
+    return [
+        f"- {label}: {incident_context.get(key)}"
+        for key, label in _INCIDENT_META_LABELS.items()
+        if _is_present(incident_context.get(key))
+    ]
+
+
+def _extra_lines(extra: Any) -> list[str]:
+    """附加字段渲染；DR-007 人工结论列（泄漏原因/改进措施/有效预防措施）必须过滤掉。"""
+    if not isinstance(extra, dict):
+        return []
+    return [
+        f"- 附加字段 {col}: {value}"
+        for col, value in extra.items()
+        if col not in _HUMAN_CONCLUSION_COLS and _is_present(value)
+    ]
+
+
 def render_incident_context(incident_context: dict[str, Any] | None) -> str:
     """把关联 Incident 信息渲染为 prompt 正文（无标题行，两链路共享）。
 
@@ -175,18 +200,11 @@ def render_incident_context(incident_context: dict[str, Any] | None) -> str:
     """
     if not incident_context:
         return ""
-    lines = ["（来源：复盘文件，以下为关联 Incident 的客观信息）"]
-    for key, label in _INCIDENT_META_LABELS.items():
-        value = incident_context.get(key)
-        if value is not None and str(value).strip():
-            lines.append(f"- {label}: {value}")
-    extra = incident_context.get("extra")
-    if isinstance(extra, dict):
-        for col, value in extra.items():
-            if col in _HUMAN_CONCLUSION_COLS:
-                continue
-            if value is not None and str(value).strip():
-                lines.append(f"- 附加字段 {col}: {value}")
-    lines.append("")
-    lines.append(_INCIDENT_DISCIPLINE)
+    lines = [
+        "（来源：复盘文件，以下为关联 Incident 的客观信息）",
+        *_meta_lines(incident_context),
+        *_extra_lines(incident_context.get("extra")),
+        "",
+        _INCIDENT_DISCIPLINE,
+    ]
     return "\n".join(lines)

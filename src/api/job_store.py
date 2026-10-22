@@ -217,6 +217,41 @@ class JobStore:
 
     # ---------- 受理 ----------
 
+    def _insert_job_and_tasks(
+        self,
+        job_id: str,
+        row: tuple[Any, ...],
+        normalized: list[int],
+        now: str,
+    ) -> None:
+        """在同一事务内预插 job 行与全部 job_tasks 行（m1：恢复逻辑依赖完整单列表）。"""
+        with self._connection:
+            self._connection.execute(
+                """
+                INSERT INTO jobs (
+                    job_id, idempotency_key, status, total, done, options_json,
+                    options_digest, conclusion_mode, callback_url, callback_state,
+                    batch_name, incident_meta_json, detected_template,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
+                """,
+                (job_id, *row, now, now),
+            )
+            self._connection.executemany(
+                """
+                INSERT INTO job_tasks (job_id, task_id, status, updated_at)
+                VALUES (?, ?, 'pending', ?)
+                """,
+                [(job_id, task_id, now) for task_id in normalized],
+            )
+
+    @staticmethod
+    def _incident_meta_json(incident_meta: dict[int, dict[str, Any]] | None) -> str | None:
+        """incident 元数据序列化（锁外，m15）；空值不落 JSON。"""
+        if not incident_meta:
+            return None
+        return json.dumps(incident_meta, sort_keys=True, ensure_ascii=False)
+
     def create_or_get(
         self,
         task_ids: list[int],
@@ -238,61 +273,46 @@ class JobStore:
         normalized = sorted({int(t) for t in task_ids})
         idempotency_key = compute_idempotency_key(normalized, conclusion_mode, options_digest)
         options_json = json.dumps(options, sort_keys=True, ensure_ascii=False)  # 锁外序列化
-        incident_meta_json: str | None = None
-        if incident_meta:
-            incident_meta_json = json.dumps(
-                incident_meta, sort_keys=True, ensure_ascii=False
-            )  # 锁外序列化（m15）
         now = _utc_now()
         job_id = uuid.uuid4().hex
+        row = (
+            idempotency_key,
+            JOB_PENDING,
+            len(normalized),
+            options_json,
+            options_digest,
+            conclusion_mode,
+            callback_url,
+            batch_name,
+            self._incident_meta_json(incident_meta),
+            detected_template,
+        )
 
         with self._lock:
             self._ensure_open()
             try:
-                with self._connection:
-                    self._connection.execute(
-                        """
-                        INSERT INTO jobs (
-                            job_id, idempotency_key, status, total, done, options_json,
-                            options_digest, conclusion_mode, callback_url, callback_state,
-                            batch_name, incident_meta_json, detected_template,
-                            created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            job_id,
-                            idempotency_key,
-                            JOB_PENDING,
-                            len(normalized),
-                            options_json,
-                            options_digest,
-                            conclusion_mode,
-                            callback_url,
-                            batch_name,
-                            incident_meta_json,
-                            detected_template,
-                            now,
-                            now,
-                        ),
-                    )
-                    self._connection.executemany(
-                        """
-                        INSERT INTO job_tasks (job_id, task_id, status, updated_at)
-                        VALUES (?, ?, 'pending', ?)
-                        """,
-                        [(job_id, task_id, now) for task_id in normalized],
-                    )
-            except sqlite3.IntegrityError:
+                self._insert_job_and_tasks(job_id, row, normalized, now)
+            except sqlite3.IntegrityError as conflict:
                 # 唯一索引冲突 → 幂等命中：查回既有活动 job（仍在锁内，无 TOCTOU）
-                existing = self._get_active_by_key(idempotency_key)
-                if existing is None:
-                    raise
-                return existing, False
+                return self._idempotent_hit(idempotency_key, conflict)
 
         job = self.get_job(job_id)
         if job is None:  # pragma: no cover - 同事务刚写入必然可读
             raise RuntimeError(f"job {job_id} disappeared immediately after insert")
         return job, True
+
+    def _idempotent_hit(
+        self, idempotency_key: str, conflict: sqlite3.IntegrityError
+    ) -> tuple[Job, bool]:
+        """幂等命中：返回既有活动 job；查不到说明并非幂等冲突，原样抛出冲突。
+
+        `conflict` 必须显式传入：离开 except 块后没有"当前异常"，裸 raise 会变成
+        `RuntimeError: No active exception to reraise`，把真实的完整性错误吞掉。
+        """
+        existing = self._get_active_by_key(idempotency_key)
+        if existing is None:
+            raise conflict
+        return existing, False
 
     def _get_active_by_key(self, idempotency_key: str) -> Job | None:
         """按幂等键查活动 job。调用方须已持有锁。"""
@@ -320,31 +340,33 @@ class JobStore:
         # JSON 反序列化在锁外（m15）
         return self._row_to_job(row)
 
+    def _page_query(self, status: str | None, offset: int, page_size: int) -> tuple[Any, list[Any]]:
+        """按是否有 status 过滤，返回 (count 行, 明细行)。调用方须已持锁。"""
+        if status is None:
+            total_row = self._connection.execute("SELECT COUNT(*) FROM jobs").fetchone()
+            rows = self._connection.execute(
+                "SELECT * FROM jobs ORDER BY created_at DESC, job_id LIMIT ? OFFSET ?",
+                (page_size, offset),
+            ).fetchall()
+            return total_row, rows
+        total_row = self._connection.execute(
+            "SELECT COUNT(*) FROM jobs WHERE status = ?", (status,)
+        ).fetchone()
+        rows = self._connection.execute(
+            "SELECT * FROM jobs WHERE status = ? ORDER BY created_at DESC, job_id LIMIT ? OFFSET ?",
+            (status, page_size, offset),
+        ).fetchall()
+        return total_row, rows
+
     def list_jobs(
         self, status: str | None = None, page: int = 1, page_size: int = 20
     ) -> tuple[list[Job], int]:
         """分页列表（created_at 倒序）。返回 (jobs, total)。"""
-        if page < 1:
-            page = 1
-        if page_size < 1:
-            page_size = 20
+        page = max(page, 1)
+        page_size = page_size if page_size >= 1 else 20
         with self._lock:
             self._ensure_open()
-            if status is not None:
-                total_row = self._connection.execute(
-                    "SELECT COUNT(*) FROM jobs WHERE status = ?", (status,)
-                ).fetchone()
-                rows = self._connection.execute(
-                    "SELECT * FROM jobs WHERE status = ? ORDER BY created_at DESC, job_id"
-                    " LIMIT ? OFFSET ?",
-                    (status, page_size, (page - 1) * page_size),
-                ).fetchall()
-            else:
-                total_row = self._connection.execute("SELECT COUNT(*) FROM jobs").fetchone()
-                rows = self._connection.execute(
-                    "SELECT * FROM jobs ORDER BY created_at DESC, job_id LIMIT ? OFFSET ?",
-                    (page_size, (page - 1) * page_size),
-                ).fetchall()
+            total_row, rows = self._page_query(status, (page - 1) * page_size, page_size)
         total = int(total_row[0]) if total_row is not None else 0
         return [self._row_to_job(row) for row in rows], total
 

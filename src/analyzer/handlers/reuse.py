@@ -5,15 +5,24 @@ Issue: #13 — Pipeline 拆分重构（Stage E）
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 from loguru import logger
 
-from src.analyzer.duplicate.detector import DuplicateDetector, candidate_from_task
+from src.analyzer.duplicate.detector import (
+    DuplicateDetector,
+    RelatedPair,
+    candidate_from_task,
+)
 from src.analyzer.duplicate.reuser import apply_reused_conclusion
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+
+def _has_conclusion(master_rec: dict[str, Any] | None) -> TypeGuard[dict[str, Any]]:
+    """主单是否已有可复用的复盘结论（无记录或无 root_causes 都不算）。"""
+    return bool(master_rec and master_rec.get("root_causes"))
 
 
 class ReuseHandler:
@@ -44,6 +53,73 @@ class ReuseHandler:
             logger.warning("读取缓存任务清单失败，重复单识别跳过: {}", str(e)[:100])
             return []
 
+    def _safe_record(
+        self,
+        conclusion_provider: Callable[[int], dict[str, Any] | None] | None,
+        tid: int,
+    ) -> dict[str, Any] | None:
+        """查关联结论；provider 缺失或抛异常都当作"没有结论"（即无候选）。"""
+        if conclusion_provider is None:
+            return None
+        try:
+            return conclusion_provider(tid)
+        except Exception as e:  # noqa: BLE001 provider 由调用方注入、异常面不可控；查不到关联结论即无候选
+            logger.warning("urId={} 关联结论查询失败: {}", tid, str(e)[:100])
+            return None
+
+    def _safe_issue_no(
+        self,
+        issue_no_provider: Callable[[int], str | None] | None,
+        tid: int,
+    ) -> str:
+        """查 issue no；provider 缺失或抛异常都返回空串（只关掉第〇层关联）。"""
+        if issue_no_provider is None:
+            return ""
+        try:
+            return str(issue_no_provider(tid) or "")
+        except Exception as e:  # noqa: BLE001 provider 由调用方注入、异常面不可控；缺 issue no 只关掉第〇层确定性关联
+            logger.warning("urId={} issue no 查询失败: {}", tid, str(e)[:100])
+            return ""
+
+    def _build_candidates(
+        self,
+        target: Any,
+        conclusion_provider: Callable[[int], dict[str, Any] | None] | None,
+        issue_no_provider: Callable[[int], str | None] | None,
+    ) -> list[Any]:
+        """缓存里的其它单各建一个候选（带各自的结论与 issue no）。"""
+        return [
+            candidate_from_task(
+                t,
+                self._safe_record(conclusion_provider, tid),
+                self._safe_issue_no(issue_no_provider, tid),
+            )
+            for t in self._cache_tasks()
+            if (tid := int(t.get("task_id", 0) or 0)) != target.task_id
+        ]
+
+    def _seek_master(
+        self,
+        task_dict: dict[str, Any],
+        conclusion_provider: Callable[[int], dict[str, Any] | None] | None,
+        issue_no_provider: Callable[[int], str | None] | None,
+    ) -> tuple[RelatedPair, dict[str, Any]] | None:
+        """跑三层识别，只返回"strong 且主单确有复盘结论"的 (pair, 主单记录)。
+
+        主单记录随 pair 一起返回，**不重复调 provider**——两次调用可能得到不同结果
+        （缓存可能在中途变），那样 apply_reused_conclusion 用的就不是判定时看到的那份。
+        """
+        task_id = int(task_dict.get("task_id", 0) or 0)
+        target = candidate_from_task(
+            task_dict, None, self._safe_issue_no(issue_no_provider, task_id)
+        )
+        candidates = self._build_candidates(target, conclusion_provider, issue_no_provider)
+        pair = DuplicateDetector().find_related(target, candidates)
+        if pair is None or pair.verdict != "strong":
+            return None
+        master_rec = self._safe_record(conclusion_provider, pair.master_id)
+        return (pair, master_rec) if _has_conclusion(master_rec) else None
+
     async def try_reuse(
         self,
         task_dict: dict[str, Any],
@@ -58,43 +134,14 @@ class ReuseHandler:
         borderline 仅记录不自动复用（由批量校正脚本出清单人工确认）。返回 None 时
         调用方照常走根因 LLM。
         """
-
-        def _record(tid: int) -> dict[str, Any] | None:
-            if conclusion_provider is None:
-                return None
-            try:
-                return conclusion_provider(tid)
-            except Exception as e:  # noqa: BLE001 provider 由调用方注入、异常面不可控；查不到关联结论即无候选
-                logger.warning("urId={} 关联结论查询失败: {}", tid, str(e)[:100])
-                return None
-
-        def _issue_no(tid: int) -> str:
-            if issue_no_provider is None:
-                return ""
-            try:
-                return str(issue_no_provider(tid) or "")
-            except Exception as e:  # noqa: BLE001 provider 由调用方注入、异常面不可控；缺 issue no 只关掉第〇层确定性关联
-                logger.warning("urId={} issue no 查询失败: {}", tid, str(e)[:100])
-                return ""
-
-        task_id = int(task_dict.get("task_id", 0) or 0)
-        target = candidate_from_task(task_dict, None, _issue_no(task_id))
-        candidates = [
-            candidate_from_task(t, _record(tid), _issue_no(tid))
-            for t in self._cache_tasks()
-            if (tid := int(t.get("task_id", 0) or 0)) != target.task_id
-        ]
-        pair = DuplicateDetector().find_related(target, candidates)
-        if pair is None or pair.verdict != "strong":
+        found = self._seek_master(task_dict, conclusion_provider, issue_no_provider)
+        if found is None:
             return None
-        master_rec = _record(pair.master_id)
-        if not master_rec or not master_rec.get("root_causes"):
-            # 主单结论缺失（如缓存清理过）：宁可重盘不空转
-            return None
+        pair, master_rec = found
         reused = apply_reused_conclusion({}, master_rec, pair)
         logger.info(
             "urId={} 复用关联单 {} 的复盘结论（source={}，跳过根因 LLM 与结论域复审）",
-            task_id,
+            task_dict.get("task_id", 0),
             pair.master_id,
             pair.source,
         )
