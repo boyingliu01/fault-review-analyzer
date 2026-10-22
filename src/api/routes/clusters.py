@@ -181,6 +181,45 @@ async def get_clusters(
         ) from error
 
 
+def _to_task_info(task_data: dict[str, Any]) -> ClusterTaskInfo:
+    """单条任务数据转 ClusterTaskInfo。"""
+    return ClusterTaskInfo(
+        task_id=str(task_data.get("task_id", "")),
+        title=task_data.get("title", ""),
+        description=task_data.get("description", ""),
+        similarity_score=task_data.get("similarity_score", 0.0),
+    )
+
+
+def _cached_cluster(cluster_id: int) -> dict[str, Any]:
+    """取缓存中的聚类数据；不存在则 404。"""
+    if not _cluster_cache or cluster_id not in _cluster_cache:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "error": "ClusterNotFound",
+                "message": f"Cluster {cluster_id} not found",
+                "detail": {},
+            },
+        )
+    return _cluster_cache[cluster_id]
+
+
+def _detail_failed(error: Exception, cluster_id: int) -> HTTPException:
+    """把内部异常包成 500（并记日志）。"""
+    logger.bind(cluster_id=cluster_id, exception_type=type(error).__name__).error(
+        "Cluster detail fetch failed"
+    )
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail={
+            "error": "ClusterDetailFetchFailed",
+            "message": "Failed to fetch cluster detail due to an internal error",
+            "detail": {},
+        },
+    )
+
+
 @router.get(
     "/clusters/{cluster_id}",
     response_model=ClusterDetailResponse,
@@ -206,31 +245,9 @@ async def get_cluster_detail(
     """
     try:
         logger.info(f"Fetching cluster detail for cluster: {cluster_id}")
-
-        # 检查缓存
-        if not _cluster_cache or cluster_id not in _cluster_cache:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={
-                    "error": "ClusterNotFound",
-                    "message": f"Cluster {cluster_id} not found",
-                    "detail": {},
-                },
-            )
-
-        cluster_data = _cluster_cache[cluster_id]
-
+        cluster_data = _cached_cluster(cluster_id)
         # 转换任务信息
-        tasks = []
-        for task_data in cluster_data.get("tasks", []):
-            tasks.append(
-                ClusterTaskInfo(
-                    task_id=str(task_data.get("task_id", "")),
-                    title=task_data.get("title", ""),
-                    description=task_data.get("description", ""),
-                    similarity_score=task_data.get("similarity_score", 0.0),
-                )
-            )
+        tasks = [_to_task_info(t) for t in cluster_data.get("tasks", [])]
 
         return ClusterDetailResponse(
             cluster_id=cluster_id,
@@ -245,17 +262,7 @@ async def get_cluster_detail(
     except HTTPException:
         raise
     except Exception as error:
-        logger.bind(cluster_id=cluster_id, exception_type=type(error).__name__).error(
-            "Cluster detail fetch failed"
-        )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "error": "ClusterDetailFetchFailed",
-                "message": "Failed to fetch cluster detail due to an internal error",
-                "detail": {},
-            },
-        ) from error
+        raise _detail_failed(error, cluster_id) from error
 
 
 def update_cluster_cache(cluster_results: dict[str, Any]) -> None:

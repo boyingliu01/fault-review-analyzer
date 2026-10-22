@@ -63,6 +63,24 @@ class FetchHandler:
             return self._cache_manager_factory()
         return None
 
+    async def _load_cached(self, cache: CacheManager, task_id: int) -> TaskInfo | None:
+        """缓存命中则返回 TaskInfo，否则 None。"""
+        import asyncio
+
+        cached = await asyncio.to_thread(cache.load_task, task_id)
+        return TaskInfo(**cached) if cached else None
+
+    async def _save_cached(self, cache: CacheManager, task_id: int, task: TaskInfo) -> None:
+        import asyncio
+
+        await asyncio.to_thread(cache.save_task, task_id, task.model_dump(mode="json"))
+
+    async def _try_cache(self, cache: CacheManager | None, task_id: int) -> TaskInfo | None:
+        """缓存可用且命中时返回 TaskInfo；否则 None。"""
+        if cache is None:
+            return None
+        return await self._load_cached(cache, task_id)
+
     async def fetch_task(self, task_id: int) -> TaskInfo | None:
         """Fetch a single task from cache or API.
 
@@ -72,14 +90,11 @@ class FetchHandler:
         Returns:
             TaskInfo if found, None otherwise.
         """
-        import asyncio
-
         # 只解析一次：读缓存与回写缓存必须是同一个管理器实例
         cache = self._resolve_cache_manager() if self._use_cache else None
-        if cache is not None:
-            cached = await asyncio.to_thread(cache.load_task, task_id)
-            if cached:
-                return TaskInfo(**cached)
+        hit = await self._try_cache(cache, task_id)
+        if hit is not None:
+            return hit
 
         api = self._resolve_api_client()
         if api is None:
@@ -88,11 +103,7 @@ class FetchHandler:
         task = await api.get_full_task(task_id)
 
         if cache is not None:
-            await asyncio.to_thread(
-                cache.save_task,
-                task_id,
-                task.model_dump(mode="json"),
-            )
+            await self._save_cached(cache, task_id, task)
 
         return task
 
