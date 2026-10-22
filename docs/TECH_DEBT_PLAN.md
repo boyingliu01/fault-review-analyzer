@@ -9,14 +9,14 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **255** |
-| 涉及文件 | **76** |
-| 累计超标量 Σ(CCN−5) | **1632** |
-| `src/` | 182 个函数 / 47 个文件 |
+| 超标函数（CCN > 5） | **249** |
+| 涉及文件 | **73** |
+| 累计超标量 Σ(CCN−5) | **1615** |
+| `src/` | 176 个函数 / 44 个文件 |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**） |
-| 有测试保护的文件 | 44 / 76（**32 个无测试**） |
+| 有测试保护的文件 | 41 / 73（**32 个无测试**） |
 
-> 起点是 331 / 112。已清零 **29 个文件**（`src/` 17 个 + `scripts/` 12 个）。
+> 起点是 331 / 112。已清零 **32 个文件**（`src/` 20 个 + `scripts/` 12 个）。
 >
 > ✅ **`scripts/` 中"有测试保护"的文件已全部清零**——剩余 29 个脚本文件全部无测试，
 > 需要先决定"补测试 / 直接删 / 接受手工验证"。
@@ -152,6 +152,29 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-23 | P2-a(2) | `validator.py`、`preprocess.py`、`report.py`、`llm_provider.py`、`delphi_reviewer.py`、`clustering/analyzer.py` → 0；105 行快照相同 |
 | 2026-10-23 | P2-a(3) | `issue_map.py`、`standards_wording.py`、`analyze.py` → 0；44 行快照相同 |
 | 2026-10-23 | P2-a(4) | `reuse.py`、`job_store.py`、`cli/fetch.py`、`root_cause/prompts.py`、`labeling/generator.py` → 0；43 行快照相同 |
+| 2026-10-23 | P2-a(5) | `introduce_diff.py`、`review/material.py`、`feedback/manager.py` → 0；60 行快照相同 |
+
+### 🔴 "两个分支都 `return ""`"≠ 等价：副作用序列也会变
+
+`fetch_introduce_task_diff` 两条失败出口都 `return ""`，但日志不同：
+API 异常打 `warning` 后**直接返回**；API 成功无 diff 打 `info`。
+我抽出 `_commits_or_empty()` 用 `""` 当哨兵，把两条路并成一条 ⇒
+**异常路径多打一条 info 日志**。测试全绿，线上日志却变了。
+
+修法：`None`（失败）与 `[]`（成功但空）分开当哨兵。
+
+**规则**：合并分支前逐条比对**副作用**（日志、计数、缓存写入、metrics），
+不能只看 `return` 的值。
+
+### 🟡 Windows 下比对脚本会因文件锁假失败
+
+`tempfile.TemporaryDirectory` 清理时撞上 SQLite 未关闭的文件锁
+（`WinError 32 另一个程序正在使用此文件`）。改成显式 `conn.close()` +
+自行 `shutil.rmtree(ignore_errors=True)`。
+
+⚠️ 关键在于：**若无 `.FATAL` 检查，这一段会静默跳过而其余段落相同**，
+看起来就像"全部等价"。`.FATAL` / `.ERR` 检查已经是硬性收尾步骤。
+
 
 ### 🔴 把 `except` 块里的裸 `raise` 搬出函数 = 静默换掉异常类型
 
