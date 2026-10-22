@@ -9,17 +9,21 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **282** |
-| 涉及文件 | **96** |
-| 累计超标量 Σ(CCN−5) | **1721** |
+| 超标函数（CCN > 5） | **277** |
+| 涉及文件 | **93** |
+| 累计超标量 Σ(CCN−5) | **1679** |
 | `src/` | 204 个函数 / 64 个文件 |
-| `scripts/` | 78 个函数 / 32 个文件 |
-| 有测试保护的文件 | 64 / 96（**32 个无测试**） |
+| `scripts/` | 73 个函数 / 29 个文件 |
+| 有测试保护的文件 | 61 / 93（**32 个无测试**） |
 
-> 起点是 331 / 112。已清零（9 个文件）：`ccn_debt_report.py`、`check_alignment_evidence.py`、
+> 起点是 331 / 112。已清零（12 个文件）：`ccn_debt_report.py`、`check_alignment_evidence.py`、
 > `build_delivery_tree.py`、`parse_standards.py`、`scan_zero_reader_assets.py`、
 > `analyze_faults.py`、`gen_standards_provenance.py`、`generate_alignment_report.py`、
-> `verify_ci_locally.py`。
+> `verify_ci_locally.py`、`align_duplicate_conclusions.py`、`regenerate_improvements.py`、
+> `rerun_conclusions.py`。
+>
+> ✅ **`scripts/` 中"有测试保护"的文件已全部清零**——剩余 29 个脚本文件全部无测试，
+> 需要先决定"补测试 / 直接删 / 接受手工验证"。
 >
 > ⚠️ **"无测试"口径在 2026-10-22 修正过**：此前看板用裸文本正则取测试引用面，被
 > `tests/test_scripts_type_scope.py` 的 docstring 骗过，把 `analyze_faults.py` 等
@@ -141,6 +145,35 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-22 | P1-c(3) | `gen_standards_provenance.py` 5 → 0；重生成 provenance JSON 逐字节相同 |
 | 2026-10-22 | P1-c(4) | `generate_alignment_report.py` 4 → 0；报告比对相同 |
 | 2026-10-22 | P1-c(5) | `verify_ci_locally.py` 4 → 0；`--quick` 输出比对相同 |
+| 2026-10-22 | P1-d(1) | `align_duplicate_conclusions.py` 2 → 0；真实 output/ 全量输出相同 |
+| 2026-10-22 | P1-d(2) | `regenerate_improvements.py` 1 → 0；合成数据输出相同 |
+| 2026-10-22 | P1-d(3) | `rerun_conclusions.py` 2 → 0；三口径统计与落盘清单相同 |
+
+### 🔴 最贵的一课：降低 CCN 的动作本身会引入缺陷
+
+为了把 `align()` 的 CCN 从 7 压到 5，我把三段互斥分发写成一行条件表达式：
+
+```python
+if verdict == "borderline":
+    borderline.append(_borderline_entry(pair))
+(reused if verdict == "apply" else skipped).append(link)   # borderline 也进 skipped
+```
+
+结果 borderline 的对**同时**进两个桶。**这个缺陷让 `pytest` 全绿（7/7）、
+ruff 通过、mypy 通过、lizard 归零**，只有拿真实 `output/`（181 个文件）跑
+新旧两版并 diff 输出才暴露：`跳过 58 对` → `跳过 59 对`，而总对数只有 59 对。
+
+**三条可复用的判据**：
+
+1. **互斥集合要断言"不在别的桶里"**。原测试断言 `reused == []` 与
+   `len(borderline) == 1`，全对；唯独没写 `skipped == []`。
+   ⇒ 凡"N 选一"的统计，每个用例都要断言**其他桶为空**。
+2. **优雅写法 ≠ 等价写法**。三元 + 单条 append 比 `if/elif/else` 少两个分支、
+   CCN 少 2，但可读性与正确性都退化了。CCN 是**上限**不是**目标**。
+3. **加测试必须反向验证**：把缺陷版本重新注入，确认新测试判红
+   （实测 `FAILED` + `assert stats["skipped"] == []`），再恢复。
+   改完测试只看"变绿"不算数——它可能本来就抓不住。
+
 
 ### 实测教训：短路算子会吞掉副作用
 
