@@ -9,15 +9,15 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **309** |
-| 涉及文件 | **101** |
-| 累计超标量 Σ(CCN−5) | **1888** |
+| 超标函数（CCN > 5） | **296** |
+| 涉及文件 | **100** |
+| 累计超标量 Σ(CCN−5) | **1824** |
 | `src/` | 204 个函数 / 64 个文件 |
-| `scripts/` | 105 个函数 / 37 个文件 |
-| 有测试保护的文件 | 72 / 101 |
+| `scripts/` | 92 个函数 / 36 个文件 |
+| 有测试保护的文件 | 71 / 100 |
 
-> 起点是 331 / 112。已清理：`ccn_debt_report.py`、`check_alignment_evidence.py`、
-> `build_delivery_tree.py`、`parse_standards.py`。
+> 起点是 331 / 112。已清零：`ccn_debt_report.py`、`check_alignment_evidence.py`、
+> `build_delivery_tree.py`、`parse_standards.py`、`scan_zero_reader_assets.py`。
 
 其他门禁当前状态：pytest **2820 passed / 3 skipped**、覆盖率 **91.05%**（阈值 82%）、
 ruff / mypy / gitleaks / detect-secrets 全绿。
@@ -128,6 +128,29 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-22 | P1-b(1) | `build_delivery_tree.py` 降 0（6 个函数，超额量 44）；用 tree hash 证明行为等价 |
 | 2026-10-22 | 判据修正(2) | 看板把 gitignored 的 `scripts/temp/` 算进债务 → 改为只扫 git 跟踪文件，总数 -6 |
 | 2026-10-22 | P1-b(2) | `parse_standards.py` 降 0（CCN 43 单函数）；用 8361 行真实文本逐字节证明等价 |
+| 2026-10-22 | P1-b(3) | `scan_zero_reader_assets.py` 13 → 0；13 次改动 13 次输出相同 |
+
+### 实测教训：Gate 3 按整文件判定 ⇒ 部分清理无法提交
+
+曾试图在清掉 5/13 个函数时先提交一次，被 `❌ BLOCKED - 8 functions with CCN > 5 found`
+拦下。这是门禁的**正确**行为，也把"清理单位是文件"从建议变成了硬约束：
+**中途产物根本进不了版本库**，所以每批必须把目标文件做到整文件 0 才能提交。
+
+对应的执行方式：选定一个文件 → 一次做完 → 中途只做本地验证（lizard + 增量输出比对）
+→ 归零后跑全量测试再提交。不要试图"分批提交同一个文件"。
+
+### 实测教训：行为等价性优先用「产物比对」而不是「单元测试绿」
+
+本计划已累计用三种产物比对证明等价，都比单测更有说服力：
+
+| 文件 | 比对物 | 结果 |
+|---|---|---|
+| `build_delivery_tree.py` | 完整构建的 tree hash + 669 文件 + 42 条错误集 | 完全相同 |
+| `parse_standards.py` | 8361 行规范库解析结果（132 java + 40 security） | SHA256 相同 |
+| `scan_zero_reader_assets.py` | `--json`（42240 字节）与文本（8350 字节）两种输出 | 均相同 |
+
+原因：单测样本往往远小于真实输入（如 `parse_standards` 单测只有 6+4 条规则，
+真实输入产出 132+40 条）。**样本覆盖不到的路径，只有产物比对能证明没变。**
 
 ### `scripts/temp/` 不是技术债（治理结论）
 
