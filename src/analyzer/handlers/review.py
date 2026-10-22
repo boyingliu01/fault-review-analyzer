@@ -73,6 +73,43 @@ class ReviewHandler:
         review["revoked"] = revoked
         return kept, review
 
+    @staticmethod
+    def _log_revoked(task_data: dict[str, Any], revoked: list[dict[str, Any]]) -> None:
+        logger.info(
+            "urId={} 结论域 Delphi 复审撤销 {} 条复盘结论: {}",
+            task_data.get("task_id"),
+            len(revoked),
+            [c.get("cause_type") for c in revoked],
+        )
+
+    @staticmethod
+    def _all_experts_failed(review: dict[str, Any]) -> bool:
+        """所有意见都是兜底失败产生的（说明结论未被真实复核）。"""
+        opinions = [op for item in review.get("items", []) for op in item.get("opinions", [])]
+        if not opinions:
+            return False
+        return all(str(op.get("reason", "")).startswith(FAILURE_REASON_PREFIXES) for op in opinions)
+
+    @classmethod
+    def _annotate_review(
+        cls,
+        review: dict[str, Any],
+        kept: list[dict[str, Any]],
+        revoked: list[dict[str, Any]],
+        *,
+        has_deep_conclusions: bool,
+    ) -> None:
+        """给人审补标注：撤销审计、待重建状态、深度结论影响、全专家失败。"""
+        review["revoked"] = revoked
+        if not kept:
+            # 全单撤销：结论待人工重建（不自动重算，见 sprint 决策记录）
+            review["conclusion_status"] = "pending_rebuild"
+        if revoked and has_deep_conclusions:
+            review["deep_impact"] = f"本单 {len(revoked)} 条复盘结论被撤销，深度结论可能受影响"
+        if cls._all_experts_failed(review):
+            # 全专家连续失败：结论未被真实复核（均为兜底 diverged），标注供人工甄别
+            review["reviewer_error"] = True
+
     async def review_conclusions(
         self,
         task_data: dict[str, Any],
@@ -103,22 +140,6 @@ class ReviewHandler:
         review = await reviewer.review(fault_info, conclusions)
         kept, revoked = apply_conclusion_review(conclusions, review)
         if revoked:
-            logger.info(
-                "urId={} 结论域 Delphi 复审撤销 {} 条复盘结论: {}",
-                task_data.get("task_id"),
-                len(revoked),
-                [c.get("cause_type") for c in revoked],
-            )
-        review["revoked"] = revoked
-        if not kept:
-            # 全单撤销：结论待人工重建（不自动重算，见 sprint 决策记录）
-            review["conclusion_status"] = "pending_rebuild"
-        if revoked and has_deep_conclusions:
-            review["deep_impact"] = f"本单 {len(revoked)} 条复盘结论被撤销，深度结论可能受影响"
-        opinions = [op for item in review.get("items", []) for op in item.get("opinions", [])]
-        if opinions and all(
-            str(op.get("reason", "")).startswith(FAILURE_REASON_PREFIXES) for op in opinions
-        ):
-            # 全专家连续失败：结论未被真实复核（均为兜底 diverged），标注供人工甄别
-            review["reviewer_error"] = True
+            self._log_revoked(task_data, revoked)
+        self._annotate_review(review, kept, revoked, has_deep_conclusions=has_deep_conclusions)
         return kept, review

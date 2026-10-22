@@ -4,6 +4,76 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.15] - 2026-10-23
+
+### refactor(src): 再清 3 个文件（超额 7 的那批）
+
+| 文件 | 清理前 | 现状 |
+|---|---|---|
+| `src/analyzer/handlers/review.py` | 1 个函数 CCN 12 | **0** |
+| `src/visualization/cluster_scatter.py` | 2 个函数 CCN 10 / 7 | **0** |
+| `src/analyzer/review/conclusion_reviewer.py` | 2 个函数 CCN 12 / 6 | **0** |
+
+### 🔴 差点把 `strip()` 偷偷加进 prompt：`_text_of` 不能拿来取 `fault_description`
+
+`_build_material` 里 `fault_description` 原本是 `(fault_info.get("description", "") or "")[:200]`
+——**不 strip**。我为了收口重复的 `or ""`，顺手换成了 `_text_of(...)`，
+而 `_text_of` 内部有 `.strip()`。
+
+这意味着**超长描述首尾的空白会被吃掉**，prompt 字节因此改变（AC"prompt 字节级不变"直接破）。
+测试全绿——因为没有一个测试去比 prompt 的首尾空白。
+
+已改回原表达式并加注释说明"此处不 strip：与改造前保持字节一致"。
+
+**规则**：收口相似代码时，先逐条比对每个相似点的**精确语义**（strip/lower/去重/默认值），
+长得像 ≠ 语义相同。凡是被标为"字节级不变"的产物（prompt、报告、快照），
+这类"顺手统一"是最危险的重构。
+
+### 🔴 又一个"推导式不降 CCN"，这次连试三次
+
+`apply_conclusion_review` 从 `for` 循环改成两个带条件的列表推导后，CCN **从 6 涨到 7**
+（每个推导的 `if` 各算一个分支）。改成单次遍历 + 显式 `if/else` 才降到 5。
+
+同一轮里 `_trace_for` 也踩了：8 个参数把 CCN 顶到 7，先想着"用参数表收敛"，
+结果 `labels.index(label)` 被塞进循环里、更慢更绕。最后是抽出 `_legend_style` +
+`_hover_pair` 两个纯函数才下去。
+
+**这两次合起来说明**：`for` 循环里的 `if` 和推导式里的 `if` 对 lizard **完全等价**。
+降 CCN 的唯一有效手段是**把判断移到独立的具名函数里**，不是换语法。
+
+### ✅ 补齐覆盖率：新增 2 条散点图测试并反向验证
+
+本轮第一次全量跑出来覆盖率 91.19%，比上轮（91.20%）**掉了 0.01%**——因为重构
+新增了 `_hover_pair` 的 `not show_hover` 分支，而原有测试只测 `show_hover=True`。
+
+补 `test_create_figure_without_hover`（断言 `text` 与 `hovertemplate` 同为 `None`）
+与 `test_create_figure_with_hover_keeps_text`（对照组）。
+
+**反向验证**：把 `if not show_hover: return None, None` 删掉后重跑 →
+`test_create_figure_without_hover` 变红、对照组仍绿（证明它精确锁住该分支）。恢复后再跑全绿。
+
+> 写测试时的两个小坑：`prepare_data` 至少要 4 个点才能跑 UMAP（2 个点报
+> `zero-size array to reduction operation maximum`）；以及 `viz` 是
+> `ClusterScatterVisualizer`，不是 `ClusterScatterPlot`。
+
+### 等价比对：34 行逐字节相同
+
+覆盖 scatter 7 组数据 × 2 种 show_hover 的**完整 Figure 序列化**
+（trace 名/x/y/text/hovertemplate/颜色 + 全部 layout 字段），
+`_build_hover_text` 4 组，`apply_conclusion_review` 8 组（含 items 缺失、None 项、部分对齐），
+`review_conclusions` 8 组（全保留/全撤销/深度影响/全专家失败/部分失败/无意见/无 items/无复审器）。
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 249 | **244** |
+| 涉及文件 | 73 | **70** |
+| 累计超标量 Σ(CCN−5) | 1615 | **1593** |
+| 有测试保护的文件 | 41 | **38** |
+
+累计已清零 **35 个文件**。测试 2849 → **2851**，覆盖率 91.20% → **91.20%**（持平）。
+
 ## [0.10.14] - 2026-10-23
 
 ### refactor(src): 再清 3 个文件（超额 5~6 的那批）
