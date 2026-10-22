@@ -4,6 +4,78 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.12] - 2026-10-23
+
+### refactor(src): 再清 3 个文件，并给"装饰器贴错函数"加结构性防护
+
+| 文件 | 清理前 | 现状 |
+|---|---|---|
+| `src/analyzer/duplicate/issue_map.py` | 1 个函数 CCN 9 | **0** |
+| `src/report/standards_wording.py` | 1 个函数 CCN 8 | **0** |
+| `src/api/routes/analyze.py` | 2 个函数 CCN 6/7 | **0** |
+
+- `issue_map.py`：`_read_frame`（读表 + 缺列校验）/ `_is_blank`；
+  `if key not in mapping` 改 `dict.setdefault`——原代码对已存在 key 也会 `int(urid)`，
+  所以 `setdefault` 不改变求值时机。
+- `standards_wording.py`：抽出 `_unregistered` / `_empty_note` / `_note_for`。
+  `mode == "llm_rerank"` 提成 `_SILENT_WHEN_HAS_MATCHES` frozenset。
+- `analyze.py`：抽出 `_failed_response` / `_completed_response` / `_http_error` /
+  `_invalid_task_id` / `_result_error` / `_result_lookup_config` / `_load_result`。
+  `_result_lookup_config` 的注释保留"绝不触发 LLM"这条约束。
+
+### 🔴 同一个错误，我犯了三次
+
+拆分带装饰器的函数时，替换锚点**没包含上方的 `@router.get(...)`**，装饰器就留在了
+新插入的 helper 上。三次分别是：
+
+1. `clusters.py` 的 `GET /clusters/{cluster_id}` → 装饰器落到 `_to_task_info`
+2. `analyze.py` 的 `GET /tasks/{task_id}/result` → 落到 `_http_error`
+3. 同上的第二次尝试 → 落到 `_load_result`（这次更糟：`_load_result` 有
+   `config_manager: ConfigManager` 参数，FastAPI 把它当 pydantic 字段，**整个模块导入失败**）
+
+前两次都是被"具体状态码必须是 404/400"的测试抓住的。第三次直接把应用打挂了。
+
+**这次不再只写教训，而是加结构性防护**：`tests/api/test_route_decorator_placement.py`
+用 AST 扫描 `src/api/routes/*.py`，断言每个 `@router.*` 装饰器的目标函数名**不得以下划线
+开头**。路由处理器一律是公开函数，所以这条不变量正好编码了"装饰器不许落在 helper 上"。
+
+**反向验证过**：把 `analyze.py` 的装饰器人为贴回 `_http_error` 后，新测试变红
+（`test_router_decorator_is_not_left_on_a_private_helper[analyze.py]`），
+原有的两条状态码测试同时也红；恢复后全绿。
+
+**为什么值得加这层**：状态码断言只在"有人真的调那个 URL"时才报错，而装饰器贴错后
+helper 自身的单测照样绿。AST 检查是**静态**的，改错当场红，不依赖有没有人跑那条路径。
+
+### 过程失误：`git checkout -- <file>` 把整份重构冲掉了
+
+做反向验证时我用 `git checkout -- src/api/routes/analyze.py` 恢复"注入缺陷"的文件，
+但那份文件里的重构**尚未提交**，于是连重构一起回滚了。之后不得不重做一遍（也就是
+上面第 3 次踩装饰器坑的那次）。
+
+**规则**：在工作区有未提交改动时，绝不用 `git checkout -- <file>` 恢复文件。
+反向验证的正确做法是**手工把改动改回去**（或用 `git stash` + 精确 `stash pop`），
+并把"注入的缺陷"和"要保留的重构"分开。
+
+### 等价比对：44 行逐字节相同
+
+覆盖 issue_map 12 组（含重复 urId / 空单元格 / 缺列 / 无 sheet / 文件不存在）、
+standards_wording 16 组（8 个 mode × 有无匹配 + 默认参数）、analyze 的 3 组转换 +
+4 组非法 ID + 路由表结构。
+
+这一轮的比对脚本特意只调**两版都存在的公开符号**（上一轮的教训），
+并确认旧版输出里没有任何 `.FATAL`。
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 266 | **262** |
+| 涉及文件 | 84 | **81** |
+| 累计超标量 Σ(CCN−5) | 1664 | **1654** |
+| 有测试保护的文件 | 52 | **49** |
+
+累计已清零 **24 个文件**。测试数 2837 → **2849**（新增 12 条路由结构防护测试）。
+
 ## [0.10.11] - 2026-10-23
 
 ### refactor(src): 再清 6 个文件（单函数超额 1~2 的那批）

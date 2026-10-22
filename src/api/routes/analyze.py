@@ -20,6 +20,26 @@ from src.config.manager import ConfigManager
 router = APIRouter()
 
 
+def _failed_response(task_id: str, error: str) -> SingleAnalyzeResponse:
+    return SingleAnalyzeResponse(task_id=task_id, status="failed", error=error)
+
+
+def _completed_response(task_id: str, pipeline_result: PipelineResult) -> SingleAnalyzeResponse:
+    return SingleAnalyzeResponse(
+        task_id=task_id,
+        status="completed",
+        error="",
+        labels=pipeline_result.labels or [],
+        root_causes=pipeline_result.root_causes or [],
+        deep_root_causes=pipeline_result.deep_root_causes or {},
+        violations=pipeline_result.violations or [],
+        suggestions=[],  # 目前没有单独的建议字段
+        report=pipeline_result.report,
+        analysis_time=0.0,  # 暂时不计算时间
+        cached=True,
+    )
+
+
 def convert_pipeline_result_to_response(
     task_id: str, pipeline_result: PipelineResult
 ) -> SingleAnalyzeResponse:
@@ -34,25 +54,8 @@ def convert_pipeline_result_to_response(
         SingleAnalyzeResponse: API 响应
     """
     if pipeline_result.error:
-        return SingleAnalyzeResponse(
-            task_id=task_id,
-            status="failed",
-            error=pipeline_result.error,
-        )
-
-    return SingleAnalyzeResponse(
-        task_id=task_id,
-        status="completed",
-        error="",
-        labels=pipeline_result.labels or [],
-        root_causes=pipeline_result.root_causes or [],
-        deep_root_causes=pipeline_result.deep_root_causes or {},
-        violations=pipeline_result.violations or [],
-        suggestions=[],  # 目前没有单独的建议字段
-        report=pipeline_result.report,
-        analysis_time=0.0,  # 暂时不计算时间
-        cached=True,
-    )
+        return _failed_response(task_id, pipeline_result.error)
+    return _completed_response(task_id, pipeline_result)
 
 
 @router.post(
@@ -209,6 +212,59 @@ async def analyze_batch(
         ) from error
 
 
+def _http_error(code: int, error: str, message: str) -> HTTPException:
+    """统一信封的 HTTPException（{error, message, detail}）。"""
+    return HTTPException(
+        status_code=code,
+        detail={"error": error, "message": message, "detail": {}},
+    )
+
+
+def _invalid_task_id() -> HTTPException:
+    return _http_error(status.HTTP_400_BAD_REQUEST, "InvalidTaskId", "Invalid task ID format")
+
+
+def _result_error(task_id: str, error: str) -> HTTPException:
+    """把 pipeline 的 error 文本判成 404（查不到单）或 500（其它）。"""
+    if "not found" in error.lower():
+        return _http_error(status.HTTP_404_NOT_FOUND, "TaskNotFound", f"Task {task_id} not found")
+    return _http_error(
+        status.HTTP_500_INTERNAL_SERVER_ERROR,
+        "AnalysisFailed",
+        "Analysis failed due to an internal error",
+    )
+
+
+def _result_lookup_config() -> PipelineConfig:
+    """取结果用的配置：只读缓存，绝不触发 LLM / 规则 / 报告等有副作用的步骤。"""
+    return PipelineConfig(
+        use_cache=True,
+        use_llm=False,  # 获取结果不触发新的 LLM 分析
+        generate_labels=False,
+        analyze_root_cause=False,
+        analyze_root_cause_deep=False,
+        check_rules=False,
+        match_standards=False,
+        generate_report=False,
+    )
+
+
+async def _load_result(task_id: str, config_manager: ConfigManager) -> SingleAnalyzeResponse:
+    """只读缓存取回已存在的分析结果；结果带 error 时翻成对应 HTTP 错误。"""
+    if not task_id.isdigit():
+        raise _invalid_task_id()
+
+    logger.info(f"Fetching analysis result for task: {task_id}")
+
+    async with AnalysisPipeline(config_manager, _result_lookup_config()) as pipeline:
+        result = await pipeline.run_single(int(task_id))
+
+    if result.error:
+        raise _result_error(task_id, result.error)
+
+    return convert_pipeline_result_to_response(task_id, result)
+
+
 @router.get(
     "/tasks/{task_id}/result",
     response_model=SingleAnalyzeResponse,
@@ -234,74 +290,18 @@ async def get_task_result(
         SingleAnalyzeResponse: 分析结果
     """
     try:
-        if not task_id.isdigit():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "error": "InvalidTaskId",
-                    "message": "Invalid task ID format",
-                    "detail": {},
-                },
-            )
-
-        logger.info(f"Fetching analysis result for task: {task_id}")
-
-        pipeline_config = PipelineConfig(
-            use_cache=True,
-            use_llm=False,  # 获取结果不触发新的 LLM 分析
-            generate_labels=False,
-            analyze_root_cause=False,
-            analyze_root_cause_deep=False,
-            check_rules=False,
-            match_standards=False,
-            generate_report=False,
-        )
-
-        async with AnalysisPipeline(config_manager, pipeline_config) as pipeline:
-            result = await pipeline.run_single(int(task_id))
-
-        if result.error:
-            if "not found" in result.error.lower():
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail={
-                        "error": "TaskNotFound",
-                        "message": f"Task {task_id} not found",
-                        "detail": {},
-                    },
-                )
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail={
-                    "error": "AnalysisFailed",
-                    "message": "Analysis failed due to an internal error",
-                    "detail": {},
-                },
-            )
-
-        return convert_pipeline_result_to_response(task_id, result)
-
+        return await _load_result(task_id, config_manager)
     except HTTPException:
         raise
     except ValueError as e:
         logger.error(f"Invalid task ID {task_id}: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "error": "InvalidTaskId",
-                "message": "Invalid task ID format",
-                "detail": {},
-            },
-        ) from e
+        raise _invalid_task_id() from e
     except Exception as error:
         logger.bind(task_id=task_id, exception_type=type(error).__name__).error(
             "Task result fetch failed"
         )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "error": "ResultFetchFailed",
-                "message": "Failed to fetch analysis result due to an internal error",
-                "detail": {},
-            },
+        raise _http_error(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "ResultFetchFailed",
+            "Failed to fetch analysis result due to an internal error",
         ) from error

@@ -53,6 +53,32 @@ _EMPTY_AFTER_RECALL: dict[str, str] = {
 }
 
 
+#: 有匹配结果时无需任何说明的模式（精排态连通道都不必说）。
+_SILENT_WHEN_HAS_MATCHES = frozenset({"llm_rerank"})
+
+
+def _unregistered(mode: str) -> str:
+    """未登记模式的占位说明——**不静默**，把模式名写出来。"""
+    return (
+        f"规范匹配以未登记的模式结束（match_mode={mode}），"
+        "本报告无法解释该状态，请核对 src/report/standards_wording.py 是否缺登记。"
+    )
+
+
+def _empty_note(mode: str, note: str) -> str:
+    """空结果时把"这个空是怎么来的"补语接在主说明后面（无补语则原样返回）。"""
+    suffix = _EMPTY_AFTER_RECALL.get(mode, "")
+    return " ".join(part for part in (note, suffix) if part).strip()
+
+
+def _note_for(mode: str, has_matches: bool) -> str:
+    """已知模式下的说明：有结果只给通道说明，空结果再补一句成因。"""
+    note = MATCH_MODE_NOTES[mode]
+    if has_matches:
+        return note
+    return _empty_note(mode, note)
+
+
 def build_match_note(mode: str | None, *, has_matches: bool = False) -> str:
     """把 `match_mode` 翻成报告里可见的一句话；`None` 表示匹配阶段没跑。
 
@@ -63,15 +89,8 @@ def build_match_note(mode: str | None, *, has_matches: bool = False) -> str:
     """
     if mode is None:
         return ""
-    if has_matches and mode == "llm_rerank":
+    if mode in _SILENT_WHEN_HAS_MATCHES and has_matches:
         return ""
-    note = MATCH_MODE_NOTES.get(mode)
-    if note is None:
-        return (
-            f"规范匹配以未登记的模式结束（match_mode={mode}），"
-            "本报告无法解释该状态，请核对 src/report/standards_wording.py 是否缺登记。"
-        )
-    if not has_matches:
-        suffix = _EMPTY_AFTER_RECALL.get(mode, "")
-        return " ".join(part for part in (note, suffix) if part).strip()
-    return note
+    if mode not in MATCH_MODE_NOTES:
+        return _unregistered(mode)
+    return _note_for(mode, has_matches)

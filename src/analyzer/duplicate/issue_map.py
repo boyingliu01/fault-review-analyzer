@@ -17,6 +17,22 @@ _ISSUE_COL = "Issue No"
 _URID_COL = "urId"
 
 
+def _read_frame(path: Path, sheet: str) -> pd.DataFrame:
+    """读表并校验必需列都在，缺列抛 ValueError（提示映射表格式）。"""
+    if not path.is_file():
+        raise FileNotFoundError(f"映射表不存在: {path}")
+    df = pd.read_excel(path, sheet_name=sheet)
+    missing = [col for col in (_ISSUE_COL, _URID_COL) if col not in df.columns]
+    if missing:
+        raise ValueError(f"映射表缺少必需列: {missing}（sheet={sheet}）")
+    return df
+
+
+def _is_blank(urid: object, issue: object) -> bool:
+    """任一字段为空单元格则该行跳过。"""
+    return bool(pd.isna(urid) or pd.isna(issue))
+
+
 def load_issue_map(xlsx_path: Path | str, sheet: str = ISSUE_MAP_SHEET) -> dict[int, str]:
     """读取映射表，返回 ``{urId: issue_no}``。
 
@@ -24,19 +40,12 @@ def load_issue_map(xlsx_path: Path | str, sheet: str = ISSUE_MAP_SHEET) -> dict[
       原则上只挂一个原始 issue）
     - 缺失必需列（Issue No / urId）时抛 ValueError，提示映射表格式
     """
-    path = Path(xlsx_path)
-    if not path.is_file():
-        raise FileNotFoundError(f"映射表不存在: {path}")
-    df = pd.read_excel(path, sheet_name=sheet)
-    missing = [col for col in (_ISSUE_COL, _URID_COL) if col not in df.columns]
-    if missing:
-        raise ValueError(f"映射表缺少必需列: {missing}（sheet={sheet}）")
+    df = _read_frame(Path(xlsx_path), sheet)
     mapping: dict[int, str] = {}
     for _, row in df.iterrows():
         urid, issue = row.get(_URID_COL), row.get(_ISSUE_COL)
-        if pd.isna(urid) or pd.isna(issue):
+        if _is_blank(urid, issue):
             continue
-        key = int(urid)
-        if key not in mapping:
-            mapping[key] = str(issue).strip()
+        # setdefault：同一 urId 多行时保留首个 Issue No
+        mapping.setdefault(int(urid), str(issue).strip())
     return mapping
