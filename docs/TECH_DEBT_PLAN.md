@@ -9,19 +9,14 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **262** |
-| 涉及文件 | **81** |
-| 累计超标量 Σ(CCN−5) | **1654** |
-| `src/` | 189 个函数 / 52 个文件 |
+| 超标函数（CCN > 5） | **255** |
+| 涉及文件 | **76** |
+| 累计超标量 Σ(CCN−5) | **1632** |
+| `src/` | 182 个函数 / 47 个文件 |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**） |
-| 有测试保护的文件 | 49 / 81（**32 个无测试**） |
+| 有测试保护的文件 | 44 / 76（**32 个无测试**） |
 
-> 起点是 331 / 112。已清零（24 个文件）。
-> `src/` 已清零 12 个：`analyzer/duplicate/reuser.py`、`analyzer/duplicate/issue_map.py`、
-> `analyzer/handlers/fetch.py`、`analyzer/handlers/preprocess.py`、`analyzer/handlers/report.py`、
-> `analyzer/llm_provider.py`、`analyzer/review/delphi_reviewer.py`、`api/routes/analyze.py`、
-> `api/routes/clusters.py`、`clustering/analyzer.py`、`config/validator.py`、
-> `report/standards_wording.py`。
+> 起点是 331 / 112。已清零 **29 个文件**（`src/` 17 个 + `scripts/` 12 个）。
 >
 > ✅ **`scripts/` 中"有测试保护"的文件已全部清零**——剩余 29 个脚本文件全部无测试，
 > 需要先决定"补测试 / 直接删 / 接受手工验证"。
@@ -156,6 +151,37 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-23 | P2-a(1) | `reuser.py`、`fetch.py`、`clusters.py` 各 1 → 0；34 行行为快照相同 |
 | 2026-10-23 | P2-a(2) | `validator.py`、`preprocess.py`、`report.py`、`llm_provider.py`、`delphi_reviewer.py`、`clustering/analyzer.py` → 0；105 行快照相同 |
 | 2026-10-23 | P2-a(3) | `issue_map.py`、`standards_wording.py`、`analyze.py` → 0；44 行快照相同 |
+| 2026-10-23 | P2-a(4) | `reuse.py`、`job_store.py`、`cli/fetch.py`、`root_cause/prompts.py`、`labeling/generator.py` → 0；43 行快照相同 |
+
+### 🔴 把 `except` 块里的裸 `raise` 搬出函数 = 静默换掉异常类型
+
+`job_store.create_or_get` 原本在 `except sqlite3.IntegrityError:` 里"查不到既有 job
+就 `raise` 重抛"。抽成 `_idempotent_hit()` 方法后，`raise` 已不在任何 `except` 块内，
+变成 `RuntimeError: No active exception to reraise`——**真实的完整性错误被换掉了**。
+
+依赖**当前帧异常状态**的东西：裸 `raise`、`sys.exc_info()`、`sys.exception()`、
+隐式 `__context__`。把它们搬进另一个函数时必须显式传异常对象。
+
+### 🔴 改用推导式/`next()` 不等于降低复杂度
+
+`_strip_code_fence` 从 for 循环改成 `next((i for i, ln in enumerate(lines) if ...), -1)`，
+CCN **从 8 涨到 9**：生成器表达式里的 `if` 照样计入分支，`reversed()` 的索引换算又加一层。
+
+lizard 数的是**分支**，不是行数、不是视觉简洁度。真降复杂度只有两条路：
+把判断抽成独立函数，或者消掉分支。
+
+### 🔴（第 2 次）比对脚本调用了重构后新增的符号 → 该段静默未比对
+
+`check_cli_fetch()` 调 `f._parse_task_ids` / `f._resolve_task_ids`（本次新抽的私有函数），
+旧版没有 ⇒ 旧版只输出一行 `AttributeError`，13 组 CLI 用例**全部没比到**，
+而其余部分相同，很容易误判成"全部等价"。
+
+改走 Typer 公开入口 `CliRunner.invoke(f.app, ["batch", ...])` 后，6 条命令路径才真正比到。
+另需对输出做时间戳归一化（`<TS>`），否则日志时间戳会把差异淹没。
+
+**硬规则（已犯 2 次）**：比对脚本里出现的每一个符号，先确认"旧版有没有"。
+拿不准就**只走公开入口**。收尾必须检查旧版输出里有没有 `.FATAL` / `.ERR`。
+
 
 ### 🔴 头号高频缺陷：拆函数时把 `@router.*` 装饰器留在 helper 上（犯 3 次）
 
