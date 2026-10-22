@@ -27,6 +27,7 @@ Gate 3 用 lizard 按**整文件**判 CCN ≤ 5，所以任何被改动触碰的
 from __future__ import annotations
 
 import argparse
+import ast
 import collections
 import json
 import re
@@ -160,6 +161,60 @@ IMPORT_RE = re.compile(r"from\s+([\w.]+)\s+import|import\s+([\w.]+)")
 PATH_REF_RE = re.compile(r"scripts[/\\]([\w./\\-]+?)\.py")
 
 
+def _is_string_constant(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and isinstance(node.value, str)
+
+
+def _node_span(node: ast.AST) -> tuple[int, int] | None:
+    """节点的行区间；AST 没给出行号信息时返回 None。"""
+    start_line = getattr(node, "lineno", None)
+    end_line = getattr(node, "end_lineno", None)
+    if start_line is None or end_line is None or getattr(node, "end_col_offset", None) is None:
+        return None
+    return start_line, end_line
+
+
+def _string_spans(tree: ast.AST) -> list[tuple[int, int]]:
+    """AST 里所有字符串常量占据的行区间（1-based，闭区间）。"""
+    spans: list[tuple[int, int]] = []
+    for node in ast.walk(tree):
+        if not _is_string_constant(node):
+            continue
+        span = _node_span(node)
+        if span is not None:
+            spans.append(span)
+    return spans
+
+
+def _blank_spans(body: str, spans: list[tuple[int, int]]) -> str:
+    """把给定行区间整行清空，其余行去掉 `#` 之后的注释。"""
+    lines = body.splitlines()
+    for start, end in spans:
+        for i in range(start - 1, min(end, len(lines))):
+            lines[i] = ""
+    return "\n".join(line.split("#", 1)[0] for line in lines)
+
+
+def _strip_docstrings_and_comments(body: str) -> str:
+    """只留**代码**：去掉注释与模块/函数 docstring。
+
+    ## 为什么必须去掉
+
+    `tests/test_scripts_type_scope.py` 的模块 docstring 里写着
+    "`scripts/analyze_faults.py` / `analyze_faults_v2.py`：早期一次性调研脚本"——
+    这是在**解释为什么把它排除**，不是在测它。不剥离的话，看板会把
+    `analyze_faults.py` 标成"有测试保护"，"先补测试再重构"的优先级判断就失效。
+
+    只剥 `#` 注释不够（那行在三引号里），所以走 AST 取所有 string 常量：
+    引号内的文字不是代码，对"是否 import / 是否跑该脚本"没有证明力。
+    """
+    try:
+        tree = ast.parse(body)
+    except SyntaxError:
+        return body  # 解析不了就退回原文，方向保守（宁可漏判无测试）
+    return _blank_spans(body, _string_spans(tree))
+
+
 def _module_names(body: str) -> set[str]:
     """从源码里抽出被 import 的末段模块名。"""
     names = {(a or b).split(".")[-1] for a, b in IMPORT_RE.findall(body)}
@@ -186,7 +241,11 @@ def _referenced_names(body: str) -> set[str]:
 
 
 def _test_face() -> dict[str, list[str]]:
-    """`tests/` 下的 import 面：模块名 -> 引用它的测试文件。"""
+    """`tests/` 下的 import 面：模块名 -> 引用它的测试文件。
+
+    ⚠️ 只看**代码**（`_strip_docstrings_and_comments`）：docstring 里提到文件名
+    是"解释为何排除"，不是"在测它"。
+    """
     face: dict[str, list[str]] = collections.defaultdict(list)
     for test_file in (REPO_ROOT / "tests").rglob("*.py"):
         try:
@@ -194,7 +253,7 @@ def _test_face() -> dict[str, list[str]]:
         except OSError:
             continue
         rel = test_file.relative_to(REPO_ROOT).as_posix()
-        for name in _referenced_names(body):
+        for name in _referenced_names(_strip_docstrings_and_comments(body)):
             if rel not in face[name]:
                 face[name].append(rel)
     return face

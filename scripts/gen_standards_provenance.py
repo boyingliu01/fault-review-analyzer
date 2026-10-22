@@ -218,6 +218,21 @@ UNACCOUNTED_RULES: dict[str, dict[str, str]] = {
 }
 
 
+def _sha256_dir(path: Path) -> str:
+    """目录输入（在线规范库的 markdown 原文）的聚合哈希。
+
+    对**排序后的 (相对路径, 内容哈希)** 汇总，保证"同一批文件换机逐字节同哈希"。
+    缺了排序会随文件系统枚举顺序漂移。
+    """
+    agg = hashlib.sha256()
+    for f in sorted(p for p in path.rglob("*") if p.is_file()):
+        agg.update(f.relative_to(path).as_posix().encode("utf-8"))
+        agg.update(b"\0")
+        agg.update(f.read_bytes().replace(b"\r\n", b"\n"))
+        agg.update(b"\0")
+    return agg.hexdigest()
+
+
 def _sha256(path: Path) -> str:
     # LF 归一：哈希标识"内容"而非"检出字节"。同一份 CRLF 文件在 Windows 检出是 CRLF、
     # 在 Linux 检出是 LF，裸 read_bytes 的哈希换机必不等（2026-10-06 CI 三版本实测）。
@@ -228,18 +243,7 @@ def _sha256(path: Path) -> str:
         # 否则夹具树的红会盖住它真正要测的 java/security 形态。
         return ""
     if path.is_dir():
-        # 目录输入（在线规范库的 markdown 原文）：对**排序后的 (相对路径, 内容哈希)**
-        # 汇总，保证"同一批文件换机逐字节同哈希"。缺了排序会随文件系统枚举顺序漂移。
-        import hashlib as _hl
-
-        agg = _hl.sha256()
-        for f in sorted(p for p in path.rglob("*") if p.is_file()):
-            rel = f.relative_to(path).as_posix()
-            agg.update(rel.encode("utf-8"))
-            agg.update(b"\0")
-            agg.update(f.read_bytes().replace(b"\r\n", b"\n"))
-            agg.update(b"\0")
-        return agg.hexdigest()
+        return _sha256_dir(path)
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
@@ -270,30 +274,42 @@ def _online_reproduced() -> dict[str, set[str]]:
     return _online_reproduced_at(ROOT / "data" / "standards" / "production")
 
 
+def _load_module_at(script: Path, unique_name: str) -> Any:
+    """按路径加载一个脚本模块（避免与已 import 的同名模块串味）。"""
+    spec = importlib.util.spec_from_file_location(unique_name, script)
+    assert spec is not None and spec.loader is not None, f"无法加载 {script}"
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _collect_family_ids(module: Any, src: Path, doc_id: str, meta: tuple[Any, ...]) -> set[str]:
+    """解析一篇在线文档，返回它贡献的规则 id 集合（文件不存在则空集）。"""
+    _fam, _fname, prefix, cat_name = meta
+    fp = src / f"{doc_id}.md"
+    if not fp.exists():
+        return set()
+    rules = module.parse_doc(doc_id, cat_name, fp.read_text(encoding="utf-8"), prefix)
+    return {str(r["id"]) for r in rules}
+
+
 def _online_reproduced_at(standards_dir: Path) -> dict[str, set[str]]:
     """按**给定规范目录**的兄弟位置定位 online-source（供 fake tree / 夹具调用）。
 
     规范目录形如 `<root>/data/standards/production`，其兄弟 `<root>/data/standards/online-source`
     才是输入。目录不存在时返回空 dict（夹具树没有该输入 ⇒ 不参与 online 复现核对），
-    **不**抛异常——`_FakeTree` 只造 java/security 两份，不应被在线管道连坐判红。
+    **不**抛异常——`_FakeTree` 只造 java/security 两份，不应被在线管道连判红。
     """
     src = standards_dir.parent / "online-source" / "docs"
-    if not src.is_dir():
-        return {}
     script = ROOT / _ONLINE_GENERATOR
-    if not script.is_file():
+    if not src.is_dir() or not script.is_file():
         return {}
-    spec = importlib.util.spec_from_file_location("parse_online_for_provenance_at", script)
-    assert spec is not None and spec.loader is not None, f"无法加载 {script}"
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = _load_module_at(script, "parse_online_for_provenance_at")
     families: dict[str, set[str]] = {}
-    for doc_id, (fam, _fname, prefix, cat_name) in module.DOC_MAP.items():
-        fp = src / f"{doc_id}.md"
-        if not fp.exists():
-            continue
-        rules = module.parse_doc(doc_id, cat_name, fp.read_text(encoding="utf-8"), prefix)
-        families.setdefault(f"{fam}_standards.json", set()).update(str(r["id"]) for r in rules)
+    for doc_id, meta in module.DOC_MAP.items():
+        fam = meta[0]
+        ids = _collect_family_ids(module, src, doc_id, meta)
+        families.setdefault(f"{fam}_standards.json", set()).update(ids)
     return families
 
 
@@ -327,18 +343,9 @@ def _footer_noise_ids(rules: dict[str, dict[str, Any]]) -> set[str]:
     return hit
 
 
-def build_manifest(
-    root: Path, standards_dir: Path, registered_inputs: tuple[str, ...]
-) -> dict[str, Any]:
-    parse = _load_parse_script()
-    source = root / registered_inputs[0]
-    if not source.is_file():
-        msg = f"登记输入缺失：{source}"
-        raise FileNotFoundError(msg)
-    source_text = source.read_text(encoding="utf-8")
-    lines = source_text.splitlines()
-
-    reproducible: dict[str, dict[str, dict[str, Any]]] = {
+def _reproducible_two(parse: Any, lines: list[str]) -> dict[str, dict[str, dict[str, Any]]]:
+    """从登记输入当场重跑两条 PDF 解析器，按文件名给出应有的规则表。"""
+    return {
         "java_coding_standards.json": {
             str(r["id"]): r for r in parse.parse_java_standards(lines)["rules"]
         },
@@ -347,100 +354,108 @@ def build_manifest(
         },
     }
 
-    files: dict[str, Any] = {}
-    for name, repro in sorted(reproducible.items()):
-        shipped_path = standards_dir / name
-        if not shipped_path.is_file():
-            msg = f"入库规范缺失：{shipped_path}"
-            raise FileNotFoundError(msg)
-        shipped = _rules_by_id(shipped_path)
-        registry = UNACCOUNTED_RULES.get(name, {})
-        identical: list[str] = []
-        drift: dict[str, dict[str, str]] = {}
-        shipped_only: dict[str, str] = {}
-        missing_reasons: list[str] = []
-        for rid, rule in shipped.items():
-            if rid not in repro:
-                reason = registry.get(rid)
-                if reason:
-                    shipped_only[rid] = reason
-                else:
-                    missing_reasons.append(rid)
-                continue
-            field_drift = _rule_drift(rule, repro[rid])
-            if field_drift:
-                drift[rid] = field_drift
+
+def _classify_ids_with(
+    registry: dict[str, str],
+    shipped: dict[str, dict[str, Any]],
+    repro: dict[str, dict[str, Any]],
+) -> tuple[list[str], dict[str, dict[str, str]], dict[str, str], list[str]]:
+    """逐条比对入库与重跑结果，分成 (完全一致, 字段漂移, 有登记理由的仅入库, 无理由的)。"""
+    identical: list[str] = []
+    drift: dict[str, dict[str, str]] = {}
+    shipped_only: dict[str, str] = {}
+    missing_reasons: list[str] = []
+    for rid, rule in shipped.items():
+        if rid not in repro:
+            reason = registry.get(rid)
+            if reason:
+                shipped_only[rid] = reason
             else:
-                identical.append(rid)
-        files[name] = {
-            "shipped_count": len(shipped),
-            "reparse_count": len(repro),
-            "identical_ids": sorted(identical),
-            "drift": {k: drift[k] for k in sorted(drift)},
-            "shipped_only": {k: shipped_only[k] for k in sorted(shipped_only)},
-            # 结构化 unverified 面（#66 CI-02）：消费方按此列表判定"未核实规则"，
-            # 不做说明字符串的前缀匹配。与 UNVERIFIED_IDS 的交集应等于
-            # 说明带 [unverified] 前缀的集合（tests/knowledge 锁住这一致性）。
-            "unverified_ids": sorted(set(shipped_only) & set(UNVERIFIED_IDS)),
-            # 能从登记输入推出、入库却没有 ⇒ 规则被无声丢掉，比"多了"更危险。
-            "reparse_only": sorted(set(repro) - set(shipped)),
-            "missing_reasons": sorted(missing_reasons),
-            "footer_noise": {
-                "markers": list(FOOTER_MARKERS),
-                "shipped_ids": sorted(_footer_noise_ids(shipped)),
-                "present_in_registered_input": any(
-                    marker in source_text for marker in FOOTER_MARKERS
-                ),
-            },
-        }
-
-    # 人工拟定文件（#51 REQ-6）：不做 reparse 比对，只登记出处声明与条数。
-    # 文件缺席时跳过（其"必须在场"由 tests/knowledge 的跟踪面测试锁，不由清单锁）。
-    for name, source_decl in sorted(HAND_AUTHORED_FILES.items()):
-        shipped_path = standards_dir / name
-        if not shipped_path.is_file():
+                missing_reasons.append(rid)
             continue
-        shipped = _rules_by_id(shipped_path)
-        files[name] = {
-            "origin": "hand_authored",
-            "source": source_decl,
-            "shipped_count": len(shipped),
-            "identical_ids": [],
-            "drift": {},
-            "shipped_only": {},
-            "unverified_ids": [],
-            "reparse_only": [],
-            "missing_reasons": [],
-        }
+        field_drift = _rule_drift(rule, repro[rid])
+        if field_drift:
+            drift[rid] = field_drift
+        else:
+            identical.append(rid)
+    return identical, drift, shipped_only, missing_reasons
 
-    # 在线规范库管道文件（2026-10-14）：入库 id 集合必须等于当场重跑解析器的结果。
-    # 用 `standards_dir` 的兄弟位置定位输入 ⇒ 夹具树（无 online-source）自然跳过。
-    online_repro = _online_reproduced_at(standards_dir)
-    for name, decl in sorted(ONLINE_PIPELINE_FILES.items()):
-        shipped_path = standards_dir / name
-        if not shipped_path.is_file():
-            continue
-        shipped = _rules_by_id(shipped_path)
-        repro_ids = online_repro.get(name, set())
-        # reparse_only：能从登记输入复现、入库却没有（被无声丢掉）。
-        reparse_only = sorted(repro_ids - set(shipped))
-        # shipped_only：入库有、重跑无（应恒为空；非空即解析器漂移或手工改动）。
-        shipped_only_ids = sorted(set(shipped) - repro_ids)
-        files[name] = {
-            "origin": "online_pipeline",
-            "source": decl["source"],
-            "generator": _ONLINE_GENERATOR,
-            "registered_input": "data/standards/online-source/docs",
-            "shipped_count": len(shipped),
-            "reparse_count": len(repro_ids),
-            "identical_ids": sorted(set(shipped) & repro_ids),
-            "drift": {},
-            "shipped_only": {},
-            "unverified_ids": [],
-            "reparse_only": reparse_only,
-            "missing_reasons": shipped_only_ids,
-        }
 
+def _footer_block(shipped: dict[str, dict[str, Any]], source_text: str) -> dict[str, Any]:
+    return {
+        "markers": list(FOOTER_MARKERS),
+        "shipped_ids": sorted(_footer_noise_ids(shipped)),
+        "present_in_registered_input": any(marker in source_text for marker in FOOTER_MARKERS),
+    }
+
+
+def _pdf_pipeline_entry(
+    name: str,
+    shipped: dict[str, dict[str, Any]],
+    repro: dict[str, dict[str, Any]],
+    source_text: str,
+) -> dict[str, Any]:
+    """PDF 管道文件（java/security）的清单条目。"""
+    registry = UNACCOUNTED_RULES.get(name, {})
+    identical, drift, shipped_only, missing = _classify_ids_with(registry, shipped, repro)
+    return {
+        "shipped_count": len(shipped),
+        "reparse_count": len(repro),
+        "identical_ids": sorted(identical),
+        "drift": {k: drift[k] for k in sorted(drift)},
+        "shipped_only": {k: shipped_only[k] for k in sorted(shipped_only)},
+        # 结构化 unverified 面（#66 CI-02）：消费方按此列表判定"未核实规则"，
+        # 不做说明字符串的前缀匹配。与 UNVERIFIED_IDS 的交集应等于
+        # 说明带 [unverified] 前缀的集合（tests/knowledge 锁住这一致性）。
+        "unverified_ids": sorted(set(shipped_only) & set(UNVERIFIED_IDS)),
+        # 能从登记输入推出、入库却没有 ⇒ 规则被无声丢掉，比"多了"更危险。
+        "reparse_only": sorted(set(repro) - set(shipped)),
+        "missing_reasons": sorted(missing),
+        "footer_noise": _footer_block(shipped, source_text),
+    }
+
+
+def _hand_authored_entry(source_decl: str, shipped: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """人工拟定文件（#51 REQ-6）的清单条目：不做 reparse 比对，只登记出处与条数。"""
+    return {
+        "origin": "hand_authored",
+        "source": source_decl,
+        "shipped_count": len(shipped),
+        "identical_ids": [],
+        "drift": {},
+        "shipped_only": {},
+        "unverified_ids": [],
+        "reparse_only": [],
+        "missing_reasons": [],
+    }
+
+
+def _online_pipeline_entry(
+    name: str, decl: dict[str, str], shipped: dict[str, dict[str, Any]], repro_ids: set[str]
+) -> dict[str, Any]:
+    """在线规范库管道文件（2026-10-14）的清单条目。
+
+    入库 id 集合必须等于当场重跑解析器的结果：`reparse_only` 是被无声丢掉的，
+    `missing_reasons` 是解析器漂移或手工改动（应恒为空）。
+    """
+    return {
+        "origin": "online_pipeline",
+        "source": decl["source"],
+        "generator": _ONLINE_GENERATOR,
+        "registered_input": "data/standards/online-source/docs",
+        "shipped_count": len(shipped),
+        "reparse_count": len(repro_ids),
+        "identical_ids": sorted(set(shipped) & repro_ids),
+        "drift": {},
+        "shipped_only": {},
+        "unverified_ids": [],
+        "reparse_only": sorted(repro_ids - set(shipped)),
+        "missing_reasons": sorted(set(shipped) - repro_ids),
+    }
+
+
+def _manifest_header(root: Path, registered_inputs: tuple[str, ...]) -> dict[str, Any]:
+    """清单的固定头：schema、生成器、登记/未登记输入、口径说明。"""
     return {
         "schema": SCHEMA,
         "generator": GENERATOR,
@@ -475,8 +490,64 @@ def build_manifest(
             "本清单不证明 143 条**完整**覆盖源文档（源 PDF 未入库、文本层交错），"
             "只证明每条入库规则的出处状态都可判假。",
         ],
-        "files": files,
     }
+
+
+def _pdf_pipeline_files(
+    standards_dir: Path, reproducible: dict[str, dict[str, dict[str, Any]]], source_text: str
+) -> dict[str, Any]:
+    """两条 PDF 解析器对应的文件条目（入库缺失即抛：它们的"必须在场"是本清单的前提）。"""
+    files: dict[str, Any] = {}
+    for name, repro in sorted(reproducible.items()):
+        shipped_path = standards_dir / name
+        if not shipped_path.is_file():
+            msg = f"入库规范缺失：{shipped_path}"
+            raise FileNotFoundError(msg)
+        files[name] = _pdf_pipeline_entry(name, _rules_by_id(shipped_path), repro, source_text)
+    return files
+
+
+def _hand_authored_files(standards_dir: Path) -> dict[str, Any]:
+    """人工拟定文件（#51 REQ-6）：文件缺席时跳过（其"必须在场"由 tests/knowledge 的
+    跟踪面测试锁，不由清单锁）。"""
+    return {
+        name: _hand_authored_entry(decl, _rules_by_id(standards_dir / name))
+        for name, decl in sorted(HAND_AUTHORED_FILES.items())
+        if (standards_dir / name).is_file()
+    }
+
+
+def _online_pipeline_files(standards_dir: Path) -> dict[str, Any]:
+    """在线规范库管道文件：用 `standards_dir` 的兄弟位置定位输入 ⇒ 夹具树自然跳过。"""
+    online_repro = _online_reproduced_at(standards_dir)
+    return {
+        name: _online_pipeline_entry(
+            name, decl, _rules_by_id(standards_dir / name), online_repro.get(name, set())
+        )
+        for name, decl in sorted(ONLINE_PIPELINE_FILES.items())
+        if (standards_dir / name).is_file()
+    }
+
+
+def build_manifest(
+    root: Path, standards_dir: Path, registered_inputs: tuple[str, ...]
+) -> dict[str, Any]:
+    parse = _load_parse_script()
+    source = root / registered_inputs[0]
+    if not source.is_file():
+        msg = f"登记输入缺失：{source}"
+        raise FileNotFoundError(msg)
+    source_text = source.read_text(encoding="utf-8")
+
+    files = {
+        **_pdf_pipeline_files(
+            standards_dir, _reproducible_two(parse, source_text.splitlines()), source_text
+        ),
+        **_hand_authored_files(standards_dir),
+        **_online_pipeline_files(standards_dir),
+    }
+
+    return {**_manifest_header(root, registered_inputs), "files": files}
 
 
 def serialize(manifest: dict[str, Any]) -> str:
@@ -506,6 +577,53 @@ def collect_problems(manifest: dict[str, Any]) -> list[str]:
     return problems
 
 
+def _parse_once(source: Path) -> dict[str, str] | None:
+    """真跑一遍 `parse_standards.py` 的 CLI，返回 {文件名: 哈希}；失败打印并返回 None。"""
+    with tempfile.TemporaryDirectory(prefix="standards-stability-") as td:
+        proc = subprocess.run(
+            [sys.executable, str(PARSE_SCRIPT), "--input", str(source), "--output-dir", td],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            print(f"❌ 解析脚本退出码 {proc.returncode}：{proc.stderr[-500:]}")
+            return None
+        produced = sorted(Path(td).glob("*.json"))
+        if not produced:
+            print(f"❌ 解析脚本 exit 0 却没写出任何 JSON（空产物伪装成成功）：{proc.stdout[-300:]}")
+            return None
+        return {p.name: _sha256(p) for p in produced}
+
+
+def _check_parse_stability(source: Path) -> dict[str, str] | None:
+    """第 ① 层：解析脚本跑两遍，产物哈希必须相同。返回第一遍的哈希表，失败返回 None。"""
+    first = _parse_once(source)
+    second = _parse_once(source)
+    if first is None or second is None:
+        return None
+    if first != second:
+        print(
+            f"❌ 同一输入重跑两次产物不同：{sorted(k for k in first if first[k] != second.get(k))}"
+        )
+        return None
+    return first
+
+
+def _manifest_stable(repo_root: Path, standards_dir: Path) -> int | None:
+    """第 ② 层：清单跑两遍必须一致。返回清单字节数，不一致返回 None。"""
+    try:
+        manifests = [
+            serialize(build_manifest(repo_root, standards_dir, REGISTERED_INPUTS)) for _ in range(2)
+        ]
+    except FileNotFoundError as exc:
+        print(f"❌ {exc}")
+        return None
+    if manifests[0] != manifests[1]:
+        print("❌ 出处清单重跑两次不一致 ⇒ 清单里混进了非确定性内容（时间戳/宿主状态）")
+        return None
+    return len(manifests[0])
+
+
 def run_stability(repo_root: Path, standards_dir: Path) -> int:
     """AC1 的可重跑判据：**同一输入跑两次必须逐字节相同**。
 
@@ -520,51 +638,17 @@ def run_stability(repo_root: Path, standards_dir: Path) -> int:
     if not source.is_file():
         print(f"❌ 登记输入缺失：{source}")
         return 1
-    digests: list[dict[str, str]] = []
-    for _ in range(2):
-        with tempfile.TemporaryDirectory(prefix="standards-stability-") as td:
-            proc = subprocess.run(
-                [
-                    sys.executable,
-                    str(PARSE_SCRIPT),
-                    "--input",
-                    str(source),
-                    "--output-dir",
-                    td,
-                ],
-                capture_output=True,
-                text=True,
-            )
-            if proc.returncode != 0:
-                print(f"❌ 解析脚本退出码 {proc.returncode}：{proc.stderr[-500:]}")
-                return 1
-            produced = sorted(Path(td).glob("*.json"))
-            if not produced:
-                print(
-                    f"❌ 解析脚本 exit 0 却没写出任何 JSON（空产物伪装成成功）：{proc.stdout[-300:]}"
-                )
-                return 1
-            digests.append({p.name: _sha256(p) for p in produced})
-
-    if digests[0] != digests[1]:
-        differ = sorted(k for k in digests[0] if digests[0][k] != digests[1].get(k))
-        print(f"❌ 同一输入重跑两次产物不同：{differ}")
+    digests = _check_parse_stability(source)
+    if digests is None:
         return 1
 
-    try:
-        manifests = [
-            serialize(build_manifest(repo_root, standards_dir, REGISTERED_INPUTS)) for _ in range(2)
-        ]
-    except FileNotFoundError as exc:
-        print(f"❌ {exc}")
-        return 1
-    if manifests[0] != manifests[1]:
-        print("❌ 出处清单重跑两次不一致 ⇒ 清单里混进了非确定性内容（时间戳/宿主状态）")
+    manifest_size = _manifest_stable(repo_root, standards_dir)
+    if manifest_size is None:
         return 1
 
     print(
-        f"✅ 重跑两次逐字节相同：解析产物 {len(digests[0])} 份 "
-        f"({', '.join(sorted(digests[0]))}) + 清单 {len(manifests[0])} 字节"
+        f"✅ 重跑两次逐字节相同：解析产物 {len(digests)} 份 "
+        f"({', '.join(sorted(digests))}) + 清单 {manifest_size} 字节"
     )
     print(
         "   注：这只证明**确定性**，不证明入库的 143 条能由登记输入复现——"
@@ -573,7 +657,7 @@ def run_stability(repo_root: Path, standards_dir: Path) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="生成/核对规范库出处清单（issue #63）")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true", help="只读核对，不一致即 exit 1")
@@ -586,53 +670,69 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo-root", type=Path, default=ROOT)
     parser.add_argument("--standards-dir", type=Path, default=STANDARDS_DIR)
     parser.add_argument("--manifest", type=Path, default=STANDARDS_DIR / MANIFEST_RELPATH)
-    args = parser.parse_args(argv)
+    return parser
 
+
+def _print_counts(manifest: dict[str, Any]) -> None:
+    """按文件打印"入库 / 可复现 / 漂移 / 仅入库"四栏。"""
+    for name, entry in manifest["files"].items():
+        print(
+            f"{name}: 入库 {entry['shipped_count']} / "
+            f"登记输入可复现 {entry.get('reparse_count', 0)} / "
+            f"字段漂移 {len(entry['drift'])} / 仅入库 {len(entry['shipped_only'])}"
+        )
+
+
+def _check_written(manifest_path: Path, payload: str) -> int:
+    """`--check`：入库那份必须与当下重生成的逐字节相同。"""
+    if not manifest_path.is_file():
+        print(f"❌ 清单缺失：{manifest_path}（跑 --write 生成并入库）")
+        return 1
+    if manifest_path.read_text(encoding="utf-8") == payload:
+        print(f"✅ 出处清单与现实一致（{manifest_path}）")
+        return 0
+    print(f"❌ 清单与现状不一致：{manifest_path}")
+    print(
+        "   入库规范、登记输入或登记表任一处变过 ⇒ 重跑 "
+        f"python {GENERATOR} --write 并把结果一并提交"
+    )
+    return 1
+
+
+def _load_or_report(repo_root: Path, standards_dir: Path) -> dict[str, Any] | None:
+    """构建清单；缺输入/缺入库规范时判红并返回 None（不是 traceback）。"""
+    try:
+        return build_manifest(repo_root, standards_dir, REGISTERED_INPUTS)
+    except FileNotFoundError as exc:
+        # 缺输入/缺入库规范是"复核做不了"，判红并点名缺什么。
+        print(f"❌ {exc}")
+        return None
+
+
+def _report_problems(problems: list[str]) -> int:
+    """有问题就逐条点名并判红。"""
+    print("❌ 出处清单不合格：")
+    for line in problems:
+        print(f"   - {line}")
+    return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
     if args.stability:
         return run_stability(args.repo_root, args.standards_dir)
 
-    try:
-        manifest = build_manifest(args.repo_root, args.standards_dir, REGISTERED_INPUTS)
-    except FileNotFoundError as exc:
-        # 缺输入/缺入库规范是"复核做不了"，不是 traceback：判红并点名缺什么。
-        print(f"❌ {exc}")
+    manifest = _load_or_report(args.repo_root, args.standards_dir)
+    if manifest is None:
         return 1
     problems = collect_problems(manifest)
     payload = serialize(manifest)
-    counts = {
-        name: (
-            e["shipped_count"],
-            e.get("reparse_count", 0),
-            len(e["drift"]),
-            len(e["shipped_only"]),
-        )
-        for name, e in manifest["files"].items()
-    }
-    for name, (shipped, reparsed, drifted, only) in counts.items():
-        print(
-            f"{name}: 入库 {shipped} / 登记输入可复现 {reparsed} / 字段漂移 {drifted} / 仅入库 {only}"
-        )
+    _print_counts(manifest)
 
     if problems:
-        print("❌ 出处清单不合格：")
-        for line in problems:
-            print(f"   - {line}")
-        return 1
-
+        return _report_problems(problems)
     if args.check:
-        if not args.manifest.is_file():
-            print(f"❌ 清单缺失：{args.manifest}（跑 --write 生成并入库）")
-            return 1
-        committed = args.manifest.read_text(encoding="utf-8")
-        if committed != payload:
-            print(f"❌ 清单与现状不一致：{args.manifest}")
-            print(
-                "   入库规范、登记输入或登记表任一处变过 ⇒ 重跑 "
-                f"python {GENERATOR} --write 并把结果一并提交"
-            )
-            return 1
-        print(f"✅ 出处清单与现实一致（{args.manifest}）")
-        return 0
+        return _check_written(args.manifest, payload)
 
     args.manifest.write_text(payload, encoding="utf-8")
     print(f"✅ 已写出 {args.manifest}")
