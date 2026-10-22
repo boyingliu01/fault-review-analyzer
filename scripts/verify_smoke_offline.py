@@ -69,7 +69,7 @@ def _run(cmd: list[str], *, cwd: Path, tee_to: Path | None = None) -> tuple[int,
     return proc.returncode, out
 
 
-def main(argv: list[str] | None = None) -> int:
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="复刻 CI smoke job 的 fixture 闭环判据。")
     parser.add_argument("--workdir", required=True, help="临时工作目录（放生成物与 cache.db）")
     parser.add_argument(
@@ -78,31 +78,39 @@ def main(argv: list[str] | None = None) -> int:
         choices=("generated", "committed"),
         help="generated = 生成 fixture 再消费；committed = 只消费入库的 sample_data/",
     )
-    args = parser.parse_args(argv)
+    return parser.parse_args(argv)
 
-    workdir = Path(args.workdir).resolve()
-    py = sys.executable
 
-    if args.mode == "generated":
-        workdir.mkdir(parents=True, exist_ok=True)
-        code, out = _run(
-            [py, str(REPO_ROOT / "scripts" / "gen_sample_fixtures.py"), "--out", str(workdir)],
-            cwd=REPO_ROOT,
-            tee_to=workdir / "smoke_generated_fixtures.log",
-        )
-        if code != 0:
-            print("❌ 生成 fixture 失败：")
-            print(out)
-            return 1
-        out_dir = workdir / "output"
-        cache_db = workdir / "cache.db"
-    else:
-        out_dir = REPO_ROOT / "sample_data" / "output"
-        cache_db = REPO_ROOT / "sample_data" / "cache.db"
-
+def _prepare_generated(workdir: Path) -> tuple[Path, Path, int]:
+    """生成 fixture；返回 (out_dir, cache_db, 退出码)。"""
+    workdir.mkdir(parents=True, exist_ok=True)
     code, out = _run(
         [
-            py,
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "gen_sample_fixtures.py"),
+            "--out",
+            str(workdir),
+        ],
+        cwd=REPO_ROOT,
+        tee_to=workdir / "smoke_generated_fixtures.log",
+    )
+    if code != 0:
+        print("❌ 生成 fixture 失败：")
+        print(out)
+    return workdir / "output", workdir / "cache.db", code
+
+
+def _prepare_workdir(mode: str, workdir: Path) -> tuple[Path, Path, int]:
+    """按 mode 决定 data 目录；退出码非 0 表示准备失败。"""
+    if mode == "generated":
+        return _prepare_generated(workdir)
+    return REPO_ROOT / "sample_data" / "output", REPO_ROOT / "sample_data" / "cache.db", 0
+
+
+def _run_alignment(out_dir: Path, cache_db: Path, mode: str, workdir: Path) -> tuple[int, str]:
+    return _run(
+        [
+            sys.executable,
             str(REPO_ROOT / "scripts" / "align_duplicate_conclusions.py"),
             "--out-dir",
             str(out_dir),
@@ -112,28 +120,40 @@ def main(argv: list[str] | None = None) -> int:
         ],
         cwd=REPO_ROOT,
         # 复刻 CI 的 `| tee /tmp/smoke_*.log`：输出同时落盘，便于事后核对。
-        tee_to=workdir / f"smoke_{args.mode}.log",
+        tee_to=workdir / f"smoke_{mode}.log",
     )
-    print(out, end="" if out.endswith("\n") else "\n")
 
-    # ⚠️ 退出码与内容断言**都要**过。CI 只查退出码会在"识别出 0 对"时全绿，
-    # 这正是 ci.yml:137-138 记下的那条教训。
-    #
-    # 关于 CI 的 `set -euo pipefail`：它让管道里**任一**环节失败都算失败
-    # （含 `tee` 写盘失败）。这里 `_run` 直接拿 `align_duplicate_conclusions.py`
-    # 的退出码、并在写盘出错时抛 OSError ⇒ 判据强于 CI 而非弱于它。
+
+def _assert_smoke_output(code: int, out: str) -> int:
+    """退出码与内容断言**都要**过，返回进程退出码。
+
+    CI 只查退出码会在"识别出 0 对"时全绿，这正是 ci.yml:137-138 记下的那条教训。
+
+    关于 CI 的 `set -euo pipefail`：它让管道里**任一**环节失败都算失败
+    （含 `tee` 写盘失败）。这里 `_run` 直接拿 `align_duplicate_conclusions.py`
+    的退出码、并在写盘出错时抛 OSError ⇒ 判据强于 CI 而非弱于它。
+    """
     if code != 0:
         print(f"❌ align_duplicate_conclusions.py 退出码 {code}")
         return 1
-
     if EXPECTED_LINE not in out:
         print("❌ 内容断言失败：输出里没有")
         print(f"   {EXPECTED_LINE}")
         print("   退出码为 0 但没识别出那对重复单 ⇒ 链路没跑通（CI 同款判据）。")
         return 1
-
     print(f"✅ 内容断言通过：{EXPECTED_LINE}")
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
+    workdir = Path(args.workdir).resolve()
+    out_dir, cache_db, code = _prepare_workdir(args.mode, workdir)
+    if code != 0:
+        return 1
+    code, out = _run_alignment(out_dir, cache_db, args.mode, workdir)
+    print(out, end="" if out.endswith("\n") else "\n")
+    return _assert_smoke_output(code, out)
 
 
 if __name__ == "__main__":

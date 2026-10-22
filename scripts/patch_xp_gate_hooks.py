@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
 import sys
 from collections.abc import Callable
@@ -413,6 +414,39 @@ def patch_prepush_report_is_derived(text: str) -> tuple[str, str]:
     return _replace_exactly(text, _SCORE_HELPER_OLD, _SCORE_HELPER_NEW), "applied"
 
 
+# ---------------------------------------------------------------------------
+# lib/check-alignment-runner.cjs：判红必须给出理由
+# ---------------------------------------------------------------------------
+
+_ALIGN_OLD = """  console.log('Misaligned:', report.misaligned_tests.length);
+}"""
+
+_ALIGN_NEW = """  console.log('Misaligned:', report.misaligned_tests.length);
+}
+// 判红必须给出理由。修复前实测输出只有三行：Status: BLOCKED / Score: 0 /
+// Misaligned: 0 —— "被阻断"与"错位 0 条"自相矛盾，真正原因留在 report.errors
+// 里从未打印。面对一条不可行动的红，标准处置是绕过它或删掉门禁，这正是在
+// 制造"摆设检查"。上游 #57 修过同类问题，此处是它在 0.30.5 的复发。
+if (!jsonMode && report.alignment_status !== 'PASS') {
+  const _reasons = Array.isArray(report.errors) ? report.errors : [];
+  if (_reasons.length > 0) {
+    console.error('Reasons:');
+    for (const _r of _reasons) console.error('  -', _r);
+  } else {
+    // 判红却没有任何 reason 是产出 report 那一侧的缺陷，明说而不是打空列表。
+    console.error('Reasons: (none recorded — this is a bug: a non-PASS alignment');
+    console.error('  verdict must carry at least one entry in report.errors)');
+  }
+}"""
+
+
+def patch_alignment_reasons(text: str) -> tuple[str, str]:
+    """`check-alignment` 判非 PASS 时打印 `report.errors`。"""
+    if "report.alignment_status !== 'PASS'" in text:
+        return text, "already"
+    return _replace_exactly(text, _ALIGN_OLD, _ALIGN_NEW), "applied"
+
+
 PatchFn = Callable[[str], tuple[str, str]]
 PATCHES: tuple[tuple[str, str, PatchFn], ...] = (
     ("gate5-render-defaults", "pre-commit", patch_gate5_render_defaults),
@@ -422,7 +456,32 @@ PATCHES: tuple[tuple[str, str, PatchFn], ...] = (
     ("coverage-fail-closed", "pre-commit", patch_coverage_fail_closed),
     ("banner-delimiter", "pre-push", patch_banner_delimiter),
     ("report-is-derived", "pre-push", patch_prepush_report_is_derived),
+    ("alignment-reasons", "check-alignment-runner.cjs", patch_alignment_reasons),
 )
+
+#: 需要打补丁的目标文件 → 解析方式不同（钩子在 hooks_dir，cjs 在 npm 包内）。
+_TARGET_RELPATHS: dict[str, pathlib.Path] = {
+    "check-alignment-runner.cjs": pathlib.Path("lib") / "check-alignment-runner.cjs",
+}
+
+
+def _npm_package_root() -> pathlib.Path | None:
+    """定位全局安装的 `@boyingliu01/xp-gate` 包根；找不到返回 None。
+
+    `check-alignment` 的 runner 由 CLI 从**包内** `lib/` 加载，而不是
+    `~/.config/xp-gate/lib/`（后者只放适配层），所以补丁必须打到包里。
+    """
+    candidates = [
+        pathlib.Path(os.environ.get("APPDATA", "")) / "npm" / "node_modules",
+        pathlib.Path.home() / ".npm-global" / "lib" / "node_modules",
+        pathlib.Path("/usr/local/lib/node_modules"),
+        pathlib.Path("/usr/lib/node_modules"),
+    ]
+    for base in candidates:
+        root = base / "@boyingliu01" / "xp-gate"
+        if root.is_dir():
+            return root
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -452,6 +511,15 @@ def _prepush_problems(text: str) -> list[str]:
     return problems
 
 
+def _alignment_problems(text: str) -> list[str]:
+    problems = []
+    if "report.alignment_status !== 'PASS'" not in text:
+        problems.append("判非 PASS 时仍未打印 report.errors")
+    if "report.errors" not in text:
+        problems.append("report.errors 从未被引用")
+    return problems
+
+
 def verify(hook_name: str, hook_path: pathlib.Path) -> list[str]:
     """装完后自校验：失败返回问题列表（空 = 通过）。"""
     raw = hook_path.read_bytes()
@@ -460,6 +528,8 @@ def verify(hook_name: str, hook_path: pathlib.Path) -> list[str]:
     text = raw.decode("utf-8")
     if hook_name == "pre-commit":
         return _precommit_problems(text)
+    if hook_name == "check-alignment-runner.cjs":
+        return _alignment_problems(text)
     return _prepush_problems(text)
 
 
@@ -514,7 +584,10 @@ def _report_verify(hook_name: str, hook_path: pathlib.Path) -> int:
     problems = verify(hook_name, hook_path)
     if not problems:
         size = hook_path.stat().st_size
-        print(f"✅ {hook_path.name} 自校验通过（{size} 字节，无 CRLF）")
+        if hook_name in _TARGET_RELPATHS:
+            print(f"✅ {hook_path.name} 自校验通过（{size} 字节）")
+        else:
+            print(f"✅ {hook_path.name} 自校验通过（{size} 字节，无 CRLF）")
         return 0
     print(f"❌ {hook_path.name} 自校验失败：")
     for problem in problems:
@@ -542,9 +615,30 @@ def _check_mode(hook_path: pathlib.Path, hook: str, pending: list[str]) -> int:
     return _report_check(hook_path, pending, total)
 
 
+def _resolve_target(args: argparse.Namespace, target: str) -> pathlib.Path:
+    """钩子直接在 hooks_dir 下；包内文件按 npm 包根定位。"""
+    hooks_dir: pathlib.Path = args.hooks_dir
+    relpath = _TARGET_RELPATHS.get(target)
+    if relpath is None:
+        return hooks_dir / target
+    package_dir: pathlib.Path | None = args.package_dir or _npm_package_root()
+    if package_dir is None:
+        return hooks_dir / relpath
+    return package_dir / relpath
+
+
+def _all_targets() -> list[str]:
+    """需要处理的全部目标：两个钩子 + lib 下的 cjs（去重保序）。"""
+    targets: list[str] = []
+    for _patch_id, target, _fn in PATCHES:
+        if target not in targets:
+            targets.append(target)
+    return targets
+
+
 def process_hook(args: argparse.Namespace, hook: str) -> int:
-    """处理单个钩子，返回退出码。"""
-    hook_path = args.hooks_dir / hook
+    """处理单个目标文件，返回退出码。"""
+    hook_path = _resolve_target(args, hook)
     text, code = _load_hook(hook_path)
     if text is None:
         return code
@@ -566,16 +660,22 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--apply", action="store_true", help="幂等安装并自校验")
     parser.add_argument("--hooks-dir", type=pathlib.Path, default=DEFAULT_HOOKS_DIR)
     parser.add_argument(
+        "--package-dir",
+        type=pathlib.Path,
+        default=None,
+        help="全局安装的 xp-gate 包根（默认自动探测）；lib/ 下的文件打在这里",
+    )
+    parser.add_argument(
         "--hook",
         default="all",
-        choices=["all", "pre-commit", "pre-push"],
-        help="只处理某个钩子（默认 all）",
+        choices=["all", *_all_targets()],
+        help="只处理某个目标（默认 all）",
     )
     args = parser.parse_args(argv)
 
-    hooks = ["pre-commit", "pre-push"] if args.hook == "all" else [args.hook]
+    targets = _all_targets() if args.hook == "all" else [args.hook]
     exit_code = 0
-    for hook in hooks:
+    for hook in targets:
         exit_code = process_hook(args, hook) or exit_code
     return exit_code
 
