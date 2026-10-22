@@ -4,6 +4,90 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.2] - 2026-10-22
+
+### fix(xp-gate): `check-alignment` 的补丁纳入可重放脚本（第 8 处修复）
+
+上一轮我手工改过 npm 包内的 `lib/check-alignment-runner.cjs` 让它打印 `report.errors`，
+但那处改动**不在版本控制里、也不在补丁脚本里** ⇒ 又一次被 `xp-gate` 安装覆盖回原版时，
+`tests/test_gate_alignment_cli.py` 立刻判红（`Status: BLOCKED / Misaligned: 0`，无任何理由）。
+本轮把它补成 `PATCHES` 表的第 8 项 `alignment-reasons`：
+
+- `_TARGET_RELPATHS` 声明"这个目标不在 `hooks/` 而在包内 `lib/`"；
+- `_npm_package_root()` 自动探测全局安装位置（`%APPDATA%/npm/node_modules`、
+  `~/.npm-global/lib/node_modules`、`/usr/local/lib` 等），可用 `--package-dir` 覆盖；
+- `_all_targets()` 从 `PATCHES` 去重推导目标列表，`--hook` 的可选值随之自动扩展；
+- 新增 `_alignment_problems()` 自校验。
+
+现在 `--check` 一次覆盖**三个**目标文件共 8 处修复，`--apply` 从 pristine 重放
+（pre-commit 199783 B / pre-push 60259 B / cjs 2513→3441 B）。
+
+### refactor(quality-gates): 清理 scripts/ 圈复杂度债务（第一批 4 个文件 15 个函数）
+
+Gate 3 用 lizard 按**整文件**判 CCN ≤ 5，所以任何被改动触碰的脚本都会被全量扫描。
+全仓存量债务实测 **342 个超标函数 / 115 个文件**，远超单轮可清理范围；本轮按
+"先清 `scripts/`、`src/` 分批后续"推进，这一批清了 4 个有测试保护的脚本：
+
+| 文件 | 清理前 | 清理后 |
+|---|---|---|
+| `scripts/verify_smoke_offline.py` | 1（`main` CCN 6） | **0** |
+| `scripts/gen_secrets_baseline.py` | 4（`main` 10 / `_check` 10 / `_is_bare_hex_fingerprint` 6 / `_drop_bare_hex_fingerprints` 6） | **0** |
+| `scripts/sanitize_output.py` | 4（`main` 16 / `_domain_alternation` 8 / `sanitize_tree` 7 / `_alternation_re` 6） | **0** |
+| `scripts/check_delphi_local_models.py` | 6（`check_config` 15 / `_shape_problem` 11 / `_cost_hint` 8 / `main` 8 / `_seats_from_profile` 6 / `_pair_seats` 6） | **0** |
+
+`scripts/` 整体：138 → **123** 个超标函数。
+
+**拆分原则：只搬代码，不改判据。** 每个提取出的函数对应一个可命名的职责：
+
+- `verify_smoke_offline`：`_parse_args` / `_prepare_generated` / `_prepare_workdir` /
+  `_run_alignment` / `_assert_smoke_output`。退出码与内容断言**两条都要过**的原判据
+  一字未动（`ci.yml:137-138` 那条"只查退出码会在识别出 0 对时全绿"的教训）。
+- `gen_secrets_baseline`：`_line_at` / `_kept_findings` / `_version_problem` /
+  `_report_new_findings` / `_self_check` / `_write_baseline`。有一处**行为修正**：
+  原 `main` 自检失败时用 `sys.exit(...)`（抛 `SystemExit`），改为 `return 1` 并打 stderr
+  —— 退出码仍是 1，但不再让调用方难以捕获。
+- `sanitize_output`：`_skip_reason` / `_sanitize_one` / `_split_env` / `_print_totals` /
+  `_forms_of_domain` / `_domain_parts` / `_compile_longest_first`。两个正则构造器原先各自
+  实现"长词优先排序 + 空表返回 None"，现共用一个编译函数（`_domain_alternation` 原本就是
+  `re.IGNORECASE`，保持不变）。
+- `check_delphi_local_models`：`_load_config` / `_pick_seats` / `_seat_lines` /
+  `_offender_lines` / `_experts_container` / `_experts_shape_problem` /
+  `_missing_seats_problem` / `_render_seats` / `_seats_or_problem` /
+  `_warn_legacy_local_config` / `_check_paths`。
+
+**验证（不止是"测试还绿"）：**
+
+- lizard `-C 5`：4 个文件均 `No thresholds exceeded`；`scripts/` 138 → 123。
+- `ruff check` + `ruff format` 通过；`mypy scripts/gen_secrets_baseline.py` no issues。
+- 行为回归：
+  - `gen_secrets_baseline.py --check` → 90 处 finding 全部在基线内，exit 0（CI 走这条）。
+  - `Sanitizer` 实测 4 例：中文粘连客户名（`对接FooBar系统` → `对接Customer系统`）、
+    关键词、两种内网域名脱敏，输出与重构前一致。
+  - `check_delphi_local_models.py` 默认配置 → PASSED exit 0；`experts` 为数组 → 精确报
+    "数组会让下标变成 role" 并 BLOCKED；`claude-opus-4` 云端模型 → 报缺席位 + 非本地并 BLOCKED。
+- pytest：`sanitize` 29 passed、`delphi` 26 passed、`test_verify_ci_locally.py` 20 passed。
+
+### chore(xp-gate): 上报 6 个门禁缺陷 issue（#569–#575）
+
+全部用 registry 原版 0.30.5 tarball **复核确认仍存在**后上报，不是凭记忆：
+
+- #569 pre-push 报告三个汇总数字全是写死的（`gates_total` 字面量 8，而列表里 12 道门）
+- #570 Gate 5 覆盖率门禁 fail-open（判不出覆盖率只警告不阻断、0% 被当"未知"放行）
+- #571 Gate 5 状态渲染默认值仍是 `:-PASS`（3 处）
+- #572 pre-push 跳过清单按逗号切分（会凭空造出不存在的"门禁"）
+- #573 check-alignment 判红不给理由（`report.errors` 从未打印）
+- #574 `gatesDegraded` 永远只是 WARN 的副本，评分循环不认 DEGRADED
+- #575 SKIP 不参与 verdict 判定（只跑 3 道门仍报 `verdict: PASS`）
+
+### 已知剩余债务（下一批）
+
+`scripts/` 还有 123 个超标函数，热门点：`scan_zero_reader_assets.py` 13、
+`export_review_archive.py` 7（`export_excel` CCN 42、`render_report` CCN 40）、
+`build_delivery_tree.py` 6、`generate_client_report.py` 6（`render_md` CCN 51）。
+`src/` 另有约 200 个（`ui/streamlit_app.py` 最高 CCN 69、`api/client.py` CCN 27、
+`embedding/generator.py` CCN 28、`analysis/improvement_recommender.py` CCN 27），
+按约定分批后续处理。
+
 ## [0.10.1] - 2026-10-21
 
 ### fix(quality-gates): 全量复检 xp-gate 0.30.5，修 4 处新缺陷 + 2 处被静默回滚的修复

@@ -102,18 +102,32 @@ class Sanitizer:
         self._email_kept = 0
 
     @staticmethod
+    def _forms_of_domain(d: str) -> list[str]:
+        """单个域的两种命中形态：完整域，以及去掉 TLD 后的裸子域。"""
+        escaped = [re.escape(d)]
+        bare = d.rsplit(".", 1)[0]
+        if bare and bare != d:
+            escaped.append(re.escape(bare))
+        return escaped
+
+    @staticmethod
+    def _domain_parts(domains: list[str] | None) -> list[str]:
+        """把内网域列表转成转义后的交替片段（每域 1-2 个形态）。"""
+        cleaned = [x.strip().lower() for x in (domains or [])]
+        return [f for d in set(filter(None, cleaned)) for f in Sanitizer._forms_of_domain(d)]
+
+    @staticmethod
     def _domain_alternation(domains: list[str] | None) -> re.Pattern[str] | None:
         """把内网域列表编译为交替正则；完整域与裸子域(去 TLD)形态均命中。"""
-        parts: list[str] = []
-        for d in {x.strip().lower() for x in (domains or []) if x.strip()}:
-            parts.append(re.escape(d))
-            bare = d.rsplit(".", 1)[0]
-            if bare and bare != d:
-                parts.append(re.escape(bare))
+        return Sanitizer._compile_longest_first(Sanitizer._domain_parts(domains), re.IGNORECASE)
+
+    @staticmethod
+    def _compile_longest_first(parts: list[str], flags: int = 0) -> re.Pattern[str] | None:
+        """把已转义的片段按长优先排序后编译；空表返回 None。"""
         if not parts:
             return None
-        parts.sort(key=len, reverse=True)
-        return re.compile("|".join(parts), re.IGNORECASE)
+        ordered = sorted(parts, key=len, reverse=True)
+        return re.compile("|".join(ordered), flags)
 
     @staticmethod
     def _alternation_re(words: list[str] | None, flags: int) -> re.Pattern[str] | None:
@@ -122,11 +136,8 @@ class Sanitizer:
         不加词边界: Python re 中中文属 \\w, 词边界会让紧贴中文的客户名漏脱
         (如"对接FooBar系统")；脱敏原则宁可多脱, 故用子串匹配。
         """
-        cleaned = sorted({w.strip() for w in (words or []) if w.strip()}, key=len, reverse=True)
-        if not cleaned:
-            return None
-        body = "|".join(re.escape(w) for w in cleaned)
-        return re.compile(body, flags)
+        cleaned = {w.strip() for w in (words or []) if w.strip()}
+        return Sanitizer._compile_longest_first([re.escape(w) for w in cleaned], flags)
 
     def _map_fault_id(self, match: re.Match[str]) -> str:
         raw = match.group(0)
@@ -164,6 +175,36 @@ class Sanitizer:
         return text, report
 
 
+def _skip_reason(path: Path) -> str | None:
+    """该文件该被跳过时返回原因（用于打印），否则返回 None。"""
+    if path.suffix.lower() not in TEXT_EXTS:
+        return "非文本"
+    try:
+        path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        return "非UTF-8"
+    return None
+
+
+def _sanitize_one(
+    path: Path, src: Path, out_dir: Path, sanitizer: Sanitizer
+) -> tuple[str, Counter[str]] | None:
+    """脱敏并写出单个文件；跳过时返回 None。"""
+    rel = path.relative_to(src)
+    reason = _skip_reason(path)
+    if reason is not None:
+        print(f"  跳过({reason}): {rel.as_posix()}")
+        return None
+    new_text, rep = sanitizer.sanitize_text(path.read_bytes().decode("utf-8"))
+    dest = out_dir / rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(new_text, encoding="utf-8")
+    if rep.total:
+        detail = ", ".join(f"{k}={v}" for k, v in sorted(rep.replacements.items()))
+        print(f"  已脱敏: {rel.as_posix()} ({detail})")
+    return rel.as_posix(), rep.replacements
+
+
 def sanitize_tree(src: Path, out_dir: Path, sanitizer: Sanitizer) -> tuple[int, int, Counter[str]]:
     """遍历 src，文本文件脱敏后按相对结构复制到 out_dir。
 
@@ -174,27 +215,31 @@ def sanitize_tree(src: Path, out_dir: Path, sanitizer: Sanitizer) -> tuple[int, 
     for path in sorted(src.rglob("*")):
         if not path.is_file():
             continue
-        rel = path.relative_to(src)
-        if path.suffix.lower() not in TEXT_EXTS:
+        result = _sanitize_one(path, src, out_dir, sanitizer)
+        if result is None:
             skipped += 1
-            print(f"  跳过(非文本): {rel.as_posix()}")
             continue
-        try:
-            text = path.read_bytes().decode("utf-8")
-        except UnicodeDecodeError:
-            skipped += 1
-            print(f"  跳过(非UTF-8): {rel.as_posix()}")
-            continue
-        new_text, rep = sanitizer.sanitize_text(text)
-        dest = out_dir / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(new_text, encoding="utf-8")
         done += 1
-        total.update(rep.replacements)
-        if rep.total:
-            detail = ", ".join(f"{k}={v}" for k, v in sorted(rep.replacements.items()))
-            print(f"  已脱敏: {rel.as_posix()} ({detail})")
+        total.update(result[1])
     return done, skipped, total
+
+
+def _split_env(cli_value: str, env_name: str) -> list[str]:
+    """命令行逗号列表 + 环境变量逗号列表合并去空项。"""
+    items = [w for w in cli_value.split(",") if w.strip()]
+    items += [w for w in os.environ.get(env_name, "").split(",") if w.strip()]
+    return items
+
+
+def _print_totals(done: int, skipped: int, total: Counter[str], sanitizer: Sanitizer) -> None:
+    print(f"完成: {done} 个文件已脱敏, {skipped} 个跳过, 共替换 {sum(total.values())} 处")
+    if total:
+        detail = ", ".join(f"{k}={v}" for k, v in sorted(total.items()))
+        print(f"  明细: {detail}")
+    if sanitizer.id_map:
+        print("故障单号映射(仅本机留存, 勿随导出物分享):")
+        for raw, fake in sorted(sanitizer.id_map.items(), key=lambda kv: kv[1]):
+            print(f"  {raw} -> {fake}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -226,26 +271,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"错误: 源目录不存在: {args.src}")
         return 1
 
-    names = [w for w in args.customer_names.split(",") if w.strip()]
-    names += [w for w in os.environ.get("SANITIZE_CUSTOMER_NAMES", "").split(",") if w.strip()]
-    keywords = [w for w in args.keywords.split(",") if w.strip()]
-    domains = [w for w in args.inner_domains.split(",") if w.strip()]
-    domains += [w for w in os.environ.get("SANITIZE_INNER_DOMAINS", "").split(",") if w.strip()]
     sanitizer = Sanitizer(
-        customer_names=names, keywords=keywords, inner_domains=domains, id_base=args.id_base
+        customer_names=_split_env(args.customer_names, "SANITIZE_CUSTOMER_NAMES"),
+        keywords=[w for w in args.keywords.split(",") if w.strip()],
+        inner_domains=_split_env(args.inner_domains, "SANITIZE_INNER_DOMAINS"),
+        id_base=args.id_base,
     )
-
     print(f"脱敏导出: {args.src} -> {args.out_dir}")
     done, skipped, total = sanitize_tree(args.src, args.out_dir, sanitizer)
-
-    print(f"完成: {done} 个文件已脱敏, {skipped} 个跳过, 共替换 {sum(total.values())} 处")
-    if total:
-        detail = ", ".join(f"{k}={v}" for k, v in sorted(total.items()))
-        print(f"  明细: {detail}")
-    if sanitizer.id_map:
-        print("故障单号映射(仅本机留存, 勿随导出物分享):")
-        for raw, fake in sorted(sanitizer.id_map.items(), key=lambda kv: kv[1]):
-            print(f"  {raw} -> {fake}")
+    _print_totals(done, skipped, total, sanitizer)
     return 0
 
 

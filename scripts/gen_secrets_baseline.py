@@ -198,6 +198,21 @@ _SECRET_CONTEXT_RE = re.compile(
 _ENTROPY_ONLY_TYPES = frozenset({"Hex High Entropy String"})
 
 
+def _line_at(filename: str, line_no: int) -> str | None:
+    """取目标文件第 line_no 行（1 基）；读不到或越界返回 None。
+
+    errors="replace"：目标文件可能是非 UTF-8 文本，读失败不应让整条门禁崩。
+    """
+    try:
+        text = (REPO_ROOT / filename).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    lines = text.splitlines()
+    if line_no < 1 or line_no > len(lines):
+        return None
+    return lines[line_no - 1]
+
+
 def _is_bare_hex_fingerprint(filename: str, finding: dict[str, Any]) -> bool:
     """判断该 finding 是否为「无凭据关键字的裸 hex」形态。
 
@@ -208,17 +223,24 @@ def _is_bare_hex_fingerprint(filename: str, finding: dict[str, Any]) -> bool:
     if str(finding.get("type")) not in _ENTROPY_ONLY_TYPES:
         return False
     line_no = finding.get("line_number")
-    if not isinstance(line_no, int) or line_no < 1:
+    if not isinstance(line_no, int):
         return False
-    try:
-        # errors="replace"：目标文件可能是非 UTF-8 文本，读失败不应让整条门禁崩。
-        text = (REPO_ROOT / filename).read_text(encoding="utf-8", errors="replace")
-    except OSError:
+    line = _line_at(filename, line_no)
+    if line is None:
         return False
-    lines = text.splitlines()
-    if line_no > len(lines):
-        return False
-    return not _SECRET_CONTEXT_RE.search(lines[line_no - 1])
+    return not _SECRET_CONTEXT_RE.search(line)
+
+
+def _kept_findings(filename: str, findings: list[Any]) -> tuple[list[Any], int]:
+    """过滤单个文件的 findings，返回 (保留项, 丢弃条数)。"""
+    kept: list[Any] = []
+    dropped = 0
+    for finding in findings:
+        if isinstance(finding, dict) and _is_bare_hex_fingerprint(filename, finding):
+            dropped += 1
+            continue
+        kept.append(finding)
+    return kept, dropped
 
 
 def _drop_bare_hex_fingerprints(baseline: dict[str, Any]) -> tuple[dict[str, Any], int]:
@@ -230,12 +252,8 @@ def _drop_bare_hex_fingerprints(baseline: dict[str, Any]) -> tuple[dict[str, Any
     dropped = 0
     results: dict[str, list[Any]] = {}
     for filename, findings in baseline.get("results", {}).items():
-        kept = []
-        for finding in findings:
-            if isinstance(finding, dict) and _is_bare_hex_fingerprint(filename, finding):
-                dropped += 1
-                continue
-            kept.append(finding)
+        kept, n = _kept_findings(filename, findings)
+        dropped += n
         if kept:
             results[filename] = kept
     baseline["results"] = dict(sorted(results.items()))
@@ -268,6 +286,36 @@ def _finding_keys(baseline: dict[str, Any]) -> set[tuple[str, str]]:
     }
 
 
+_VERSION_MISMATCH_HINT = (
+    '此时比对结果不可信——请安装 pyproject 锁定的版本（pip install -e ".[dev]"）后重试。'
+)
+
+_NEW_FINDINGS_HINT = (
+    "   处置二选一：真凭据 → 立即轮换并从库里清除（改历史）；\n"
+    "   误报 → 就地加 `# pragma: allowlist secret`，或确认无误后重跑\n"
+    "   `python scripts/gen_secrets_baseline.py && git add .secrets.baseline` 收进基线。"
+)
+
+
+def _version_problem(committed: dict[str, Any], fresh: dict[str, Any]) -> str | None:
+    """基线与当前环境的 detect-secrets 版本必须一致，否则比对无意义。"""
+    committed_version = str(committed.get("version", ""))
+    fresh_version = str(fresh.get("version", ""))
+    if committed_version == fresh_version:
+        return None
+    return (
+        f"❌ 版本不一致：基线由 detect-secrets {committed_version} 生成，"
+        f"当前环境是 {fresh_version}。插件集与哈希规则随版本变化，" + _VERSION_MISMATCH_HINT
+    )
+
+
+def _report_new_findings(new: list[tuple[str, str]]) -> None:
+    print(f"❌ 基线外新发现 {len(new)} 处疑似密钥：", file=sys.stderr)
+    for filename, hashed in new[:20]:
+        print(f"   {filename}  {hashed[:12]}", file=sys.stderr)
+    print(_NEW_FINDINGS_HINT, file=sys.stderr)
+
+
 def _check(exe: str) -> int:
     """核对已提交基线是否覆盖当前扫描结果；基线外有新 finding 即非零退出（CI 门禁）。"""
     if not BASELINE.exists():
@@ -277,35 +325,58 @@ def _check(exe: str) -> int:
     # `_scan` 已经做过 `_normalize` + 裸 hex 过滤，此处不再重复 _normalize
     # （旧写法 `_normalize(_scan(...))` 是幂等的，但重复调用会让"过滤只在一处"失效）。
     fresh = _scan(exe)
-    committed_version = str(committed.get("version", ""))
-    fresh_version = str(fresh.get("version", ""))
-    if committed_version != fresh_version:
-        print(
-            f"❌ 版本不一致：基线由 detect-secrets {committed_version} 生成，"
-            f"当前环境是 {fresh_version}。插件集与哈希规则随版本变化，"
-            '此时比对结果不可信——请安装 pyproject 锁定的版本（pip install -e ".[dev]"）后重试。',
-            file=sys.stderr,
-        )
+    problem = _version_problem(committed, fresh)
+    if problem:
+        print(problem, file=sys.stderr)
         return 2
     known = _finding_keys(committed)
     now = _finding_keys(fresh)
     new = sorted(now - known)
     if new:
-        print(f"❌ 基线外新发现 {len(new)} 处疑似密钥：", file=sys.stderr)
-        for filename, hashed in new[:20]:
-            print(f"   {filename}  {hashed[:12]}", file=sys.stderr)
-        print(
-            "   处置二选一：真凭据 → 立即轮换并从库里清除（改历史）；\n"
-            "   误报 → 就地加 `# pragma: allowlist secret`，或确认无误后重跑\n"
-            "   `python scripts/gen_secrets_baseline.py && git add .secrets.baseline` 收进基线。",
-            file=sys.stderr,
-        )
+        _report_new_findings(new)
         return 1
     gone = sorted(known - now)
     print(
         f"✅ 基线核对通过：当前扫描 {len(now)} 处 finding 全部在 .secrets.baseline 内"
         + (f"（另有 {len(gone)} 条已随代码消失，可择机重生成收敛，非失败）" if gone else "")
     )
+    return 0
+
+
+def _self_check(baseline: dict[str, Any], raw: bytes) -> tuple[bool, bool, bool]:
+    """规范化自检：CRLF / 顶层键反斜杠 / 嵌套 filename 反斜杠。"""
+    has_crlf = b"\r\n" in raw
+    key_backslash = any("\\" in k for k in baseline["results"])
+    nested_backslash = any(
+        "\\" in str(item.get("filename", ""))
+        for lst in baseline["results"].values()
+        for item in lst
+        if isinstance(item, dict)
+    )
+    return has_crlf, key_backslash, nested_backslash
+
+
+def _write_baseline(baseline: dict[str, Any]) -> int:
+    """写盘并自检；规范化不通过即中止（不返回 0）。"""
+    out = json.dumps(baseline, indent=2, ensure_ascii=False) + "\n"
+    # newline="\n" 强制 LF；utf-8 无 BOM。与 .gitattributes(.secrets.baseline eol=lf) 一致。
+    BASELINE.write_text(out, encoding="utf-8", newline="\n")
+
+    raw = BASELINE.read_bytes()
+    findings = sum(len(v) for v in baseline["results"].values())
+    has_crlf, key_backslash, nested_backslash = _self_check(baseline, raw)
+    print(
+        f"✅ 已写入 {BASELINE.name}: {len(raw)} bytes, "
+        f"{findings} findings / {len(baseline['results'])} files"
+    )
+    print(
+        f"   自检: has_crlf={has_crlf} key_backslash={key_backslash} "
+        f"nested_filename_backslash={nested_backslash}"
+    )
+    if has_crlf or key_backslash or nested_backslash:
+        print("❌ 规范化未通过，请勿提交该基线。", file=sys.stderr)
+        return 1
+    print("   下一步：git add .secrets.baseline（detect-secrets-hook 要求基线已暂存）")
     return 0
 
 
@@ -321,35 +392,7 @@ def main(argv: list[str] | None = None) -> int:
     exe = _find_detect_secrets()
     if args.check:
         return _check(exe)
-
-    baseline = _normalize(_scan(exe))
-
-    out = json.dumps(baseline, indent=2, ensure_ascii=False) + "\n"
-    # newline="\n" 强制 LF；utf-8 无 BOM。与 .gitattributes(.secrets.baseline eol=lf) 一致。
-    BASELINE.write_text(out, encoding="utf-8", newline="\n")
-
-    raw = BASELINE.read_bytes()
-    findings = sum(len(v) for v in baseline["results"].values())
-    has_crlf = b"\r\n" in raw
-    key_backslash = any("\\" in k for k in baseline["results"])
-    nested_backslash = any(
-        "\\" in str(item.get("filename", ""))
-        for lst in baseline["results"].values()
-        for item in lst
-        if isinstance(item, dict)
-    )
-    print(
-        f"✅ 已写入 {BASELINE.name}: {len(raw)} bytes, "
-        f"{findings} findings / {len(baseline['results'])} files"
-    )
-    print(
-        f"   自检: has_crlf={has_crlf} key_backslash={key_backslash} "
-        f"nested_filename_backslash={nested_backslash}"
-    )
-    if has_crlf or key_backslash or nested_backslash:
-        sys.exit("❌ 规范化未通过，请勿提交该基线。")
-    print("   下一步：git add .secrets.baseline（detect-secrets-hook 要求基线已暂存）")
-    return 0
+    return _write_baseline(_normalize(_scan(exe)))
 
 
 if __name__ == "__main__":

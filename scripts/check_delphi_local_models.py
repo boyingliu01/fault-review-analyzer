@@ -108,19 +108,36 @@ def _is_local(model: str) -> bool:
     return bool(_LOCAL_RE.match(model))
 
 
+def _active_profile_block(raw: dict) -> dict | None:
+    """`raw.profiles[raw.active_profile]`，不存在时返回 None。"""
+    profiles = raw.get("profiles") or {}
+    name = raw.get("active_profile")
+    if not isinstance(profiles, dict) or name not in profiles:
+        return None
+    return profiles.get(name) or {}
+
+
 def _seats_from_profile(raw: dict) -> tuple[str, list[tuple[str, str]]]:
     """从 profile 形状取席位。返回 (profile 名, [(席位, 模型), ...])。"""
-    profile_name = raw.get("active_profile")
-    profiles = raw.get("profiles") or {}
-    if not isinstance(profiles, dict) or profile_name not in profiles:
+    block = _active_profile_block(raw)
+    if block is None:
         return "", []
-    experts = (profiles.get(profile_name) or {}).get("experts") or {}
-    return str(profile_name), _pair_seats(experts)
+    return str(raw.get("active_profile")), _pair_seats(block.get("experts") or {})
 
 
 def _seats_from_flat(raw: dict) -> list[tuple[str, str]]:
     """从扁平形状取席位。"""
     return _pair_seats(raw.get("experts") or {})
+
+
+def _model_of(entry: object) -> str | None:
+    """取条目里的非空 model 字符串，否则 None。"""
+    if not isinstance(entry, dict):
+        return None
+    model = entry.get("model")
+    if isinstance(model, str) and model.strip():
+        return model.strip()
+    return None
 
 
 def _pair_seats(experts: object) -> list[tuple[str, str]]:
@@ -143,15 +160,51 @@ def _pair_seats(experts: object) -> list[tuple[str, str]]:
     """
     if not isinstance(experts, dict):
         return []
-    out: list[tuple[str, str]] = []
-    for seat in SEATS:
-        entry = experts.get(seat)
-        if not isinstance(entry, dict):
-            continue
-        model = entry.get("model")
-        if isinstance(model, str) and model.strip():
-            out.append((seat, model.strip()))
-    return out
+    pairs = ((seat, _model_of(experts.get(seat))) for seat in SEATS)
+    return [(seat, model) for seat, model in pairs if model is not None]
+
+
+def _experts_container(raw: dict) -> object:
+    """取出 `experts`（优先 active profile 内的，否则顶层的）。"""
+    profiles = raw.get("profiles")
+    profile_name = raw.get("active_profile")
+    if isinstance(profiles, dict) and isinstance(profile_name, str) and profile_name in profiles:
+        return (profiles.get(profile_name) or {}).get("experts")
+    return raw.get("experts")
+
+
+def _array_experts_hint() -> str:
+    return (
+        "`experts` 是**数组**，而 runner 要求**对象**。\n"
+        "     `delphi-external-review.cjs:157` 用 `Object.entries(profile.experts)`：\n"
+        '     数组会让下标（"0"/"1"/"2"）变成 role ⇒ 评审报\n'
+        "     `Missing required expert role: architecture.` 并退出 1。\n"
+        '     正确形状：`{"architecture": {"model": ...}, ...}`'
+    )
+
+
+def _missing_seats_hint(missing: list[str]) -> str:
+    return (
+        f"`experts` 缺少必需席位：{', '.join(missing)}。\n"
+        "     runner 的三个必需 role 是 architecture / technical / feasibility。"
+    )
+
+
+def _experts_shape_problem(experts: object) -> str | None:
+    """`experts` 形状/必需席位的问题描述；无问题返回 None。"""
+    if isinstance(experts, list):
+        return _array_experts_hint()
+    if not isinstance(experts, dict):
+        return f"`experts` 的类型是 {type(experts).__name__}，runner 要求 JSON 对象。"
+    return _missing_seats_problem(experts)
+
+
+def _missing_seats_problem(experts: dict) -> str | None:
+    """必需席位是否齐全；缺则返回提示。"""
+    missing = [s for s in SEATS if s not in experts]
+    if not missing:
+        return None
+    return _missing_seats_hint(missing)
 
 
 def _shape_problem(raw: dict) -> str | None:
@@ -162,37 +215,84 @@ def _shape_problem(raw: dict) -> str | None:
     席位模型**仍然全是本地**（我的模型白名单会判绿），但评审**根本跑不起来**。
     只查模型会让这种损坏溜过去，所以这里补一道形状检查。
     """
-    profiles = raw.get("profiles")
-    profile_name = raw.get("active_profile")
-
-    if isinstance(profiles, dict) and isinstance(profile_name, str) and profile_name in profiles:
-        experts = (profiles.get(profile_name) or {}).get("experts")
-    else:
-        experts = raw.get("experts")
-
+    experts = _experts_container(raw)
     if experts is None:
         return None  # 交给"未找到任何席位"那条报。
+    return _experts_shape_problem(experts)
 
-    if isinstance(experts, list):
-        return (
-            "`experts` 是**数组**，而 runner 要求**对象**。\n"
-            "     `delphi-external-review.cjs:157` 用 `Object.entries(profile.experts)`：\n"
-            '     数组会让下标（"0"/"1"/"2"）变成 role ⇒ 评审报\n'
-            "     `Missing required expert role: architecture.` 并退出 1。\n"
-            '     正确形状：`{"architecture": {"model": ...}, ...}`'
-        )
 
-    if not isinstance(experts, dict):
-        return f"`experts` 的类型是 {type(experts).__name__}，runner 要求 JSON 对象。"
+_SHAPE_FAIL_NOTE = "   （注：即使席位模型全是本地，这种配置也会让 Delphi 评审直接失败。）"
 
-    missing = [s for s in SEATS if s not in experts]
-    if missing:
-        return (
-            f"`experts` 缺少必需席位：{', '.join(missing)}。\n"
-            "     runner 的三个必需 role 是 architecture / technical / feasibility。"
-        )
+_NON_LOCAL_NOTE = [
+    "",
+    "   非本地模型会走网关的云端计费（2026-10-03 曾因 Claude Opus + GPT-5.5",
+    "   打穿 100 元/天配额，导致全平台无模型可用）。",
+    "   改为本地模型后重试，例如：",
+    "     architecture -> local-qwen3.8-flash",
+    "     technical    -> local-deepseek-v4-flash",
+    "     feasibility  -> local-qwen3.8-27b",
+]
 
-    return None
+
+def _load_config(path: Path) -> tuple[dict | None, list[str]]:
+    """读并解析配置文件；失败返回 (None, 报告行)。"""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        # 读不动 / 解析不了 ⇒ 无法证明它是安全的 ⇒ fail-closed。
+        return None, [f"❌ {path} 无法解析为 JSON：{exc}"]
+    if not isinstance(raw, dict):
+        return None, [f"❌ {path} 顶层不是 JSON 对象"]
+    return raw, []
+
+
+def _pick_seats(raw: dict) -> tuple[str, list[tuple[str, str]]]:
+    """取席位并标出形状来源（profile=… / flat / 空）。"""
+    profile_name, seats = _seats_from_profile(raw)
+    if seats:
+        return f"profile={profile_name}", seats
+    seats = _seats_from_flat(raw)
+    return ("flat" if seats else ""), seats
+
+
+def _seat_lines(seats: list[tuple[str, str]]) -> list[str]:
+    return [f"     {'✅' if _is_local(m) else '🔴'} {s:13s} {m}" for s, m in seats]
+
+
+def _offender_lines(offenders: list[tuple[str, str]]) -> list[str]:
+    lines = ["", f"❌ 有 {len(offenders)} 个席位指向非本地模型："]
+    lines += [f"     · {s} -> {m}{_cost_hint(m)}" for s, m in offenders]
+    return lines + _NON_LOCAL_NOTE
+
+
+def _shape_failure_lines(path: Path, problem: str) -> list[str]:
+    return [
+        f"❌ {path} 的结构 runner 无法执行：",
+        f"     {problem}",
+        "",
+        _SHAPE_FAIL_NOTE,
+    ]
+
+
+def _seats_or_problem(path: Path, raw: dict) -> tuple[str, list[tuple[str, str]], list[str] | None]:
+    """取 (shape, seats) 或返回失败行。第三项非 None 表示失败。"""
+    problem = _shape_problem(raw)
+    if problem is not None:
+        return "", [], _shape_failure_lines(path, problem)
+    shape, seats = _pick_seats(raw)
+    if not seats:
+        return "", [], [f"❌ {path} 未找到任何席位（既非 profile 形状也非 flat 形状）"]
+    return shape, seats, None
+
+
+def _render_seats(path: Path, shape: str, seats: list[tuple[str, str]]) -> tuple[bool, list[str]]:
+    """渲染席位清单；有非本地模型即判 False。"""
+    lines = [f"📋 {path}  [{shape}]"] + _seat_lines(seats)
+    offenders = [(s, m) for s, m in seats if not _is_local(m)]
+    if offenders:
+        return False, lines + _offender_lines(offenders)
+    lines.append(f"✅ {len(seats)} 个席位全部为本地模型")
+    return True, lines
 
 
 def check_config(path: Path) -> tuple[bool, list[str]]:
@@ -204,69 +304,56 @@ def check_config(path: Path) -> tuple[bool, list[str]]:
     if not path.exists():
         return True, [f"⏭️  {path} 不存在 —— 跳过（本机文件可选）"]
 
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        # 读不动 / 解析不了 ⇒ 无法证明它是安全的 ⇒ fail-closed。
-        return False, [f"❌ {path} 无法解析为 JSON：{exc}"]
-
-    if not isinstance(raw, dict):
-        return False, [f"❌ {path} 顶层不是 JSON 对象"]
+    raw, error = _load_config(path)
+    if raw is None:
+        return False, error
 
     # 先查"runner 能不能执行这个形状"，再查"席位是不是本地"（2026-10-17 第三次改写）。
     # 顺序有讲究：形状坏了的时候，席位模型可能仍然全是本地 —— 只查模型会判绿，
     # 而评审其实一次都跑不起来。
-    problem = _shape_problem(raw)
-    if problem is not None:
-        return False, [
-            f"❌ {path} 的结构 runner 无法执行：",
-            f"     {problem}",
-            "",
-            "   （注：即使席位模型全是本地，这种配置也会让 Delphi 评审直接失败。）",
-        ]
+    shape, seats, failure = _seats_or_problem(path, raw)
+    if failure is not None:
+        return False, failure
+    return _render_seats(path, shape, seats)
 
-    profile_name, seats = _seats_from_profile(raw)
-    shape = f"profile={profile_name}" if seats else ""
-    if not seats:
-        seats = _seats_from_flat(raw)
-        shape = "flat" if seats else ""
 
-    if not seats:
-        return False, [f"❌ {path} 未找到任何席位（既非 profile 形状也非 flat 形状）"]
-
-    offenders = [(seat, model) for seat, model in seats if not _is_local(model)]
-    lines = [f"📋 {path}  [{shape}]"]
-    for seat, model in seats:
-        mark = "✅" if _is_local(model) else "🔴"
-        lines.append(f"     {mark} {seat:13s} {model}")
-
-    if offenders:
-        lines.append("")
-        lines.append(f"❌ 有 {len(offenders)} 个席位指向非本地模型：")
-        for seat, model in offenders:
-            hint = _cost_hint(model)
-            lines.append(f"     · {seat} -> {model}{hint}")
-        lines.append("")
-        lines.append("   非本地模型会走网关的云端计费（2026-10-03 曾因 Claude Opus + GPT-5.5")
-        lines.append("   打穿 100 元/天配额，导致全平台无模型可用）。")
-        lines.append("   改为本地模型后重试，例如：")
-        lines.append("     architecture -> local-qwen3.8-flash")
-        lines.append("     technical    -> local-deepseek-v4-flash")
-        lines.append("     feasibility  -> local-qwen3.8-27b")
-        return False, lines
-
-    lines.append(f"✅ {len(seats)} 个席位全部为本地模型")
-    return True, lines
+_ANTHROPIC_MARKERS = ("claude", "opus", "sonnet", "haiku")
+_OVERSEAS_RE = re.compile(r"gpt-\d|gemini|grok")
 
 
 def _cost_hint(model: str) -> str:
     """给已知的海外贵模型族加一句成本提示（纯提示，不影响判据）。"""
     low = model.lower()
-    if "claude" in low or "opus" in low or "sonnet" in low or "haiku" in low:
+    if any(m in low for m in _ANTHROPIC_MARKERS):
         return "   ← Anthropic 系（最贵档）"
-    if re.search(r"gpt-\d", low) or "gemini" in low or "grok" in low:
+    if _OVERSEAS_RE.search(low):
         return "   ← 海外商业模型"
     return ""
+
+
+def _warn_legacy_local_config(explicit_config: bool) -> None:
+    """子目录副本提示（用户口径：子目录不该有 Delphi config，统一读全局）。
+
+    只在用默认路径检查时才提，显式 --config 时说明调用方就是冲着它去的。
+    """
+    if explicit_config or not LEGACY_LOCAL_CONFIG.exists():
+        return
+    print()
+    print(f"⚠️  发现子目录 Delphi 配置：{LEGACY_LOCAL_CONFIG}")
+    print("   按全局唯一事实源口径，这份**不应存在**（配置应读")
+    print(f"   {GLOBAL_CONFIG}）。")
+    print("   xp-gate 的 DSH 插件按会话 cwd 找配置 ⇒ 子目录副本会随目录切换而改变")
+    print("   席位模型，是 2026-10-03 配额事故的温床。请删除或改用全局那份。")
+
+
+def _check_paths(paths: list[Path]) -> bool:
+    """逐个检查并打印报告行；全部通过返回 True。"""
+    all_ok = True
+    for path in paths:
+        ok, lines = check_config(path)
+        print("\n".join(lines))
+        all_ok = all_ok and ok
+    return all_ok
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -282,22 +369,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     paths = [Path(p) for p in args.config] if args.config else list(DEFAULT_CONFIGS)
-
-    all_ok = True
-    for path in paths:
-        ok, lines = check_config(path)
-        print("\n".join(lines))
-        all_ok = all_ok and ok
-
-    # 子目录副本提示（用户口径：子目录不该有 Delphi config，统一读全局）。
-    # 只在用默认路径检查时才提，显式 --config 时说明调用方就是冲着它去的。
-    if args.config is None and LEGACY_LOCAL_CONFIG.exists():
-        print()
-        print(f"⚠️  发现子目录 Delphi 配置：{LEGACY_LOCAL_CONFIG}")
-        print("   按全局唯一事实源口径，这份**不应存在**（配置应读")
-        print(f"   {GLOBAL_CONFIG}）。")
-        print("   xp-gate 的 DSH 插件按会话 cwd 找配置 ⇒ 子目录副本会随目录切换而改变")
-        print("   席位模型，是 2026-10-03 配额事故的温床。请删除或改用全局那份。")
+    all_ok = _check_paths(paths)
+    _warn_legacy_local_config(args.config is None)
 
     print()
     if all_ok:
