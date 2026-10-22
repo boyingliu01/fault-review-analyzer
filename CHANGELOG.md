@@ -4,6 +4,83 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.10] - 2026-10-23
+
+### refactor(src): 开始清 `src/`，先拿 3 个"只超 1"的文件热身
+
+上一轮结束时 `scripts/` 里"有测试保护"的文件已全部清零，剩下 29 个脚本全无测试
+（等你定夺"补测试 / 删 / 手工验证"）。本轮改走**风险更低的那一半**：`src/` 是
+生产代码，有 91% 覆盖率兜底，改错了测试会红。
+
+| 文件 | 清理前 | 现状 |
+|---|---|---|
+| `src/analyzer/duplicate/reuser.py` | 1 个函数 CCN 6 | **0** |
+| `src/analyzer/handlers/fetch.py` | 1 个函数 CCN 6 | **0** |
+| `src/api/routes/clusters.py` | 1 个函数 CCN 6 | **0** |
+
+- `reuser.py`：`apply_reused_conclusion` 拆出 `_reuse_audit` / `_merge_deep_root_causes`。
+  后者保留了"主单无深度结论时不写该键"的原语义（改成无条件赋值会凭空造出
+  `deep_root_causes: None`，属于行为变更，已避免）。
+- `fetch.py`：`fetch_task` 拆出 `_load_cached` / `_save_cached` / `_try_cache`。
+- `clusters.py`：`get_cluster_detail` 拆出 `_to_task_info` / `_cached_cluster` /
+  `_detail_failed`。
+
+### 🔴 编辑时把路由装饰器"贴错了函数"
+
+替换 `get_cluster_detail` 时我从 `async def get_cluster_detail(` 开始匹配，
+没包含它上方那段 `@router.get("/clusters/{cluster_id}", ...)`，结果装饰器留在了
+新插到它前面的 `_to_task_info` 上。
+
+后果：`GET /clusters/{cluster_id}` 实际指向 `_to_task_info`，FastAPI 把
+`cluster_id` 当成缺少的查询参数 ⇒ 一律 **422**（不是 404）。
+
+测试当场抓住：`test_not_found` 期望 404 实得 422。**这条测试的价值就在于此**——
+`assert response.status_code == 404` 这种"具体值"断言，比
+`assert response.status_code != 200` 强得多，它把"走进了错误的处理器"也一并锁住。
+
+**教训**：用文本匹配替换一个带装饰器的函数时，替换锚点必须**从装饰器那一行开始**，
+否则装饰器会被"留给"别人。改完应立刻跑该文件的测试，而不是攒到最后。
+
+### 还修了一个真实存在的测试隔离缺陷（不是并行噪声）
+
+全量跑时 `tests/api/test_config_gate.py::test_clusters_list_is_available` 反复偶发失败，
+它断言 `total_clusters == 0`。前几轮我把这判成"xdist 并行资源竞争"——**这个判断是错的**。
+
+实测根因：`tests/api/routes/test_clusters.py` 最后一个测试
+`test_unexpected_error_is_redacted_from_response_and_logs` 把模块级可变状态
+`src.api.routes.clusters._cluster_cache` 设成 `{42: {...}}` 且**不恢复**。同进程随后
+跑 `test_config_gate` 时就读到残留缓存。直接复现：
+
+```python
+cluster_routes._cluster_cache = {42: {"tasks": ["SENTINEL"]}}
+client.get("/clusters").json()  # => {'total_clusters': 1, ...}   断言失败
+```
+
+处置：在 `no_cloud_credentials` fixture 里 `monkeypatch.setattr(cluster_routes,
+"_cluster_cache", {})`。"没有云凭据的空系统"本就该是空缓存，这才是该 fixture 应表达的
+前置状态，而不是迁就别的测试留下的脏数据。
+
+**教训**：反复偶发的测试不能记成"噪声"就放过。`xdist` 按文件分发，同进程内的
+**模块级可变状态**是最常见的跨测试污染源；修法是让**读者**声明自己的前置状态，
+而不是要求所有**写者**自觉清理。
+
+### 等价比对证据
+
+| 目标 | 覆盖情形 | 结果 |
+|---|---|---|
+| `reuser.apply_reused_conclusion` | 主单 6 种形态（full / 无 deep / deep=None / deep={} / 无 urId / 空记录） | 34 行输出**逐字节相同** |
+| `FetchHandler.fetch_task` | 5 种缓存×API 组合（命中/未命中/禁用缓存/无 API/两者皆无） | 同上（含 cache 读写调用轨迹、api 调用轨迹） |
+| `clusters.get_cluster_detail` | 7 条响应路径（正常×4 / 404 / 500 / 非法数据） | 同上（含状态码与响应体全文） |
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 277 | **274** |
+| 涉及文件 | 93 | **90** |
+| 累计超标量 Σ(CCN−5) | 1679 | **1676** |
+| `src/` 超标文件 | 64 | **61** |
+
 ## [0.10.9] - 2026-10-22
 
 ### refactor(scripts): 最后 3 个"有测试保护"的 scripts 文件清零

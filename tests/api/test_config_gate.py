@@ -90,6 +90,13 @@ def no_cloud_credentials(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Iterator[
         original_init(self, *args, **kwargs)
 
     monkeypatch.setattr(ConfigManager, "__init__", _init)
+    # 聚类路由读的是模块级可变状态 `_cluster_cache`，`tests/api/routes/test_clusters.py`
+    # 与 `tests/api/test_gap_fixes.py` 都会直接改写它。本文件断言
+    # `total_clusters == 0`，若不隔离，全量跑时会读到别的测试残留的缓存而偶发失败。
+    # 这里显式钉成空缓存（这才是"没有云凭据的空系统"应有的状态）。
+    import src.api.routes.clusters as cluster_routes
+
+    monkeypatch.setattr(cluster_routes, "_cluster_cache", {})
     yield
 
 

@@ -13,6 +13,25 @@ from typing import Any
 from src.analyzer.duplicate.detector import RelatedPair  # noqa: TC001
 
 
+def _reuse_audit(master_rec: dict[str, Any], pair: RelatedPair) -> dict[str, Any]:
+    """conclusion_review.reused_from 的审计字段（主单号、来源、证据、时间）。"""
+    return {
+        "master_urId": master_rec.get("urId") or pair.master_id,
+        "source": pair.source,
+        "title_sim": pair.title_sim,
+        "desc_sim": pair.desc_sim,
+        "diff_sim": pair.diff_sim,
+        "reused_at": datetime.now().isoformat(timespec="seconds"),
+    }
+
+
+def _merge_deep_root_causes(out: dict[str, Any], master_rec: dict[str, Any]) -> None:
+    """主单有深度结论时才带过来（缺省时不写该键，避免凭空多出 None 字段）。"""
+    deep = master_rec.get("deep_root_causes")
+    if deep:
+        out["deep_root_causes"] = copy.deepcopy(deep)
+
+
 def apply_reused_conclusion(
     slave_rec: dict[str, Any],
     master_rec: dict[str, Any],
@@ -32,15 +51,7 @@ def apply_reused_conclusion(
     out["root_causes"] = copy.deepcopy(master_rec.get("root_causes") or [])
     out["improvements"] = copy.deepcopy(master_rec.get("improvements") or [])
     review = copy.deepcopy(master_rec.get("conclusion_review") or {})
-    review["reused_from"] = {
-        "master_urId": master_rec.get("urId") or pair.master_id,
-        "source": pair.source,
-        "title_sim": pair.title_sim,
-        "desc_sim": pair.desc_sim,
-        "diff_sim": pair.diff_sim,
-        "reused_at": datetime.now().isoformat(timespec="seconds"),
-    }
+    review["reused_from"] = _reuse_audit(master_rec, pair)
     out["conclusion_review"] = review
-    if master_rec.get("deep_root_causes"):
-        out["deep_root_causes"] = copy.deepcopy(master_rec["deep_root_causes"])
+    _merge_deep_root_causes(out, master_rec)
     return out
