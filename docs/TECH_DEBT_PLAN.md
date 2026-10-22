@@ -9,21 +9,26 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **277** |
-| 涉及文件 | **93** |
-| 累计超标量 Σ(CCN−5) | **1679** |
-| `src/` | 204 个函数 / 64 个文件 |
-| `scripts/` | 73 个函数 / 29 个文件 |
-| 有测试保护的文件 | 61 / 93（**32 个无测试**） |
+| 超标函数（CCN > 5） | **274** |
+| 涉及文件 | **90** |
+| 累计超标量 Σ(CCN−5) | **1676** |
+| `src/` | 201 个函数 / 61 个文件 |
+| `scripts/` | 73 个函数 / 29 个文件（**全部无测试**） |
+| 有测试保护的文件 | 58 / 90（**32 个无测试**） |
 
-> 起点是 331 / 112。已清零（12 个文件）：`ccn_debt_report.py`、`check_alignment_evidence.py`、
-> `build_delivery_tree.py`、`parse_standards.py`、`scan_zero_reader_assets.py`、
-> `analyze_faults.py`、`gen_standards_provenance.py`、`generate_alignment_report.py`、
-> `verify_ci_locally.py`、`align_duplicate_conclusions.py`、`regenerate_improvements.py`、
-> `rerun_conclusions.py`。
+> 起点是 331 / 112。已清零（15 个文件）：
+> `scripts/` — `ccn_debt_report.py`、`check_alignment_evidence.py`、`build_delivery_tree.py`、
+> `parse_standards.py`、`scan_zero_reader_assets.py`、`analyze_faults.py`、
+> `gen_standards_provenance.py`、`generate_alignment_report.py`、`verify_ci_locally.py`、
+> `align_duplicate_conclusions.py`、`regenerate_improvements.py`、`rerun_conclusions.py`；
+> `src/` — `analyzer/duplicate/reuser.py`、`analyzer/handlers/fetch.py`、`api/routes/clusters.py`。
 >
 > ✅ **`scripts/` 中"有测试保护"的文件已全部清零**——剩余 29 个脚本文件全部无测试，
 > 需要先决定"补测试 / 直接删 / 接受手工验证"。
+>
+> 🔄 **当前策略（2026-10-23 起）**：`scripts/` 无测试文件挂起待决策，
+> 优先推进 `src/`（生产代码，有 91% 覆盖率兜底）。建议**从"只超 1~2"的文件往上做**，
+> 单批风险低、易做等价性比对。
 >
 > ⚠️ **"无测试"口径在 2026-10-22 修正过**：此前看板用裸文本正则取测试引用面，被
 > `tests/test_scripts_type_scope.py` 的 docstring 骗过，把 `analyze_faults.py` 等
@@ -148,6 +153,38 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-22 | P1-d(1) | `align_duplicate_conclusions.py` 2 → 0；真实 output/ 全量输出相同 |
 | 2026-10-22 | P1-d(2) | `regenerate_improvements.py` 1 → 0；合成数据输出相同 |
 | 2026-10-22 | P1-d(3) | `rerun_conclusions.py` 2 → 0；三口径统计与落盘清单相同 |
+| 2026-10-23 | P2-a(1) | `reuser.py`、`fetch.py`、`clusters.py` 各 1 → 0；34 行行为快照相同 |
+
+### 实测教训：替换带装饰器的函数，锚点要从装饰器那行开始
+
+`get_cluster_detail` 上方有 `@router.get("/clusters/{cluster_id}", ...)`。我用
+`async def get_cluster_detail(` 作替换锚点，**装饰器没被包含**，于是它留在了
+新插到前面的 `_to_task_info` 上 —— 路由指向了辅助函数，`GET /clusters/{id}` 一律
+**422**（`cluster_id` 被当成缺失的查询参数）。
+
+抓住它的是一条具体值断言：`assert response.status_code == 404`（实得 422）。
+若当初写成 `!= 200`，这个缺陷会以"500 或 422 都算过"的形式溜过去。
+
+**规则**：
+1. 替换/移动函数时，锚点从**它上方的第一个装饰器**开始。
+2. 断言状态码用**具体值**，不用 `!= 2xx`。
+3. 改完立刻跑该文件的测试，别攒到最后一批。
+
+### 实测教训：反复偶发的测试不要判成"并行噪声"
+
+`test_clusters_list_is_available` 断言 `total_clusters == 0`，全量跑时反复偶发失败。
+我连续两轮判成"xdist 并行资源竞争"，**是错的**。
+
+真因：同文件同进程的另一个测试把模块级状态
+`src.api.routes.clusters._cluster_cache` 设成 `{42: ...}` 且不恢复。
+一行脚本即可复现：残留后 `GET /clusters` 返回 `total_clusters: 1`。
+
+**规则**：
+1. `xdist` 按**文件**分发，同进程内的**模块级可变状态**是最常见的跨测试污染。
+2. 修法让**读者**声明前置状态（`monkeypatch.setattr(..., {})`），而不是要求所有
+   写者自觉清理——写者会越来越多，读者只有一处。
+3. "偶发"若与执行顺序相关，就是确定性缺陷，必须定位到具体顺序。
+
 
 ### 🔴 最贵的一课：降低 CCN 的动作本身会引入缺陷
 
