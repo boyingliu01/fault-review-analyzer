@@ -4,6 +4,71 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.5] - 2026-10-22
+
+### fix(scripts): 债务看板把 gitignored 草稿区算进了技术债
+
+`scan()` 之前让 lizard 自己走目录，于是 `scripts/temp/` 被计入债务。而
+`scripts/temp/` 是 **gitignored 草稿区**（`.gitignore:107`，实测 34 个文件、
+`git ls-files` **0 个被跟踪**）。
+
+这比"数字不准"更严重：技术债总量里混进了**从不提交、不会进 CI、也永远不会被
+Gate 3 拦下**的文件，优先级排序跟着错。Gate 3 只看改动文件，改动文件必然是跟踪
+文件 ⇒ **债务的正确全集 = git 跟踪的 .py**，不是"目录下所有 .py"。
+
+改为先用 `git ls-files -z` 取清单再喂给 lizard；非 git 仓库时退回原行为（不静默返回空，
+否则会把债务谎报成 0）。加 2 条测试锁住，其中一条断言 `scripts/temp/` 不出现在结果里。
+
+实测这一改让虚高的数字回落：**6 个函数 / 6 个文件**。
+
+### refactor(scripts): `parse_standards.py` 降 0（3 个超标函数，最高 CCN 43）
+
+这是目前 `scripts/` 里单函数复杂度最高的文件，也是规范库的唯一解析器。
+
+| 函数 | 清理前 | 处理 |
+|---|---|---|
+| `parse_security_standards` | **CCN 43** | 拆成 11 个单一职责函数：`_sec_start_index` / `_sec_section` / `_sec_candidate` / `_sec_step` / `_sec_reject` / `_sec_is_faq` / `_sec_title` / `_sec_can_join` / `_sec_description` / `_sec_window` / `_sec_collect` / `_sec_take` / `_sec_pick` / `_sec_rule` |
+| `parse_java_standards` | CCN 19 | 拆成 `_java_step` / `_java_rule` / `_java_content` / `_java_stops_content` / `_java_subsection` / `_first_time` |
+| `_join_multiline_title` | CCN 10 | 拆成 `_needs_join` / `_join_one` + 常量 `_TITLE_CONT_ENDINGS` |
+
+#### 行为等价性：用真实规范库 8361 行证明，不是只看单元测试
+
+单元测试的样本是 6 条 java + 4 条 security，**样本太小，不足以证明解析器等价**。
+所以另做端到端对比：用 `git stash` 取重构前的版本，两边各解析一次
+`docs/规范库内容.txt`（8361 行）的**完整输出**并落盘比较：
+
+| 对比项 | 重构前 | 重构后 |
+|---|---|---|
+| java 规则数 | 132 | 132 |
+| security 规则数 | 40 | 40 |
+| 输出字节数 | 94294 | 94294 |
+| **SHA256** | `e1c58f9d...` | `e1c58f9d...` |
+
+**逐字节相同。**
+
+#### 拆分中确认的两处"看着像分歧、实则等价"
+
+1. **`subcategory` 的兜底分支根本不可达。** 旧码在 `major_num not in SECURITY_SECTION_MAP`
+   时用 `current_section_name` 兜底，但实测映射表键集 **恰好等于** 允许范围
+   `{5..11}`，差集为空 ⇒ 该 else 分支不可达。所以删掉 `current_section_name` 这项状态是安全的。
+2. **range 边界改写等价。** `i+1+consumed .. i+15+consumed` 与
+   `start .. start+14`（`start=i+1+consumed`）逐个下标验证相同。
+
+#### 一个必须说明的既存事实（不是本次引入的）
+
+`java_coding_standards.json` 入库 **143** 条，而当前解析器重跑只得 **132** 条。
+这个差异在 `git stash` 前（即未重构的 HEAD 版本）**一模一样**，是 CLAUDE.md 已记录的
+#63 结论——入库那份出自更早的"直接吃 PDF 文本层"的管道。
+本次重构**没有**改变任何一条解析结果，也没有试图掩盖这个差异。
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 319 | **309** |
+| 涉及文件 | 109 | **101** |
+| 累计超标量 Σ(CCN−5) | 2021 | **1888** |
+
 ## [0.10.4] - 2026-10-22
 
 ### fix(scripts): 债务看板漏认「脚本 subprocess 式」测试引用

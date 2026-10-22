@@ -134,6 +134,27 @@ class TestTestFaceRecognisesSubprocessStyle:
         assert "gen_standards_provenance" not in report._referenced_names(body)
 
 
+class TestScopeIsGitTrackedFilesOnly:
+    """债务全集必须是「git 跟踪的 .py」，不是「目录下所有 .py」。
+
+    `scripts/temp/` 是 gitignored 草稿区（实测 34 个文件、0 个被跟踪）。lizard 走目录
+    会把它们算进债务 -> 技术债总量里混进从不提交、不会进 CI、也不会被 Gate 3 拦下的文件。
+    实测这一条让总数虚高 6 个函数 / 6 个文件。
+    """
+
+    def test_gitignored_scratch_area_is_excluded(self):
+        files = report._tracked_py(["scripts"])
+        assert files, "应当扫到跟踪的脚本"
+        assert not [f for f in files if f.startswith("scripts/temp/")], (
+            "scripts/temp/ 是 gitignored 草稿区，不得计入债务"
+        )
+
+    def test_untracked_path_yields_empty_list(self):
+        """精确到不存在的路径时返回空，而不是回退去扫整个目录。"""
+        assert report._git_ls_files(["scripts/__no_such_file__.py"]) == []
+        assert report._tracked_py(["scripts/__no_such_file__.py"]) == []
+
+
 def _run(args: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(SCRIPT), *args],

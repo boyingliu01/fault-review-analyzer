@@ -109,10 +109,43 @@ def parse_warnings(stdout: str) -> list[Entry]:
     return entries
 
 
+def _git_ls_files(targets: list[str]) -> list[str] | None:
+    """`git ls-files -z` 的跟踪文件清单；不是 git 仓库时返回 None。"""
+    proc = subprocess.run(
+        ["git", "ls-files", "-z", "--", *targets],
+        capture_output=True,
+        cwd=REPO_ROOT,
+        timeout=300,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    return [p.decode("utf-8", errors="replace") for p in proc.stdout.split(b"\0") if p]
+
+
+def _tracked_py(targets: list[str]) -> list[str]:
+    """把目录展开成 **git 跟踪的** .py 文件清单。
+
+    ## 为什么必须按 git 索引取文件，而不是让 lizard 自己走目录
+
+    `scripts/temp/` 是 gitignored 草稿区（`.gitignore:107`，实测 34 个文件、0 个被跟踪）。
+    lizard 走目录会把它算进债务，于是"技术债总量"里混进了根本没有提交、也不会进 CI、
+    更不会被 Gate 3 拦下的文件——数字虚高，优先级也跟着错。Gate 3 只看改动文件，
+    改动文件必然是跟踪文件，所以**债务的正确全集 = 跟踪文件**。
+    """
+    listed = _git_ls_files(targets)
+    if listed is None:
+        return list(targets)  # 不是 git 仓库时退回原行为，不静默返回空
+    return [f for f in listed if f.endswith(".py")]
+
+
 def scan(targets: list[str]) -> list[Entry]:
     """跑 lizard，只取 Warnings 区块内的行。"""
+    files = _tracked_py(targets)
+    if not files:
+        return []
     proc = subprocess.run(
-        [find_lizard(), "-C", str(THRESHOLD), *targets],
+        [find_lizard(), "-C", str(THRESHOLD), *files],
         capture_output=True,
         text=True,
         cwd=REPO_ROOT,
