@@ -4,6 +4,108 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.6] - 2026-10-22
+
+### refactor(scripts): `scan_zero_reader_assets.py` 13 → 8 个超标函数（进行中）
+
+零读者资产扫描器，782 行、13 个超标函数，是 `scripts/` 里超额量最大的文件。
+本批先清掉 5 个（含 CCN 16、14、12 各一个），剩余 8 个留待下批。
+
+| 函数 | 清理前 | 处理 |
+|---|---|---|
+| `_name_tokens` | CCN 9 | 抽 `_node_tokens` / `_alias_tokens`（按节点类型取值） |
+| `_bound_names` | CCN 16 | 抽 `_node_bound` + 派发表 `_BOUND_RULES`，及 `_targets` / `_arg_names` / `_def_names` / `_alias_bound` / `_assign_bound` / `_withitem_bound` / `_except_bound` / `_names_of` / `_target_of` |
+| `_resolve_import` | CCN 14 | 抽 `_relative_anchor` / `_join_module` / `_import_base` / `_symbol_paths` / `_from_import_evidence` |
+| `_launch_evidence_files` | CCN 12 | 抽 `_all_tracked_files` / `_rglob_tracked` / `_git_all_files` / `_under_prefix` / `_is_launch_evidence` |
+| `_entry_point_modules` | CCN 9 | 抽 `_has_main_guard` / `_launch_mentions` |
+| `_mentions` | CCN 7 | 抽 `_is_whole_word_hit` / `_touches_identifier` |
+| `_imported_modules` | CCN 7 | 抽 `_import_roots` |
+| `_root_py_files` | CCN 7 | 抽 `_is_root_level` |
+
+`_bound_names` 的处理值得一提：拆成 if/elif 后仍是 CCN 11（每个 `isinstance` 都算一个分支），
+所以改用**派发表** `_BOUND_RULES`——每加一种 AST 节点只需加一行，复杂度不再随节点种类增长。
+
+### 行为等价性：每次改动后都重跑扫描器并比对输出
+
+这个扫描器是 Gate 的一部分，判错的后果是"把有读者的资产报成零读者"（进而误删）。
+所以每做一步重构都完整跑一次 `--json` 并与基线比对，**7 次改动、7 次输出 SHA256 全部相同**：
+
+```
+zr_before  42240 字节  3858274df248afc2
+zr_nowB    42240 字节  3858274df248afc2
+```
+
+### 过程中犯的两个错（已修正，记录以免重犯）
+
+1. **`_node_bound` 派发表初版引用了不存在的 `_targets_target`**，且 `Final[tuple[tuple[type, Any], ...]]`
+   的类型标注让 mypy 报 `Incompatible types in assignment`。改成 `Callable[[Any], set[str]]` 的
+   具名别名 `_BoundRule` 后通过。
+2. **删重复定义时删多了。** `_resolve_import` 一度有两份定义（mypy `no-redef`），用脚本删掉第一份时
+   把紧随其后的 `_ImportEvidence` / `_symbol_paths` / `_from_import_evidence` 一并删了，
+   导致 `F821 Undefined name`。教训：按行号区间批量删除前，必须确认区间边界属于要删的那一块。
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 309 | **304** |
+| 涉及文件 | 101 | 101 |
+| 累计超标量 Σ(CCN−5) | 1888 | **1847** |
+
+### refactor(scripts): `scan_zero_reader_assets.py` 13 → 0（全部清零）
+
+零读者资产扫描器，782 行、13 个超标函数，是 `scripts/` 里超额量最大的文件。
+
+| 函数 | 清理前 | 处理 |
+|---|---|---|
+| `_name_tokens` | CCN 9 | 抽 `_node_tokens` / `_alias_tokens` / `_str_constant`（按节点类型取值） |
+| `_bound_names` | CCN 16 | 抽 `_node_bound` + 派发表 `_BOUND_RULES`，及 `_targets` / `_arg_names` / `_def_names` / `_alias_bound` / `_assign_bound` / `_withitem_bound` / `_except_bound` / `_names_of` / `_target_of` |
+| `_resolve_import` | CCN 14 | 抽 `_relative_anchor` / `_join_module` / `_import_base` / `_symbol_paths` / `_from_import_evidence` |
+| `_launch_evidence_files` | CCN 12 | 抽 `_all_tracked_files` / `_rglob_tracked` / `_git_all_files` / `_under_prefix` / `_is_launch_evidence` |
+| `_entry_point_modules` | CCN 9 | 抽 `_has_main_guard` / `_launch_mentions` / `_guard_modules` |
+| `_mentions` | CCN 7 | 抽 `_is_whole_word_hit` / `_touches_identifier` |
+| `_imported_modules` | CCN 7 | 抽 `_import_roots` |
+| `_root_py_files` | CCN 7 | 抽 `_is_root_level` / `_local_root_py` |
+| `scan_dead_modules` | CCN 15 | 抽 `_audited_definitions` / `_scan_one_module` / `_dead_module_candidate` / `_dead_module_finding` / `_dead_module_hint` / `_is_dead_module` / `_dead_symbols_of` / `_dead_symbol_finding` |
+| `_render` | CCN 11 | 抽 `_section` / `_dead_module_block` / `_stale_block` / `_dead_symbol_block` / `_orphan_block` / `_ledger_line` |
+| `_known_modules_still_dead` | CCN 7 | 抽 `_still_dead_entry` |
+| `_import_reason` | CCN 6 | 抽 `_symbol_hit` |
+| `main` | CCN 6 | 抽 `_build_parser` / `_result_json` |
+
+`_bound_names` 值得一提：拆成 if/elif 后仍是 CCN 11（每个 `isinstance` 都算一个分支），
+所以改用**派发表** `_BOUND_RULES`——每加一种 AST 节点只需加一行，复杂度不再随节点种类增长。
+
+### 行为等价性：13 次改动，13 次输出完全一致
+
+这个扫描器是 Gate 的一部分，判错的后果是"把有读者的资产报成零读者"（进而误删）。
+所以每做一步重构都完整跑一次并与基线比对，**JSON 与文本两种输出都逐字节相同**：
+
+```
+--json :  42240 字节  3858274df248afc2   （13 次改动，全部相同）
+文本    :   8350 字节  ee220958ef68fb9c   （重构前后相同）
+```
+
+### 这次踩到的坑（已修正，记录以免重犯）
+
+1. **Gate 3 按整文件判定 ⇒ 部分清理无法提交。** 我先清了 5 个函数就想提交，被
+   `❌ BLOCKED - 8 functions with CCN > 5 found` 拦下。这是门禁的**正确**行为，也说明
+   本计划的"清理单位是文件"不只是建议——中途产物根本进不了版本库。
+2. **`_node_bound` 派发表初版引用了不存在的 `_targets_target`**，且
+   `Final[tuple[tuple[type, Any], ...]]` 让 mypy 报 `Incompatible types in assignment`。
+   改成具名别名 `_BoundRule = tuple[tuple[type[ast.AST], ...], Callable[[Any], set[str]]]` 后通过。
+3. **按行号批量删除时删多了。** `_resolve_import` 一度有两份定义（mypy `no-redef`），
+   用脚本删第一份时把紧随其后的 `_ImportEvidence` / `_symbol_paths` / `_from_import_evidence`
+   一并删了，导致 `F821`。教训：按行号区间删除前必须确认区间边界属于要删的那一块。
+4. **替换循环体后残留了旧语句**（`scan_dead_modules` 末尾多出两行），被 ruff/mypy 抓出。
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 309 | **296** |
+| 涉及文件 | 101 | **100** |
+| 累计超标量 Σ(CCN−5) | 1888 | **1824** |
+
 ## [0.10.5] - 2026-10-22
 
 ### fix(scripts): 债务看板把 gitignored 草稿区算进了技术债

@@ -67,9 +67,10 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[1]
 
@@ -271,11 +272,20 @@ def _test_py_files() -> list[str]:
     return _git_ls_files("tests/*.py", "tests/**/*.py")
 
 
+def _is_root_level(path: str) -> bool:
+    return "/" not in path and "\\" not in path
+
+
+def _local_root_py() -> list[str]:
+    """合成仓库：直接列根目录下的 .py 文件。"""
+    return sorted(p.name for p in REPO_ROOT.glob("*.py") if p.is_file())
+
+
 def _root_py_files() -> list[str]:
     """仓库根目录直属的 tracked .py（git ls-files 通配不跨 `/`，故 `*.py` 即根目录）。"""
     if _in_synthetic_repo():
-        return sorted(p.name for p in REPO_ROOT.glob("*.py") if p.is_file())
-    return [p for p in _git_ls_files("*.py") if "/" not in p and "\\" not in p]
+        return _local_root_py()
+    return [p for p in _git_ls_files("*.py") if _is_root_level(p)]
 
 
 def _read(rel: str) -> str:
@@ -323,6 +333,32 @@ def _public_definitions(rel: str) -> list[str]:
     return list(dict.fromkeys(names))
 
 
+def _alias_tokens(node: ast.alias) -> set[str]:
+    """一条 import 引入的名字（末段 + 别名）。"""
+    names = {node.name.split(".")[-1]}
+    if node.asname:
+        names.add(node.asname)
+    return names
+
+
+def _str_constant(node: ast.Constant) -> set[str]:
+    """字符串常量的值（`__all__` 里的字符串 / `getattr(x, "name")` 这类间接引用）。"""
+    return {node.value} if isinstance(node.value, str) else set()
+
+
+def _node_tokens(node: ast.AST) -> set[str]:
+    """单个 AST 节点贡献的标识符（不认识则空集）。"""
+    if isinstance(node, ast.Name):
+        return {node.id}
+    if isinstance(node, ast.Attribute):
+        return {node.attr}
+    if isinstance(node, ast.alias):
+        return _alias_tokens(node)
+    if isinstance(node, ast.Constant):
+        return _str_constant(node)
+    return set()
+
+
 def _name_tokens(text: str) -> set[str]:
     """文件里出现过的**标识符**集合。
 
@@ -330,23 +366,13 @@ def _name_tokens(text: str) -> set[str]:
     名字算成引用——`__init__.py` 的 `__all__` 与 docstring 里刚好都写着这些名字，
     正是它们让"零引用"这件事看起来不成立（#43 的实际形态）。
     """
-    tokens: set[str] = set()
     try:
         tree = ast.parse(text)
     except SyntaxError:
-        return tokens
+        return set()
+    tokens: set[str] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Name):
-            tokens.add(node.id)
-        elif isinstance(node, ast.Attribute):
-            tokens.add(node.attr)
-        elif isinstance(node, ast.alias):
-            tokens.add(node.name.split(".")[-1])
-            if node.asname:
-                tokens.add(node.asname)
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            # `__all__` 里的字符串 / `getattr(x, "name")` 这类间接引用
-            tokens.add(node.value)
+        tokens |= _node_tokens(node)
     return tokens
 
 
@@ -379,9 +405,50 @@ class ReaderEvidence:
     entry_points: set[str]  # 进程入口模块：不由 import 抵达，"无 import 读者"对它们不成立
 
 
-def _resolve_import(
-    rel: str, node: ast.Import | ast.ImportFrom
-) -> tuple[set[str], set[tuple[str, str]]]:
+def _relative_anchor(pkg: str, level: int) -> str:
+    """相对导入的锚点包路径（`level=1` 就是当前包，`level=2` 上跳一层）。"""
+    parts = pkg.split(".") if pkg else []
+    climb = level - 1
+    if climb >= len(parts):
+        return ""
+    return ".".join(parts[: len(parts) - climb])
+
+
+def _join_module(anchor: str, module: str | None) -> str:
+    """把锚点与模块名合成绝对路径（任一为空时取另一个）。"""
+    if module and anchor:
+        return f"{anchor}.{module}"
+    return module or anchor
+
+
+def _import_base(rel: str, node: ast.ImportFrom) -> str:
+    """一条 `ImportFrom` 的基准模块路径（绝对导入原样，相对导入按包锚定）。"""
+    if node.level == 0:
+        return node.module or ""
+    pkg = _module_path_of(rel).rpartition(".")[0]  # `src/rules/engine.py` → `src/rules`
+    return _join_module(_relative_anchor(pkg, node.level), node.module)
+
+
+_ImportEvidence = tuple[set[str], set[tuple[str, str]]]
+
+
+def _symbol_paths(base: str, alias_names: list[str]) -> _ImportEvidence:
+    """`from X import a, b` 的符号面：登记 (base, a) 对，src. 下再登记 a 作子模块路径。"""
+    syms = {(base, name) for name in alias_names}
+    if not base.startswith("src."):
+        return {base}, syms
+    return {base} | {f"{base}.{name}" for name in alias_names}, syms
+
+
+def _from_import_evidence(rel: str, node: ast.ImportFrom) -> _ImportEvidence:
+    """`from ... import ...` 的证据（基准路径 + 符号面）。"""
+    base = _import_base(rel, node)
+    if not base:
+        return set(), set()
+    return _symbol_paths(base, [alias.name for alias in node.names])
+
+
+def _resolve_import(rel: str, node: ast.Import | ast.ImportFrom) -> _ImportEvidence:
     """把一条 import 语句解析成 (绝对模块路径集合, (模块路径, 名字) 集合)。
 
     覆盖四种写法：
@@ -398,31 +465,11 @@ def _resolve_import(
     （最小的是 `src.x`），而 alias 名永远不含点，所以登记进去的那条**永远匹配不上任何判据面**
     ——一条结构上惰形的行会被读成"别名也算读者"（本批走查就把它误读成了幽灵读者）。
     """
-    paths: set[str] = set()
-    syms: set[tuple[str, str]] = set()
     if isinstance(node, ast.Import):
-        for alias in node.names:
-            paths.add(alias.name)
-        return paths, syms
-    if not isinstance(node, ast.ImportFrom):
-        return paths, syms
-
-    pkg = _module_path_of(rel).rpartition(".")[0]  # `src/rules/engine.py` → `src/rules`
-    if node.level == 0:
-        base = node.module or ""
-    else:
-        parts = pkg.split(".") if pkg else []
-        climb = node.level - 1  # level=1 就是当前包
-        anchor = ".".join(parts[: len(parts) - climb]) if climb < len(parts) else ""
-        base = f"{anchor}.{node.module}" if node.module and anchor else node.module or anchor
-    if not base:
-        return paths, syms
-    paths.add(base)
-    for alias in node.names:
-        syms.add((base, alias.name))
-        if base.startswith("src."):
-            paths.add(f"{base}.{alias.name}")
-    return paths, syms
+        return {alias.name for alias in node.names}, set()
+    if isinstance(node, ast.ImportFrom):
+        return _from_import_evidence(rel, node)
+    return set(), set()
 
 
 _FILE_IMPORT_CACHE: Final[dict[str, tuple[set[str], set[tuple[str, str]]]]] = {}
@@ -474,30 +521,57 @@ _LAUNCH_EVIDENCE_PREFIXES: Final[tuple[str, ...]] = (
 )
 
 
+def _rglob_tracked() -> list[str]:
+    """合成仓库：直接走文件系统枚举（没有 git 索引可查）。"""
+    return sorted(p.relative_to(REPO_ROOT).as_posix() for p in REPO_ROOT.rglob("*") if p.is_file())
+
+
+def _git_all_files() -> list[str]:
+    """真实仓库：按 git 索引枚举全部跟踪文件。"""
+    out = subprocess.run(  # noqa: S603 - 固定 argv，无 shell 注入面
+        ["git", "ls-files", "-z"],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        check=True,
+    )
+    return [p for p in out.stdout.decode("utf-8").split("\0") if p]
+
+
+def _all_tracked_files() -> list[str]:
+    """全部跟踪文件（合成仓库走 rglob，否则走 git ls-files）。"""
+    return _rglob_tracked() if _in_synthetic_repo() else _git_all_files()
+
+
+def _under_prefix(path: str) -> bool:
+    """路径是否落在启动证据白名单前缀内。"""
+    return any(path == p or path.startswith(p) for p in _LAUNCH_EVIDENCE_PREFIXES)
+
+
+def _is_launch_evidence(path: str) -> bool:
+    """该路径是否算启动证据面文件（src/ 之外、白名单前缀内、确实存在）。"""
+    if path.startswith("src/") or not _under_prefix(path):
+        return False
+    return (REPO_ROOT / path).is_file()
+
+
 def _launch_evidence_files() -> list[str]:
     """可能记载"怎么启动"的跟踪文件（src/ 之外、白名单前缀内）。"""
-    if _in_synthetic_repo():
-        all_files = sorted(
-            p.relative_to(REPO_ROOT).as_posix() for p in REPO_ROOT.rglob("*") if p.is_file()
-        )
-    else:
-        out = subprocess.run(  # noqa: S603 - 固定 argv，无 shell 注入面
-            ["git", "ls-files", "-z"],
-            cwd=str(REPO_ROOT),
-            capture_output=True,
-            check=True,
-        )
-        all_files = [p for p in out.stdout.decode("utf-8").split("\0") if p]
-    return [
-        f
-        for f in all_files
-        if not f.startswith("src/")
-        and any(f == p or f.startswith(p) for p in _LAUNCH_EVIDENCE_PREFIXES)
-        and (REPO_ROOT / f).is_file()
-    ]
+    return [f for f in _all_tracked_files() if _is_launch_evidence(f)]
 
 
 _TOKEN_BOUNDARY: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_/]")
+
+
+def _touches_identifier(ch: str) -> bool:
+    """该字符是否会把命中位置黏进一个更长的名字。"""
+    return bool(ch) and bool(_TOKEN_BOUNDARY.match(ch))
+
+
+def _is_whole_word_hit(text: str, hit: int, needle: str) -> bool:
+    """`hit` 处的命中是否整词（两侧都不得再接标识符字符或 `/`）。"""
+    before = text[hit - 1] if hit else ""
+    after = text[hit + len(needle) : hit + len(needle) + 1]
+    return not _touches_identifier(before) and not _touches_identifier(after)
 
 
 def _mentions(text: str, needle: str) -> bool:
@@ -507,11 +581,7 @@ def _mentions(text: str, needle: str) -> bool:
     """
     start = 0
     while (hit := text.find(needle, start)) != -1:
-        before = text[hit - 1] if hit else ""
-        after = text[hit + len(needle) : hit + len(needle) + 1]
-        if not (before and _TOKEN_BOUNDARY.match(before)) and not (
-            after and _TOKEN_BOUNDARY.match(after)
-        ):
+        if _is_whole_word_hit(text, hit, needle):
             return True
         start = hit + 1
     return False
@@ -529,6 +599,31 @@ def _project_scripts_modules() -> set[str]:
     return {m for m, _attr in re.findall(r'"([\w.]+):([\w.]+)"', block)}
 
 
+_MAIN_GUARDS = ('if __name__ == "__main__"', "if __name__ == '__main__'")
+
+
+def _has_main_guard(text: str) -> bool:
+    return any(guard in text for guard in _MAIN_GUARDS)
+
+
+def _launch_mentions(rel: str, module: str, launch_files: list[str]) -> bool:
+    """启动证据面是否按路径提到该模块（整词）。"""
+    return any(
+        _mentions(_read(other), rel) or _mentions(_read(other), module) for other in launch_files
+    )
+
+
+def _guard_modules(launch_files: list[str]) -> set[str]:
+    """有 `__main__` 守卫且被启动证据面按路径提到的模块路径。"""
+    modules: set[str] = set()
+    for rel in _src_py_files():
+        if Path(rel).name != "__init__.py" and _has_main_guard(_read(rel)):
+            module = _module_path_of(rel)
+            if _launch_mentions(rel, module, launch_files):
+                modules.add(module)
+    return modules
+
+
 def _entry_point_modules() -> set[str]:
     """不由 import 抵达、由进程启动抵达的模块 ⇒ 不得按"零 import 读者"判死。
 
@@ -540,23 +635,7 @@ def _entry_point_modules() -> set[str]:
     时，子串匹配会让 `src/boot.py`（它的模块路径 `src.boot` 是那个串的前缀）也买到豁免。
     方向要紧——**误豁免 = 漏报**，正是 #65 要收的那一面。
     """
-    entries = _project_scripts_modules()
-    launch_files = _launch_evidence_files()
-    for rel in _src_py_files():
-        if Path(rel).name == "__init__.py":
-            continue
-        text = _read(rel)
-        if 'if __name__ == "__main__"' not in text and "if __name__ == '__main__'" not in text:
-            continue
-        module = _module_path_of(rel)
-        if module in entries:
-            continue
-        if any(
-            _mentions(_read(other), rel) or _mentions(_read(other), module)
-            for other in launch_files
-        ):
-            entries.add(module)
-    return entries
+    return _project_scripts_modules() | _guard_modules(_launch_evidence_files())
 
 
 def _collect_reader_evidence() -> ReaderEvidence:
@@ -570,6 +649,88 @@ def _collect_reader_evidence() -> ReaderEvidence:
     return ReaderEvidence(sites=sites, entry_points=_entry_point_modules())
 
 
+def _targets(node: ast.expr) -> set[str]:
+    """赋值目标里绑定的名字（含元组/列表解包与星号）。"""
+    if isinstance(node, ast.Name):
+        return {node.id}
+    if isinstance(node, (ast.Tuple, ast.List)):
+        names: set[str] = set()
+        for elt in node.elts:
+            names |= _targets(elt)
+        return names
+    if isinstance(node, ast.Starred):
+        return _targets(node.value)
+    return set()
+
+
+def _arg_names(args: ast.arguments) -> set[str]:
+    """函数签名的全部参数名。"""
+    every = (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg)
+    return {a.arg for a in every if a is not None}
+
+
+def _def_names(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> set[str]:
+    """函数/类定义绑定的名字（函数还要算上参数）。"""
+    if isinstance(node, ast.ClassDef):
+        return {node.name}
+    return {node.name} | _arg_names(node.args)
+
+
+def _alias_bound(node: ast.alias) -> set[str]:
+    """一条 import 绑定的名字。"""
+    names = {node.name.split(".")[-1]}
+    if node.asname:
+        names.add(node.asname)
+    return names
+
+
+def _assign_bound(node: ast.Assign) -> set[str]:
+    names: set[str] = set()
+    for t in node.targets:
+        names |= _targets(t)
+    return names
+
+
+def _withitem_bound(node: ast.withitem) -> set[str]:
+    return _targets(node.optional_vars) if node.optional_vars is not None else set()
+
+
+def _except_bound(node: ast.ExceptHandler) -> set[str]:
+    return {node.name} if node.name else set()
+
+
+def _names_of(node: ast.Global | ast.Nonlocal) -> set[str]:
+    return set(node.names)
+
+
+def _target_of(
+    node: ast.AugAssign | ast.AnnAssign | ast.For | ast.AsyncFor | ast.comprehension,
+) -> set[str]:
+    """这几类节点都只有一个 `.target`，绑定的就是它里面的名字。"""
+    return _targets(node.target)
+
+
+#: 节点类型 → 取绑定名的函数。用表而不是 if/elif 链：每加一种节点只需加一行。
+_BoundRule = tuple[tuple[type[ast.AST], ...], Callable[[Any], set[str]]]
+_BOUND_RULES: Final[tuple[_BoundRule, ...]] = (
+    ((ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef), _def_names),
+    ((ast.Assign,), _assign_bound),
+    ((ast.AugAssign, ast.AnnAssign, ast.For, ast.AsyncFor, ast.comprehension), _target_of),
+    ((ast.withitem,), _withitem_bound),
+    ((ast.ExceptHandler,), _except_bound),
+    ((ast.alias,), _alias_bound),
+    ((ast.Global, ast.Nonlocal), _names_of),
+)
+
+
+def _node_bound(node: ast.AST) -> set[str]:
+    """单个 AST 节点绑定的名字（不认识的节点为空集）。"""
+    for kinds, rule in _BOUND_RULES:
+        if isinstance(node, kinds):
+            return set(rule(node))
+    return set()
+
+
 def _bound_names(rel: str) -> set[str]:
     """文件里**自己绑定**的名字（定义、参数、赋值、别名、循环/推导式目标……）。
 
@@ -578,42 +739,8 @@ def _bound_names(rel: str) -> set[str]:
     而参数/局部变量正是最常见的撞名来源——只判"全仓唯一定义面"还漏这一层。
     """
     bound: set[str] = set()
-
-    def _targets(node: ast.expr) -> None:
-        if isinstance(node, ast.Name):
-            bound.add(node.id)
-        elif isinstance(node, (ast.Tuple, ast.List)):
-            for elt in node.elts:
-                _targets(elt)
-        elif isinstance(node, ast.Starred):
-            _targets(node.value)
-
     for tree_node in ast.walk(_tree(rel)):
-        if isinstance(tree_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            bound.add(tree_node.name)
-            a = tree_node.args
-            for arg in (*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg):
-                if arg is not None:
-                    bound.add(arg.arg)
-        elif isinstance(tree_node, ast.ClassDef):
-            bound.add(tree_node.name)
-        elif isinstance(tree_node, ast.Assign):
-            for t in tree_node.targets:
-                _targets(t)
-        elif isinstance(
-            tree_node, (ast.AugAssign, ast.AnnAssign, ast.For, ast.AsyncFor, ast.comprehension)
-        ):
-            _targets(tree_node.target)
-        elif isinstance(tree_node, ast.withitem) and tree_node.optional_vars is not None:
-            _targets(tree_node.optional_vars)
-        elif isinstance(tree_node, ast.ExceptHandler) and tree_node.name:
-            bound.add(tree_node.name)
-        elif isinstance(tree_node, ast.alias):
-            bound.add(tree_node.name.split(".")[-1])
-            if tree_node.asname:
-                bound.add(tree_node.asname)
-        elif isinstance(tree_node, (ast.Global, ast.Nonlocal)):
-            bound.update(tree_node.names)
+        bound |= _node_bound(tree_node)
     return bound
 
 
@@ -652,6 +779,35 @@ def _src_symbol_reference_counts(
     return counts
 
 
+def _symbol_hit(module: str, names: list[str], syms: set[tuple[str, str]]) -> str | None:
+    """该文件的符号面是否 import 了本模块的某个名字。"""
+    pkg = module.rpartition(".")[0]
+    for name in names:
+        if (module, name) in syms or (pkg, name) in syms:
+            return name
+    return None
+
+
+def _import_reason(rel: str, module: str, names: list[str], ev: ReaderEvidence) -> str | None:
+    """是否有文件按「模块路径」或「符号」import 了本模块。"""
+    for other in _reader_src_files(rel):
+        paths, syms = _file_imports(other)
+        if module in paths:
+            return f"被 {other} 以模块路径 import"
+        name = _symbol_hit(module, names, syms)
+        if name is not None:
+            return f"被 {other} 以符号 import（{name}）"
+    return None
+
+
+def _symbol_reason(rel: str, names: list[str], ev: ReaderEvidence) -> str | None:
+    """是否有 src/ 文件按「定义面唯一」的公开符号引用本模块。"""
+    for name, n in _src_symbol_reference_counts(rel, names, ev).items():
+        if n:
+            return f"公开符号 {name} 定义面唯一且在 {n} 个 src/ 文件中被引用"
+    return None
+
+
 def _module_reader_reason(rel: str, names: list[str], ev: ReaderEvidence) -> str | None:
     """模块有真实读者 ⇒ 返回证据说明；返回 `None` ⇒ 按 A 类零读者模块处置。
 
@@ -664,19 +820,7 @@ def _module_reader_reason(rel: str, names: list[str], ev: ReaderEvidence) -> str
     module = _module_path_of(rel)
     if module in ev.entry_points:
         return f"进程入口模块（{_entry_source(module)}），不经 import 抵达"
-    for other in _reader_src_files(rel):
-        paths, syms = _file_imports(other)
-        if module in paths:
-            return f"被 {other} 以模块路径 import"
-        pkg = module.rpartition(".")[0]
-        for name in names:
-            if (module, name) in syms or (pkg, name) in syms:
-                return f"被 {other} 以符号 import（{name}）"
-    counts = _src_symbol_reference_counts(rel, names, ev)
-    for name, n in counts.items():
-        if n:
-            return f"公开符号 {name} 定义面唯一且在 {n} 个 src/ 文件中被引用"
-    return None
+    return _import_reason(rel, module, names, ev) or _symbol_reason(rel, names, ev)
 
 
 def _entry_source(module: str) -> str:
@@ -711,6 +855,86 @@ def _module_path_of(rel: str) -> str:
     return rel.removesuffix(".py").replace("/", ".").replace("\\", ".")
 
 
+def _dead_module_candidate(rel: str) -> list[str]:
+    """该模块是否进入判定，以及它的公开符号面。
+
+    `__init__.py` 只做 re-export，它的"定义"全是转手，读者判定毫无意义 ⇒ 返回空。
+    """
+    if Path(rel).name == "__init__.py":
+        return []
+    return _public_definitions(rel)
+
+
+def _dead_module_hint(rel: str, definitions: list[str], ev: ReaderEvidence) -> str:
+    """旧口径靠通用名顶命时的提示串（无此类命中则为空串）。"""
+    hits = _unattributable_name_hits(rel, definitions, ev)
+    if not hits:
+        return ""
+    rendered = "、".join(f"{n}({c})" for n, c in sorted(hits.items()))
+    return "；旧口径曾靠这些通用名顶命（不可归因，请复核有无动态派发）：" + rendered
+
+
+def _is_dead_module(rel: str) -> bool:
+    """该路径是否应被报成 A 类零读者模块。"""
+    return rel not in ALLOWLIST and rel not in KNOWN_DEAD_MODULES
+
+
+def _dead_module_finding(rel: str, definitions: list[str], ev: ReaderEvidence) -> Finding:
+    return Finding(
+        kind="dead_module",
+        path=rel,
+        detail=(
+            f"{len(definitions)} 个公开符号在 src/ 内没有任何可归因读者"
+            "（无 import 证据、无唯一符号引用、非进程入口）——"
+            "tests/ 在替它维持生命体征"
+            f"{_dead_module_hint(rel, definitions, ev)}"
+        ),
+    )
+
+
+def _dead_symbol_finding(rel: str, name: str) -> Finding:
+    return Finding(
+        kind="dead_symbol",
+        path=rel,
+        symbol=name,
+        detail="同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）",
+    )
+
+
+def _dead_symbols_of(
+    rel: str, definitions: list[str], ev: ReaderEvidence, test_tokens: set[str]
+) -> list[Finding]:
+    """模块还在用 ⇒ 下钻到符号粒度（各符号**分别**统计，避免互相顶替）。"""
+    counts = _src_symbol_reference_counts(rel, definitions, ev)
+    return [
+        _dead_symbol_finding(rel, name)
+        for name in definitions
+        if counts[name] == 0 and name in test_tokens and f"{rel}::{name}" not in ALLOWLIST
+    ]
+
+
+def _audited_definitions(rel: str, test_tokens: set[str]) -> list[str]:
+    """该模块参与判定的公开符号面；不该参与判定时返回空。
+
+    只判定"被测试引用过"的模块：测试从没碰过的模块由覆盖率与 ruff F401 管。
+    """
+    definitions = _dead_module_candidate(rel)
+    if not definitions:
+        return []
+    return definitions if any(name in test_tokens for name in definitions) else []
+
+
+def _scan_one_module(
+    rel: str, definitions: list[str], ev: ReaderEvidence, test_tokens: set[str]
+) -> tuple[Finding | None, list[Finding]]:
+    """判定单个模块；返回 (A 类发现 或 None, B 类发现列表)。"""
+    if _module_reader_reason(rel, definitions, ev) is not None:
+        return None, _dead_symbols_of(rel, definitions, ev, test_tokens)
+    if _is_dead_module(rel):
+        return _dead_module_finding(rel, definitions, ev), []
+    return None, []
+
+
 def scan_dead_modules(test_tokens: set[str]) -> tuple[list[Finding], list[Finding]]:
     """返回 (A 类零读者模块, B 类模块内零引用符号)。
 
@@ -722,51 +946,13 @@ def scan_dead_modules(test_tokens: set[str]) -> tuple[list[Finding], list[Findin
     ev = _collect_reader_evidence()
 
     for rel in _src_py_files():
-        # `__init__.py` 只做 re-export，它的"定义"全是转手，读者判定毫无意义
-        if Path(rel).name == "__init__.py":
-            continue
-        definitions = _public_definitions(rel)
+        definitions = _audited_definitions(rel, test_tokens)
         if not definitions:
             continue
-        # 只判定"被测试引用过"的模块：测试从没碰过的模块由覆盖率与 ruff F401 管
-        if not any(name in test_tokens for name in definitions):
-            continue
-        reason = _module_reader_reason(rel, definitions, ev)
-        if reason is None:
-            if rel not in ALLOWLIST and rel not in KNOWN_DEAD_MODULES:
-                hits = _unattributable_name_hits(rel, definitions, ev)
-                hint = (
-                    "；旧口径曾靠这些通用名顶命（不可归因，请复核有无动态派发）："
-                    + "、".join(f"{n}({c})" for n, c in sorted(hits.items()))
-                    if hits
-                    else ""
-                )
-                dead_modules.append(
-                    Finding(
-                        kind="dead_module",
-                        path=rel,
-                        detail=(
-                            f"{len(definitions)} 个公开符号在 src/ 内没有任何可归因读者"
-                            "（无 import 证据、无唯一符号引用、非进程入口）——"
-                            "tests/ 在替它维持生命体征"
-                            f"{hint}"
-                        ),
-                    )
-                )
-            continue
-
-        # 模块还在用：下钻到符号粒度（模块各符号**分别**统计，避免互相顶替）
-        counts = _src_symbol_reference_counts(rel, definitions, ev)
-        for name in definitions:
-            if counts[name] == 0 and name in test_tokens and f"{rel}::{name}" not in ALLOWLIST:
-                dead_symbols.append(
-                    Finding(
-                        kind="dead_symbol",
-                        path=rel,
-                        symbol=name,
-                        detail="同模块其它符号仍有 src/ 读者，但本符号零引用（仅供人工复查）",
-                    )
-                )
+        module_finding, symbol_findings = _scan_one_module(rel, definitions, ev, test_tokens)
+        if module_finding is not None:
+            dead_modules.append(module_finding)
+        dead_symbols.extend(symbol_findings)
     return dead_modules, dead_symbols
 
 
@@ -789,15 +975,21 @@ def _ruff_exclude_entries() -> set[str]:
     return {str(item) for item in cfg["tool"]["ruff"].get("exclude", [])}
 
 
+def _import_roots(node: ast.AST) -> set[str]:
+    """一条 import 语句引入的顶层模块名。"""
+    if isinstance(node, ast.Import):
+        return {alias.name.split(".")[0] for alias in node.names}
+    if isinstance(node, ast.ImportFrom) and node.module:
+        return {node.module.split(".")[0]}
+    return set()
+
+
 def _imported_modules() -> set[str]:
     """src/ 与 scripts/ 里 import 过的顶层模块名（含 `from X import Y` 的 X）。"""
     modules: set[str] = set()
     for rel in _git_ls_files("scripts/*.py", "scripts/**/*.py") + _src_py_files():
         for node in ast.walk(_tree(rel)):
-            if isinstance(node, ast.Import):
-                modules.update(alias.name.split(".")[0] for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                modules.add(node.module.split(".")[0])
+            modules |= _import_roots(node)
     return modules
 
 
@@ -850,56 +1042,79 @@ def scan() -> ScanResult:
     return result
 
 
+def _still_dead_entry(path: str, test_tokens: set[str], ev: ReaderEvidence) -> bool:
+    """登记表里的某一条是否仍是零读者。"""
+    if not (REPO_ROOT / path).is_file():
+        return False  # 文件已被删除 ⇒ 该条目陈旧，由 stale 分支报出
+    definitions = _public_definitions(path)
+    if not any(name in test_tokens for name in definitions):
+        return False
+    return _module_reader_reason(path, definitions, ev) is None
+
+
 def _known_modules_still_dead(test_tokens: set[str]) -> set[str]:
     """登记表里那些**本次扫描仍判定为零读者**的路径（未处置的存量）。"""
-    still_dead: set[str] = set()
     ev = _collect_reader_evidence()
-    for path in KNOWN_DEAD_MODULES:
-        if not (REPO_ROOT / path).is_file():
-            continue  # 文件已被删除 ⇒ 该条目陈旧，由 stale 分支报出
-        definitions = _public_definitions(path)
-        if not definitions:
-            continue
-        if any(name in test_tokens for name in definitions) and (
-            _module_reader_reason(path, definitions, ev) is None
-        ):
-            still_dead.add(path)
-    return still_dead
+    return {path for path in KNOWN_DEAD_MODULES if _still_dead_entry(path, test_tokens, ev)}
 
 
-def _render(result: ScanResult) -> str:
-    lines: list[str] = []
-    if result.dead_modules:
-        lines.append("== A 类：**新增**零读者模块（判定为红，必须当场处置）==")
-        for f in result.dead_modules:
-            lines.append(f"  {f.path}  — {f.detail}")
-    if result.stale_known_modules:
-        lines.append("== 陈旧记账：已处置但仍登记在 KNOWN_DEAD_MODULES（判定为红）==")
-        for path in result.stale_known_modules:
-            lines.append(f"  {path}  — 请从清单删除该条目")
-    if result.dead_symbols:
-        lines.append(
-            f"== B 类：模块内零引用公开符号（{len(result.dead_symbols)} 条，"
-            "仅供人工复查，不判红）=="
-        )
-        for f in result.dead_symbols:
-            lines.append(f"  {f.path}::{f.symbol}")
-    if result.orphan_scripts:
-        lines.append("== C 类：零引用根目录脚本（#34；仅报告，由 exclude 锁负责）==")
-        for f in result.orphan_scripts:
-            lines.append(f"  {f.path}  — {f.detail}")
+def _section(title: str, body: list[str]) -> list[str]:
+    """一段报告：标题 + 缩进正文；正文为空则整段省略。"""
+    return [title, *(f"  {line}" for line in body)] if body else []
 
-    lines.append("")
-    lines.append(
+
+def _dead_module_block(result: ScanResult) -> list[str]:
+    if not result.dead_modules:
+        return []
+    body = [f"{f.path}  — {f.detail}" for f in result.dead_modules]
+    return _section("== A 类：**新增**零读者模块（判定为红，必须当场处置）==", body)
+
+
+def _stale_block(result: ScanResult) -> list[str]:
+    if not result.stale_known_modules:
+        return []
+    body = [f"{path}  — 请从清单删除该条目" for path in result.stale_known_modules]
+    return _section("== 陈旧记账：已处置但仍登记在 KNOWN_DEAD_MODULES（判定为红）==", body)
+
+
+def _dead_symbol_block(result: ScanResult) -> list[str]:
+    if not result.dead_symbols:
+        return []
+    title = (
+        f"== B 类：模块内零引用公开符号（{len(result.dead_symbols)} 条，仅供人工复查，不判红）=="
+    )
+    return _section(title, [f"{f.path}::{f.symbol}" for f in result.dead_symbols])
+
+
+def _orphan_block(result: ScanResult) -> list[str]:
+    if not result.orphan_scripts:
+        return []
+    body = [f"{f.path}  — {f.detail}" for f in result.orphan_scripts]
+    return _section("== C 类：零引用根目录脚本（#34；仅报告，由 exclude 锁负责）==", body)
+
+
+def _ledger_line(result: ScanResult) -> str:
+    return (
         f"存量账（KNOWN_DEAD_MODULES）：{len(result.known_dead_modules)} / "
         f"上限 {_MAX_KNOWN_DEAD_MODULES}（只减不增）"
     )
+
+
+def _render(result: ScanResult) -> str:
+    lines = [
+        *_dead_module_block(result),
+        *_stale_block(result),
+        *_dead_symbol_block(result),
+        *_orphan_block(result),
+        "",
+        _ledger_line(result),
+    ]
     if not result.dead_modules and not result.stale_known_modules:
         lines.append("✅ 无新增零读者模块，存量账无陈旧条目")
     return "\n".join(lines)
 
 
-def main(argv: list[str] | None = None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="零读者资产扫描（#43 根治口径 / #34）")
     parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
     parser.add_argument(
@@ -907,33 +1122,30 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="只报告，不因存量而退出 1（仅供人工盘点使用，门禁用默认行为）",
     )
-    args = parser.parse_args(argv)
+    return parser
 
+
+def _result_json(result: ScanResult) -> str:
+    """扫描结果的机器可读形态（`--json`）。"""
+    payload = {
+        "findings": [f.as_dict() for f in result.findings],
+        "blocking": [f.as_dict() for f in result.blocking],
+        "new_dead_module_count": len(result.dead_modules),
+        "dead_symbol_count": len(result.dead_symbols),
+        "orphan_root_script_count": len(result.orphan_scripts),
+        "known_dead_modules": result.known_dead_modules,
+        "known_dead_module_limit": _MAX_KNOWN_DEAD_MODULES,
+        "stale_known_modules": result.stale_known_modules,
+        "allowlist_size": len(ALLOWLIST),
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
     result = scan()
-    if args.json:
-        print(
-            json.dumps(
-                {
-                    "findings": [f.as_dict() for f in result.findings],
-                    "blocking": [f.as_dict() for f in result.blocking],
-                    "new_dead_module_count": len(result.dead_modules),
-                    "dead_symbol_count": len(result.dead_symbols),
-                    "orphan_root_script_count": len(result.orphan_scripts),
-                    "known_dead_modules": result.known_dead_modules,
-                    "known_dead_module_limit": _MAX_KNOWN_DEAD_MODULES,
-                    "stale_known_modules": result.stale_known_modules,
-                    "allowlist_size": len(ALLOWLIST),
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
-    else:
-        print(_render(result))
-
-    if result.blocking and not args.allow_findings:
-        return 1
-    return 0
+    print(_result_json(result) if args.json else _render(result))
+    return 1 if result.blocking and not args.allow_findings else 0
 
 
 if __name__ == "__main__":
