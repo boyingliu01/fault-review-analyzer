@@ -102,6 +102,41 @@ class OpenAILLMProvider:
             await self._client.close()
             self._client = None
 
+    def _request_kwargs(self, system: str, user: str) -> dict[str, Any]:
+        """一次请求的关键字参数（模型 / 消息 / 采样参数）。"""
+        return {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+        }
+
+    def _handle_call_error(
+        self, error: Exception, attempt: int, retryable: tuple[type[BaseException], ...]
+    ) -> None:
+        """调用失败时决定"告警后继续重试"还是"类型化上抛"。"""
+        if attempt < _MAX_ATTEMPTS and isinstance(error, retryable):
+            logger.warning(
+                "LLM 调用失败（{} 第 {}/{} 次，可重试）: {}",
+                self.model,
+                attempt,
+                _MAX_ATTEMPTS,
+                type(error).__name__,
+            )
+            return
+        raise LLMError(
+            f"LLM 调用失败: {type(error).__name__}",
+            context={
+                "model": self.model,
+                "attempts": attempt,
+                "exception_type": type(error).__name__,
+                "retryable": isinstance(error, retryable),
+            },
+        ) from error
+
     async def generate(self, system: str, user: str) -> str:
         """Generate text using OpenAI API.
 
@@ -120,34 +155,11 @@ class OpenAILLMProvider:
             final = attempt == _MAX_ATTEMPTS
             try:
                 response = await client.chat.completions.create(
-                    model=self.model,
-                    messages=[
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": user},
-                    ],
-                    temperature=self.temperature,
-                    max_tokens=self.max_tokens,
+                    **self._request_kwargs(system, user)
                 )
             except Exception as e:  # noqa: BLE001 必须按类型判定可重试性；两条出路分别是"告警后重试"与"类型化上抛"，不吞栈
-                can_retry = not final and isinstance(e, retryable)
-                if can_retry:
-                    logger.warning(
-                        "LLM 调用失败（{} 第 {}/{} 次，可重试）: {}",
-                        self.model,
-                        attempt,
-                        _MAX_ATTEMPTS,
-                        type(e).__name__,
-                    )
-                    continue
-                raise LLMError(
-                    f"LLM 调用失败: {type(e).__name__}",
-                    context={
-                        "model": self.model,
-                        "attempts": attempt,
-                        "exception_type": type(e).__name__,
-                        "retryable": isinstance(e, retryable),
-                    },
-                ) from e
+                self._handle_call_error(e, attempt, retryable)
+                continue
 
             content = _content_of(response)
             if content.strip():

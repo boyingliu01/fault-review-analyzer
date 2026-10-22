@@ -80,6 +80,36 @@ class PreprocessHandler:
             ],
         }
 
+    @staticmethod
+    def _note_evidence_gap(
+        degradations: list[DegradationNote] | None,
+        *,
+        reason: str,
+    ) -> None:
+        """把"截图存在但没读到证据"登记进降级清单（None 表示调用方不收集）。"""
+        if degradations is None:
+            return
+        degradations.append(
+            DegradationNote(
+                step="preprocess.image_evidence",
+                reason=reason,
+                impact="截图内容未进入根因分析输入，结论仅基于文字描述",
+            )
+        )
+
+    @staticmethod
+    def _inject_evidence(preprocessed: ProcessedTask, evidence: str) -> None:
+        """把图片证据追加为 segment，并同步更新合并文本（供规范匹配等下游使用）。"""
+        preprocessed.segments.append(
+            TextSegment(
+                task_id=preprocessed.task_id,
+                type="image_evidence",
+                content=evidence,
+                metadata={"source": "cos_images"},
+            )
+        )
+        preprocessed.combined_text = f"{preprocessed.combined_text}\n\n[图片证据]\n{evidence}"
+
     async def enrich_with_image_evidence(
         self,
         task_data: TaskInfo,
@@ -107,25 +137,13 @@ class PreprocessHandler:
                 # 提取器无异常返回空：要么本单没有占位符图片（输入事实，不登记），
                 # 要么图在但逐图读取失败被内部吞掉（证据缺口，登记）。
                 # 判据取"单上到底有没有图片",避免把"没传截图"误报成降级。
-                if degradations is not None and self._has_image_placeholders(task_data):
-                    degradations.append(
-                        DegradationNote(
-                            step="preprocess.image_evidence",
-                            reason="故障单截图存在，但读图通道未返回任何证据（逐图提取失败）",
-                            impact="截图内容未进入根因分析输入，结论仅基于文字描述",
-                        )
+                if self._has_image_placeholders(task_data):
+                    self._note_evidence_gap(
+                        degradations,
+                        reason="故障单截图存在，但读图通道未返回任何证据（逐图提取失败）",
                     )
                 return ""
-            preprocessed.segments.append(
-                TextSegment(
-                    task_id=preprocessed.task_id,
-                    type="image_evidence",
-                    content=evidence,
-                    metadata={"source": "cos_images"},
-                )
-            )
-            # 同步更新合并文本（供规范匹配等下游使用）
-            preprocessed.combined_text = f"{preprocessed.combined_text}\n\n[图片证据]\n{evidence}"
+            self._inject_evidence(preprocessed, evidence)
             logger.info(
                 "urId={} 已注入图片证据（{} 字符）",
                 task_data.task_id,
@@ -138,16 +156,12 @@ class PreprocessHandler:
                 task_data.task_id,
                 str(e)[:100],
             )
-            if degradations is not None:
-                # reason 只写类别，不写异常消息本体（#32 文案边界：异常消息可能带
-                # URL/密钥/内网地址，与 run_single 兜底同一掩蔽判据）。
-                degradations.append(
-                    DegradationNote(
-                        step="preprocess.image_evidence",
-                        reason="故障单截图证据提取过程异常，本次未使用任何截图内容",
-                        impact="截图内容未进入根因分析输入，结论仅基于文字描述",
-                    )
-                )
+            # reason 只写类别，不写异常消息本体（#32 文案边界：异常消息可能带
+            # URL/密钥/内网地址，与 run_single 兜底同一掩蔽判据）。
+            self._note_evidence_gap(
+                degradations,
+                reason="故障单截图证据提取过程异常，本次未使用任何截图内容",
+            )
             return ""
 
     @staticmethod
@@ -176,8 +190,11 @@ class PreprocessHandler:
         同样成立，且天然没有可抛点。
         """
         description = str(getattr(task_data, "description", "") or "")
-        if any(marker in description for marker in ("[图片]", "<img")):
-            return True
-        if _MARKDOWN_IMAGE_RE.search(description):
-            return True
-        return bool(getattr(task_data, "images", None) or getattr(task_data, "attachments", None))
+        return any(
+            (
+                any(marker in description for marker in ("[图片]", "<img")),
+                bool(_MARKDOWN_IMAGE_RE.search(description)),
+                bool(getattr(task_data, "images", None)),
+                bool(getattr(task_data, "attachments", None)),
+            )
+        )

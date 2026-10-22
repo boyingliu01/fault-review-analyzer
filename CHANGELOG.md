@@ -4,6 +4,68 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.11] - 2026-10-23
+
+### refactor(src): 再清 6 个文件（单函数超额 1~2 的那批）
+
+延续"从只超 1~2 的文件往上做"的策略，这批 6 个文件全部清零：
+
+| 文件 | 清理前 | 现状 |
+|---|---|---|
+| `src/config/validator.py` | 2 个函数 CCN 6 | **0** |
+| `src/analyzer/handlers/preprocess.py` | 2 个函数 CCN 6 | **0** |
+| `src/analyzer/handlers/report.py` | 1 个函数 CCN 7 | **0** |
+| `src/analyzer/llm_provider.py` | 1 个函数 CCN 7 | **0** |
+| `src/analyzer/review/delphi_reviewer.py` | 1 个函数 CCN 7 | **0** |
+| `src/clustering/analyzer.py` | 1 个函数 CCN 7 | **0** |
+
+几个值得留意的拆法：
+
+- **`validator.py`**：`base_url`/`api_path_prefix` 的"必填 + 前缀正确"是同一形状，
+  抽 `_require_prefixed`；但 `embedding.base_url` 是**可选**字段（填了才校验），
+  语义不同，单独抽 `_has_bad_prefix`。**没有把两种语义硬塞进一个函数**。
+- **`preprocess.py`**：`_has_image_placeholders` 的四个判据用 `any((...))` 一步到位。
+  这里 `any()` 安全——四个元素都是纯布尔表达式，无副作用。
+  `enrich_with_image_evidence` 抽出 `_note_evidence_gap`（降级登记，集中一处）
+  与 `_inject_evidence`（segment + 合并文本）。**两处降级文案必须逐字保留**：
+  一条讲"图在但没读出"，一条讲"提取过程异常"，语义不同，不能合并成一句。
+- **`report.py`**：兜底建议抽 `_fallback_suggestions`。"有 improvements 就不用兜底"
+  的优先级原样保留。
+- **`llm_provider.py`**：`generate` 抽出 `_request_kwargs` 与 `_handle_call_error`。
+  重试判据 `attempt < _MAX_ATTEMPTS and isinstance(...)` 与原
+  `not final and isinstance(...)` 等价（`final` 就是 `attempt == _MAX_ATTEMPTS`）。
+- **`delphi_reviewer.py`**：原代码两个分支构造**完全相同**的字典、只差进哪个桶。
+  抽 `_annotate` 消掉重复，撤销判据提成模块级 `REVOKING_VERDICTS`。
+  这里没有复用 `VALID_VERDICTS`——那个是三元组含 `violation`，判"撤销"会错。
+- **`clustering/analyzer.py`**：拆 `_validated_input` / `_labels_for`。
+  特意核对了**校验顺序未变**（空输入 → reshape → 算法分派），因为两者同时触发时
+  抛的 `ClusteringError` 类型不同。
+
+### 等价比对：105 行逐字节相同
+
+覆盖 validator 13 组配置、preprocess 12 组图片证据场景 + 9 组占位符判据、
+report 7 组兜底建议、llm 6 组重试剧本、delphi 4 组裁决、cluster 5 组输入。
+
+**过程中发现并修正了比对脚本自身的一个盲区**：初版直接调私有方法
+`ReportHandler._fallback_suggestions`，但该方法在**旧版不存在** ⇒ 旧版那一行报
+`AttributeError`，等于这段根本没比到。改成走公开入口 `generate_report` +
+stub generator 抓实参后，7 组建议的实参才真正被对比。
+
+**教训**：等价性比对脚本若调用"重构后才有"的符号，会**静默跳过**该段。
+比对脚本本身也要检查——"旧版没报错"不能只看有没有差异行，要看旧版有没有
+`.FATAL` / `.ERR` 记录。
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 274 | **266** |
+| 涉及文件 | 90 | **84** |
+| 累计超标量 Σ(CCN−5) | 1676 | **1664** |
+| 有测试保护的文件 | 58 | **52** |
+
+累计已清零 **21 个文件**。
+
 ## [0.10.10] - 2026-10-23
 
 ### refactor(src): 开始清 `src/`，先拿 3 个"只超 1"的文件热身

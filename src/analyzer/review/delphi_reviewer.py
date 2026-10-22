@@ -98,6 +98,21 @@ USER_PROMPT_TEMPLATE = """请独立评审以下"疑似规范违规"是否真实�
 {{"verdict": "...", "reason": "...", "key_evidence": "最关键的一行代码或事实"}}"""
 
 
+#: 这些裁决会**撤销**候选，其余（violation / diverged）一律保留。
+REVOKING_VERDICTS = ("false_positive", "insufficient_evidence")
+
+
+def _annotate(
+    violation: dict[str, Any], item: dict[str, Any] | None, verdict: str
+) -> dict[str, Any]:
+    """给候选附上 Delphi 裁决信息（供审计记录）。"""
+    return {
+        **violation,
+        "delphi_verdict": verdict,
+        "delphi_reason": (item or {}).get("reason", ""),
+    }
+
+
 def apply_review(
     violations: list[dict[str, Any]], review_record: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -113,14 +128,8 @@ def apply_review(
     for i, v in enumerate(violations):
         item = items[i] if i < len(items) else None
         verdict = (item or {}).get("final_verdict", DIVERGED)
-        if verdict in ("false_positive", "insufficient_evidence"):
-            revoked.append(
-                {**v, "delphi_verdict": verdict, "delphi_reason": (item or {}).get("reason", "")}
-            )
-        else:
-            kept.append(
-                {**v, "delphi_verdict": verdict, "delphi_reason": (item or {}).get("reason", "")}
-            )
+        annotated = _annotate(v, item, verdict)
+        (revoked if verdict in REVOKING_VERDICTS else kept).append(annotated)
     return kept, revoked
 
 
