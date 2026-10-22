@@ -9,16 +9,17 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **290** |
-| 涉及文件 | **98** |
-| 累计超标量 Σ(CCN−5) | **1769** |
+| 超标函数（CCN > 5） | **282** |
+| 涉及文件 | **96** |
+| 累计超标量 Σ(CCN−5) | **1721** |
 | `src/` | 204 个函数 / 64 个文件 |
-| `scripts/` | 86 个函数 / 34 个文件 |
-| 有测试保护的文件 | 65 / 98（**33 个无测试**） |
+| `scripts/` | 78 个函数 / 32 个文件 |
+| 有测试保护的文件 | 64 / 96（**32 个无测试**） |
 
-> 起点是 331 / 112。已清零：`ccn_debt_report.py`、`check_alignment_evidence.py`、
+> 起点是 331 / 112。已清零（9 个文件）：`ccn_debt_report.py`、`check_alignment_evidence.py`、
 > `build_delivery_tree.py`、`parse_standards.py`、`scan_zero_reader_assets.py`、
-> `analyze_faults.py`、`gen_standards_provenance.py`。
+> `analyze_faults.py`、`gen_standards_provenance.py`、`generate_alignment_report.py`、
+> `verify_ci_locally.py`。
 >
 > ⚠️ **"无测试"口径在 2026-10-22 修正过**：此前看板用裸文本正则取测试引用面，被
 > `tests/test_scripts_type_scope.py` 的 docstring 骗过，把 `analyze_faults.py` 等
@@ -138,6 +139,21 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-22 | P1-c(1) | **修正看板"有测试"判据**（docstring 骗过正则，漏报 7 个无测试文件） |
 | 2026-10-22 | P1-c(2) | `analyze_faults.py` CCN 31 → 0；合成 Excel 驱动报告比对相同 |
 | 2026-10-22 | P1-c(3) | `gen_standards_provenance.py` 5 → 0；重生成 provenance JSON 逐字节相同 |
+| 2026-10-22 | P1-c(4) | `generate_alignment_report.py` 4 → 0；报告比对相同 |
+| 2026-10-22 | P1-c(5) | `verify_ci_locally.py` 4 → 0；`--quick` 输出比对相同 |
+
+### 实测教训：短路算子会吞掉副作用
+
+把"逐个执行并累计"改写成 `all(gen)` / `any(gen)` 时，**生成器会短路**——
+一旦结果确定为假/真，后面对元素的处理**根本不会发生**。若那些处理有副作用
+（打印、写文件、发请求），它们就被静默跳过。
+
+本轮实例：`_print_summary` 原本 `all_ok = all_ok and not bad`（每个 job 都先打印再累计），
+改写成 `all(_print_job(...) for ...)` 后，**第一个红的 job 之后的明细全部消失**——
+而这份明细正是该函数的唯一产出。
+
+判据：**只有当被调用函数无副作用时**才可改写成短路算子；否则先 list 再 `all()`。
+
 
 ### 实测教训：看板自己的判据也要被测
 
