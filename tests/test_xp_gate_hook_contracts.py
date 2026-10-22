@@ -1,0 +1,294 @@
+"""XP-gate 钩子契约锁（0.30.5）。
+
+**为什么重写**：此前这里锁的是我给 xp-gate 0.29.0 打的补丁的**确切文本**。0.30.5 用
+不同实现修了同一批缺陷并在 2026-10-21 重新安装了钩子，于是所有字符串断言转红，而它们
+关心的行为其实是对的。**因更好的实现而失败的测试是负债** —— 常规反应是把断言放松。
+
+所以这里只断言**结果**：
+
+* 分支判据（SKIP 会不会被 PASS 覆盖、覆盖率判不判红）用 bash 把钩子里的真实片段抽出来
+  跑，因为缺陷的形态正是"某个值走错了分支"，grep 看不见；
+* 结构性不变量（无 CRLF、未加引号的 heredoc 里不能有命令替换）与措辞无关；
+* 报告不许宣称它没测过的东西。
+
+`~/.config/xp-gate/` 下的修复会被 `setup-global` / npm 升级 / `doctor --sync-hooks` 静默
+抹掉 —— 实测已发生两次。所以修复的可重放性本身也是一条锁：`scripts/patch_xp_gate_hooks.py`
+必须能从仓库重新装回去。
+"""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+REPO = pathlib.Path(__file__).resolve().parents[1]
+HOOKS = pathlib.Path.home() / ".config" / "xp-gate" / "hooks"
+PRE_COMMIT = HOOKS / "pre-commit"
+PRE_PUSH = HOOKS / "pre-push"
+PATCH_SCRIPT = REPO / "scripts" / "patch_xp_gate_hooks.py"
+
+requires_hooks = pytest.mark.skipif(
+    not (PRE_COMMIT.is_file() and PRE_PUSH.is_file()),
+    reason="xp-gate 钩子未安装（本机没有 xp-gate）",
+)
+
+
+def _text(p: pathlib.Path) -> str:
+    return p.read_bytes().decode("utf-8", errors="replace")
+
+
+def _bash() -> str:
+    git_bash = r"C:\Program Files\git\bin\bash.exe"
+    if pathlib.Path(git_bash).is_file():
+        return git_bash
+    return shutil.which("bash") or "bash"
+
+
+def _run_bash(script: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603 - 固定脚本，无用户输入
+        [_bash(), "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+
+def _is_if_open(stripped: str) -> bool:
+    return stripped == "if" or stripped.startswith("if ") or stripped.startswith("if[")
+
+
+def _first_index(lines: list[str], needle: str) -> int:
+    """该行必须存在（缺失即断言失败，说明上游结构变了）。"""
+    return next(i for i, ln in enumerate(lines) if ln.strip() == needle)
+
+
+def _optional_index(lines: list[str], needle: str) -> int | None:
+    """该行可能不存在（不存在时调用方 skip）。"""
+    return next((i for i, ln in enumerate(lines) if ln.strip() == needle), None)
+
+
+def _is_if_close(stripped: str) -> bool:
+    return stripped.startswith("fi")
+
+
+def _depth_after(stripped: str, depth: int) -> int:
+    """吞下该行之后 if/fi 的嵌套深度。"""
+    if _is_if_open(stripped):
+        return depth + 1
+    if _is_if_close(stripped):
+        return depth - 1
+    return depth
+
+
+def _extract_if_block(lines: list[str], predicate) -> list[str]:
+    """抽出完整的 `if ... fi` 块（跟踪嵌套）。
+
+    截断的片段会让 bash 报语法错误而不是给判据 —— 这正是第一版验证脚本犯的错。
+    """
+    start = next(i for i, ln in enumerate(lines) if predicate(ln))
+    depth = 0
+    for i in range(start, len(lines)):
+        depth = _depth_after(lines[i].strip(), depth)
+        if depth == 0:
+            return lines[start : i + 1]
+    raise AssertionError("if/fi 不配对，抽取失败")
+
+
+# ---------------------------------------------------------------------------
+# 钩子文件本身必须可解析：200 KB 的 bash 脚本一旦被 CRLF 或游离反引号破坏，
+# 报错行号会漂移到完全合法的代码处（上游 #546）。
+# ---------------------------------------------------------------------------
+
+
+@requires_hooks
+class TestHooksAreRunnable:
+    @pytest.mark.parametrize("hook", ["pre-commit", "pre-push"])
+    def test_no_crlf_contamination(self, hook: str) -> None:
+        raw = (HOOKS / hook).read_bytes()
+        assert b"\r\n" not in raw, (
+            f"{hook} 含 CRLF，bash 无法解析，且报错行号会指向合法代码（上游 #546）"
+        )
+
+    @pytest.mark.parametrize("hook", ["pre-commit", "pre-push"])
+    def test_passes_bash_syntax_check(self, hook: str) -> None:
+        result = _run_bash(f'bash -n "$HOME/.config/xp-gate/hooks/{hook}"')
+        assert result.returncode == 0, f"{hook} 不是合法 bash：{result.stderr[:600]}"
+
+    def test_unquoted_heredoc_body_has_no_command_substitution(self) -> None:
+        """`<<PY` 会展开整个主体，注释也算；里面有反引号就会被当成命令执行。
+
+        我本人踩过：在 heredoc 的注释里写了一个数字加反引号，bash 就去执行
+        `score 10.0`，把 pre-push 的报告写入器搞崩了。
+        """
+        text = _text(PRE_PUSH)
+        start = text.find("python3 - <<PY")
+        if start == -1:
+            pytest.skip("该版本钩子没有内嵌 python heredoc")
+        end = text.find("\nPY\n", start)
+        assert end != -1, "heredoc 未闭合"
+        body = text[start:end]
+        offenders = [ln.strip()[:100] for ln in body.splitlines() if "`" in ln or "$(" in ln]
+        assert not offenders, f"未加引号的 heredoc 里出现了命令替换（会被 bash 执行）：{offenders}"
+
+
+# ---------------------------------------------------------------------------
+# 修复必须能从仓库重放 —— 否则下次升级就丢。
+# ---------------------------------------------------------------------------
+
+
+@requires_hooks
+class TestPatchesAreReplayable:
+    def test_patch_script_reports_everything_present(self) -> None:
+        result = subprocess.run(  # noqa: S603 - 仓库内固定脚本
+            [sys.executable, str(PATCH_SCRIPT), "--check"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        assert result.returncode == 0, (
+            "钩子上的修复缺失（xp-gate 升级/重装会静默抹掉它们）。\n"
+            f"{result.stdout}\n"
+            "修复动作：python scripts/patch_xp_gate_hooks.py --apply"
+        )
+
+    def test_apply_is_idempotent(self) -> None:
+        before = PRE_COMMIT.read_bytes()
+        result = subprocess.run(  # noqa: S603 - 仓库内固定脚本
+            [sys.executable, str(PATCH_SCRIPT), "--apply"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert PRE_COMMIT.read_bytes() == before, "重复 --apply 改变了文件内容，不是幂等的"
+
+
+# ---------------------------------------------------------------------------
+# Gate 5：SKIP 不能被覆盖成 PASS；覆盖率判不出来必须判红。
+# ---------------------------------------------------------------------------
+
+
+@requires_hooks
+class TestGateFiveVerdictHonesty:
+    def test_skip_is_not_overwritten_after_the_docs_only_branch(self) -> None:
+        """#554：PASS 赋值写在 if/else 之外，会把 docs-only 分支刚设的 SKIP 冲掉。"""
+        lines = _text(PRE_COMMIT).splitlines()
+        skip_idx = _first_index(lines, 'GATE_5_STATUS="SKIP"')
+        pass_idx = _optional_index(lines, 'GATE_5_STATUS="PASS"')
+        if pass_idx is None:
+            pytest.skip("该版本没有无条件的 PASS 赋值")
+        between = "\n".join(lines[skip_idx:pass_idx])
+        assert re.search(r"^\s*(else|fi)\b", between, re.MULTILINE), (
+            "PASS 赋值没有收在非 docs-only 分支里，它会把 SKIP 覆盖掉"
+        )
+
+    def test_report_never_defaults_a_missing_status_to_pass(self) -> None:
+        defaults = re.findall(r"\$\{GATE_5_STATUS:-([A-Z]+)\}", _text(PRE_COMMIT))
+        assert "PASS" not in defaults, (
+            f"未赋值的 Gate 5 状态被渲染成 {defaults}；没有判据不能读作通过"
+        )
+
+    def test_coverage_floor_fails_closed_when_undeterminable(self) -> None:
+        """#45 AC2：读不到覆盖率就是一次失败的覆盖率检查。
+
+        用 bash 把钩子里的真实判定块跑一遍，因为缺陷形态是"某个值走了哪条分支"。
+        本仓 `sync_xp_gate.py` 的 tripwire 也是这么复验的（"删掉 .coverage 后门禁
+        必须非零退出"）。
+        """
+        lines = _text(PRE_COMMIT).splitlines()
+        try:
+            block = _extract_if_block(
+                lines,
+                lambda ln: 'if [ -n "$COVERAGE_PERCENT" ]' in ln and "-g" in ln,
+            )
+        except (StopIteration, AssertionError):
+            pytest.skip("该版本找不到覆盖率判定块")
+
+        indent = len(block[0]) - len(block[0].lstrip())
+        body = "\n".join(ln[indent:] if ln.startswith(" " * indent) else ln for ln in block)
+        script = f"""
+CURRENT_LANG=Python
+COVERAGE_THRESHOLD=82
+COVERAGE_SOURCE=src
+PARTIAL_TEST_RUN=false
+COVERAGE_PERCENT=""
+(
+{body}
+) >/dev/null 2>&1
+echo "exit=$?"
+"""
+        result = _run_bash(script)
+        assert "exit=0" not in result.stdout, (
+            "覆盖率判不出来却 exit 0 —— 覆盖率门禁 fail-open（#45 AC2 回归）。"
+            f"output={result.stdout!r}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# 报告不许宣称没测过的东西。
+# ---------------------------------------------------------------------------
+
+
+@requires_hooks
+class TestReportsDoNotFabricate:
+    def test_prepush_score_is_not_a_literal_ternary(self) -> None:
+        offenders = [
+            ln.strip()[:110]
+            for ln in _text(PRE_PUSH).splitlines()
+            if "10.0/10" in ln and not ln.lstrip().startswith("#")
+        ]
+        assert not offenders, f"报告写死了一满分，这个数字对所概括的门禁不携带任何信息：{offenders}"
+
+    def test_prepush_gates_total_is_derived_not_literal(self) -> None:
+        hard = re.findall(r"'gates_total':\s*(\d+)", _text(PRE_PUSH))
+        assert not hard, f"gates_total 写死成 {hard}，与报告实际列出的门禁数不一致"
+
+    def test_banner_does_not_split_on_commas(self) -> None:
+        """跳过清单必须按真实分隔符 `|` 切。
+
+        `,` 是显示转换，不是分隔符：描述里的逗号会切出一条不存在的"门禁"。
+        """
+        text = _text(PRE_PUSH)
+        if "GATES_SKIPPED" not in text:
+            pytest.skip("该版本没有跳过清单")
+        assert "tr ',' '\\n'" not in text, "跳过清单仍按逗号切分，原因里的逗号会把一条拆成两条"
+
+    def test_emitted_prepush_report_is_internally_consistent(self) -> None:
+        """最近一份 pre-push 报告内部必须自洽。
+
+        这里刻意不比对"分数与门禁数量是否相等"之类的外形断言：缺陷形态一直是
+        "计数写死/取值走了错分支"，而报告里的 `gates_total` 曾经是字面量 8、
+        实际却只有 12 道门中的 3 道跑过，却仍打出 10.0/10。
+        """
+        reports = sorted(
+            pathlib.Path(".xp-gate/reports/pre-push").glob("*.json"),
+            key=lambda p: p.stat().st_mtime,
+        )
+        if not reports:
+            pytest.skip("还没有 pre-push 报告")
+        data = json.loads(reports[-1].read_text(encoding="utf-8"))
+        overall = data.get("overall", {})
+        gates = data.get("gates", [])
+        if "gates_total" not in overall:
+            pytest.skip("该报告早于本次修复")
+        assert overall["gates_total"] == len(gates)
+        assert overall.get("gates_passed") == sum(1 for g in gates if g.get("status") == "PASS")
+        assert_score_absent_when_mostly_skipped(overall, len(gates))
+
+
+def assert_score_absent_when_mostly_skipped(overall: dict, gate_count: int) -> None:
+    """不到一半的门禁跑过时，真实分数不可能存在 ⇒ 必须是 null。"""
+    if overall.get("effective_gates", 0) * 2 >= gate_count:
+        return
+    assert overall.get("score") is None, (
+        f"不到一半的门禁跑过，真实分数不可能存在；得到 {overall.get('score')!r}，应为 null"
+    )

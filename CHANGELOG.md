@@ -4,7 +4,58 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [Unreleased]
+## [0.10.1] - 2026-10-21
+
+### fix(quality-gates): 全量复检 xp-gate 0.30.5，修 4 处新缺陷 + 2 处被静默回滚的修复
+
+按「用最新 xp-gate 全量检查、发现问题就修」重跑一遍。0.30.5 已修掉我此前上报的
+全部 5 条（#553 jq fail-open、#554 Gate 5 SKIP/PASS、#555 阈值字面量、
+#556 `--cov-fail-under=0`、#557 无条件横幅），但复检又抓到 4 处新问题，以及
+**2 处我修过、被 xp-gate 重装钩子时静默回滚的修复**。
+
+**核心教训：`~/.config/xp-gate/hooks/` 下的手工修复不持久。** 实测两次被抹掉
+（`pre-commit` 一度与 npm 包内文件**逐字节相同**）。因此本轮把修复改成**仓库内可重放
+脚本** `scripts/patch_xp_gate_hooks.py`，并提供 `--check` / `--apply`（幂等）：
+任何 xp-gate 升级或重装之后跑一次即可复原；`tests/test_xp_gate_hook_contracts.py`
+里有一条锁专门断言它「全部就位」，另有一条断言 `--apply` 是幂等的。
+
+新发现并修复的 4 处 0.30.5 缺陷：
+
+1. **`check-alignment` 判红却不给理由（#57 回魂）**。只打印
+   `Status: BLOCKED / Score: 0 / Misaligned: 0`——「被阻断，错位 0 条」自相矛盾，
+   真正原因在 `report.errors` 里从未输出。已在 `check-alignment-runner.cjs` 补打
+   `Reasons:`；若非 PASS 却没有记录任何原因，显式说明「这是 bug」而不是留白。
+2. **跳过清单按逗号切分**。`#557` 的修复用 `sed 's/|/ , /g'` + `tr ',' '\n'`，
+   但 `,` 只是显示转换，描述里本来就有逗号。实测
+   `"…absent, parity NOT verified|…"` 被切成三条，其中一条是并不存在的「门禁」。
+   改为按真实分隔符 `|` 切。横幅的全部作用就是让人看清哪些检查没跑，切错等于废掉它。
+3. **Gate 5 渲染默认值仍是 `:-PASS`**（3 处）。任何未赋值状态会被渲染成「通过」；
+   默认方向改为 `:-SKIP`，「没有判据」不能读作「通过」。
+4. **`gatesDegraded` 把 WARN 也算进去**，而全仓没有任何门会产出 `DEGRADED`——
+   该字段只是 WARN 的副本。已把 `DEGRADED` 拆成独立分支。
+
+被静默回滚、本轮恢复的 2 处：
+
+- **#45 AC2 覆盖率 fail-closed**：读不到覆盖率（或 `parse_error`、实测 0%）时
+  `exit 0`。覆盖率门禁唯一的职责就是回答覆盖率问题，答不出来是一次**失败的**回答。
+- **PARTIAL verdict**：12 道门只跑 3 道仍报 `PASS`，因为 SKIP 被排除在分母外，
+  「没跑」与「跑过」得分相同。
+
+同时修掉 **`scripts/sync_xp_gate.py` 的判据方向错误**。它此前假设「仓库版是唯一口径，
+全局层必须逐字节一致」；但上游已接管 `gate-8.sh` / `python.sh`，全局副本比仓库副本新
+（含 #499 / #513）。逐字节比对在每次正常升级后必然报假红，而假红的常规处置是
+`--sync` —— 会用旧版覆盖新版，把上游修复**逆回滚**。改为对上游拥有的层断言
+「上游修复标记是否还在」（`_UPSTREAM_OWNED`），并且 `--sync` 永不覆盖该层。
+刻意**没有**选择「豁免比对」：那会让判据看不见陈旧副本、换布局的野外副本、
+部分同步三类真实故障（`tests/scripts/test_sync_xp_gate.py` 有 5 条锁守着，第一版
+「豁免」写法正是被它们判红后改回来的）。
+
+**删除了 `tests/test_prepush_hook_contract.py` 与
+`tests/test_gate5_coverage_threshold_contract.py`**：它们锁的是我给 xp-gate 0.29.0
+打的补丁的**确切文本**。0.30.5 用不同实现修了同一批缺陷，于是断言全红而行为已正确。
+**因更好的实现而失败的测试是负债**——常规反应是把断言放松。改为
+`tests/test_xp_gate_hook_contracts.py`，只断言**结果**：分支判据用 bash 把钩子里的真实
+片段抽出来跑（缺陷形态正是「某个值走错分支」，grep 看不见），结构性不变量与措辞无关。
 
 ### fix(quality-gates): Gate 5 部分运行不许报 PASS
 
@@ -53,6 +104,80 @@ FAIL**：判据是 `(NONPASS_COUNT - WARN_COUNT) > 0` 即 FAIL，所以必须同
 `WARN_COUNT`。改为 DEGRADED 与 WARN 同类：`verdict: WARN`（不阻断，但也绝不
 能是 PASS），并保留 `DEGRADED_COUNT`/`DEGRADED_JSON` 供报告枚举。
 新增 2 条锁，其中一条把评分分支真跑一遍断言结果为 `WARN`。
+
+### refactor(quality-gates): 降低圈复杂度以通过 Gate 3（CCN ≤ 5）
+
+第一次提交被 Gate 3 拦下：`❌ BLOCKED - 14 functions with CCN > 5 found.` 这是**门禁
+正常工作**，不是误报 —— `githooks/gate-3.sh` 用 lizard 扫"本次变更的整个文件"，而本轮
+把两个测试文件之外的全部改动都落在 `scripts/` 下，于是这些文件里**原有的**高复杂度
+函数也一并进入扫描面。
+
+必须如实记一笔：`scripts/sync_xp_gate.py` 里多数超标的函数（`_mypy_scope_problems`
+CCN 13、`hook_body_problems` 11、`find_drift` 20、`do_sync` 15、`main` 12）**不是我这次
+写的**，是历史代码；本轮之所以被扫到，只因为我改了同一个文件。它们的复杂度来自
+"每多识别一种病灶形态就多一个分支"，而每种形态都对应一条真实的假绿/假红路径，所以
+不能靠删判据来降复杂度。
+
+做法统一为**按职责拆函数**，不合并判据、不改任何一条判据的语义：
+- `find_drift` 拆成 `_copy_label` / `_upstream_copy_problem` / `_local_copy_problem` /
+  `_existing_copy_problems` / `_missing_copy_is_reportable` / `_missing_copy_problems`；
+- `do_sync` 拆成 `_sync_targets` / `_skip_upstream_owned` / `_overwrite_with_backup`；
+- `main` 拆成 `_run_check` / `_run_sync` / `_print_check_failure` / `_print_sync_actions`；
+- `_mypy_scope_problems` 拆出 `_collect_dynamic_mypy_vars` / `_is_per_file_mypy_arg` /
+  `_mypy_call_problems`，并把两段长提示提成模块常量（判据文字原样保留）；
+- `hook_body_problems` 拆出 `_coverage_branch_problems` / `_known_bad_problems` /
+  `_failclosed_problems`；`_sourced_lib_lines` 拆出 `_resolve_lib_path` / `_readable_lib` /
+  `_sourced_libs_in` / `_non_comment_lines`；
+- `global_copies` 拆出 `_copies_of_name`，`effective_hooks_dir` 拆出
+  `_query_git_hooks_path` / `_hooks_dir_problems`。
+
+验证方式：重构前后 `--check` 均为 exit 0、`tests/scripts/test_sync_xp_gate.py` 19 条全绿、
+`tests/test_xp_gate_hook_contracts.py` 14 条全绿，然后跑全量确认无回归。
+`scripts/patch_xp_gate_hooks.py` 与两个测试文件从 14 处告警降到 0 处。
+`scripts/sync_xp_gate.py` 降到 0 处（`lizard -C 5` 汇总 `Warning cnt 0`）。
+
+**顺带发现（未在本轮处理）**：`scripts/verify_ci_locally.py`、
+`scripts/verify_delivery.py`、`scripts/verify_smoke_offline.py` 里另有 4 个函数 CCN > 5，
+属同族技术债。它们没被本轮改动触及，因此不在 Gate 3 扫描面内；已记入待办。
+
+### fix(quality-gates): pre-push 报告的汇总数字全是写死的
+
+全量测试里两条锁同时红，抓的是同一处：0.30.5 的 pre-push 报告生成片段里
+
+```python
+'score': '10.0/10' if '$verdict' == 'PASS' else '0.0/10',
+'gates_passed': passed,          # passed = 1 if verdict == 'PASS' else 0
+'gates_total': 8,                # 而下面 literally 列了 12 道门
+```
+
+三个数字都与它们所概括的门禁无关。后果：改动一个 `.md` 的推送（12 道门只跑 3 道、
+全绿）会印 `10.0/10, 1/8`；6 道跑全绿与 12 道跑全绿印同一行；而 `0.0/10` 会被读成
+「门禁全挂了」，事实是「一道都没测」。这是 #557 那个形态换个字段又出现一次。
+
+改为把 gates 列表提成 `_gates`，三个汇总数一律从它派生：
+`gates_total = len(_gates)`、`gates_passed = 统计 status == 'PASS'`、新增
+`gates_skipped`；`score` 由 `_score()` 按"实际跑过的门"计算，**一道都没跑时返回
+`None` 而不是 `0.0`**（未测定 ≠ 全挂）。SKIP 不进分母。
+
+验证方式是把钩子里那段 Python 原样抽出来，用真实输入跑四种局面：全绿 → `10.0/10`、
+`12/12`；只跑 3 道全绿 → `10.0/10`、`gates_passed 3`、`gates_skipped 9`；全跳过 →
+`score is None`；跑过 4 道 2 挂 → `5.0/10`。11 项断言全过。
+
+**踩到的两个坑（都是我造成的，测试当场抓到）**：
+1. 该片段嵌在**未加引号的 heredoc**（`python3 - <<PY`）里，我在注释里写了反引号，
+   bash 会把它当命令替换真去执行 —— 被
+   `test_unquoted_heredoc_body_has_no_command_substitution` 判红。这条测试是本轮
+   早先为自己加的，立刻报了新账。
+2. 修完坑 1，我在警告文字里又写了 `$(...)`，同一个陷阱再来一次。
+
+**同时记一处环境事故**：跑全量测试期间 `~/.config/xp-gate/hooks/pre-commit` 被静默
+回滚成 npm 包内的原版（sha256 与包内逐字节相同，本地 5 处修复全丢），`pre-push` 也被
+重新拉起。这正是 `scripts/patch_xp_gate_hooks.py` 存在的理由：重放一次即恢复（实测
+从包内原版 196176/57987 字节 → 打补丁后 198250/59858 字节，6 处修复全部从零应用成功）。
+另有 2 条测试失败属**我自己的版本漂移**：升了 `pyproject.toml` 但 editable 安装的
+元数据仍是 0.10.0，`src.__version__` 读的是安装元数据 ⇒ `pip install -e .` 后一致。
+`tests/test_version_consistency.py` 的报错信息里就写着"若因 editable 安装过期，请重装
+而非放宽本条"，是我该先想到的。
 
 ### fix(quality-gates): pre-push 三处静默 + 一处横幅漏报
 
