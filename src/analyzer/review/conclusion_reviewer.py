@@ -42,6 +42,23 @@ from src.utils.helpers import normalize_evidence
 __all__ = ["ConclusionReviewer", "apply_conclusion_review"]
 
 
+_REVOKING_VERDICTS = frozenset({"refuted", "insufficient_evidence"})
+
+
+def _tag_conclusion(rc: dict[str, Any], item: dict[str, Any] | None) -> dict[str, Any]:
+    """给结论补上 Expert Delphi 裁决标注（缺 item 时兜底 diverged，保守保留）。"""
+    return {
+        **rc,
+        "conclusion_verdict": (item or {}).get("final_verdict", DIVERGED),
+        "conclusion_reason": (item or {}).get("reason", ""),
+    }
+
+
+def _is_revoking(tagged: dict[str, Any]) -> bool:
+    """该裁决是否撤销结论（refuted / 证据不足）。"""
+    return tagged["conclusion_verdict"] in _REVOKING_VERDICTS
+
+
 def apply_conclusion_review(
     conclusions: list[dict[str, Any]], review_record: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -53,20 +70,17 @@ def apply_conclusion_review(
     index 对齐；缺 item 时兜底 diverged（保守保留）。
     """
     items = review_record.get("items", [])
+    tagged = [
+        _tag_conclusion(rc, items[i] if i < len(items) else None)
+        for i, rc in enumerate(conclusions)
+    ]
     kept: list[dict[str, Any]] = []
     revoked: list[dict[str, Any]] = []
-    for i, rc in enumerate(conclusions):
-        item = items[i] if i < len(items) else None
-        verdict = (item or {}).get("final_verdict", DIVERGED)
-        tagged = {
-            **rc,
-            "conclusion_verdict": verdict,
-            "conclusion_reason": (item or {}).get("reason", ""),
-        }
-        if verdict in ("refuted", "insufficient_evidence"):
-            revoked.append(tagged)
+    for t in tagged:
+        if _is_revoking(t):
+            revoked.append(t)
         else:
-            kept.append(tagged)
+            kept.append(t)
     return kept, revoked
 
 
@@ -158,37 +172,49 @@ class ConclusionReviewer(DelphiReviewerBase):
     candidate_failure_verdict = DIVERGED  # INV-2：候选级异常保守保留
     system_prompt = CONCLUSION_SYSTEM_PROMPT
 
+    @staticmethod
+    def _text_of(fault_info: dict[str, Any], key: str) -> str:
+        """取 fault_info 中的可空文本并 strip（缺失/None 都归为空串）。"""
+        return (fault_info.get(key, "") or "").strip()
+
+    def _material_fields(
+        self,
+        fault_info: dict[str, Any],
+        candidate: dict[str, Any],
+        evidence_lines: list[str],
+        context: str,
+    ) -> dict[str, str]:
+        """收集模板需要的字段（evidence 行缺失时渲染「（无）」，不渲染空段）。"""
+        evidence = "\n".join(f"- {ln}" for ln in evidence_lines) or "-（无）"
+        return {
+            "cause_type": candidate.get("cause_type", ""),
+            "description": candidate.get("description") or "",
+            "evidence": evidence,
+            "context": context,
+            "image_section": self._image_section(self._text_of(fault_info, "image_evidence")),
+            "sql_section": self._sql_section(self._text_of(fault_info, "sql_evidence")),
+            "title": fault_info.get("title", ""),
+            # ⚠️ 此处不 strip：与改造前保持字节一致（_text_of 会 strip，不能复用）
+            "fault_description": (fault_info.get("description", "") or "")[:200],
+        }
+
     def _build_material(
         self, fault_info: dict[str, Any], candidate: dict[str, Any]
     ) -> dict[str, str]:
         evidence_lines = normalize_evidence(candidate.get("evidence"))
         diff_text = fault_info.get("code_snippet", "") or ""
         context = build_context_window(diff_text, evidence_lines, self._config.context_lines)
-        image_evidence = (fault_info.get("image_evidence", "") or "").strip()
-        sql_evidence = (fault_info.get("sql_evidence", "") or "").strip()
         # 反证门槛锚定面：结论引用证据 + diff 原文窗口 + 截图 OCR 原文 + 脚本证据原文
         # （图片/脚本证据客观存在，属故障单自身信息）；标题/描述仍不在锚定面
-        evidence_raw = "\n".join(
-            part for part in (*evidence_lines, context, image_evidence, sql_evidence) if part
+        anchors = (
+            *evidence_lines,
+            context,
+            self._text_of(fault_info, "image_evidence"),
+            self._text_of(fault_info, "sql_evidence"),
         )
-        # 截图/脚本缺失属常态：不渲染空段，避免诱导「未提供」类裁决
-        image_section = (
-            _IMAGE_SECTION_TEMPLATE.format(image_evidence=image_evidence[:1500])
-            if image_evidence
-            else ""
-        )
-        sql_section = (
-            _SQL_SECTION_TEMPLATE.format(sql_evidence=sql_evidence) if sql_evidence else ""
-        )
+        evidence_raw = "\n".join(part for part in anchors if part)
         material_common = _CONCLUSION_MATERIAL_TEMPLATE.format(
-            cause_type=candidate.get("cause_type", ""),
-            description=candidate.get("description") or "",
-            evidence="\n".join(f"- {ln}" for ln in evidence_lines) or "-（无）",
-            context=context,
-            image_section=image_section,
-            sql_section=sql_section,
-            title=fault_info.get("title", ""),
-            fault_description=(fault_info.get("description", "") or "")[:200],
+            **self._material_fields(fault_info, candidate, evidence_lines, context)
         )
         return {
             "evidence_raw": evidence_raw,
@@ -198,6 +224,20 @@ class ConclusionReviewer(DelphiReviewerBase):
                 _FIX_VS_INTRO_INSTRUCTIONS + material_common
             ),
         }
+
+    @staticmethod
+    def _image_section(image_evidence: str) -> str:
+        """截图 OCR 段（截断 1500 字）；无证据返回空串。"""
+        if not image_evidence:
+            return ""
+        return _IMAGE_SECTION_TEMPLATE.format(image_evidence=image_evidence[:1500])
+
+    @staticmethod
+    def _sql_section(sql_evidence: str) -> str:
+        """数据库脚本证据段；无证据返回空串。"""
+        if not sql_evidence:
+            return ""
+        return _SQL_SECTION_TEMPLATE.format(sql_evidence=sql_evidence)
 
     def validate_verdict(self, verdict: str, key_evidence: str, material: dict[str, str]) -> str:
         """refuted 反证门槛（INV-3）：key_evidence 前 60 字符须在证据/diff 原文命中。

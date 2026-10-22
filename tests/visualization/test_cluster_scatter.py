@@ -107,6 +107,44 @@ class TestClusterScatterVisualizer:
 
         assert result is True
 
+    def test_create_figure_without_hover(self):
+        """show_hover=False：text 与 hovertemplate 必须同为 None（不残留悬停）。
+
+        Gate 3 重构把悬停拼装收敛到 `_hover_pair`，这条测试锁住"关闭悬停"
+        这条分支——否则该分支只会在代码里躺着，改坏了也没人发现。
+        """
+        viz = ClusterScatterVisualizer()
+
+        embeddings = [[0.1 * i] * 2048 for i in range(4)]
+        labels = [0, 0, -1, 1]
+        task_ids = [f"TASK-{i:03d}" for i in range(1, 5)]
+        metadata = [{"root_cause": "根因", "is_violation": True} for _ in range(4)]
+
+        data = viz.prepare_data(embeddings, labels, task_ids, metadata)
+        fig = viz.create_figure(data, show_hover=False)
+
+        assert fig is not None
+        assert len(fig.data) == 3  # 两个聚类 + 噪声簇
+        for trace in fig.data:
+            assert trace.text is None
+            assert trace.hovertemplate is None
+
+    def test_create_figure_with_hover_keeps_text(self):
+        """show_hover=True：每个 trace 都带悬停文本与模板（对照组）。"""
+        viz = ClusterScatterVisualizer()
+
+        embeddings = [[0.1 * i] * 2048 for i in range(4)]
+        data = viz.prepare_data(
+            embeddings, [0, 0, 1, 1], ["TASK-001", "TASK-002", "TASK-003", "TASK-004"]
+        )
+
+        fig = viz.create_figure(data, show_hover=True)
+
+        assert fig is not None
+        assert fig.data[0].text is not None
+        assert fig.data[0].text[0].startswith("任务单: TASK-")
+        assert fig.data[0].hovertemplate is not None
+
     def test_empty_embeddings(self):
         """测试空向量数据"""
         viz = ClusterScatterVisualizer()

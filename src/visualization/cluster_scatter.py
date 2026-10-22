@@ -71,6 +71,71 @@ class ClusterScatterVisualizer:
             "metadata": metadata or [],
         }
 
+    @staticmethod
+    def _legend_style(label: Any, idx: int, colors: list[str], count: int) -> tuple[str, str]:
+        """返回 (颜色, 图例名)。label == -1 是 HDBSCAN 的噪声簇，统一灰色。"""
+        if label == -1:
+            return "#808080", f"噪声点 ({count}个)"
+        return colors[idx], f"聚类 {label} ({count}个)"
+
+    def _hover_pair(
+        self,
+        ids: list[str],
+        metadata: list[dict[str, Any]],
+        mask: list[bool],
+        show_hover: bool,
+    ) -> tuple[list[str] | None, str | None]:
+        """返回 (text, hovertemplate)；不显示悬停时两者都是 None。"""
+        if not show_hover:
+            return None, None
+        return (
+            self._build_hover_text(ids, metadata, mask),
+            "<b>%{text}</b><br>X: %{x:.3f}<br>Y: %{y:.3f}",
+        )
+
+    def _trace_for(self, ctx: dict[str, Any], label: Any, idx: int) -> go.Scatter:
+        """构造单个聚类（或噪声簇）的标记 trace。"""
+        mask = ctx["mask"]
+        ids = [ctx["task_ids"][i] for i, m in enumerate(mask) if m]
+        color, name = self._legend_style(label, idx, ctx["colors"], sum(mask))
+        text, hovertemplate = self._hover_pair(ids, ctx["metadata"], mask, ctx["show_hover"])
+        return go.Scatter(
+            x=ctx["embeddings_2d"][mask, 0],
+            y=ctx["embeddings_2d"][mask, 1],
+            mode="markers",
+            name=name,
+            marker={
+                "size": 10,
+                "color": color,
+                "opacity": 0.7,
+                "line": {"width": 1, "color": "white"},
+            },
+            text=text,
+            hovertemplate=hovertemplate,
+        )
+
+    @staticmethod
+    def _apply_layout(fig: go.Figure, title: str) -> None:
+        fig.update_layout(
+            title={
+                "text": title,
+                "x": 0.5,
+                "font": {"size": 20},
+            },
+            xaxis_title="UMAP Dimension 1",
+            yaxis_title="UMAP Dimension 2",
+            showlegend=True,
+            legend={
+                "yanchor": "top",
+                "y": 0.99,
+                "xanchor": "left",
+                "x": 0.01,
+            },
+            template="plotly_white",
+            width=1000,
+            height=800,
+        )
+
     def create_figure(
         self,
         data: dict[str, Any],
@@ -88,66 +153,21 @@ class ClusterScatterVisualizer:
             Plotly Figure 对象，失败时返回 None
         """
         try:
-            embeddings_2d = data["embeddings_2d"]
             labels = data["labels"]
-            task_ids = data["task_ids"]
-            metadata = data.get("metadata", [])
-
             unique_labels = sorted(set(labels))
-            colors = self._generate_colors(len(unique_labels))
+            base = {
+                "colors": self._generate_colors(len(unique_labels)),
+                "task_ids": data["task_ids"],
+                "embeddings_2d": data["embeddings_2d"],
+                "metadata": data.get("metadata", []),
+                "show_hover": show_hover,
+            }
 
             fig = go.Figure()
-
             for idx, label in enumerate(unique_labels):
-                mask = [lb == label for lb in labels]
-                x = embeddings_2d[mask, 0]
-                y = embeddings_2d[mask, 1]
-                ids = [task_ids[i] for i, m in enumerate(mask) if m]
-
-                color = "#808080" if label == -1 else colors[idx]
-                name = f"噪声点 ({sum(mask)}个)" if label == -1 else f"聚类 {label} ({sum(mask)}个)"
-
-                hover_text = self._build_hover_text(ids, metadata, mask)
-
-                fig.add_trace(
-                    go.Scatter(
-                        x=x,
-                        y=y,
-                        mode="markers",
-                        name=name,
-                        marker={
-                            "size": 10,
-                            "color": color,
-                            "opacity": 0.7,
-                            "line": {"width": 1, "color": "white"},
-                        },
-                        text=hover_text if show_hover else None,
-                        hovertemplate="<b>%{text}</b><br>X: %{x:.3f}<br>Y: %{y:.3f}"
-                        if show_hover
-                        else None,
-                    )
-                )
-
-            fig.update_layout(
-                title={
-                    "text": title,
-                    "x": 0.5,
-                    "font": {"size": 20},
-                },
-                xaxis_title="UMAP Dimension 1",
-                yaxis_title="UMAP Dimension 2",
-                showlegend=True,
-                legend={
-                    "yanchor": "top",
-                    "y": 0.99,
-                    "xanchor": "left",
-                    "x": 0.01,
-                },
-                template="plotly_white",
-                width=1000,
-                height=800,
-            )
-
+                ctx = {**base, "mask": [lb == label for lb in labels]}
+                fig.add_trace(self._trace_for(ctx, label, idx))
+            self._apply_layout(fig, title)
             return fig
 
         except Exception as e:
@@ -210,30 +230,35 @@ class ClusterScatterVisualizer:
 
         return list(px.colors.qualitative.Bold[:n])
 
+    @staticmethod
+    def _point_hover(task_id: str, meta: dict[str, Any] | None) -> str:
+        """单个点的悬停文本（根因截断 50 字；is_violation 为 None 时不显示）。"""
+        text_parts = [f"任务单: {task_id}"]
+        if not meta:
+            return "<br>".join(text_parts)
+        if meta.get("root_cause"):
+            text_parts.append(f"根因: {meta['root_cause'][:50]}...")
+        if meta.get("is_violation") is not None:
+            text_parts.append(f"违规: {'是' if meta['is_violation'] else '否'}")
+        return "<br>".join(text_parts)
+
+    @staticmethod
+    def _hits(mask: list[bool]) -> list[int]:
+        """mask 中命中点的原下标（升序）。"""
+        return [i for i, hit in enumerate(mask) if hit]
+
     def _build_hover_text(
         self,
         task_ids: list[str],
         metadata: list[dict[str, Any]],
         mask: list[bool],
     ) -> list[str]:
-        """构建悬停文本"""
-        hover_text = []
-        meta_idx = 0
-
-        for i, m in enumerate(mask):
-            if not m:
-                continue
-
-            text_parts = [f"任务单: {task_ids[meta_idx]}"]
-
-            if metadata and i < len(metadata):
-                meta = metadata[i]
-                if meta.get("root_cause"):
-                    text_parts.append(f"根因: {meta['root_cause'][:50]}...")
-                if meta.get("is_violation") is not None:
-                    text_parts.append(f"违规: {'是' if meta['is_violation'] else '否'}")
-
-            hover_text.append("<br>".join(text_parts))
-            meta_idx += 1
-
-        return hover_text
+        """构建悬停文本（task_ids 按命中点在 mask 中的次序取，非原下标）。"""
+        hits = self._hits(mask)
+        return [
+            self._point_hover(
+                task_ids[order],
+                metadata[i] if metadata and i < len(metadata) else None,
+            )
+            for order, i in enumerate(hits)
+        ]
