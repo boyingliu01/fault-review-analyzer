@@ -103,6 +103,32 @@ class ConfigManager:
     LOAD_DEFAULT_CONFIG: bool = True  # Tests set False to keep "无 yaml" 语义
     config_path: Path | None
 
+    @classmethod
+    def _resolve_path(cls, config_path: Path | str | None, config_file: str | None) -> Path | None:
+        """确定配置文件路径的优先级：config_file > 显式 config_path > 默认候选。
+
+        `config_file` 是历史参数名，与 `config_path` 同义但优先；
+        显式传 `config_path=None` 且 `LOAD_DEFAULT_CONFIG` 为真是本类 M5-3 的
+        默认配置文件兜底（此前恒为 None，令 DEFAULT_CONFIG_PATH 成为死常量）。
+        """
+        if config_file is not None:
+            return Path(config_file)
+        if config_path is None:
+            if not cls.LOAD_DEFAULT_CONFIG:
+                return None
+            return _first_existing(list(cls.DEFAULT_CONFIG_CANDIDATES))
+        return Path(config_path) if isinstance(config_path, str) else config_path
+
+    @staticmethod
+    def _seed_config(
+        config: dict[str, Any] | None, defaults: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        """构造初始 `_config`：显式 config 优先；否则回落到 defaults 的拷贝。"""
+        initial: dict[str, Any] = deepcopy(config) if config else {}
+        if initial:
+            return initial
+        return deepcopy(defaults) if defaults else {}
+
     def __init__(
         self,
         config_path: Path | str | None = None,
@@ -110,31 +136,13 @@ class ConfigManager:
         config: dict[str, Any] | None = None,
         defaults: dict[str, Any] | None = None,
     ):
-        # Handle both config_path and config_file parameters
-        if config_file is not None:
-            self.config_path = Path(config_file)
-        elif config_path is None:
-            # 无参构造兜底到默认配置文件（M5-3）：此前恒为 None，令
-            # DEFAULT_CONFIG_PATH 成为零读者的死常量。
-            self.config_path = (
-                _first_existing(list(self.DEFAULT_CONFIG_CANDIDATES))
-                if self.LOAD_DEFAULT_CONFIG
-                else None
-            )
-        elif isinstance(config_path, str):
-            self.config_path = Path(config_path)
-        else:
-            self.config_path = config_path
+        self.config_path = self._resolve_path(config_path, config_file)
 
         self._default_config = deepcopy(defaults) if defaults else {}
-        self._config: dict[str, Any] = deepcopy(config) if config else {}
+        self._config: dict[str, Any] = self._seed_config(config, defaults)
         self._app_config: AppConfig | None = None
 
-        # If no initial config but we have defaults, use defaults
-        if not self._config and self._default_config:
-            self._config = deepcopy(self._default_config)
-
-        # Load from file if path exists and no initial config
+        # 有显式 config 时不读文件（显式入参优先于磁盘内容）
         if not config and self.config_path and self.config_path.exists():
             self.load_from_file(str(self.config_path))
 
@@ -215,10 +223,15 @@ class ConfigManager:
         self._deep_merge(self._config, config, overwrite)
         self._app_config = None
 
+    @staticmethod
+    def _should_merge_recursively(target: dict[str, Any], key: str, value: Any) -> bool:
+        """键在两侧都存在且两侧都是 dict 时才需要递归。"""
+        return key in target and isinstance(target[key], dict) and isinstance(value, dict)
+
     def _deep_merge(self, target: dict[str, Any], source: dict[str, Any], overwrite: bool) -> None:
         """Deep merge source into target."""
         for key, value in source.items():
-            if key in target and isinstance(target[key], dict) and isinstance(value, dict):
+            if self._should_merge_recursively(target, key, value):
                 self._deep_merge(target[key], value, overwrite)
             elif overwrite or key not in target:
                 target[key] = deepcopy(value)

@@ -58,6 +58,28 @@ def _parse_diff_new_path(line: str) -> str:
     return path
 
 
+def _flush_segment(segments: list[tuple[str, str]], path: str, buf: list[str]) -> None:
+    """把当前文件段的缓冲落成一个 (path, 新增行) 条目；新增行为空则丢弃。"""
+    if not buf:
+        return
+    added = extract_added_lines("\n".join(buf))
+    if added:
+        segments.append((path, added))
+    buf.clear()
+
+
+def _non_unified_fallback(diff_text: str) -> list[tuple[str, str]] | None:
+    """非 unified diff 的退化结果；是 unified diff 时返回 None。
+
+    空文本返回 ``[]``（无文件段），非 unified diff 返回 ``[("", 原文)]``。
+    """
+    if not diff_text:
+        return []
+    if not _looks_like_unified_diff(diff_text):
+        return [("", diff_text)]
+    return None
+
+
 def iter_added_lines_by_file(diff_text: str) -> list[tuple[str, str]]:
     """按文件段拆分 unified diff，返回 ``(文件路径, 该文件新增行)`` 列表。
 
@@ -65,32 +87,22 @@ def iter_added_lines_by_file(diff_text: str) -> list[tuple[str, str]]:
     文本返回 ``[("", 原文)]``——此类文本没有文件语义，调用方不应按
     路径跳过。新增行为空的文件段不返回。
     """
-    if not diff_text:
-        return []
-    if not _looks_like_unified_diff(diff_text):
-        return [("", diff_text)]
+    fallback = _non_unified_fallback(diff_text)
+    if fallback is not None:
+        return fallback
 
     segments: list[tuple[str, str]] = []
     current_path = ""
     current_buf: list[str] = []
 
-    def _flush() -> None:
-        if current_buf:
-            added = extract_added_lines("\n".join(current_buf))
-            if added:
-                segments.append((current_path, added))
-            current_buf.clear()
-
     for line in diff_text.splitlines():
         if line.startswith("+++ "):
-            _flush()
+            _flush_segment(segments, current_path, current_buf)
             current_path = _parse_diff_new_path(line)
-            continue
-        if line.startswith("--- "):
-            # --- 行属于即将开始的新文件段，不进缓冲
-            continue
-        current_buf.append(line)
-    _flush()
+        elif not line.startswith("--- "):
+            # "--- " 行属于即将开始的新文件段，不进缓冲
+            current_buf.append(line)
+    _flush_segment(segments, current_path, current_buf)
     return segments
 
 
@@ -100,6 +112,36 @@ def _looks_like_unified_diff(text: str) -> bool:
         if line.startswith("diff --git ") or _HUNK_HEADER.match(line):
             return True
     return False
+
+
+def _is_skippable_meta(line: str) -> bool:
+    """diff 元数据行（文件头 / hunk 头 / index 等 / "\\ No newline"）不参与提取。"""
+    return (
+        line.startswith(("--- ", "+++ "))
+        or _HUNK_HEADER.match(line) is not None
+        or line.startswith(_DIFF_META_PREFIXES)
+        or line.startswith("\\")
+    )
+
+
+def _is_content_line(line: str, prefix: str) -> bool:
+    """该行是否为需要提取的内容行（非空、非元数据、以指定前缀开头）。"""
+    if not line:
+        return False
+    if _is_skippable_meta(line):
+        return False
+    return line.startswith(prefix)
+
+
+def _extract_prefixed_lines(diff_text: str, prefix: str) -> str:
+    """提取以 `prefix` 开头的内容行并去掉该前缀（其余行一律跳过）。
+
+    非 unified diff 文本原样返回——调用方传入的此类文本本身没有 diff 语义，
+    不应被过滤。
+    """
+    if not diff_text or not _looks_like_unified_diff(diff_text):
+        return diff_text
+    return "\n".join(line[1:] for line in diff_text.splitlines() if _is_content_line(line, prefix))
 
 
 def extract_added_lines(diff_text: str) -> str:
@@ -113,26 +155,7 @@ def extract_added_lines(diff_text: str) -> str:
     若文本不是 unified diff（如裸代码片段、commit message），则原样
     返回——调用方传入的此类文本本身没有 diff 语义，不应被过滤。
     """
-    if not diff_text:
-        return ""
-    if not _looks_like_unified_diff(diff_text):
-        return diff_text
-
-    added: list[str] = []
-    for line in diff_text.splitlines():
-        if not line:
-            continue
-        if line.startswith(("--- ", "+++ ")) or _HUNK_HEADER.match(line):
-            continue
-        if line.startswith(_DIFF_META_PREFIXES):
-            continue
-        if line.startswith("\\"):
-            # "\ No newline at end of file"
-            continue
-        if line.startswith("+"):
-            added.append(line[1:])
-        # 其余（- 删除行、空格开头的上下文行）不参与检测
-    return "\n".join(added)
+    return _extract_prefixed_lines(diff_text, "+")
 
 
 def extract_removed_lines(diff_text: str) -> str:
@@ -143,27 +166,10 @@ def extract_removed_lines(diff_text: str) -> str:
     - 跳过新增行（+ 行）与上下文行（空格开头）
     - 保留删除行并去掉行首的 ``-`` 前缀
 
+    ⚠️ ``"--- "`` 是文件元数据行，虽以 ``-`` 开头但不是删除行——由
+    `_is_skippable_meta` 在判断前缀**之前**处理掉。
+
     若文本不是 unified diff（如裸代码片段、commit message），则原样
     返回——调用方传入的此类文本本身没有 diff 语义，不应被过滤。
     """
-    if not diff_text:
-        return ""
-    if not _looks_like_unified_diff(diff_text):
-        return diff_text
-
-    removed: list[str] = []
-    for line in diff_text.splitlines():
-        if not line:
-            continue
-        # "--- " 是文件元数据行，虽以 - 开头但不是删除行（须先于 - 行判断）
-        if line.startswith(("--- ", "+++ ")) or _HUNK_HEADER.match(line):
-            continue
-        if line.startswith(_DIFF_META_PREFIXES):
-            continue
-        if line.startswith("\\"):
-            # "\ No newline at end of file"
-            continue
-        if line.startswith("-"):
-            removed.append(line[1:])
-        # 其余（+ 新增行、空格开头的上下文行）不进修复前代码
-    return "\n".join(removed)
+    return _extract_prefixed_lines(diff_text, "-")

@@ -4,6 +4,65 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.17] - 2026-10-23
+
+### refactor(src): 再清 3 个文件
+
+| 文件 | 清理前 | 现状 |
+|---|---|---|
+| `src/config/manager.py` | `__init__` CCN 12、`_deep_merge` CCN 7 | **0** |
+| `src/feedback/notifier.py` | `send_webhook_notification` CCN 14 | **0** |
+| `src/utils/diff_utils.py` | `extract_added_lines` CCN 10、`extract_removed_lines` CCN 10、`iter_added_lines_by_file` CCN 6 | **0** |
+
+### 🟢 `extract_added_lines` / `extract_removed_lines` 是同一个函数
+
+两个函数 18 行**逐行对称**，只差最后的 `line.startswith("+")` vs `"-"`。
+抽成 `_extract_prefixed_lines(diff_text, prefix)`，两个公开函数各一行委托。
+
+合并前先核对了唯一一处不对称的地方：原 `extract_removed_lines` 有一句注释
+「`"--- "` 是文件元数据行，虽以 `-` 开头但不是删除行（须先于 `-` 行判断）」。
+在共用实现里，`_is_skippable_meta()` **先于**前缀判断执行，`"--- "` 已被排除，
+所以删行判定不会误吃文件头——语义等价，已验证。
+
+> 这是"看起来一样就合并"的**正确做法**：先找不对称点，证明它在新结构里仍然成立。
+
+### 🟡 CCN 5 是一道很窄的门：推导式里的 `if` 也计数
+
+两次先降后升：
+
+- `_extract_prefixed_lines` 第一版用生成器表达式
+  `line for line in ... if line and not _is_skippable_meta(line) and line.startswith(prefix)`
+  ——三个条件串在同一个 `if` 里，CCN 直接 **7**。改成 `_is_content_line(line, prefix)`
+  提前返回，才落到 5。
+- `iter_added_lines_by_file` 把 `_flush` 提出来后又变 CCN 6，因为"入口空文本/非 diff"
+  那两个 `if` 还留着。再抽 `_non_unified_fallback()` 返回 `None` 表示"继续走正常路径"，
+  才到 5。
+
+> 记第 4 次：**推导式/生成器里的多个 `if` 不降 CCN，只增不减**。要降必须把条件
+> 挪进独立函数。
+
+### 等价比对（66 行输出，全部一致）
+
+- `config.manager`：9 种构造组合（str/Path 路径、`config_file` 优先、显式 config 覆盖、
+  defaults 回落、缺失文件、`LOAD_DEFAULT_CONFIG` 开关）+ 6 种 `merge` 重载组合。
+- `feedback.notifier`：5 种 URL（空/非 http(s)/http/https/自定义 timeout）、空列表、
+  传输异常（`RuntimeError` 不吞、`ConnectError` 返回 `[]`）、序列化失败、
+  防抖三态（首次推送 / 窗口内跳过 / `debounce_minutes=0` 关闭）。
+- `utils.diff_utils`：10 种 diff 文本（完整 / 空 / 空白 / 非 diff / 裸代码 / 只有头部 /
+  CRLF / `\ No newline` / `/dev/null` 新增 / 删除文件）× 三个提取函数 + 4 种路径解析。
+
+唯一差异是 `RecurrencePattern.first_seen/last_seen` 的 `datetime.now()` 默认值，
+规范化后 **66 行完全相同**。
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 238 | **233** |
+| 涉及文件 | 67 | **64** |
+
+累计已清零 **41 个文件**。测试 2855（持平），覆盖率 91.23% → **91.26%**。
+
 ## [0.10.16] - 2026-10-23
 
 ### 🐛 fix(utils): `chunk_text` 在 overlap 接近块长时**死循环**（既有缺陷）
