@@ -4,6 +4,55 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.14] - 2026-10-23
+
+### refactor(src): 再清 3 个文件（超额 5~6 的那批）
+
+| 文件 | 清理前 | 现状 |
+|---|---|---|
+| `src/analyzer/introduce_diff.py` | 1 个函数 CCN 11 | **0** |
+| `src/analyzer/review/material.py` | 3 个函数 CCN 8 / 7 / 6 | **0** |
+| `src/feedback/manager.py` | 2 个函数 CCN 8 / 7 | **0** |
+
+### 🟡 抽函数时差点改掉日志序列（这次是"多打一条"）
+
+`fetch_introduce_task_diff` 原本两条出口都是 `return ""`，但**日志不同**：
+
+- API 抛异常 → `logger.warning("拉取...失败(降级忽略)")`，**然后直接返回**
+- API 成功但没有 diff → `logger.info("...无代码变更内容")`
+
+我第一版抽出 `_commits_or_empty()` 用 `""` 当哨兵，把两条路并成一条，
+于是**异常路径会多打一条 info 日志**——测试不会红，但线上日志会变。
+
+修法：用 `None`（失败）与 `[]`（成功但空）区分，异常路径 `return ""` 前不再打 info。
+
+**规则**：抽函数时把"两个分支都 `return` 同一处"当成等价，是错的。
+`return` 的值相同不代表**副作用序列**相同。合并分支前先逐条比对副作用
+（日志、计数、缓存写入、metrics）。
+
+### 等价比对：60 行逐字节相同
+
+覆盖 introduce_diff 14 组（缺字段/两种拼写共存/非数字单号/空 commits/
+全空 diff/接口异常/单号是 0/超长截断/API 客户端为 None）、
+review material 10×3 组（非 dict/commits 非 list/混合脏结构/超长描述/None 字段）、
+feedback manager 19 组（空库统计/造数据后统计/9 种筛选组合/审核不存在与存在的记录/审核后统计）。
+
+> 本轮比对脚本第一次运行时在 feedback 那段 `.FATAL`：Windows 下
+> `tempfile.TemporaryDirectory` 清理时撞上 SQLite 未关闭的文件锁（WinError 32）。
+> 改成显式 `conn.close()` + 自行 `shutil.rmtree(ignore_errors=True)` 才过。
+> 注意：**若无 `.FATAL` 检查，这段会静默跳过而其余段落相同**，又一次差点漏掉。
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 255 | **249** |
+| 涉及文件 | 76 | **73** |
+| 累计超标量 Σ(CCN−5) | 1632 | **1615** |
+| 有测试保护的文件 | 44 | **41** |
+
+累计已清零 **32 个文件**。覆盖率 91.15% → **91.20%**。
+
 ## [0.10.13] - 2026-10-23
 
 ### refactor(src): 再清 5 个文件（超额 4~5 的那批）

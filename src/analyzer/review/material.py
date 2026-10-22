@@ -42,6 +42,25 @@ __all__ = [
 _DESC_LIMIT = 500
 
 
+def _commits_of(task_data: Any) -> list[Any]:
+    """取 development.commits 列表；任一层结构不符都返回空列表（不抛异常）。"""
+    if not isinstance(task_data, dict):
+        return []
+    development = task_data.get("development")
+    if not isinstance(development, dict):
+        return []
+    commits = development.get("commits")
+    return commits if isinstance(commits, list) else []
+
+
+def _diff_of(commit: Any) -> str:
+    """单个 commit 的 diff 文本；非 dict 或空 diff 返回空串。"""
+    if not isinstance(commit, dict):
+        return ""
+    diff = commit.get("diff")
+    return str(diff) if diff else ""
+
+
 def _iter_commit_diffs(task_data: Any) -> list[str]:
     """按序取出全部 commit 的非空 diff 文本。
 
@@ -49,22 +68,7 @@ def _iter_commit_diffs(task_data: Any) -> list[str]:
     返回空列表而不抛异常——真实调用方总是传入 ``TaskInfo.model_dump()`` 或
     缓存反序列化得到的 dict。
     """
-    if not isinstance(task_data, dict):
-        return []
-    development = task_data.get("development")
-    if not isinstance(development, dict):
-        return []
-    commits = development.get("commits")
-    if not isinstance(commits, list):
-        return []
-    diffs: list[str] = []
-    for commit in commits:
-        if not isinstance(commit, dict):
-            continue
-        diff = commit.get("diff")
-        if diff:
-            diffs.append(str(diff))
-    return diffs
+    return [text for text in map(_diff_of, _commits_of(task_data)) if text]
 
 
 def _build_code_snippet(task_data: Any, *, include_removed: bool) -> str:
@@ -104,6 +108,22 @@ def build_violation_diff_content(task_data: Any) -> str:
     return _build_code_snippet(task_data, include_removed=False)
 
 
+def _field(task_data: Any, key: str, default: str) -> str:
+    """从 dict 取字符串字段（非 dict 返回 default，None 也回落到 default）。"""
+    if not isinstance(task_data, dict):
+        return default
+    return task_data.get(key, default) or default
+
+
+def _base_fault_info(task_data: Any) -> dict[str, Any]:
+    """两个域共用的基础字段：task_id / title / description（description 截断）。"""
+    return {
+        "task_id": task_data.get("task_id", 0) if isinstance(task_data, dict) else 0,
+        "title": _field(task_data, "title", ""),
+        "description": _field(task_data, "description", "")[:_DESC_LIMIT],
+    }
+
+
 def build_violation_fault_info(task_data: Any) -> dict[str, Any]:
     """违规域复审上下文（code_snippet 仅新增行，对齐初筛 ViolationDetector 命中面）。
 
@@ -111,13 +131,7 @@ def build_violation_fault_info(task_data: Any) -> dict[str, Any]:
         task_data: ``TaskInfo.model_dump(mode="json")`` 或缓存反序列化的 dict。
     """
     return {
-        "task_id": task_data.get("task_id", 0) if isinstance(task_data, dict) else 0,
-        "title": (task_data.get("title", "") or "") if isinstance(task_data, dict) else "",
-        "description": (
-            (task_data.get("description", "") or "")[:_DESC_LIMIT]
-            if isinstance(task_data, dict)
-            else ""
-        ),
+        **_base_fault_info(task_data),
         "code_snippet": _build_code_snippet(task_data, include_removed=False),
     }
 
@@ -135,13 +149,7 @@ def build_conclusion_fault_info(
             辅助证据透传；无脚本时为空串，不渲染空段。
     """
     return {
-        "task_id": task_data.get("task_id", 0) if isinstance(task_data, dict) else 0,
-        "title": (task_data.get("title", "") or "") if isinstance(task_data, dict) else "",
-        "description": (
-            (task_data.get("description", "") or "")[:_DESC_LIMIT]
-            if isinstance(task_data, dict)
-            else ""
-        ),
+        **_base_fault_info(task_data),
         "code_snippet": _build_code_snippet(task_data, include_removed=True),
         "image_evidence": image_evidence or "",
         "sql_evidence": sql_evidence or "",

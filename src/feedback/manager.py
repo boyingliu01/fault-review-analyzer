@@ -160,6 +160,47 @@ class FeedbackManager:
                 for row in rows
             ]
 
+    @staticmethod
+    def _list_filters(
+        feedback_type: FeedbackType | None,
+        rating: FeedbackRating | None,
+        reviewed: bool | None,
+    ) -> tuple[list[str], list[Any]]:
+        """把三个可选筛选项翻成 SQL 片段与参数（每个条件至多追加一次）。"""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if feedback_type:
+            clauses.append(" AND feedback_type = ?")
+            params.append(feedback_type.value)
+        if rating:
+            clauses.append(" AND rating = ?")
+            params.append(rating.value)
+        if reviewed is not None:
+            clauses.append(" AND reviewed = ?")
+            params.append(1 if reviewed else 0)
+        return clauses, params
+
+    def _row_to_feedback(self, row: Any) -> Feedback:
+        """一行 SQLite Row 转 Feedback（可空字段各自回落）。"""
+        import json
+
+        return Feedback(
+            id=row["id"],
+            task_id=row["task_id"],
+            feedback_type=FeedbackType(row["feedback_type"]),
+            original_result=json.loads(row["original_result"]),
+            corrected_result=json.loads(row["corrected_result"])
+            if row["corrected_result"]
+            else None,
+            rating=FeedbackRating(row["rating"]),
+            comment=row["comment"],
+            created_by=row["created_by"],
+            created_at=self._parse_datetime(row["created_at"]),
+            reviewed=bool(row["reviewed"]),
+            reviewed_by=row["reviewed_by"],
+            reviewed_at=self._parse_datetime(row["reviewed_at"]) if row["reviewed_at"] else None,
+        )
+
     def list_feedback(
         self,
         feedback_type: FeedbackType | None = None,
@@ -169,23 +210,8 @@ class FeedbackManager:
         offset: int = 0,
     ) -> list[Feedback]:
         """列出反馈"""
-        import json
-
-        query = "SELECT * FROM feedback WHERE 1=1"
-        params: list[Any] = []
-
-        if feedback_type:
-            query += " AND feedback_type = ?"
-            params.append(feedback_type.value)
-
-        if rating:
-            query += " AND rating = ?"
-            params.append(rating.value)
-
-        if reviewed is not None:
-            query += " AND reviewed = ?"
-            params.append(1 if reviewed else 0)
-
+        clauses, params = self._list_filters(feedback_type, rating, reviewed)
+        query = "SELECT * FROM feedback WHERE 1=1" + "".join(clauses)
         query += " ORDER BY created_at DESC LIMIT ? OFFSET ?"
         params.extend([limit, offset])
 
@@ -195,27 +221,7 @@ class FeedbackManager:
             cursor.execute(query, params)
             rows = cursor.fetchall()
 
-            return [
-                Feedback(
-                    id=row["id"],
-                    task_id=row["task_id"],
-                    feedback_type=FeedbackType(row["feedback_type"]),
-                    original_result=json.loads(row["original_result"]),
-                    corrected_result=json.loads(row["corrected_result"])
-                    if row["corrected_result"]
-                    else None,
-                    rating=FeedbackRating(row["rating"]),
-                    comment=row["comment"],
-                    created_by=row["created_by"],
-                    created_at=self._parse_datetime(row["created_at"]),
-                    reviewed=bool(row["reviewed"]),
-                    reviewed_by=row["reviewed_by"],
-                    reviewed_at=self._parse_datetime(row["reviewed_at"])
-                    if row["reviewed_at"]
-                    else None,
-                )
-                for row in rows
-            ]
+        return [self._row_to_feedback(row) for row in rows]
 
     def review_feedback(self, feedback_id: str, reviewed_by: str) -> bool:
         """审核反馈"""
@@ -235,6 +241,26 @@ class FeedbackManager:
 
             return cursor.rowcount > 0
 
+    @staticmethod
+    def _grouped(cursor: Any, sql: str, *, int_keys: bool = False) -> dict[Any, int]:
+        """执行 GROUP BY 查询并收成 {键: 计数}。"""
+        cursor.execute(sql)
+        if int_keys:
+            return {int(row[0]): row[1] for row in cursor.fetchall()}
+        return {row[0]: row[1] for row in cursor.fetchall()}
+
+    @staticmethod
+    def _ratios(total: int, by_type: dict[str, int], by_rating: dict[int, int]) -> dict[str, float]:
+        """纠错率与好评率（total 为 0 时都为 0.0，不做除零）。"""
+        if total <= 0:
+            return {"correction_ratio": 0.0, "positive_ratio": 0.0}
+        corrections = by_type.get("label_correction", 0) + by_type.get("root_cause_correction", 0)
+        positives = sum(by_rating.get(rating, 0) for rating in (4, 5))
+        return {
+            "correction_ratio": corrections / total,
+            "positive_ratio": positives / total,
+        }
+
     def get_statistics(self) -> dict[str, Any]:
         """获取反馈统计"""
         with sqlite3.connect(self.db_path) as conn:
@@ -245,49 +271,37 @@ class FeedbackManager:
             total_feedback = cursor.fetchone()[0]
 
             # 按类型统计
-            cursor.execute("""
+            by_type = self._grouped(
+                cursor,
+                """
                 SELECT feedback_type, COUNT(*)
                 FROM feedback
                 GROUP BY feedback_type
-            """)
-            by_type = {row[0]: row[1] for row in cursor.fetchall()}
+            """,
+            )
 
             # 按评分统计
-            cursor.execute("""
+            by_rating = self._grouped(
+                cursor,
+                """
                 SELECT rating, COUNT(*)
                 FROM feedback
                 GROUP BY rating
-            """)
-            by_rating = {int(row[0]): row[1] for row in cursor.fetchall()}
+            """,
+                int_keys=True,
+            )
 
             # 已审核数
             cursor.execute("SELECT COUNT(*) FROM feedback WHERE reviewed = 1")
             reviewed_count = cursor.fetchone()[0]
 
-            # 计算纠错率和好评率
-            correction_count = 0
-            positive_count = 0
-
-            if total_feedback > 0:
-                # 纠错类型反馈数
-                correction_count = by_type.get("label_correction", 0) + by_type.get(
-                    "root_cause_correction", 0
-                )
-
-                # 好评数（4分及以上）
-                positive_count = sum(by_rating.get(rating, 0) for rating in [4, 5])
-
-            correction_ratio = correction_count / total_feedback if total_feedback > 0 else 0.0
-            positive_ratio = positive_count / total_feedback if total_feedback > 0 else 0.0
-
-            return {
-                "total_feedback": total_feedback,
-                "by_type": by_type,
-                "by_rating": by_rating,
-                "reviewed_count": reviewed_count,
-                "correction_ratio": correction_ratio,
-                "positive_ratio": positive_ratio,
-            }
+        return {
+            "total_feedback": total_feedback,
+            "by_type": by_type,
+            "by_rating": by_rating,
+            "reviewed_count": reviewed_count,
+            **self._ratios(total_feedback, by_type, by_rating),
+        }
 
     def _parse_datetime(self, date_str: str) -> Any:
         """解析日期时间字符串"""
