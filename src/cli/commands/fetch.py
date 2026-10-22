@@ -1,5 +1,6 @@
 """fetch命令 - 获取故障数据"""
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +63,88 @@ def fetch_single(
                 console.print(f"[red]获取任务 {task_id} 失败[/red]")
 
 
+@dataclass
+class _FetchStats:
+    """一次批量获取的计数（供末尾汇总打印）。"""
+
+    success: int = 0
+    fail: int = 0
+    skip: int = 0
+
+
+def _parse_task_ids(raw: str) -> list[int] | None:
+    """解析逗号分隔的任务 ID；格式非法时打印提示并返回 None。"""
+    if not raw:
+        return []
+    try:
+        return [int(tid.strip()) for tid in raw.split(",") if tid.strip()]
+    except ValueError:
+        console.print("[red]任务ID格式无效，请使用逗号分隔的数字列表[/red]")
+        return None
+
+
+def _resolve_task_ids(task_ids: str, query: str) -> list[int] | None:
+    """把 --task-ids / --query 归一成要抓的 ID 列表；无法继续时返回 None。"""
+    task_id_list = _parse_task_ids(task_ids)
+    if task_id_list is None:
+        return None
+    if query:
+        console.print(f"[cyan]使用查询条件: {query}[/cyan]")
+        console.print("[yellow]API批量查询需要后端支持，当前仅支持task_ids模式[/yellow]")
+        if not task_id_list:
+            console.print("[yellow]没有指定任务ID，请使用 --task-ids 参数指定[/yellow]")
+            return None
+    if not task_id_list:
+        console.print("[yellow]请指定任务ID列表，使用 --task-ids 参数[/yellow]")
+        return None
+    return task_id_list
+
+
+async def _fetch_one(
+    client: APIClient, cache_manager: CacheManager, task_id: int, force: bool, stats: _FetchStats
+) -> None:
+    """抓取单个任务：命中缓存即跳过，否则调 API 并回写缓存。"""
+    if not force and cache_manager.get_task(task_id):
+        console.print(f"  任务 {task_id}: [yellow]跳过（已在缓存中）[/yellow]")
+        stats.skip += 1
+        return
+    try:
+        task = await client.get_full_task(task_id)
+    except Exception as e:
+        console.print(f"  任务 {task_id}: [red]失败 ({e})[/red]")
+        stats.fail += 1
+        return
+    if not task:
+        console.print(f"  任务 {task_id}: [red]失败（未找到）[/red]")
+        stats.fail += 1
+        return
+    cache_manager.save_task(task_id, task.model_dump(mode="json"))
+    console.print(f"  任务 {task_id}: [green]成功[/green]")
+    stats.success += 1
+
+
+def _run_batch(config: Any, task_id_list: list[int], force: bool, stats: _FetchStats) -> None:
+    """在缓存会话内跑一遍异步抓取。"""
+    cache_path = Path(config.cache.db_path)
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+
+    import asyncio
+
+    with CacheManager(db_path=cache_path, ttl=config.cache.ttl) as cache_manager:
+
+        async def fetch_tasks() -> None:
+            async with APIClient(
+                base_url=config.api.base_url,
+                token=config.api.api_key,
+                timeout=config.api.timeout,
+                retry=config.api.retry,
+            ) as client:
+                for task_id in task_id_list:
+                    await _fetch_one(client, cache_manager, task_id, force, stats)
+
+        asyncio.run(fetch_tasks())
+
+
 @app.command("batch")
 def fetch_batch(
     task_ids: str = typer.Option("", "--task-ids", "-t", help="任务ID列表，逗号分隔"),
@@ -73,75 +156,19 @@ def fetch_batch(
     """批量获取任务数据"""
     config = load_config_or_exit(config_path, console=console).get_config()
 
-    cache_path = Path(config.cache.db_path)
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    task_id_list = _resolve_task_ids(task_ids, query)
+    if task_id_list is None:
+        return
 
-    with CacheManager(db_path=cache_path, ttl=config.cache.ttl) as cache_manager:
-        task_id_list: list[int] = []
+    console.print(f"[cyan]准备获取 {len(task_id_list)} 个任务...[/cyan]")
 
-        if task_ids:
-            try:
-                task_id_list = [int(tid.strip()) for tid in task_ids.split(",") if tid.strip()]
-            except ValueError:
-                console.print("[red]任务ID格式无效，请使用逗号分隔的数字列表[/red]")
-                return
+    stats = _FetchStats()
+    _run_batch(config, task_id_list, force, stats)
 
-        if query:
-            console.print(f"[cyan]使用查询条件: {query}[/cyan]")
-            console.print("[yellow]API批量查询需要后端支持，当前仅支持task_ids模式[/yellow]")
-
-            if not task_id_list:
-                console.print("[yellow]没有指定任务ID，请使用 --task-ids 参数指定[/yellow]")
-                return
-
-        if not task_id_list:
-            console.print("[yellow]请指定任务ID列表，使用 --task-ids 参数[/yellow]")
-            return
-
-        console.print(f"[cyan]准备获取 {len(task_id_list)} 个任务...[/cyan]")
-
-        success_count = 0
-        fail_count = 0
-        skip_count = 0
-
-        import asyncio
-
-        async def fetch_tasks() -> None:
-            nonlocal success_count, fail_count, skip_count
-
-            async with APIClient(
-                base_url=config.api.base_url,
-                token=config.api.api_key,
-                timeout=config.api.timeout,
-                retry=config.api.retry,
-            ) as client:
-                for task_id in task_id_list:
-                    if not force:
-                        cached = cache_manager.get_task(task_id)
-                        if cached:
-                            console.print(f"  任务 {task_id}: [yellow]跳过（已在缓存中）[/yellow]")
-                            skip_count += 1
-                            continue
-
-                    try:
-                        task = await client.get_full_task(task_id)
-                        if task:
-                            cache_manager.save_task(task_id, task.model_dump(mode="json"))
-                            console.print(f"  任务 {task_id}: [green]成功[/green]")
-                            success_count += 1
-                        else:
-                            console.print(f"  任务 {task_id}: [red]失败（未找到）[/red]")
-                            fail_count += 1
-                    except Exception as e:
-                        console.print(f"  任务 {task_id}: [red]失败 ({e})[/red]")
-                        fail_count += 1
-
-        asyncio.run(fetch_tasks())
-
-        console.print("\n[bold]获取完成:[/bold]")
-        console.print(f"  成功: {success_count}")
-        console.print(f"  跳过: {skip_count}")
-        console.print(f"  失败: {fail_count}")
+    console.print("\n[bold]获取完成:[/bold]")
+    console.print(f"  成功: {stats.success}")
+    console.print(f"  跳过: {stats.skip}")
+    console.print(f"  失败: {stats.fail}")
 
 
 @app.command("status")

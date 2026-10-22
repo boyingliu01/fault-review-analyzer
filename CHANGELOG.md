@@ -4,6 +4,72 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.13] - 2026-10-23
+
+### refactor(src): 再清 5 个文件（超额 4~5 的那批）
+
+| 文件 | 清理前 | 现状 |
+|---|---|---|
+| `src/analyzer/handlers/reuse.py` | 1 个函数 CCN 9 | **0** |
+| `src/api/job_store.py` | 2 个函数 CCN 8 / 6 | **0** |
+| `src/cli/commands/fetch.py` | 2 个函数 CCN 8 / 6 | **0** |
+| `src/analysis/root_cause/prompts.py` | 1 个函数 CCN 10 | **0** |
+| `src/analyzer/labeling/generator.py` | 1 个函数 CCN 10 | **0** |
+
+### 🔴 抽函数时差点改掉异常语义：裸 `raise` 出了 `except` 块就失效
+
+`job_store.create_or_get` 原来在 `except sqlite3.IntegrityError:` 里判断
+"查不到既有 job 就 `raise` 重抛"。我把这段抽成 `_idempotent_hit()` 方法后，
+**`raise` 已经不在任何 `except` 块内**——它不再是"重抛当前异常"，而是
+`RuntimeError: No active exception to reraise`，会把真实的完整性错误吞掉、
+换成一个更难排查的错。
+
+**修法**：把异常对象**显式传进去**，`raise conflict`。
+
+**规则**：把 `except` 块里的 `raise`（裸重抛）搬到别的函数时，必须同时把
+异常对象传过去。`raise`、`sys.exc_info()`、`__context__` 这类都依赖**当前帧**
+的异常状态，跨函数就没了。
+
+### 🔴 同一个坑换了个形式又踩了一次：`_first_line_with` 里的分支爆炸
+
+`labeling/generator.py` 的 `_strip_code_fence` 从 for 循环改成
+`next((i for i, ln in enumerate(lines) if "{" in ln), -1)` 之后，CCN 反而**从 8 涨到 9**
+——生成器表达式里的 `if` 同样计入分支，而且 `reversed` + 索引换算又加了一层判断。
+
+最后拆成 `_first_line_with(lines, needle)` 独立方法，CCN 才真的下去。
+**教训**：改成"看起来更 Pythonic"的推导式不等于降低复杂度，lizard 数的是分支不是行数。
+
+### ⚠️ 等价性比对脚本第二次因为"调用重构后新增的符号"而静默跳过
+
+上一轮已经记过这条教训，这轮在 CLI 部分又犯了一次：脚本直接调
+`f._parse_task_ids` / `f._resolve_task_ids`——都是我这次新抽的私有函数，
+旧版没有，于是旧版只输出一行 `AttributeError`，13 组 CLI 用例**全部没比到**。
+
+改成走 **Typer 公开命令入口**（`CliRunner.invoke(f.app, ["batch", ...])`）后，
+6 条命令路径（含真实 API 失败 + 汇总打印）才真正被对比。
+另外加了时间戳归一化（`<TS>`），否则日志行的时间会把差异淹没。
+
+**这条已经犯两次了，升级为硬规则**：比对脚本里出现的每个符号，都要先问
+"它在旧版存在吗"。若不确定，就只走公开入口。
+
+### 等价比对：43 行逐字节相同
+
+覆盖 reuse 7 组（strong/无结论/无缓存/缓存抛异常/provider 缺失/provider 抛异常）、
+job_store 12 组（幂等命中、incident 元数据、空 task_ids、7 种分页组合）、
+CLI 6 条命令路径、render_incident_context 8 组（含 DR-007 人工结论列过滤）、
+label generator 10 组响应形态（含 fenced / 嵌套花括号 / 单行 fence / 残缺 JSON）。
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 262 | **255** |
+| 涉及文件 | 81 | **76** |
+| 累计超标量 Σ(CCN−5) | 1654 | **1632** |
+| 有测试保护的文件 | 49 | **44** |
+
+累计已清零 **29 个文件**。覆盖率 91.08% → **91.15%**。
+
 ## [0.10.12] - 2026-10-23
 
 ### refactor(src): 再清 3 个文件，并给"装饰器贴错函数"加结构性防护

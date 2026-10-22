@@ -146,48 +146,67 @@ class LabelGenerator:
         cluster_id = cluster_tasks[0].get("cluster_id", 0) if cluster_tasks else 0
         return self._parse_response(cluster_id, response)
 
+    @staticmethod
+    def _first_line_with(lines: list[str], needle: str) -> int:
+        """首个包含 needle 的行号；没有则 -1。"""
+        for i, line in enumerate(lines):
+            if needle in line:
+                return i
+        return -1
+
+    @classmethod
+    def _strip_code_fence(cls, response: str) -> str:
+        """从 markdown 代码块里剥出 JSON 正文（首个含 `{` 的行到最后一个含 `}` 的行）。
+
+        不是代码块、或找不到成对的花括号时原样返回——交给 json.loads 报错，
+        不要在这里"猜"。
+        """
+        text = response.strip()
+        if not text.startswith("```"):
+            return text
+        lines = text.split("\n")
+        start = cls._first_line_with(lines, "{")
+        last = cls._first_line_with(list(reversed(lines)), "}")
+        end = len(lines) - 1 - last
+        if start < 0 or last < 0 or end <= start:
+            return text
+        return "\n".join(lines[start : end + 1])
+
+    @staticmethod
+    def _labels_of(data: dict[str, Any]) -> list[Label]:
+        return [
+            Label(
+                name=label_data.get("name", ""),
+                category=label_data.get("category", ""),
+                description=label_data.get("description", ""),
+            )
+            for label_data in data.get("labels", [])
+        ]
+
+    @staticmethod
+    def _parse_failure(task_id: int, response: str, error: Exception) -> LabelGenerationResult:
+        """解析失败时的降级结果（原始响应截断后回填到 reasoning）。"""
+        import sys
+
+        print(f"[DEBUG] LLM 响应解析失败: {error}", file=sys.stderr)
+        print(f"[DEBUG] 原始响应: {response[:500]}", file=sys.stderr)
+        return LabelGenerationResult(
+            cluster_id=task_id,
+            labels=[],
+            summary="",
+            reasoning=f"Failed to parse LLM response: {response[:_MAX_PARSE_DISPLAY_CHARS]}",
+        )
+
     def _parse_response(self, task_id: int, response: str) -> LabelGenerationResult:
         """Parse LLM response into structured result."""
         try:
             # 提取 JSON 内容（支持 markdown code block）
-            json_content = response.strip()
-            if json_content.startswith("```"):
-                # 移除 markdown 代码块标记
-                lines = json_content.split("\n")
-                # 找到第一个 { 和最后一个 }
-                start = -1
-                end = -1
-                for i, line in enumerate(lines):
-                    if "{" in line and start == -1:
-                        start = i
-                    if "}" in line:
-                        end = i
-                if start >= 0 and end > start:
-                    json_content = "\n".join(lines[start : end + 1])
-
-            data = json.loads(json_content)
-            labels = [
-                Label(
-                    name=label_data.get("name", ""),
-                    category=label_data.get("category", ""),
-                    description=label_data.get("description", ""),
-                )
-                for label_data in data.get("labels", [])
-            ]
+            data = json.loads(self._strip_code_fence(response))
             return LabelGenerationResult(
                 cluster_id=task_id,
-                labels=labels,
+                labels=self._labels_of(data),
                 summary=data.get("summary", ""),
                 reasoning=data.get("reasoning", ""),
             )
         except (json.JSONDecodeError, KeyError, ValueError) as e:
-            import sys
-
-            print(f"[DEBUG] LLM 响应解析失败: {e}", file=sys.stderr)
-            print(f"[DEBUG] 原始响应: {response[:500]}", file=sys.stderr)
-            return LabelGenerationResult(
-                cluster_id=task_id,
-                labels=[],
-                summary="",
-                reasoning=f"Failed to parse LLM response: {response[:_MAX_PARSE_DISPLAY_CHARS]}",
-            )
+            return self._parse_failure(task_id, response, e)
