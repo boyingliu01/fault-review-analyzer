@@ -9,15 +9,15 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **319** |
-| 涉及文件 | **109** |
-| 累计超标量 Σ(CCN−5) | **2021** |
+| 超标函数（CCN > 5） | **309** |
+| 涉及文件 | **101** |
+| 累计超标量 Σ(CCN−5) | **1888** |
 | `src/` | 204 个函数 / 64 个文件 |
-| `scripts/` | 115 个函数 / 45 个文件 |
-| 有测试保护的文件 | 74 / 109 |
+| `scripts/` | 105 个函数 / 37 个文件 |
+| 有测试保护的文件 | 72 / 101 |
 
 > 起点是 331 / 112。已清理：`ccn_debt_report.py`、`check_alignment_evidence.py`、
-> `build_delivery_tree.py`。
+> `build_delivery_tree.py`、`parse_standards.py`。
 
 其他门禁当前状态：pytest **2820 passed / 3 skipped**、覆盖率 **91.05%**（阈值 82%）、
 ruff / mypy / gitleaks / detect-secrets 全绿。
@@ -126,6 +126,15 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-22 | P1-a(1) | `check_alignment_evidence.py` 降 0（`_is_ancestor` 6、`check_evidence` 15）|
 | 2026-10-22 | 判据修正 | 看板漏认「脚本 subprocess 式」测试引用 → 有测试保护文件 66 → 74 |
 | 2026-10-22 | P1-b(1) | `build_delivery_tree.py` 降 0（6 个函数，超额量 44）；用 tree hash 证明行为等价 |
+| 2026-10-22 | 判据修正(2) | 看板把 gitignored 的 `scripts/temp/` 算进债务 → 改为只扫 git 跟踪文件，总数 -6 |
+| 2026-10-22 | P1-b(2) | `parse_standards.py` 降 0（CCN 43 单函数）；用 8361 行真实文本逐字节证明等价 |
+
+### `scripts/temp/` 不是技术债（治理结论）
+
+一度怀疑 `scripts/temp/` 下 34 个探索脚本（CCN 最高 29）是债务永久来源。核实结论：
+**该目录是 gitignored 草稿区**（`.gitignore:107`，`git ls-files` 0 个被跟踪）。
+它从不提交、不进 CI、不会被 Gate 3 拦下 ⇒ 不属于本计划范围，也不需要删除或清理复杂度。
+真正要修的是**看板的度量口径**（已改为只扫跟踪文件）。
 
 ### P1-a 现状修正
 
