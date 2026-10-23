@@ -24,6 +24,7 @@ wheels/
 .pytest-bt*/
 .pytest-tmp*/
 .coverage
+.coverage.*
 htmlcov/
 .tox/
 .venv

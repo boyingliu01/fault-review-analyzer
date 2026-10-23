@@ -9,14 +9,14 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **238** |
-| 涉及文件 | **67** |
-| 累计超标量 Σ(CCN−5) | **1568** |
-| `src/` | 165 个函数 / 38 个文件 |
+| 超标函数（CCN > 5） | **232** |
+| 涉及文件 | **64** |
+| 累计超标量 Σ(CCN−5) | **1539** |
+| `src/` | 159 个函数 / 35 个文件 |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**） |
-| 有测试保护的文件 | 35 / 67（**32 个无测试**） |
+| 有测试保护的文件 | 32 / 64（**32 个无测试**） |
 
-> 起点是 331 / 112。已清零 **38 个文件**（`src/` 26 个 + `scripts/` 12 个）。
+> 起点是 331 / 112。已清零 **41 个文件**（`src/` 29 个 + `scripts/` 12 个）。
 >
 > ✅ **`scripts/` 中"有测试保护"的文件已全部清零**——剩余 29 个脚本文件全部无测试，
 > 需要先决定"补测试 / 直接删 / 接受手工验证"。
@@ -155,6 +155,27 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-23 | P2-a(5) | `introduce_diff.py`、`review/material.py`、`feedback/manager.py` → 0；60 行快照相同 |
 | 2026-10-23 | P2-a(6) | `handlers/review.py`、`cluster_scatter.py`、`conclusion_reviewer.py` → 0；34 行快照相同 |
 | 2026-10-23 | P2-a(7) | `utils/helpers.py`、`utils/excel_reader.py`、`reasoning/generator.py` → 0；**顺带修掉 `chunk_text` 死循环** |
+| 2026-10-23 | P2-a(8) | `config/manager.py`、`feedback/notifier.py`、`utils/diff_utils.py` → 0；66 行快照相同 |
+
+### 🟢 合并"看起来一样"的两个函数：先找不对称点再合
+
+`diff_utils.extract_added_lines` / `extract_removed_lines` 18 行逐行对称，只差
+`startswith("+")` vs `"-"`。合并成 `_extract_prefixed_lines(diff_text, prefix)` 前，
+找到唯一的不对称点：删行版本有一句注释「`"--- "` 须先于 `-` 行判断」。
+在共用实现里 `_is_skippable_meta()` 先于前缀判断执行 ⇒ 语义保持。
+
+> 这是"看着像就合并"的**正确前置条件**：证明不对称点在新结构里仍然成立。
+
+### 🟡（第 4 次）推导式/生成器里的 `if` 不降 CCN
+
+`_extract_prefixed_lines` 第一版：
+```python
+line[1:] for line in lines if line and not _is_skippable_meta(line) and line.startswith(p)
+```
+三个条件串在同一个 `if` 里 ⇒ CCN **7**（比原函数还高）。抽 `_is_content_line()`
+提前返回才到 5。同类：`iter_added_lines_by_file` 抽出 `_flush` 后仍 CCN 6，
+再抽 `_non_unified_fallback()`（`None` = 继续正常路径）才到 5。
+
 
 ### ✅ 重构挖出的第 1 个真缺陷：`chunk_text` 死循环（既有，非本轮引入）
 
