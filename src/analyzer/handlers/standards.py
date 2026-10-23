@@ -30,6 +30,24 @@ class StandardsHandler:
         self._matcher_factory = matcher_factory
 
     @staticmethod
+    def _label_parts(labels: list[dict[str, Any]] | None) -> list[str]:
+        return [f"{lb.get('name', '')} {lb.get('description', '')}" for lb in labels or []]
+
+    @staticmethod
+    def _root_cause_parts(root_causes: list[dict[str, Any]] | None) -> list[str]:
+        return [
+            f"{rc.get('cause_type', '')} {rc.get('description', '')}" for rc in root_causes or []
+        ]
+
+    @staticmethod
+    def _code_change_parts(code_change_analysis: dict[str, Any] | None) -> list[str]:
+        """代码变更分析文本（截断到 1000 字符）；无内容时返回空列表。"""
+        if not code_change_analysis:
+            return []
+        analysis_text = code_change_analysis.get("analysis_text", "")
+        return [analysis_text[:1000]] if analysis_text else []
+
+    @staticmethod
     def build_query(
         task_data: TaskInfo,
         *,
@@ -39,23 +57,31 @@ class StandardsHandler:
     ) -> str:
         """构造规范匹配查询文本（分析结论驱动）。"""
         parts: list[str] = [task_data.title or ""]
-
-        for label in labels or []:
-            parts.append(f"{label.get('name', '')} {label.get('description', '')}")
-
-        for rc in root_causes or []:
-            parts.append(f"{rc.get('cause_type', '')} {rc.get('description', '')}")
-
-        if code_change_analysis:
-            analysis_text = code_change_analysis.get("analysis_text", "")
-            if analysis_text:
-                parts.append(analysis_text[:1000])
-
-        # 结论不足时补充故障描述，保证召回效果
-        if sum(len(p) for p in parts) < 100 and task_data.description:
-            parts.append(task_data.description[:1000])
+        parts.extend(StandardsHandler._label_parts(labels))
+        parts.extend(StandardsHandler._root_cause_parts(root_causes))
+        parts.extend(StandardsHandler._code_change_parts(code_change_analysis))
+        parts.extend(StandardsHandler._description_fallback(parts, task_data.description))
 
         return "\n".join(p for p in parts if p).strip()
+
+    @staticmethod
+    def _description_fallback(parts: list[str], description: str | None) -> list[str]:
+        """结论不足（总长 < 100）时补充故障描述，保证召回效果。"""
+        if not description or sum(len(p) for p in parts) >= 100:
+            return []
+        return [description[:1000]]
+
+    @staticmethod
+    def _match_mode(match_result: Any) -> str:
+        """桩对象可能不带 match_mode；空串是**有意的未知态**，渲染面会把它显式打出来，
+        不默认成 llm_rerank（那等于谎称"已精排"）。"""
+        return str(getattr(match_result, "match_mode", "") or "")
+
+    @staticmethod
+    def _log_violated(match_result: Any) -> None:
+        violated = [m.rule_id for m in match_result.violated]
+        if violated:
+            logger.info("规范匹配命中违规条款: {}", violated)
 
     async def match(
         self,
@@ -81,13 +107,9 @@ class StandardsHandler:
             return [], "empty"
 
         match_result = await self._matcher_factory().match(query_text)
-        # 桩对象可能不带 match_mode；空串是**有意的未知态**，渲染面会把它显式打出来，
-        # 不默认成 llm_rerank（那等于谎称"已精排"）。
-        mode = str(getattr(match_result, "match_mode", "") or "")
+        mode = self._match_mode(match_result)
         if not match_result.matches:
             return [], mode
 
-        violated = [m.rule_id for m in match_result.violated]
-        if violated:
-            logger.info("规范匹配命中违规条款: {}", violated)
+        self._log_violated(match_result)
         return [m.to_dict() for m in match_result.matches], mode

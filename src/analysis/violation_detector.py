@@ -174,6 +174,89 @@ class ViolationDetector:
         self._standards_manager = standards_manager
         self._violation_patterns = VIOLATION_PATTERNS
 
+    def _pattern_is_applicable(
+        self, pattern: str, pattern_info: dict[str, Any], code_snippet: str, flags: int
+    ) -> bool:
+        """带 context 前提的模式，须在命中行相邻窗口内找到 context 才算成立。"""
+        context_pattern = pattern_info.get("context_pattern")
+        if not context_pattern:
+            return True
+        return self._context_within_window(pattern, context_pattern, code_snippet, flags)
+
+    def _build_evidence_text(self, pattern_info: dict[str, Any], hit_lines: list[str]) -> str:
+        """证据文本：规则描述 + 最多 3 条命中行（各截断到 200 字符）。"""
+        evidence_text = f"{pattern_info['description']}"
+        for hl in hit_lines[:3]:
+            evidence_text += f"\n命中行: {hl[:200]}"
+        return evidence_text
+
+    def _build_rule_detail(
+        self,
+        violation_name: str,
+        pattern_info: dict[str, Any],
+        rule_label: str,
+        hit_lines: list[str],
+    ) -> dict[str, Any]:
+        """单条规则的命中详情，供 pipeline 对齐 message/evidence。"""
+        return {
+            "rule_label": rule_label,
+            "rule_id": pattern_info.get("rule_id", ""),
+            "pattern_key": violation_name,
+            "description": pattern_info["description"],
+            "category": pattern_info["category"],
+            "evidence": hit_lines,
+        }
+
+    def _match_violation(
+        self, violation_name: str, pattern_info: dict[str, Any], code_snippet: str
+    ) -> tuple[str, dict[str, Any], str] | None:
+        """单个违规模式的判定：命中则返回 (rule_label, detail, evidence_text)。"""
+        pattern = pattern_info["pattern"]
+        flags = pattern_info.get("flags", re.IGNORECASE | re.MULTILINE)
+        # 部分模式需要代码中存在特定上下文才成立（如非线程安全集合需要多线程特征），
+        # 避免脱离语境的误报。
+        if not self._pattern_is_applicable(pattern, pattern_info, code_snippet, flags):
+            return None
+        if not re.search(pattern, code_snippet, flags):
+            return None
+
+        rule_id = pattern_info.get("rule_id", "")
+        rule_label = f"{rule_id}:{violation_name}" if rule_id else violation_name
+        hit_lines = self._extract_hit_lines(pattern, code_snippet, flags)
+        detail = self._build_rule_detail(violation_name, pattern_info, rule_label, hit_lines)
+        return rule_label, detail, self._build_evidence_text(pattern_info, hit_lines)
+
+    def _collect_matches(
+        self, code_snippet: str
+    ) -> tuple[list[str], list[str], list[str], list[str], list[dict[str, Any]]]:
+        """遍历全部违规模式，返回 (规则标签, 类型, 类别, 证据, 命中详情)。
+
+        五个列表**按命中顺序一一对应**：pipeline 转换 violation 时依赖
+        `rule_details` 与其余三者的下标对齐（旧实现所有规则共用
+        violation_types[0]，多规则命中时 message 错位）。
+        """
+        violated_rules: list[str] = []
+        violation_types: list[str] = []
+        violation_categories: list[str] = []
+        evidences: list[str] = []
+        rule_details: list[dict[str, Any]] = []
+
+        for violation_name, pattern_info in self._violation_patterns.items():
+            matched = self._match_violation(violation_name, pattern_info, code_snippet)
+            if matched is None:
+                continue
+            rule_label, detail, evidence_text = matched
+            violated_rules.append(rule_label)
+            violation_types.append(pattern_info["description"])
+            violation_categories.append(pattern_info["category"])
+            rule_details.append(detail)
+            evidences.append(evidence_text)
+        return violated_rules, violation_types, violation_categories, evidences, rule_details
+
+    @staticmethod
+    def _first_or_none(values: list[str]) -> str | None:
+        return values[0] if values else None
+
     def detect(self, fault_info: dict[str, Any]) -> ViolationDetection:
         """检测故障是否涉及违规
 
@@ -188,53 +271,9 @@ class ViolationDetector:
         title = fault_info.get("title", "")
 
         combined_text = f"{title} {description} {code_snippet}"
-
-        violated_rules: list[str] = []
-        violation_types: list[str] = []
-        violation_categories: list[str] = []
-        evidences: list[str] = []
-        # 各命中规则的对齐详情：pipeline 转换 violation 时用它保证
-        # message/evidence 与规则一一对应（旧实现所有规则共用
-        # violation_types[0]，多规则命中时 message 错位）
-        rule_details: list[dict[str, Any]] = []
-
-        for violation_name, pattern_info in self._violation_patterns.items():
-            pattern = pattern_info["pattern"]
-            flags = pattern_info.get("flags", re.IGNORECASE | re.MULTILINE)
-            # 部分模式需要代码中存在特定上下文才成立（如非线程安全集合
-            # 需要多线程特征），避免脱离语境的误报
-            context_pattern = pattern_info.get("context_pattern")
-            # #72：context 前提做**作用域限定**——旧实现用 re.search 对整段
-            # code_snippet 全局匹配，只要文件里任一处有并发关键词，全文件的
-            # new HashMap<>() 都被判 J000025（同文件全局匹配、无法区分集合创建
-            # 与并发关键词是否同上下文）。改为在**命中主 pattern 所在行的相邻
-            # 窗口**内找 context，避免把跨方法/远距离的并发信号误接到单线程集合上。
-            if context_pattern and not self._context_within_window(
-                pattern, context_pattern, code_snippet, flags
-            ):
-                continue
-            if re.search(pattern, code_snippet, flags):
-                rule_id = pattern_info.get("rule_id", "")
-                rule_label = f"{rule_id}:{violation_name}" if rule_id else violation_name
-                violated_rules.append(rule_label)
-                violation_types.append(pattern_info["description"])
-                violation_categories.append(pattern_info["category"])
-                # 记录真实命中行（旧实现只写"代码中检测到违规模式"占位
-                # 文本，证据无法复核）
-                hit_lines = self._extract_hit_lines(pattern, code_snippet, flags)
-                detail: dict[str, Any] = {
-                    "rule_label": rule_label,
-                    "rule_id": rule_id,
-                    "pattern_key": violation_name,
-                    "description": pattern_info["description"],
-                    "category": pattern_info["category"],
-                    "evidence": hit_lines,
-                }
-                rule_details.append(detail)
-                evidence_text = f"{pattern_info['description']}"
-                for hl in hit_lines[:3]:
-                    evidence_text += f"\n命中行: {hl[:200]}"
-                evidences.append(evidence_text)
+        violated_rules, violation_types, violation_categories, evidences, rule_details = (
+            self._collect_matches(code_snippet)
+        )
 
         related_standards = self._find_related_standards(combined_text)
 
@@ -244,8 +283,8 @@ class ViolationDetector:
 
         return ViolationDetection(
             is_violation=is_violation,
-            violation_type=violation_types[0] if violation_types else None,
-            violation_category=violation_categories[0] if violation_categories else None,
+            violation_type=self._first_or_none(violation_types),
+            violation_category=self._first_or_none(violation_categories),
             violated_rules=violated_rules,
             evidence="\n".join(evidences) if evidences else "",
             confidence=confidence,
@@ -283,25 +322,44 @@ class ViolationDetector:
         return False
 
     @staticmethod
+    def _line_at(code_snippet: str, start: int, end: int) -> str:
+        """取出命中区间所在的整行（去首尾空白）。"""
+        line_start = code_snippet.rfind("\n", 0, start) + 1
+        line_end = code_snippet.find("\n", end)
+        if line_end == -1:
+            line_end = len(code_snippet)
+        return code_snippet[line_start:line_end].strip()
+
+    @staticmethod
+    def _distinct_lines(matches: Any, code_snippet: str, limit: int) -> list[str]:
+        """按命中顺序收集去重后的代码行，最多 limit 条。"""
+        lines: list[str] = []
+        for m in matches:
+            line = ViolationDetector._line_at(code_snippet, m.start(), m.end())
+            if line and line not in lines:
+                lines.append(line)
+            if len(lines) >= limit:
+                break
+        return lines
+
+    @staticmethod
     def _extract_hit_lines(
         pattern: str, code_snippet: str, flags: int, limit: int = 3
     ) -> list[str]:
         """提取正则命中所在的代码行（最多 limit 条），作为可复核证据。"""
-        lines: list[str] = []
         try:
-            for m in re.finditer(pattern, code_snippet, flags):
-                line_start = code_snippet.rfind("\n", 0, m.start()) + 1
-                line_end = code_snippet.find("\n", m.end())
-                if line_end == -1:
-                    line_end = len(code_snippet)
-                line = code_snippet[line_start:line_end].strip()
-                if line and line not in lines:
-                    lines.append(line)
-                if len(lines) >= limit:
-                    break
+            matches = list(re.finditer(pattern, code_snippet, flags))
         except re.error as e:
             logger.warning(f"违规模式命中行提取失败: {e}")
-        return lines
+            return []
+        return ViolationDetector._distinct_lines(matches, code_snippet, limit)
+
+    @staticmethod
+    def _rule_matches_keywords(rule: Any, text_lower: str) -> bool:
+        """规则标题/子类目命中，或其内容前 5 个词出现在文本里。"""
+        if rule.title.lower() in text_lower or rule.subcategory.lower() in text_lower:
+            return True
+        return any(keyword in text_lower for keyword in rule.content.lower().split()[:5])
 
     def _find_related_standards(self, text: str) -> list[str]:
         """查找相关规范"""
@@ -310,14 +368,27 @@ class ViolationDetector:
 
         for category in self._standards_manager.get_all_categories():
             for rule in category.rules:
-                if (
-                    rule.title.lower() in text_lower
-                    or rule.subcategory.lower() in text_lower
-                    or any(keyword in text_lower for keyword in rule.content.lower().split()[:5])
-                ):
+                if self._rule_matches_keywords(rule, text_lower):
                     related.append(rule.id)
 
         return related[:5]
+
+    @staticmethod
+    def _violation_confidence(code_snippet: str, related_standards: list[str]) -> float:
+        """命中违规后的置信度：0.5 起步，按代码长度与是否有相关规范逐步加分。
+
+        ⚠️ 必须**逐步累加**（0.5 +0.2 +0.2 +0.1），不能先把加分项求和再加：
+        `0.5+0.2+0.2+0.1 = 0.9999999999999999`，而 `0.5+(0.2+0.2+0.1) = 1.0`。
+        两者 repr 不同，会改变报告里打印的置信度数字（本轮等价比对抓到）。
+        """
+        confidence = 0.5
+        if len(code_snippet) > 10:
+            confidence += 0.2
+        if len(related_standards) > 0:
+            confidence += 0.2
+        if len(code_snippet) > 50:
+            confidence += 0.1
+        return min(confidence, 1.0)
 
     def _calculate_confidence(
         self, is_violation: bool, code_snippet: str, related_standards: list[str]
@@ -327,19 +398,7 @@ class ViolationDetector:
             if not code_snippet:
                 return 0.0
             return 0.3
-
-        confidence = 0.5
-
-        if len(code_snippet) > 10:
-            confidence += 0.2
-
-        if len(related_standards) > 0:
-            confidence += 0.2
-
-        if len(code_snippet) > 50:
-            confidence += 0.1
-
-        return min(confidence, 1.0)
+        return self._violation_confidence(code_snippet, related_standards)
 
     def detect_by_llm(self, fault_info: dict[str, Any], llm_provider: Any) -> ViolationDetection:
         """使用LLM进行更深入的违规检测
