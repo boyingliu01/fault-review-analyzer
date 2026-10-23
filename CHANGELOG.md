@@ -4,6 +4,71 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.18] - 2026-10-23
+
+### refactor(src): 再清 2 个文件
+
+| 文件 | 清理前 | 现状 |
+|---|---|---|
+| `src/analysis/violation_detector.py` | `detect` CCN 10、`_extract_hit_lines` 7、`_find_related_standards` 7、`_calculate_confidence` 6 | **0** |
+| `src/analyzer/handlers/standards.py` | `build_query` CCN 13、`match` 7 | **0** |
+
+### 🔴 等价比对抓到一次浮点精度变化：置信度 `0.9999999999999999` → `1.0`
+
+`_calculate_confidence` 原实现是**逐步累加**：
+
+```python
+confidence = 0.5
+if len(code_snippet) > 10:      confidence += 0.2
+if len(related_standards) > 0:  confidence += 0.2
+if len(code_snippet) > 50:      confidence += 0.1
+return min(confidence, 1.0)
+```
+
+我第一版把它"整理"成先求加分项再相加：
+
+```python
+return min(0.5 + self._violation_bonus(...), 1.0)   # bonus = 0.2+0.2+0.1
+```
+
+数学上完全等价，**但浮点结果不同**：
+
+- 逐步累加：`0.5+0.2+0.2+0.1` = `0.9999999999999999`
+- 先求和：`0.5+(0.2+0.2+0.1)` = `1.0`
+
+`min()` 两个都不截断，于是报告的置信度从 `0.9999999999999999` 变成了 `1.0`。
+**全部 2855 条测试都是绿的**——这个差异只有等价比对能看见。
+
+改回逐步累加后，142 行快照重新完全一致。
+
+> 这是本会话第 3 次"看着等价、字节不等"：前两次分别是 `strip()` 被顺带引入
+> prompt、以及 `""` 当哨兵改变了日志条数。**浮点数的结合律在业务代码里不可假设。**
+
+### 🟡 `_extract_hit_lines` 的 `try` 包住了整个采集循环
+
+原实现把 `re.finditer` 和后续的"去重 + 截断"循环一起放在 `try` 里，于是
+`except re.error` 同时也罩住了循环体。抽成"只保护 `finditer`"+"独立去重函数"
+两段，语义不变（循环体本来就不抛 `re.error`），CCN 才降到 5。
+
+### 等价比对（142 行输出，完全一致）
+
+- `violation_detector`：12 种代码片段（空 / 无违规 / HashMap 单线程 / HashMap+线程池 /
+  循环拼接 / 短路拼接 / 多违规 / SQL 注入 / 空指针 / 空 catch / 长方法 /
+  **并发关键词距离 80 行的远距离场景**）× 3 种标题 × 3 种描述 = 108 组；
+  外加非法正则（`(`、`[z-a]`、`*x`）、`limit`/去重行为、`_context_within_window`
+  三种情形、`detect_by_llm` 五种响应 + provider 抛异常。
+- `standards_handler`：9 种 query 组合（含 1200 字代码分析截断、长标签触发
+  描述兜底、空标题空描述）+ 6 种 `match` 结果（含 `match_mode` 为空、缺失该属性）。
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 232 | **226** |
+| 涉及文件 | 64 | **62** |
+
+累计已清零 **43 个文件**。测试 2855（持平），覆盖率 91.26% → **91.30%**。
+
 ## [0.10.17] - 2026-10-23
 
 ### refactor(src): 再清 3 个文件
