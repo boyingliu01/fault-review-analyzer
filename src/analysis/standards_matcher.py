@@ -109,6 +109,69 @@ class StandardsMatcher:
         # 运行时缓存: rule_id -> (text_hash, embedding)
         self._rule_embeddings: dict[str, tuple[str, list[float]]] | None = None
 
+    async def _try_llm_rerank(
+        self, query_text: str, candidates: list[StandardMatch]
+    ) -> StandardsMatchResult | None:
+        """有 LLM 时尝试精排；不可用或失败时返回 None（由调用方降级）。"""
+        if self._llm_provider is None:
+            return None
+        reranked = await self._llm_rerank(query_text, candidates)
+        if reranked is None:
+            logger.warning("LLM精排失败，降级为相似度判定")
+            return None
+        return StandardsMatchResult(
+            matches=reranked, match_mode="llm_rerank", query_text=query_text
+        )
+
+    @staticmethod
+    def _degraded_result(
+        query_text: str, matches: list[StandardMatch], has_embedding: bool
+    ) -> StandardsMatchResult:
+        """无精排时的降级判定：有 embedding 报 similarity_only，否则关键词路径。
+
+        ⚠️ **关键词路径不声称"已匹配"**（issue #56，用户裁定选方案②）
+
+        `SIMILARITY_THRESHOLD = 0.55` 在关键词路径上**结构性不可达**：分数是
+        `overlap / len(doc_terms)`，实测真实语料 `doc_terms` min=4/max=33/median=16，
+        连"塞满 30 个规范术语的理想查询"也只有 **0.0833**（距阈值 6.6 倍）。
+        ⇒ 旧行为是**恒返回空 matches 却把模式报成 `keyword_only`**，调用方无法区分
+          "关键词跑过了但没匹配到"与"确实没有相关规范" —— 又一次"失败与成功外观一致"。
+
+        现改为显式的**降级态** `keyword_degraded_no_match`：明确告诉调用方
+        "本结果来自字面重合度，不足以支撑'命中某规范'的结论"。
+        该分数的语义是字面重合度，与"与某规范相关"无对应关系，故**不作为对外结论**。
+        """
+        if has_embedding:
+            return StandardsMatchResult(
+                matches=matches, match_mode="similarity_only", query_text=query_text
+            )
+        if not matches:
+            logger.warning(
+                f"关键词降级路径无任何候选达到阈值 {SIMILARITY_THRESHOLD}"
+                f"（实测该路径上限约 0.08，见 issue #56）；"
+                f"报 keyword_degraded_no_match 而非谎称已匹配"
+            )
+            return StandardsMatchResult(
+                matches=[], match_mode="keyword_degraded_no_match", query_text=query_text
+            )
+        return StandardsMatchResult(
+            matches=matches, match_mode="keyword_only", query_text=query_text
+        )
+
+    async def _prepare_candidates(
+        self, query_text: str
+    ) -> tuple[list[StandardMatch] | None, StandardsMatchResult | None]:
+        """前置校验 + 召回：返回 (候选列表, 早退结果)。
+
+        早退结果非 None 时调用方应直接返回它（空查询 / 无候选两种成因）。
+        """
+        if not query_text or not query_text.strip():
+            return None, StandardsMatchResult(match_mode="empty", query_text="")
+        candidates = await self._retrieve_candidates(query_text)
+        if not candidates:
+            return None, StandardsMatchResult(match_mode="no_candidates", query_text=query_text)
+        return candidates, None
+
     async def match(self, query_text: str) -> StandardsMatchResult:
         """将故障分析结论文本与规范库匹配。
 
@@ -118,58 +181,34 @@ class StandardsMatcher:
         Returns:
             StandardsMatchResult: 匹配结果（仅含 violated/related，已过滤无关项）
         """
-        if not query_text or not query_text.strip():
-            return StandardsMatchResult(match_mode="empty", query_text="")
+        candidates, early = await self._prepare_candidates(query_text)
+        if early is not None:
+            return early
+        assert candidates is not None
 
-        candidates = await self._retrieve_candidates(query_text)
-        if not candidates:
-            return StandardsMatchResult(match_mode="no_candidates", query_text=query_text)
-
-        if self._llm_provider is not None:
-            reranked = await self._llm_rerank(query_text, candidates)
-            if reranked is not None:
-                return StandardsMatchResult(
-                    matches=reranked, match_mode="llm_rerank", query_text=query_text
-                )
-            logger.warning("LLM精排失败，降级为相似度判定")
+        reranked = await self._try_llm_rerank(query_text, candidates)
+        if reranked is not None:
+            return reranked
 
         # 降级：按相似度阈值判定
         matches = [m for m in candidates if m.similarity >= SIMILARITY_THRESHOLD]
-        if self._embedding_generator is not None:
-            return StandardsMatchResult(
-                matches=matches, match_mode="similarity_only", query_text=query_text
-            )
-
-        # ⚠️ **关键词路径不声称"已匹配"**（issue #56，用户裁定选方案②）
-        #
-        # `SIMILARITY_THRESHOLD = 0.55` 在关键词路径上**结构性不可达**：分数是
-        # `overlap / len(doc_terms)`，实测真实语料 `doc_terms` min=4/max=33/median=16，
-        # 连"塞满 30 个规范术语的理想查询"也只有 **0.0833**（距阈值 6.6 倍）。
-        # ⇒ 旧行为是**恒返回空 matches 却把模式报成 `keyword_only`**，调用方无法区分
-        #   "关键词跑过了但没匹配到"与"确实没有相关规范" —— 又一次"失败与成功外观一致"。
-        #
-        # 现改为显式的**降级态** `keyword_degraded_no_match`：明确告诉调用方
-        # "本结果来自字面重合度，不足以支撑'命中某规范'的结论"。
-        # 该分数的语义是字面重合度，与"与某规范相关"无对应关系，故**不作为对外结论**。
-        if not matches:
-            logger.warning(
-                f"关键词降级路径无任何候选达到阈值 {SIMILARITY_THRESHOLD}"
-                f"（实测该路径上限约 0.08，见 issue #56）；"
-                f"报 keyword_degraded_no_match 而非谎称已匹配"
-            )
-            return StandardsMatchResult(
-                matches=[],
-                match_mode="keyword_degraded_no_match",
-                query_text=query_text,
-            )
-
-        return StandardsMatchResult(
-            matches=matches, match_mode="keyword_only", query_text=query_text
-        )
+        return self._degraded_result(query_text, matches, self._embedding_generator is not None)
 
     # ------------------------------------------------------------------
     # 召回
     # ------------------------------------------------------------------
+
+    async def _retrieve_by_embedding_or_none(
+        self, query_text: str, rules: list[Any]
+    ) -> list[StandardMatch] | None:
+        """有 embedding 时尝试向量召回；无 embedding 或召回失败返回 None（降级由调用方做）。"""
+        if self._embedding_generator is None:
+            return None
+        try:
+            return await self._retrieve_by_embedding(query_text, rules)
+        except Exception as e:
+            logger.warning(f"embedding召回失败，降级为关键词匹配: {e}")
+            return None
 
     async def _retrieve_candidates(self, query_text: str) -> list[StandardMatch]:
         """embedding召回Top-K候选规范；无embedding时用关键词降级。"""
@@ -181,12 +220,9 @@ class StandardsMatcher:
         if not rules:
             return []
 
-        if self._embedding_generator is not None:
-            try:
-                return await self._retrieve_by_embedding(query_text, rules)
-            except Exception as e:
-                logger.warning(f"embedding召回失败，降级为关键词匹配: {e}")
-
+        by_embedding = await self._retrieve_by_embedding_or_none(query_text, rules)
+        if by_embedding is not None:
+            return by_embedding
         return self._retrieve_by_keywords(query_text, rules)
 
     async def _retrieve_by_embedding(
@@ -262,6 +298,44 @@ class StandardsMatcher:
     # 规范embedding缓存
     # ------------------------------------------------------------------
 
+    def _collect_missing(
+        self, rules: list[Any], rule_texts: list[str], result: list[list[float] | None]
+    ) -> tuple[list[int], list[str]]:
+        """挑出缓存未命中的下标与文本，命中的直接填进 `result`。
+
+        命中的判据是 rule_id 存在**且**文本哈希一致——规范内容改过就必须重算。
+        """
+        missing_indices: list[int] = []
+        missing_texts: list[str] = []
+        cache = self._rule_embeddings or {}
+        for i, (rule, text) in enumerate(zip(rules, rule_texts, strict=True)):
+            cached = cache.get(rule.id)
+            if cached and cached[0] == self._hash_text(text):
+                result[i] = cached[1]
+            else:
+                missing_indices.append(i)
+                missing_texts.append(text)
+        return missing_indices, missing_texts
+
+    async def _fill_missing(
+        self,
+        rules: list[Any],
+        missing_indices: list[int],
+        missing_texts: list[str],
+        result: list[list[float] | None],
+    ) -> None:
+        """批量计算缺失的 embedding 并写回内存缓存与磁盘。"""
+        if not missing_texts:
+            return
+        assert self._embedding_generator is not None
+        assert self._rule_embeddings is not None
+        logger.info(f"计算 {len(missing_texts)} 条规范embedding（其余命中缓存）")
+        new_embeddings = await self._embedding_generator.embed_batch(missing_texts)
+        for idx, text, emb in zip(missing_indices, missing_texts, new_embeddings, strict=True):
+            self._rule_embeddings[rules[idx].id] = (self._hash_text(text), emb)
+            result[idx] = emb
+        self._save_embedding_cache()
+
     async def _get_rule_embeddings(
         self, rules: list[Any], rule_texts: list[str]
     ) -> list[list[float]]:
@@ -269,29 +343,9 @@ class StandardsMatcher:
         if self._rule_embeddings is None:
             self._rule_embeddings = self._load_embedding_cache()
 
-        missing_indices: list[int] = []
-        missing_texts: list[str] = []
         result: list[list[float] | None] = [None] * len(rules)
-
-        for i, (rule, text) in enumerate(zip(rules, rule_texts, strict=True)):
-            text_hash = self._hash_text(text)
-            cached = self._rule_embeddings.get(rule.id)
-            if cached and cached[0] == text_hash:
-                result[i] = cached[1]
-            else:
-                missing_indices.append(i)
-                missing_texts.append(text)
-
-        if missing_texts:
-            assert self._embedding_generator is not None
-            logger.info(f"计算 {len(missing_texts)} 条规范embedding（其余命中缓存）")
-            new_embeddings = await self._embedding_generator.embed_batch(missing_texts)
-            for idx, text, emb in zip(missing_indices, missing_texts, new_embeddings, strict=True):
-                rule_id = rules[idx].id
-                self._rule_embeddings[rule_id] = (self._hash_text(text), emb)
-                result[idx] = emb
-            self._save_embedding_cache()
-
+        missing_indices, missing_texts = self._collect_missing(rules, rule_texts, result)
+        await self._fill_missing(rules, missing_indices, missing_texts, result)
         return [e if e is not None else [] for e in result]
 
     def _load_embedding_cache(self) -> dict[str, tuple[str, list[float]]]:
@@ -376,6 +430,25 @@ class StandardsMatcher:
 
 只输出JSON数组，不要其他内容。"""
 
+    @staticmethod
+    def _apply_judgement(
+        item: Any, candidate_map: dict[str, StandardMatch]
+    ) -> StandardMatch | None:
+        """把单条 LLM 判定落到候选对象上（**原地修改**，不复制）。
+
+        返回该候选（计入结果）或 None（无关/ID 不在候选里）。
+        """
+        rule_id = str(item.get("rule_id", ""))
+        relation = str(item.get("relation", RELATION_UNRELATED))
+        if rule_id not in candidate_map or relation == RELATION_UNRELATED:
+            return None
+        candidate = candidate_map[rule_id]
+        candidate.relation = (
+            RELATION_VIOLATED if relation == RELATION_VIOLATED else RELATION_RELATED
+        )
+        candidate.evidence = str(item.get("evidence", ""))
+        return candidate
+
     def _parse_rerank_response(
         self, response: str, candidates: list[StandardMatch]
     ) -> list[StandardMatch]:
@@ -387,19 +460,10 @@ class StandardsMatcher:
         judgements = json.loads(json_match.group())
         candidate_map = {c.rule_id: c for c in candidates}
         matches: list[StandardMatch] = []
-
         for item in judgements:
-            rule_id = str(item.get("rule_id", ""))
-            relation = str(item.get("relation", RELATION_UNRELATED))
-            if rule_id not in candidate_map or relation == RELATION_UNRELATED:
-                continue
-
-            candidate = candidate_map[rule_id]
-            candidate.relation = (
-                RELATION_VIOLATED if relation == RELATION_VIOLATED else RELATION_RELATED
-            )
-            candidate.evidence = str(item.get("evidence", ""))
-            matches.append(candidate)
+            applied = self._apply_judgement(item, candidate_map)
+            if applied is not None:
+                matches.append(applied)
 
         # violated 在前，其后保持 LLM 返回顺序（已不再使用 LLM 自评 confidence 排序）
         matches.sort(key=lambda m: m.relation != RELATION_VIOLATED)

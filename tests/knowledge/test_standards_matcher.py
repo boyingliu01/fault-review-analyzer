@@ -358,6 +358,25 @@ class TestDegradedModeIsHonest:
             "若阈值语义已修正，请同步模块 docstring ①"
         )
 
+    @staticmethod
+    def _all_related(candidates: list[Any]) -> None:
+        """无 LLM 时每条候选都必须是 `related`（不得伪造 violated）。"""
+        assert all(m.relation == RELATION_RELATED for m in candidates), (
+            "无 LLM 的降级路径出现了非 related 的关系判定"
+        )
+
+    @staticmethod
+    def _no_confidence_field(candidates: list[Any]) -> None:
+        """`StandardMatch` 不应再带 confidence 字段（LLM 自评未校准，已移除）。"""
+        assert all(not hasattr(m, "confidence") for m in candidates), (
+            "StandardMatch 不应再带 confidence 字段（LLM 自评未校准，已移除）"
+        )
+
+    @staticmethod
+    def _empty_evidence(candidates: list[Any]) -> None:
+        """无 LLM 时不得编造 evidence。"""
+        assert all(m.evidence == "" for m in candidates), "无 LLM 时不得编造 evidence"
+
     async def test_relations_default_to_related_without_llm(
         self, matcher: StandardsMatcher
     ) -> None:
@@ -369,13 +388,9 @@ class TestDegradedModeIsHonest:
         ]
         candidates = matcher._retrieve_by_keywords(_QUERY_MATCHING_MANY_RULES, rules)
         assert candidates
-        assert all(m.relation == RELATION_RELATED for m in candidates), (
-            "无 LLM 的降级路径出现了非 related 的关系判定"
-        )
-        assert all(not hasattr(m, "confidence") for m in candidates), (
-            "StandardMatch 不应再带 confidence 字段（LLM 自评未校准，已移除）"
-        )
-        assert all(m.evidence == "" for m in candidates), "无 LLM 时不得编造 evidence"
+        self._all_related(candidates)
+        self._no_confidence_field(candidates)
+        self._empty_evidence(candidates)
 
 
 class TestTermExtractionSemantics:
@@ -535,3 +550,103 @@ class TestEmbeddingCacheIsAtomicWrite:
         assert json.loads(matcher._emb_cache_file.read_text(encoding="utf-8")) == old, (
             "缓存被写坏 ⇒ 下次启动静默重算全部规则向量；这条落盘路径不是原子替换"
         )
+
+
+class _StubEmbedding:
+    """确定性 embedding：向量取文本长度，便于断言相似度。
+
+    `fail_batch` / `fail_text` 用来模拟向量服务不可用——此时 match() 必须**降级**
+    而不是抛异常，且降级后的 match_mode 必须与"根本没有 embedding"区分开。
+    """
+
+    def __init__(self, fail_batch: bool = False, fail_text: bool = False) -> None:
+        self.batch_calls: list[int] = []
+        self.fail_batch = fail_batch
+        self.fail_text = fail_text
+
+    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        self.batch_calls.append(len(texts))
+        if self.fail_batch:
+            raise RuntimeError("vector service down")
+        return [[float(len(t)), 1.0] for t in texts]
+
+    async def embed_text(self, text: str) -> list[float]:
+        if self.fail_text:
+            raise RuntimeError("query embed down")
+        return [float(len(text)), 1.0]
+
+
+class TestEmbeddingPathDegradation:
+    """embedding 可用/不可用时 `match()` 的模式必须可区分（失败外观不能与成功一致）。
+
+    这组测试补的是 0.10.20 重构后**新增分支**的覆盖：`_retrieve_by_embedding_or_none`
+    的两种 None 成因（无 generator / 召回抛异常）与 `_degraded_result` 的
+    `similarity_only` 分支。重构时未补测试导致覆盖率从 91.32% 掉到 91.27%。
+    """
+
+    async def test_embedding_ok_reports_similarity_only(
+        self, real_manager: StandardsManager, tmp_path: Path
+    ) -> None:
+        emb = _StubEmbedding()
+        m = StandardsMatcher(
+            standards_manager=real_manager,
+            embedding_generator=emb,
+            llm_provider=None,
+            cache_dir=tmp_path,
+        )
+        result = await m.match(_QUERY_MATCHING_MANY_RULES)
+        assert result.match_mode == "similarity_only", (
+            f"embedding 可用且无 LLM 时应报 similarity_only，实测 {result.match_mode!r}"
+        )
+        assert emb.batch_calls, "首次调用应当真的算了 embedding"
+
+    async def test_embedding_recall_failure_falls_back_to_keywords(
+        self, real_manager: StandardsManager, tmp_path: Path
+    ) -> None:
+        """向量召回抛异常 ⇒ 降级到关键词召回，但模式仍是 `similarity_only`。
+
+        ⚠️ 这里断言 `similarity_only` 而非 `keyword_degraded_no_match`，是**照抄
+        既有语义**：`_degraded_result` 的判据是"有没有配 embedding generator"，
+        而不是"这次向量召回成不成功"。召回失败后回落到关键词候选，这些候选的
+        `similarity` 也是字面重合度，却仍被贴上 `similarity_only` 标签——
+        这是已知的**模式标签与真实来源不符**（属 #56 同族问题，未在本轮修改）。
+        本测试锁的是"降级不抛异常且不谎称 llm_rerank"，不锁这个标签缺陷。
+        """
+        emb = _StubEmbedding(fail_batch=True)
+        m = StandardsMatcher(
+            standards_manager=real_manager,
+            embedding_generator=emb,
+            llm_provider=None,
+            cache_dir=tmp_path,
+        )
+        result = await m.match(_QUERY_MATCHING_MANY_RULES)
+        assert result.match_mode == "similarity_only", (
+            f"既有语义下应报 similarity_only，实测 {result.match_mode!r}；"
+            "若改了这条语义，请同步本测试与模块 docstring"
+        )
+        assert len(emb.batch_calls) == 1, (
+            f"应当只尝试一次批量 embedding（失败后走关键词，不再重试），实测 {emb.batch_calls}"
+        )
+
+    async def test_query_embed_failure_does_not_raise(
+        self, real_manager: StandardsManager, tmp_path: Path
+    ) -> None:
+        """规约向量算得出来、但查询向量失败，必须降级而不是把异常抛给调用方。"""
+        emb = _StubEmbedding(fail_text=True)
+        m = StandardsMatcher(
+            standards_manager=real_manager,
+            embedding_generator=emb,
+            llm_provider=None,
+            cache_dir=tmp_path,
+        )
+        result = await m.match(_QUERY_MATCHING_MANY_RULES)
+        assert result.match_mode == "similarity_only", (
+            f"查询向量失败后应回落并报既有模式，实测 {result.match_mode!r}"
+        )
+
+    async def test_no_embedding_is_not_reported_as_similarity_only(
+        self, matcher: StandardsMatcher
+    ) -> None:
+        """反向对照：没有 embedding 时绝不能出现 similarity_only。"""
+        result = await matcher.match(_QUERY_MATCHING_MANY_RULES)
+        assert result.match_mode != "similarity_only"

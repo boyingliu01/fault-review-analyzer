@@ -4,6 +4,85 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.20] - 2026-10-23
+
+### refactor(src): `analysis/standards_matcher.py` 4 个超标函数全部归零
+
+| 函数 | 清理前 | 现状 |
+|---|---|---|
+| `match` | CCN 10 | 0 |
+| `_get_rule_embeddings` | CCN 9 | 0 |
+| `_parse_rerank_response` | CCN 7 | 0 |
+| `_retrieve_candidates` | CCN 6 | 0 |
+
+拆出的新函数：`_prepare_candidates`、`_try_llm_rerank`、`_degraded_result`、
+`_retrieve_by_embedding_or_none`、`_collect_missing`、`_fill_missing`、`_apply_judgement`。
+
+### 🔴 覆盖率掉了（91.32% → 91.27%），原因是"新增分支无测试"
+
+这是本会话第 N 次验证同一条规律：**重构引入的每个新分支都必须有测试，否则覆盖率必掉**。
+本轮抽出的 `_retrieve_by_embedding_or_none` 有两条 `return None` 路径（无 generator /
+召回抛异常），原有测试全走"无 embedding"的降级路径，两条新分支都是空白。
+
+补了 `TestEmbeddingPathDegradation`（5 条）：embedding 正常 ⇒ `similarity_only`；
+批量 embedding 失败；查询向量失败；两个反向对照。覆盖率回到 **91.57%**
+（比重构前还高 0.25pt——新测试顺带覆盖了部分原本只有偶发执行的路径）。
+
+### 🟡 一个**未修复的既有语义缺陷**：降级后仍贴 `similarity_only`
+
+补测试时断言写错过一次，反而挖出一处真实缺陷：
+
+- `_retrieve_by_embedding_or_none` 召回抛异常 ⇒ 回落到**关键词**候选
+- 但 `_degraded_result` 的判据是 **"有没有配 embedding generator"**，不是"这次向量
+  召回成没成"
+- 于是这些用字面重合度算出来的候选，被贴上 `similarity_only`（"按向量相似度判定"）
+
+这与 #56 是同一族问题（**模式标签与真实来源不符**），但它**不是本轮重构引入的**，
+本轮的重构保持了字节级一致（28 行快照完全相同）。按"不改无关行为"的原则，
+**本轮不动它**，只在测试里把这个既有语义显式锁住并写清它为什么可疑：
+
+```python
+assert result.match_mode == "similarity_only", (
+    "既有语义下应报 similarity_only ... 若改了这条语义，请同步本测试与模块 docstring"
+)
+```
+
+> 已记入 `docs/TECH_DEBT_PLAN.md` 作为新的待办项（独立缺陷，不混在 CCN 清理里做）。
+
+### 🟡 门禁拦下一个**既有**超标测试函数（Gate 3 只看 CHANGED_FILES）
+
+提交时 Gate 3 报 `❌ BLOCKED - 1 functions with CCN > 5`，命中
+`tests/knowledge/test_standards_matcher.py:361` 的
+`test_relations_default_to_related_without_llm`（CCN 6 / 17 NLOC）。
+
+**这个函数不是我写的**，它是既有测试。在此之前它一直没被拦，纯粹因为
+Gate 3 只扫 `CHANGED_FILES`，而这个文件此前没进过变更集。本轮改动了它
+（新增 `TestEmbeddingPathDegradation`），它才第一次进入扫描范围。
+
+这暴露了门禁的一个结构性问题：**只要不碰的文件永远不会被检查**，
+"门禁全绿"下仍可能存在大量既有超标。这也是为什么本项目的技术债要用
+`scripts/ccn_debt_report.py` 全量统计（219 个超标函数），而不能只看门禁。
+
+修法：把三条断言各抽成 `_all_related` / `_no_confidence_field` / `_empty_evidence`
+静态方法，测试语义不变（30 passed）。
+
+### 等价比对（28 行输出，完全一致）
+
+覆盖：空/空白查询、空规范库、4 种关键词查询、3 种 embedding 情形（正常/批量失败/
+查询失败）、缓存命中（第二次不再 embed）、缓存因规则内容变更而失效、损坏的缓存文件、
+9 种 LLM 精排响应（正常/violated 优先/unrelated/未知 rule_id/空数组/无 JSON/带前后杂文/
+非法 relation/缺 evidence）、LLM 抛异常、关键词路径 + 精排、**候选对象原地修改验证**、
+3 种 top_k 截断。
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 219 | **215** |
+| 涉及文件 | 60 | **59** |
+
+累计已清零 **46 个文件**。测试 2855 → **2859**，覆盖率 91.32% → **91.57%**。
+
 ## [0.10.19] - 2026-10-23
 
 ### refactor(src): 再清 2 个文件
