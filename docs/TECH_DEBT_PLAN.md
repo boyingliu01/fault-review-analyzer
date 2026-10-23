@@ -9,14 +9,14 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **226** |
-| 涉及文件 | **62** |
-| 累计超标量 Σ(CCN−5) | **1519** |
-| `src/` | 153 个函数 / 33 个文件 |
+| 超标函数（CCN > 5） | **219** |
+| 涉及文件 | **60** |
+| 累计超标量 Σ(CCN−5) | **1496** |
+| `src/` | 146 个函数 / 31 个文件 |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**） |
-| 有测试保护的文件 | 30 / 62（**32 个无测试**） |
+| 有测试保护的文件 | 28 / 60（**32 个无测试**） |
 
-> 起点是 331 / 112。已清零 **43 个文件**（`src/` 31 个 + `scripts/` 12 个）。
+> 起点是 331 / 112。已清零 **45 个文件**（`src/` 33 个 + `scripts/` 12 个）。
 >
 > ✅ **`scripts/` 中"有测试保护"的文件已全部清零**——剩余 29 个脚本文件全部无测试，
 > 需要先决定"补测试 / 直接删 / 接受手工验证"。
@@ -157,6 +157,41 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-23 | P2-a(7) | `utils/helpers.py`、`utils/excel_reader.py`、`reasoning/generator.py` → 0；**顺带修掉 `chunk_text` 死循环** |
 | 2026-10-23 | P2-a(8) | `config/manager.py`、`feedback/notifier.py`、`utils/diff_utils.py` → 0；66 行快照相同 |
 | 2026-10-23 | P2-a(9) | `analysis/violation_detector.py`、`analyzer/handlers/standards.py` → 0；142 行快照相同 |
+| 2026-10-23 | P2-a(10) | `api/job_notifier.py`、`analysis/root_cause/analyzer.py` → 0；97 行快照含 2 个 prompt 的 SHA256 |
+
+### 🟢 `any()` 替换 `or` 长链：**这次是安全的**
+
+`validate_callback_url` 的 CCN 15 主要来自 6 分支 `or` 链：
+
+```python
+if (ip.is_private or ip.is_loopback or ip.is_link_local
+        or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+```
+
+改成 `_BLOCKED_ADDRESS_KINDS` 元组 + `any(getattr(ip, kind) ...)`。
+
+**为什么这次可以合，而前几次不行**：六个属性全是**纯读取**，没有日志/计数/缓存
+副作用；`any()` 与 `or` 链一样短路且按同序求值。判据是"分支里有没有副作用"，
+不是"看起来像不像"。
+
+### 🔴（第 3 次）等价比对脚本调用了新版才有的符号 ⇒ 整段静默失效
+
+`check_notifier` 第一版直接调 `_is_blocked_address()`——那是本轮才抽出来的私有
+辅助，**旧版没有**。旧版一跑就 `ImportError`，于是 notifier 整段（含最关键的
+SSRF 全部场景）**一行都没比对**，而脚本看起来"跑完了"（97 → 71 行的落差才发现）。
+
+修法：只驱动两版都存在的公开入口 `validate_callback_url`，用 `patch` 假造
+`getaddrinfo` 覆盖 11 种 IP 分类。
+
+> **规则（第 3 次重申）**：写等价比对脚本时，每碰一个符号先问"旧版有它吗？"。
+> 并且**必须比对两次输出的行数**，否则分段跳过会被当成"跑完了"。
+
+### 🟡 刻意保留的冗余：`_convert_keys` 被调用两次
+
+`analyze` 里原本 `result_data = _convert_keys(parsed)` 紧接着
+`result_data = _convert_keys(result_data)`。第二次基本是恒等变换，但删掉属于
+"顺手优化"，不改无关行为——保留双调用并加注释。
+
 
 ### 🔴（第 3 次"看着等价、字节不等"）浮点结合律不成立
 
