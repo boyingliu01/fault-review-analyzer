@@ -29,42 +29,66 @@ DEFAULT_RETRY_DELAYS: tuple[float, ...] = (2.0, 4.0)
 _ALLOWED_SCHEMES: frozenset[str] = frozenset({"http", "https"})
 
 
-def validate_callback_url(url: str, whitelist: frozenset[str] | None = None) -> None:
-    """校验回调 URL。非法时抛 ValueError。
+_BLOCKED_ADDRESS_KINDS: tuple[str, ...] = (
+    "is_private",
+    "is_loopback",
+    "is_link_local",
+    "is_reserved",
+    "is_multicast",
+    "is_unspecified",
+)
 
-    白名单条目为 host 或 host:port，命中后跳过私网地址校验（内网集成场景）。
+
+def _is_whitelisted(parsed: Any, hostname: str, whitelist: frozenset[str] | None) -> bool:
+    """白名单条目为 host 或 host:port，命中后跳过私网地址校验（内网集成场景）。"""
+    if not whitelist:
+        return False
+    return hostname.lower() in whitelist or parsed.netloc.lower() in whitelist
+
+
+def _is_blocked_address(address: str) -> bool:
+    """该地址是否落在私网/环回/链路本地/保留/组播/未指定范围内。
+
+    无法解析成 IP 的地址（罕见）不算拦截——与原实现 `continue` 一致。
     """
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return any(getattr(ip, kind) for kind in _BLOCKED_ADDRESS_KINDS)
+
+
+def _resolve_addresses(hostname: str) -> list[Any]:
+    """解析 hostname 的全部地址；解析失败转换成 ValueError 抛出。"""
+    try:
+        return socket.getaddrinfo(hostname, None)
+    except OSError as error:
+        raise ValueError(f"callback_url host cannot be resolved: {hostname}") from error
+
+
+def _require_scheme_and_host(url: str) -> tuple[Any, str]:
+    """校验 scheme 与 hostname 存在，返回 (parsed, hostname)。"""
     parsed = urlparse(url)
     if parsed.scheme.lower() not in _ALLOWED_SCHEMES:
         raise ValueError(f"callback_url scheme must be http(s), got: {parsed.scheme!r}")
     hostname = parsed.hostname
     if not hostname:
         raise ValueError("callback_url host is required")
+    return parsed, hostname
 
-    if whitelist:
-        netloc = parsed.netloc.lower()
-        if hostname.lower() in whitelist or netloc in whitelist:
-            return
 
-    try:
-        addr_infos = socket.getaddrinfo(hostname, None)
-    except OSError as error:
-        raise ValueError(f"callback_url host cannot be resolved: {hostname}") from error
+def validate_callback_url(url: str, whitelist: frozenset[str] | None = None) -> None:
+    """校验回调 URL。非法时抛 ValueError。
 
-    for info in addr_infos:
+    白名单条目为 host 或 host:port，命中后跳过私网地址校验（内网集成场景）。
+    """
+    parsed, hostname = _require_scheme_and_host(url)
+    if _is_whitelisted(parsed, hostname, whitelist):
+        return
+
+    for info in _resolve_addresses(hostname):
         address = info[4][0]
-        try:
-            ip = ipaddress.ip_address(address)
-        except ValueError:
-            continue
-        if (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_reserved
-            or ip.is_multicast
-            or ip.is_unspecified
-        ):
+        if _is_blocked_address(address):
             raise ValueError(f"callback_url resolves to private/loopback address: {address}")
 
 
@@ -114,7 +138,8 @@ class CallbackNotifier:
         await self.drain()
         await self._client.aclose()
 
-    async def _notify_internal(self, url: str, job_id: str, payload: dict[str, Any]) -> bool:
+    async def _validate_or_record(self, url: str, job_id: str) -> bool:
+        """校验 URL；失败时记一次失败计数并返回 False（恢复重发会收敛到 give_up）。"""
         try:
             # DNS 解析为阻塞调用，放线程池防卡事件循环（blind-review M6）
             await asyncio.to_thread(validate_callback_url, url, self._whitelist)
@@ -124,28 +149,48 @@ class CallbackNotifier:
             # 场景恢复重发若干轮后 give_up 收敛（原实现永不 give_up）
             self._store.record_callback_failure(job_id)
             return False
+        return True
+
+    async def _attempt_once(
+        self, url: str, job_id: str, payload: dict[str, Any], attempt: int
+    ) -> tuple[bool, Exception | None]:
+        """单次投递：返回 (是否 2xx 成功, 失败原因)。
+
+        ⚠️ 每次尝试**先 post 再 sleep**（post-then-sleep）：首 POST 立即发出，
+        重试前的等待由调用方在下一次循环开头执行。
+        """
+        try:
+            response = await self._client.post(url, json=payload)
+        except httpx.HTTPError as error:
+            logger.bind(job_id=job_id, attempt=attempt).warning("callback attempt failed")
+            return False, error
+        # 2xx 才算 delivered（3xx 重定向在 follow_redirects=False 下语义可疑）
+        if 200 <= response.status_code < 300:
+            return True, None
+        logger.bind(job_id=job_id, attempt=attempt).warning("callback attempt rejected")
+        return False, httpx.HTTPStatusError(
+            f"callback returned {response.status_code}",
+            request=response.request,
+            response=response,
+        )
+
+    async def _sleep_before_retry(self, attempt: int) -> None:
+        """第 2 次起、每次尝试前等待对应的退避间隔（post-then-sleep 的另一半）。"""
+        if attempt > 1:
+            await asyncio.sleep(self._retry_delays[attempt - 2])
+
+    async def _notify_internal(self, url: str, job_id: str, payload: dict[str, Any]) -> bool:
+        if not await self._validate_or_record(url, job_id):
+            return False
 
         last_error: Exception | None = None
         # post-then-sleep：首次立即派发（delphi R1-A minor：原 sleep-then-post 强制首延 2s）
         for attempt in range(1, len(self._retry_delays) + 1):
-            if attempt > 1:
-                await asyncio.sleep(self._retry_delays[attempt - 2])
-            try:
-                response = await self._client.post(url, json=payload)
-            except httpx.HTTPError as error:
-                last_error = error
-                logger.bind(job_id=job_id, attempt=attempt).warning("callback attempt failed")
-                continue
-            # 2xx 才算 delivered（3xx 重定向在 follow_redirects=False 下语义可疑）
-            if 200 <= response.status_code < 300:
+            await self._sleep_before_retry(attempt)
+            delivered, last_error = await self._attempt_once(url, job_id, payload, attempt)
+            if delivered:
                 self._store.update_callback_state(job_id, job_store.CALLBACK_DELIVERED)
                 return True
-            last_error = httpx.HTTPStatusError(
-                f"callback returned {response.status_code}",
-                request=response.request,
-                response=response,
-            )
-            logger.bind(job_id=job_id, attempt=attempt).warning("callback attempt rejected")
 
         final_state = self._store.record_callback_failure(job_id)
         logger.bind(
