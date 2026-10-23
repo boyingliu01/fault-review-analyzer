@@ -24,22 +24,20 @@ def _camel_to_snake(name: str) -> str:
     return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
 
 
+def _convert_value(value: Any) -> Any:
+    """递归转换单个值：dict → 改键名；list → 逐项处理；其余原样。"""
+    if isinstance(value, dict):
+        return _convert_keys(value)
+    if isinstance(value, list):
+        return [_convert_keys(item) if isinstance(item, dict) else item for item in value]
+    return value
+
+
 def _convert_keys(data: Any) -> Any:
     """Recursively convert camelCase keys to snake_case."""
     if not isinstance(data, dict):
         return data
-    result: dict[str, Any] = {}
-    for key, value in data.items():
-        snake_key = _camel_to_snake(key)
-        if isinstance(value, dict):
-            result[snake_key] = _convert_keys(value)
-        elif isinstance(value, list):
-            result[snake_key] = [
-                _convert_keys(item) if isinstance(item, dict) else item for item in value
-            ]
-        else:
-            result[snake_key] = value
-    return result
+    return {_camel_to_snake(key): _convert_value(value) for key, value in data.items()}
 
 
 class RootCauseAnalyzer:
@@ -54,6 +52,13 @@ class RootCauseAnalyzer:
         """
         self.llm_client = llm_client
 
+    @staticmethod
+    def _evidence_text(evidence: Any) -> str:
+        """证据渲染：列表用「；」拼接，其余转字符串。"""
+        if isinstance(evidence, list):
+            return "；".join(str(e) for e in evidence)
+        return str(evidence)
+
     def _render_prior_root_causes(self, prior: list[dict[str, Any]]) -> str:
         """把普通根因链路结论渲染为 prompt 文本（深度分析的事实锚点）。"""
         if not prior:
@@ -63,11 +68,7 @@ class RootCauseAnalyzer:
             )
         lines: list[str] = []
         for idx, rc in enumerate(prior, 1):
-            evidence = rc.get("evidence") or []
-            if isinstance(evidence, list):
-                evidence_text = "；".join(str(e) for e in evidence)
-            else:
-                evidence_text = str(evidence)
+            evidence_text = self._evidence_text(rc.get("evidence") or [])
             lines.append(
                 f"{idx}. [{rc.get('cause_type', '')}] {rc.get('description', '')}"
                 f"\n   证据: {evidence_text}"
@@ -85,32 +86,44 @@ class RootCauseAnalyzer:
         return diff
 
     @staticmethod
+    def _render_requirement_lines(ctx: Any) -> list[str]:
+        """需求单据区块：单号 + 标题，描述有则原文、无则显式声明为空。"""
+        if not ctx.requirement_no:
+            return []
+        label = {"parent_task": "父需求/任务单", "introduce_task": "引入任务单"}.get(
+            ctx.source, "关联单据"
+        )
+        lines = [f"- {label}: {ctx.requirement_no} {ctx.requirement_title}"]
+        if ctx.requirement_desc:
+            lines.append(f"- 需求描述原文:\n{ctx.requirement_desc}")
+        else:
+            lines.append("- 需求描述: （空——该单据未填写需求内容）")
+        return lines
+
+    @staticmethod
+    def _render_test_case_line(test_case_ids: list[Any]) -> str:
+        """测试用例 ID 行（最多列 20 个，超出时注明总数）。"""
+        if not test_case_ids:
+            return "- 故障单关联测试用例: （无关联记录）"
+        ids_text = ", ".join(str(i) for i in test_case_ids[:20])
+        more = f"（共 {len(test_case_ids)} 个，仅列前 20）" if len(test_case_ids) > 20 else ""
+        return f"- 故障单关联测试用例 ID: {ids_text} {more}".rstrip()
+
+    @staticmethod
+    def _render_data_gaps(data_gaps: list[str]) -> list[str]:
+        """证据缺失声明：分析时必须如实引用，不得脑补缺失部分。"""
+        if not data_gaps:
+            return []
+        return ["- 证据缺失声明（分析时必须如实引用，不得脑补缺失部分）:"] + [
+            f"  * {gap}" for gap in data_gaps
+        ]
+
+    @staticmethod
     def _render_requirement_context(ctx: Any) -> str:
         """渲染需求-测试传导链证据区块（无证据时输出 gap 声明）。"""
-        lines: list[str] = []
-        if ctx.requirement_no:
-            label = {"parent_task": "父需求/任务单", "introduce_task": "引入任务单"}.get(
-                ctx.source, "关联单据"
-            )
-            lines.append(f"- {label}: {ctx.requirement_no} {ctx.requirement_title}")
-            if ctx.requirement_desc:
-                lines.append(f"- 需求描述原文:\n{ctx.requirement_desc}")
-            else:
-                lines.append("- 需求描述: （空——该单据未填写需求内容）")
-        if ctx.test_case_ids:
-            ids_text = ", ".join(str(i) for i in ctx.test_case_ids[:20])
-            more = (
-                f"（共 {len(ctx.test_case_ids)} 个，仅列前 20）"
-                if len(ctx.test_case_ids) > 20
-                else ""
-            )
-            lines.append(f"- 故障单关联测试用例 ID: {ids_text} {more}".rstrip())
-        else:
-            lines.append("- 故障单关联测试用例: （无关联记录）")
-        if ctx.data_gaps:
-            lines.append("- 证据缺失声明（分析时必须如实引用，不得脑补缺失部分）:")
-            for gap in ctx.data_gaps:
-                lines.append(f"  * {gap}")
+        lines = RootCauseAnalyzer._render_requirement_lines(ctx)
+        lines.append(RootCauseAnalyzer._render_test_case_line(ctx.test_case_ids))
+        lines.extend(RootCauseAnalyzer._render_data_gaps(ctx.data_gaps))
         return "\n".join(lines)
 
     def _render_incident_block(self, incident_context: dict[str, Any] | None) -> str:
@@ -151,6 +164,17 @@ class RootCauseAnalyzer:
         )
 
     @staticmethod
+    def _strip_fence(text: str) -> str:
+        """有 markdown 围栏时截取首个 `{` 到末个 `}` 之间；否则原样返回。"""
+        if "```" not in text:
+            return text
+        start = text.find("{")
+        end = text.rfind("}")
+        if start >= 0 and end > start:
+            return text[start : end + 1]
+        return text
+
+    @staticmethod
     def _parse_json_loose(response: str) -> dict[str, Any] | None:
         """宽松解析 LLM 的 JSON 响应（容忍 markdown 围栏/前后杂文）。
 
@@ -160,17 +184,45 @@ class RootCauseAnalyzer:
         t = (response or "").strip()
         if not t:
             return None
-        # 剥离 markdown 围栏
-        if "```" in t:
-            start = t.find("{")
-            end = t.rfind("}")
-            if start >= 0 and end > start:
-                t = t[start : end + 1]
         try:
-            data = json.loads(t)
+            data = json.loads(RootCauseAnalyzer._strip_fence(t))
         except json.JSONDecodeError:
             return None
         return data if isinstance(data, dict) else None
+
+    async def _generate_parsed(self, prompt: str, task_no: str) -> dict[str, Any]:
+        """调用 LLM 并解析为 dict；两次都无法解析才抛 ValueError。"""
+        parsed: dict[str, Any] | None = None
+        response = ""
+        for attempt in range(2):
+            response = await self.llm_client.generate(prompt)
+            logger.debug("LLM响应长度: {}", len(response))
+            parsed = self._parse_json_loose(response)
+            if parsed is not None:
+                break
+            logger.warning(
+                "根因分析响应无法解析为JSON(task_no={}，第{}次)，重试",
+                task_no,
+                attempt + 1,
+            )
+        if parsed is None:
+            raise ValueError(f"根因分析响应无法解析为JSON: {response[:200]}")
+        return parsed
+
+    @staticmethod
+    def _to_result(result_data: dict[str, Any]) -> RootCauseAnalysisResult:
+        """snake_case 字典 → RootCauseAnalysisResult。"""
+        requirement_check = result_data.get("requirement_check")
+        return RootCauseAnalysisResult(
+            problem_category=result_data.get("problem_category", ""),
+            initial_cause=result_data.get("initial_cause", ""),
+            deep_root_causes=[RootCause(**r) for r in result_data.get("deep_root_causes", [])],
+            actionable_improvements=[
+                ActionableImprovement(**r) for r in result_data.get("actionable_improvements", [])
+            ],
+            checklist_recommendations=result_data.get("checklist_recommendations", []),
+            requirement_check=requirement_check if isinstance(requirement_check, dict) else {},
+        )
 
     async def analyze(
         self, fault_input: FaultAnalysisInput, existing_analysis: ExistingFaultAnalysis
@@ -188,43 +240,13 @@ class RootCauseAnalyzer:
         prompt = self._build_prompt(fault_input, existing_analysis)
         logger.debug("开始调用LLM进行根因分析，task_no={}", fault_input.task_no)
 
-        parsed: dict[str, Any] | None = None
-        response = ""
-        for attempt in range(2):
-            response = await self.llm_client.generate(prompt)
-            logger.debug("LLM响应长度: {}", len(response))
-            parsed = self._parse_json_loose(response)
-            if parsed is not None:
-                break
-            logger.warning(
-                "根因分析响应无法解析为JSON(task_no={}，第{}次)，重试",
-                fault_input.task_no,
-                attempt + 1,
-            )
-        if parsed is None:
-            raise ValueError(f"根因分析响应无法解析为JSON: {response[:200]}")
+        parsed = await self._generate_parsed(prompt, fault_input.task_no)
 
-        result_data = _convert_keys(parsed)
+        # 转换camelCase键为snake_case。⚠️ 原实现调用两次 _convert_keys，第一次的结果
+        # 又喂给第二次；第二次基本是恒等变换，但保留双调用以免改变任何边界行为。
+        result_data = _convert_keys(_convert_keys(parsed))
 
-        # 转换camelCase键为snake_case
-        result_data = _convert_keys(result_data)
-
-        # 转换为数据类
-        deep_root_causes = [RootCause(**r) for r in result_data.get("deep_root_causes", [])]
-        actionable_improvements = [
-            ActionableImprovement(**r) for r in result_data.get("actionable_improvements", [])
-        ]
-
-        return RootCauseAnalysisResult(
-            problem_category=result_data.get("problem_category", ""),
-            initial_cause=result_data.get("initial_cause", ""),
-            deep_root_causes=deep_root_causes,
-            actionable_improvements=actionable_improvements,
-            checklist_recommendations=result_data.get("checklist_recommendations", []),
-            requirement_check=result_data.get("requirement_check")
-            if isinstance(result_data.get("requirement_check"), dict)
-            else {},
-        )
+        return self._to_result(result_data)
 
     def analyze_to_dict(
         self, fault_input: FaultAnalysisInput, existing_analysis: ExistingFaultAnalysis

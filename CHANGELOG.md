@@ -4,6 +4,76 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.19] - 2026-10-23
+
+### refactor(src): 再清 2 个文件
+
+| 文件 | 清理前 | 现状 |
+|---|---|---|
+| `src/api/job_notifier.py` | `validate_callback_url` CCN 15、`_notify_internal` 7 | **0** |
+| `src/analysis/root_cause/analyzer.py` | 5 个函数（`_render_requirement_context` 8、`_parse_json_loose` 8、`_convert_keys` 7、`analyze` 7、`_render_prior_root_causes` 6） | **0** |
+
+`validate_callback_url` 的 CCN 15 主要来自那个 6 分支的 `or` 长链：
+
+```python
+if (ip.is_private or ip.is_loopback or ip.is_link_local
+        or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+```
+
+改成数据驱动的 `_BLOCKED_ADDRESS_KINDS` 元组 + `any(getattr(ip, kind) ...)`。
+`any()` 与 `or` 链一样**短路且按同序求值**，六个属性都是纯读取，无副作用——
+这是本会话里少数几个"合并分支**安全**"的场景（前提是先确认全是纯判定）。
+
+### 🔴 等价比对脚本又一次因"调用了新版才有的符号"而整段失效（第 3 次）
+
+`check_notifier` 第一版直接调 `_is_blocked_address(...)`——那是我这轮才抽出来的
+私有辅助函数，**旧版根本没有**。旧版一跑就 `ImportError`，于是整个 notifier 段
+（包括最关键的 `validate_callback_url` 全部场景）**一行都没比对**，
+而脚本看起来"跑完了"。
+
+修法：只驱动**两版都存在**的公开入口 `validate_callback_url`，用 `patch`
+假造 `getaddrinfo` 返回值来覆盖 11 种 IP 分类。
+
+> 上一次（0.10.14）、上上次（0.10.16）都是同一类事故。规则重申：
+> **写等价比对脚本时，每一个碰到的符号都要先问"旧版有它吗？"。**
+> 不确定就只走公开入口。
+
+### 🟡 `_convert_keys` 被调用了两次（保留原状）
+
+`analyze` 里原本是：
+
+```python
+result_data = _convert_keys(parsed)
+result_data = _convert_keys(result_data)   # 第二次基本是恒等变换
+```
+
+第二次调用确实多余，但它是**热路径上的既有行为**，删掉属于"顺手优化"。
+按本项目规则（不改无关行为），保留双调用并加注释说明，只把转换本身抽成
+`_convert_value` / `_convert_keys` 两个小函数。
+
+### 等价比对（97 行输出，完全一致）
+
+- `job_notifier`：11 种 IP（私网/环回/链路本地/保留/组播/未指定/公网/IPv6 两种/
+  IPv4-mapped）经 `validate_callback_url` 的接受/拒绝结果；14 种 URL 与白名单组合
+  （scheme 非法/无 host/localhost/白名单 host 与 host:port 两种写法/白名单未命中/
+  不可解析域名）；多 A 记录中混入私网必须拒绝；DNS 抛 `gaierror`；
+  6 种投递序列（200/201/500→200/全 500/连接异常→200/全程异常）。
+- `root_cause.analyzer`：9 种 `_convert_keys` 输入；7 种 `prior_root_causes`
+  （含 `evidence` 为 `None`/字符串/列表/缺失）；10 种 `requirement_context`
+  （含 25 个测试用例的截断、三种 source、data_gaps）；
+  **2 个完整 prompt 的 SHA256**；11 种 `_parse_json_loose` 响应；
+  7 种 `analyze` 全流程（含驼峰转换、一次重试成功、两次都失败、`requirementCheck`
+  非 dict）。
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数 | 226 | **219** |
+| 涉及文件 | 62 | **60** |
+
+累计已清零 **45 个文件**。测试 2855（持平），覆盖率 91.30% → **91.32%**。
+
 ## [0.10.18] - 2026-10-23
 
 ### refactor(src): 再清 2 个文件
