@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, ClassVar, Protocol
 
 from loguru import logger
 
@@ -73,22 +73,25 @@ def _json_size(payload: dict[str, Any]) -> int:
     return len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
 
 
-def _passes_quality_gate(result: PipelineResult) -> bool:
-    """M6 质量闸：error 为空且 report 非空，且根因信号非空。
+def _has_deep_root_cause(result: PipelineResult) -> bool:
+    """深度根因是否真有内容。
 
-    m2: deep_root_causes 为 asdict 产出的 dict（本身恒非空），
-    深度判定取内部 "deep_root_causes" 列表非空（实际结构，测试固化）。
+    m2: `deep_root_causes` 是 asdict 产出的 dict（本身恒非空），所以判的是
+    里面 `"deep_root_causes"` 那个列表是否非空（实际结构，测试固化）。
+    形态不符（非 dict / 键缺失 / 非 list）一律按"没有"处理。
     """
+    deep = result.deep_root_causes
+    if not isinstance(deep, dict):
+        return False
+    deep_list = deep.get("deep_root_causes")
+    return isinstance(deep_list, list) and bool(deep_list)
+
+
+def _passes_quality_gate(result: PipelineResult) -> bool:
+    """M6 质量闸：error 为空且 report 非空，且根因信号非空（普通或深度任一）。"""
     if result.error or not result.report:
         return False
-    if result.root_causes:
-        return True
-    deep = result.deep_root_causes
-    if isinstance(deep, dict):
-        deep_list = deep.get("deep_root_causes")
-        if isinstance(deep_list, list) and deep_list:
-            return True
-    return False
+    return bool(result.root_causes) or _has_deep_root_cause(result)
 
 
 def _atomic_write_text(path: Path, content: str) -> None:
@@ -125,6 +128,44 @@ class JobRunner:
 
     # ---------- 入口 ----------
 
+    def _pending_task_ids(self, job_id: str) -> list[int]:
+        """该 job 还处于 pending 的单号（保持 store 给出的顺序）。"""
+        return [
+            task.task_id
+            for task in self._store.get_job_tasks(job_id)
+            if task.status == job_store.TASK_PENDING
+        ]
+
+    def _all_skipped(self, job_id: str) -> bool:
+        """是否"全部单都已 skipped"（且至少有一单）。
+
+        delphi R1-B2：恢复"全部单已 skipped 的 pending job"（cancel 后崩溃）
+        应落 cancelled 而非 failed/completed；全 skipped 只可能源于取消。
+        """
+        counts = self._store.get_task_counts(job_id)
+        total_tasks = sum(counts.values())
+        return total_tasks > 0 and counts.get(job_store.TASK_SKIPPED, 0) == total_tasks
+
+    def _start_workers(self, job_id: str, pending_ids: list[int], job: Any) -> None:
+        """起 worker 组 + supervisor（sentinel 数量 = worker 数，每个 worker 收到即退出）。"""
+        queue: asyncio.Queue[int | None] = asyncio.Queue()
+        for task_id in pending_ids:
+            queue.put_nowait(task_id)
+        worker_count = min(self._concurrency, len(pending_ids))
+        workers = [
+            asyncio.create_task(
+                self._worker(
+                    job_id, queue, job.options_digest, job.incident_meta or {}, job.options
+                )
+            )
+            for _ in range(worker_count)
+        ]
+        for _ in workers:
+            queue.put_nowait(None)  # sentinel：worker 收到后退出
+        supervisor = asyncio.create_task(self._supervise(job_id, workers))
+        self._supervisors.add(job_id)
+        self._track(supervisor)
+
     async def submit(self, job_id: str) -> None:
         """受理/恢复入口：未完成单入队并启动 worker。
 
@@ -135,48 +176,20 @@ class JobRunner:
         job = self._store.get_job(job_id)
         if job is None:
             raise ValueError(f"job not found: {job_id}")
-        # #12：job 才是这里"一次执行"的所有者，而 job_id 已是它的对外标识（状态端点、
+        # #12：job 才是这个"一次执行"的所有者，而 job_id 已是它的对外标识（状态端点、
         # 下载 URL 都用它）——直接拿它当 correlation_id，日志与 API 响应不需要对照表就能 join。
         # 绑在 submit 而不是 _run_task：`asyncio.create_task` 在创建时复制当前上下文，
         # 因此 worker / supervisor / finalize / 终态导出的全部日志都归到同一个 id 下；
         # 逐单粒度仍由 logger 里已有的 task_id 字段承载。
         with use_correlation_id(job_id):
-            pending_ids = [
-                task.task_id
-                for task in self._store.get_job_tasks(job_id)
-                if task.status == job_store.TASK_PENDING
-            ]
+            pending_ids = self._pending_task_ids(job_id)
             if not pending_ids:
-                # delphi R1-B2：恢复"全部单已 skipped 的 pending job"（cancel 后崩溃）
-                # 应落 cancelled 而非 failed/completed；全 skipped 只可能源于取消
-                counts = self._store.get_task_counts(job_id)
-                total_tasks = sum(counts.values())
-                all_skipped = (
-                    total_tasks > 0 and counts.get(job_store.TASK_SKIPPED, 0) == total_tasks
-                )
                 await self._finalize_job(
-                    job_id, cancelled=all_skipped or self._is_cancelled(job_id)
+                    job_id, cancelled=self._all_skipped(job_id) or self._is_cancelled(job_id)
                 )
                 return
-
             self._store.update_job_status(job_id, job_store.JOB_RUNNING)
-            queue: asyncio.Queue[int | None] = asyncio.Queue()
-            for task_id in pending_ids:
-                queue.put_nowait(task_id)
-            worker_count = min(self._concurrency, len(pending_ids))
-            workers = [
-                asyncio.create_task(
-                    self._worker(
-                        job_id, queue, job.options_digest, job.incident_meta or {}, job.options
-                    )
-                )
-                for _ in range(worker_count)
-            ]
-            for _ in workers:
-                queue.put_nowait(None)  # sentinel：worker 收到后退出
-            supervisor = asyncio.create_task(self._supervise(job_id, workers))
-            self._supervisors.add(job_id)
-            self._track(supervisor)
+            self._start_workers(job_id, pending_ids, job)
 
     async def cancel(self, job_id: str) -> bool:
         """取消：未领取单置 skipped；在途单由 worker 复查取消标志后跳过启动。
@@ -200,20 +213,23 @@ class JobRunner:
         if tasks:
             await asyncio.gather(*tasks)
 
-    async def shutdown(self, drain_timeout: float = 10.0) -> None:
-        """lifespan 关闭：限时等待活跃 job，兜底关闭残留 pipeline 实例（M5）。
+    async def _drain_active_tasks(self, drain_timeout: float) -> None:
+        """限时等待活跃任务；超时的部分取消并等它们真的收尾。
 
-        delphi R1-A2/C：原无界 drain 在千单批量下可阻塞关停小时级；超时后取消
-        剩余 supervisor——未完成单保持 pending/running，由下次启动恢复接管（M8）。
+        取消后必须 `gather(return_exceptions=True)` 把 CancelledError 收掉，
+        否则关停会在事件循环关闭时冒出 "Task was destroyed but it is pending"。
+        空集合上 `gather()` 立即返回，所以不需要额外判空。
         """
-        self._closed = True
         tasks = [task for task in list(self._active_tasks) if not task.done()]
-        if tasks:
-            _done, pending = await asyncio.wait(tasks, timeout=drain_timeout)
-            for task in pending:
-                task.cancel()
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
+        if not tasks:
+            return
+        _done, pending = await asyncio.wait(tasks, timeout=drain_timeout)
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+
+    async def _close_pipelines_quietly(self) -> None:
+        """兜底关闭残留 pipeline 实例（单个失败只记类别，不阻断其余关闭）。"""
         remaining = list(self._pipelines.values())
         self._pipelines.clear()
         self._pipeline_locks.clear()
@@ -225,6 +241,16 @@ class JobRunner:
                     "JobRunner shutdown: pipeline close failed"
                 )
 
+    async def shutdown(self, drain_timeout: float = 10.0) -> None:
+        """lifespan 关闭：限时等待活跃 job，兜底关闭残留 pipeline 实例（M5）。
+
+        delphi R1-A2/C：原无界 drain 在千单批量下可阻塞关停小时级；超时后取消
+        剩余 supervisor——未完成单保持 pending/running，由下次启动恢复接管（M8）。
+        """
+        self._closed = True
+        await self._drain_active_tasks(drain_timeout)
+        await self._close_pipelines_quietly()
+
     # ---------- 内部 ----------
 
     def _track(self, task: asyncio.Task[None]) -> None:
@@ -234,6 +260,35 @@ class JobRunner:
     def _is_cancelled(self, job_id: str) -> bool:
         return job_id in self._cancel_requested
 
+    def _skip_if_cancelled(self, job_id: str, task_id: int) -> bool:
+        """已请求取消 ⇒ 把该单标记 skipped 并返回 True（调用方应 continue）。
+
+        m6：取号后与**信号量获取后**各复查一次 —— 后者是因为排队等信号量期间
+        可能收到取消，只查一次会把已取消的 job 又跑下去。
+        """
+        if not self._is_cancelled(job_id):
+            return False
+        self._store.update_job_task(job_id, task_id, status=job_store.TASK_SKIPPED)
+        return True
+
+    async def _handle_queue_item(
+        self,
+        job_id: str,
+        item: int | None,
+        options_digest: str,
+        incident_meta: dict[int, dict[str, Any]],
+        options: dict[str, Any],
+    ) -> None:
+        """处理一个队列项；`None` 是 sentinel（worker 收到即退出）。"""
+        if item is None:
+            return
+        if self._skip_if_cancelled(job_id, item):
+            return
+        async with self._semaphore:
+            if self._skip_if_cancelled(job_id, item):
+                return
+            await self._run_task(job_id, item, options_digest, incident_meta, options)
+
     async def _worker(
         self,
         job_id: str,
@@ -242,21 +297,15 @@ class JobRunner:
         incident_meta: dict[int, dict[str, Any]],
         options: dict[str, Any],
     ) -> None:
+        """从队列取单执行，直到收到 sentinel（`None`）。"""
         while True:
             item = await queue.get()
             try:
-                if item is None:
-                    return
-                if self._is_cancelled(job_id):
-                    self._store.update_job_task(job_id, item, status=job_store.TASK_SKIPPED)
-                    continue
-                async with self._semaphore:
-                    if self._is_cancelled(job_id):  # m6: 信号量获取后复查取消标志
-                        self._store.update_job_task(job_id, item, status=job_store.TASK_SKIPPED)
-                        continue
-                    await self._run_task(job_id, item, options_digest, incident_meta, options)
+                await self._handle_queue_item(job_id, item, options_digest, incident_meta, options)
             finally:
                 queue.task_done()
+            if item is None:
+                return
 
     async def _supervise(self, job_id: str, workers: list[asyncio.Task[None]]) -> None:
         results = await asyncio.gather(*workers, return_exceptions=True)
@@ -275,22 +324,43 @@ class JobRunner:
             ).error("Job worker crashed")
         await self._finalize_job(job_id, cancelled=self._is_cancelled(job_id))
 
+    @staticmethod
+    def _terminal_status(counts: dict[str, int], *, cancelled: bool) -> str:
+        """终态判定，**判定顺序即优先级**：
+
+        cancelled（外部取消）> 一单都没成功 ⇒ failed > 部分成功 ⇒ completed_with_errors
+        > 全成功 ⇒ completed。
+        """
+        if cancelled:
+            return job_store.JOB_CANCELLED
+        completed = counts.get(job_store.TASK_COMPLETED, 0)
+        if completed == 0:
+            return job_store.JOB_FAILED
+        if completed < sum(counts.values()):
+            return job_store.JOB_COMPLETED_WITH_ERRORS
+        return job_store.JOB_COMPLETED
+
+    def _release_job(self, job_id: str) -> None:
+        """摘除活跃标记并异步关闭该 job 的 pipeline（导出失败早退与正常收尾共用）。
+
+        摘除活跃标记是必须的：否则 `cancel()` 会误判"存在活跃 supervisor"而返回 True
+        （假 202，取消标志无人消费、job 悬挂至重启），与 cancel docstring 声称覆盖的
+        "导出失败自愈"场景矛盾；pipeline 不关则反复导出失败时实例滞留泄漏。
+        """
+        self._supervisors.discard(job_id)
+        self._cancel_requested.discard(job_id)
+        pipeline = self._pipelines.pop(job_id, None)
+        self._pipeline_locks.pop(job_id, None)
+        if pipeline is not None:
+            self._track(asyncio.create_task(self._close_pipeline(pipeline)))
+
     async def _finalize_job(self, job_id: str, *, cancelled: bool) -> None:
         """终态判定 + 终态导出（导出先行）+ 状态写入 + pipeline 关闭 + finalize 回调。
 
         导出在线程池执行（openpyxl/JSON 序列化可达秒级，防阻塞事件循环）；
         导出失败时 job 停留 running（不入终态、不回调），重启恢复自愈补导出（M8.3）。
         """
-        counts = self._store.get_task_counts(job_id)
-        completed = counts.get(job_store.TASK_COMPLETED, 0)
-        if cancelled:
-            terminal = job_store.JOB_CANCELLED
-        elif completed == 0:
-            terminal = job_store.JOB_FAILED
-        elif completed < sum(counts.values()):
-            terminal = job_store.JOB_COMPLETED_WITH_ERRORS
-        else:
-            terminal = job_store.JOB_COMPLETED
+        terminal = self._terminal_status(self._store.get_task_counts(job_id), cancelled=cancelled)
         try:
             await asyncio.to_thread(self._export_job_outputs, job_id, terminal_status=terminal)
         except Exception as error:
@@ -298,16 +368,8 @@ class JobRunner:
                 "Final export failed; job stays running for recovery"
             )
             # delphi R2-B1（Major-a）：导出失败早退同样摘除活跃标记并关闭 pipeline。
-            # 否则 cancel() 误判存在活跃 supervisor 返回 True（假 202，取消标志
-            # 无人消费、job 悬挂至重启），与 cancel docstring 声称覆盖的
-            # "导出失败自愈"场景矛盾；pipeline 不关则反复导出失败时实例滞留泄漏。
             # job 留 running 由重启恢复接管（M8）：恢复重置任务后重新 submit/finalize。
-            self._supervisors.discard(job_id)
-            self._cancel_requested.discard(job_id)
-            pipeline = self._pipelines.pop(job_id, None)
-            self._pipeline_locks.pop(job_id, None)
-            if pipeline is not None:
-                self._track(asyncio.create_task(self._close_pipeline(pipeline)))
+            self._release_job(job_id)
             return
 
         # delphi R1-B1：supervisor 退出先摘除活跃标记，后续 cancel 返回 False
@@ -345,6 +407,65 @@ class JobRunner:
                 self._pipelines[job_id] = pipeline
             return pipeline
 
+    def _fail_task(self, job_id: str, task_id: int, error: BaseException) -> None:
+        """把单置 failed 并记下内部错误（任务级崩溃用）。"""
+        self._store.update_job_task(
+            job_id,
+            task_id,
+            status=job_store.TASK_FAILED,
+            error=f"internal error: {type(error).__name__}: {error}",
+        )
+
+    async def _run_and_fetch_result(
+        self,
+        job_id: str,
+        task_id: int,
+        incident_meta: dict[int, dict[str, Any]],
+        options: dict[str, Any],
+    ) -> PipelineResult | None:
+        """跑单分析；崩溃时置 failed 并返回 None（调用方直接返回）。
+
+        run_single 生产路径不抛异常（全捕获）；这里是防御第三方 fake/未来变更。
+        """
+        try:
+            pipeline = await self._get_pipeline(job_id, options)
+            # S6: 复盘文件关联 Incident 信息按单注入（无 meta 单传 None，行为不变）
+            return await pipeline.run_single(task_id, incident_context=incident_meta.get(task_id))
+        except Exception as error:
+            logger.bind(job_id=job_id, task_id=task_id, exception_type=type(error).__name__).error(
+                "Job task crashed"
+            )
+            self._fail_task(job_id, task_id, error)
+            return None
+
+    async def _summarize_or_fail(
+        self,
+        job_id: str,
+        task_id: int,
+        options_digest: str,
+        result: PipelineResult,
+    ) -> dict[str, Any] | None:
+        """生成 result_summary 并按质量闸决定是否入结论库；崩溃时置 failed 返回 None。
+
+        M6：空结论**不入库**（LLM 静默失败不得被 reuse 复用），只标 conclusion_quality=empty。
+        """
+        try:
+            summary = self._summarize(result)
+            summary["conclusion_source"] = "fresh"
+            if _passes_quality_gate(result):
+                summary["conclusion_quality"] = "full"
+                await self._persist_conclusion(job_id, task_id, options_digest, result)
+            else:
+                summary["conclusion_quality"] = "empty"
+            return summary
+        except Exception as error:
+            # delphi R1-A4：结果落库阶段崩溃同样置 failed，不留 running 残留单
+            logger.bind(job_id=job_id, task_id=task_id, exception_type=type(error).__name__).error(
+                "Job task result handling crashed"
+            )
+            self._fail_task(job_id, task_id, error)
+            return None
+
     async def _run_task(
         self,
         job_id: str,
@@ -361,47 +482,16 @@ class JobRunner:
                 "Task not claimable (already skipped/terminal); skipping"
             )
             return
-        try:
-            pipeline = await self._get_pipeline(job_id, options)
-            # S6: 复盘文件关联 Incident 信息按单注入（无 meta 单传 None，行为不变）
-            result = await pipeline.run_single(task_id, incident_context=incident_meta.get(task_id))
-        except Exception as error:
-            # run_single 生产路径不抛异常（全捕获）；防御第三方 fake/未来变更
-            logger.bind(job_id=job_id, task_id=task_id, exception_type=type(error).__name__).error(
-                "Job task crashed"
-            )
-            self._store.update_job_task(
-                job_id,
-                task_id,
-                status=job_store.TASK_FAILED,
-                error=f"internal error: {type(error).__name__}: {error}",
-            )
+        result = await self._run_and_fetch_result(job_id, task_id, incident_meta, options)
+        if result is None:
             return
         if result.error:
             self._store.update_job_task(
                 job_id, task_id, status=job_store.TASK_FAILED, error=result.error
             )
             return
-        try:
-            summary = self._summarize(result)
-            summary["conclusion_source"] = "fresh"
-            if _passes_quality_gate(result):
-                summary["conclusion_quality"] = "full"
-                await self._persist_conclusion(job_id, task_id, options_digest, result)
-            else:
-                # M6: 空结论不入库（LLM 静默失败不得被 reuse 复用）
-                summary["conclusion_quality"] = "empty"
-        except Exception as error:
-            # delphi R1-A4：结果落库阶段崩溃同样置 failed，不留 running 残留单
-            logger.bind(job_id=job_id, task_id=task_id, exception_type=type(error).__name__).error(
-                "Job task result handling crashed"
-            )
-            self._store.update_job_task(
-                job_id,
-                task_id,
-                status=job_store.TASK_FAILED,
-                error=f"internal error: {type(error).__name__}: {error}",
-            )
+        summary = await self._summarize_or_fail(job_id, task_id, options_digest, result)
+        if summary is None:
             return
         self._store.update_job_task(
             job_id,
@@ -436,26 +526,34 @@ class JobRunner:
         path.write_text(report, encoding="utf-8")
         return path
 
-    @staticmethod
-    def _summarize_names(items: list[dict[str, Any]] | None) -> list[str]:
+    #: 名称摘要的键名回退顺序（按此顺序取第一个非空值）。
+    _NAME_KEYS: ClassVar[tuple[str, ...]] = ("label", "name", "cause", "description")
+
+    @classmethod
+    def _first_named_field(cls, item: dict[str, Any]) -> str:
+        """按 `_NAME_KEYS` 顺序取第一个非空值并 str()；都没有时返回空串。"""
+        raw = next((item[key] for key in cls._NAME_KEYS if item.get(key)), "")
+        return str(raw) if raw else ""
+
+    @classmethod
+    def _extract_name(cls, item: Any) -> str | None:
+        """单个条目的名称；`None` 表示"该项不产出名称"（→ 丢弃）。
+
+        ⚠️ 字符串条目**原样返回**，包括空串 —— 旧实现是
+        `if isinstance(item, str): names.append(item)`，空串条目会被保留。
+        这里要是把空串也过滤掉，就改变了对外行为（等价改造不许顺手改语义）。
+        """
+        if isinstance(item, str):
+            return item
+        if not isinstance(item, dict):
+            return None
+        name = cls._first_named_field(item)
+        return name or None
+
+    @classmethod
+    def _summarize_names(cls, items: list[dict[str, Any]] | None) -> list[str]:
         """标签/根因名称摘要（dict 键名 label/name/cause/description 依次回退）。"""
-        names: list[str] = []
-        for item in items or []:
-            if isinstance(item, str):
-                names.append(item)
-                continue
-            if not isinstance(item, dict):
-                continue
-            name = (
-                item.get("label")
-                or item.get("name")
-                or item.get("cause")
-                or item.get("description")
-                or ""
-            )
-            if name:
-                names.append(str(name))
-        return names
+        return [name for name in map(cls._extract_name, items or []) if name is not None]
 
     @staticmethod
     def _summarize(result: PipelineResult) -> dict[str, object]:
@@ -471,6 +569,38 @@ class JobRunner:
 
     # ---------- 终态导出（S8, design §6, AC-7.1/7.2）----------
 
+    @staticmethod
+    def _empty_conclusion_count(tasks: list[JobTask]) -> int:
+        """结论为 "empty" 的单数（totals 里的 empty_conclusion）。"""
+        return sum(
+            1 for task in tasks if (task.result_summary or {}).get("conclusion_quality") == "empty"
+        )
+
+    @staticmethod
+    def _task_payloads(entries: list[BatchReviewTaskEntry]) -> list[dict[str, Any]]:
+        """task 条目 → summary.json 的载荷列表。
+
+        summary.json 的契约键名为 `incident_passthrough`（models 层字段叫 `passthrough`），
+        所以这里要把键改名 —— 这是对外契约，不要"顺手统一"成 passthrough。
+        """
+        payloads: list[dict[str, Any]] = []
+        for entry in entries:
+            payload = asdict(entry)
+            payload["incident_passthrough"] = payload.pop("passthrough")
+            payloads.append(payload)
+        return payloads
+
+    def _job_totals(self, job: Job, tasks: list[JobTask], job_id: str) -> dict[str, int]:
+        """summary/报告里的总量统计。"""
+        counts = self._store.get_task_counts(job_id)
+        return {
+            "total": job.total,
+            "completed": counts.get(job_store.TASK_COMPLETED, 0),
+            "failed": counts.get(job_store.TASK_FAILED, 0),
+            "skipped": counts.get(job_store.TASK_SKIPPED, 0),
+            "empty_conclusion": self._empty_conclusion_count(tasks),
+        }
+
     def _export_job_outputs(self, job_id: str, *, terminal_status: str) -> None:
         """终态导出三件套：summary.json + batch_report.md/.html + batch_summary.xlsx。
 
@@ -481,18 +611,7 @@ class JobRunner:
         if job is None:  # pragma: no cover - finalize 前置已确认存在
             raise ValueError(f"job not found: {job_id}")
         tasks = self._store.get_job_tasks(job_id)
-        counts = self._store.get_task_counts(job_id)
-        totals = {
-            "total": job.total,
-            "completed": counts.get(job_store.TASK_COMPLETED, 0),
-            "failed": counts.get(job_store.TASK_FAILED, 0),
-            "skipped": counts.get(job_store.TASK_SKIPPED, 0),
-            "empty_conclusion": sum(
-                1
-                for task in tasks
-                if (task.result_summary or {}).get("conclusion_quality") == "empty"
-            ),
-        }
+        totals = self._job_totals(job, tasks, job_id)
         entries = [self._build_task_entry(job, task) for task in tasks]
         report = BatchReviewReport(
             job_id=job_id,
@@ -506,12 +625,6 @@ class JobRunner:
 
         job_dir = self._output_root / job_id
         job_dir.mkdir(parents=True, exist_ok=True)
-        # summary.json 契约键名为 incident_passthrough（models 层字段为 passthrough）
-        task_payloads: list[dict[str, Any]] = []
-        for entry in entries:
-            payload = asdict(entry)
-            payload["incident_passthrough"] = payload.pop("passthrough")
-            task_payloads.append(payload)
         summary_payload: dict[str, Any] = {
             "job_id": job_id,
             "batch_name": job.batch_name,
@@ -519,7 +632,7 @@ class JobRunner:
             "totals": totals,
             "elapsed_seconds": report.elapsed_seconds,
             "detected_template": job.detected_template,
-            "tasks": task_payloads,
+            "tasks": self._task_payloads(entries),
         }
         _atomic_write_text(
             job_dir / "summary.json",
@@ -533,26 +646,33 @@ class JobRunner:
         )
         export_batch_summary_xlsx(report, job_dir / "batch_summary.xlsx")
 
+    @staticmethod
+    def _as_str_list(value: Any) -> list[str]:
+        """list → 逐项 str()；其它形态（含 None / dict / 标量）→ 空列表。"""
+        if not isinstance(value, list):
+            return []
+        return [str(name) for name in value]
+
+    @staticmethod
+    def _as_dict(value: Any) -> dict[str, Any]:
+        """dict 原样返回；其它形态 → 空 dict。"""
+        if not isinstance(value, dict):
+            return {}
+        return value
+
     def _build_task_entry(self, job: Job, task: JobTask) -> BatchReviewTaskEntry:
         """task 级输出物条目：摘要来自 result_summary，透传列来自 incident_meta.extra。"""
         summary = task.result_summary or {}
-        incident_meta = (job.incident_meta or {}).get(task.task_id)
-        passthrough = incident_meta.get("extra", {}) if isinstance(incident_meta, dict) else {}
-        raw_labels = summary.get("labels")
-        raw_causes = summary.get("root_causes")
+        incident_meta = self._as_dict((job.incident_meta or {}).get(task.task_id))
         return BatchReviewTaskEntry(
             task_id=task.task_id,
             status=task.status,
             conclusion_source=task.conclusion_source,
             conclusion_quality=summary.get("conclusion_quality"),
-            labels_summary=[str(name) for name in raw_labels]
-            if isinstance(raw_labels, list)
-            else [],
-            root_causes_summary=[str(name) for name in raw_causes]
-            if isinstance(raw_causes, list)
-            else [],
+            labels_summary=self._as_str_list(summary.get("labels")),
+            root_causes_summary=self._as_str_list(summary.get("root_causes")),
             error=task.error,
-            passthrough=passthrough if isinstance(passthrough, dict) else {},
+            passthrough=self._as_dict(incident_meta.get("extra", {})),
         )
 
     @staticmethod
