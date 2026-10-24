@@ -9,20 +9,19 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **60** |
-| 涉及文件 | **27** |
+| 超标函数（CCN > 5） | **57** |
+| 涉及文件 | **26** |
 | `src/` | **0（已清零）** |
-| `scripts/` | 60 个函数 / 27 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 0 / 27 |
+| `scripts/` | 57 个函数 / 26 个文件（**全部无测试**，按用户裁决留到最后） |
+| 有测试保护的文件 | 0 / 26 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **86 个文件**（76 个源文件 + 1 个测试文件 +
-> 2 个 `scripts/` 脚本，共 271 个函数归零）。**`src/` 从约 200 个降到 0，完成度 100%。**
+> 起点是 331 个函数 / 112 个文件。已清零 **89 个文件**（76 个源文件 + 1 个测试文件 +
+> 3 个 `scripts/` 脚本，共 287 个函数归零）。**`src/` 从约 200 个降到 0，完成度 100%。**
 
 ### 下一步目标（`scripts/`，按超额总量 Σ(CCN−5) 降序）
 
 | 文件 | 函数数 | 最大 CCN | 超额 |
 |---|---|---|---|
-| `scripts/compare_ai_vs_manual_review.py` | 3 | 50 | 73 |
 | `scripts/rerun_stats_and_sample.py` | 5 | 17 | 37 |
 | `scripts/run_all_parallel.py` | 4 | 23 | 31 |
 | `scripts/desensitize_comparison_data.py` | 3 | 24 | 22 |
@@ -38,6 +37,11 @@
 > `export_review_archive.py` 从 **42** 降到无超标。等价性靠**真实数据差分对跑**：
 > 前者 169 行逐字节相同；后者真实生成整套 636 文件归档，635 个 sha256 完全相同 +
 > xlsx 17770 个单元格逐个比对一致，唯一差异是 `index.html` 里的 `datetime.now()`。
+>
+> ✅ 2026-10-25 批次 35：`compare_ai_vs_manual_review.py` 3→0（`main` **50**、
+> `load_ai` 21、`load_manual` 17），超额量 73 消掉。真实数据对跑：控制台 13 行逐字节
+> 相同、落盘 JSON 的 `_summary` + 181 条 `detail` 逐字段相同；合成边界对跑 135 行
+> 归一化后完全一致。
 
 > ✅ 2026-10-25：**`src/` 圈复杂度债务全部清零**。最后 5 个文件 / 10 个函数：
 > `code_analysis.py`（15、15、7）、`cluster.py`（13、12、8）、`middleware.py`（12、11）、
@@ -254,9 +258,62 @@
 | 2026-10-25 | P2-a(32) | `code_analysis.py` 3（**15**、**15**、7）+ `cluster.py` 3（**13**、12、8）+ `middleware.py` 2（12、11）+ `routes/reports.py` 1（7）+ `cli/recurrence.py` 1（9）→ **全 0**；主脚本 114 行 + recurrence 39 行对跑一致；新增 21 个用例补覆盖率 92.58% → **92.67%**；**`src/` 完成度 100%**（约 200 → 0） |
 | 2026-10-25 | P2-a(33) | `scripts/generate_client_report.py` 6 函数（**51**/210 行、23、18、15、12、6）→ **全 0**；169 行对跑逐字节相同（真实 181 单）；`render_md` 按「一~七」章节拆 9 个 `_sec_*`；`aggregate` 累加搬进 `_Agg`；覆盖率持平 **92.7%**、2885 passed |
 | 2026-10-25 | P2-a(34) | `scripts/export_review_archive.py` 7 函数（**42**/216 行、**40**/156 行、13、10、9、7、6…）→ **全 0**；**真实生成整套归档差分对跑**：636 文件里 635 个 sha256 相同，xlsx 17770 个单元格值/样式一致，`index.html` 唯一差异是 `datetime.now()`；`export_excel` 拆 8 个 `_sheet_*`、`render_report` 拆 8 个 `_rep_*`、`main` 拆 5 步；超标函数 73 → **60**，文件 29 → **27**，超额量消掉 183 |
+| 2026-10-25 | P2-a(35) | `scripts/compare_ai_vs_manual_review.py` 3 函数（**50**/151 行、21、17）→ **全 0**；真实数据对跑：控制台 13 行逐字节相同、`_summary` + 181 条 `detail` 逐字段相同；合成边界对跑 135 行归一化后完全一致；超标函数 60 → **57**，文件 27 → **26**，超额量消掉 73 |
+
+### 经验：差分基线必须是"同输入下新旧互比"，不能是"上一次的产物"
+
+`compare_ai_vs_manual_review.py` 的对跑一开始拿当前运行结果去比历史归档的
+`output/ai_vs_manual_comparison.json`，报出 39 单 `n_improvements` 对不上。逐个排查
+发现：**这 39 单的 `progress_*.json` 在历史对比之后被重跑过**，`improvements` 条数
+本来就已经变了。这不是代码差异，是**数据漂移**。
+
+差分的定义要收紧成一句话：**同一份输入，喂给旧代码和新代码，比两个输出。**
+"和上次的结果比"只能用来验证"数据没变"，两者不能混用。所以正确顺序是：
+
+```powershell
+git stash push -- <被测文件>          # 退回旧版
+python scripts/xxx.py <同一份输入>     # 旧版输出 → 存起来
+git stash pop                          # 回到新版
+python scripts/xxx.py <同一份输入>     # 新版输出
+Compare-Object <旧> <新>
+```
+
+### 经验：重构 `main()` 这类"线性脚本"时，先按"数据流阶段"切，不要按行数切
+
+`compare_ai_vs_manual_review.py` 的 `main`（CCN 50）看起来是一整坨，其实只有三段
+清晰的数据流：
+
+1. **输入 → 明细**：读人工表、读 AI 结果、两侧取并集 → `build_detail`
+2. **明细 → 汇总**：各种 Counter / 比率 / 混淆矩阵 → `build_summary`
+3. **汇总 → 控制台**：一屏 print → `_print_summary`
+
+按这三段切完，每段还能继续按"统计的是哪一维"细分（`_stage_block` / `_dup_block` /
+`_ai_distribution`），而不是按"前 30 行 / 后 30 行"切。**按数据流切出来的函数有名字、
+能被单测、能单独读懂；按行数切出来的只会是一堆 `_step_1.._step_8`。**
+
+### 经验：`or {}` / `or []` 每一个都是一分 CCN
+
+`_ai_summary` 拆完还剩 7，`build_summary` 还剩 18，罪魁全是同一类写法：
+
+```python
+deep = data.get("deep_root_causes") or {}          # +1
+review = data.get("conclusion_review") or {}       # +1
+len(data.get("improvements", []) or [])            # +1
+```
+
+收敛手段是**把"取并兜底"本身变成辅助函数**，而不只是把表达式搬走：
+
+```python
+def _dict_of(data: dict, key: str) -> dict: return data.get(key) or {}
+def _list_of(data: dict, key: str) -> list: return data.get(key) or []
+def _count_of(data: dict, key: str) -> int: return len(_list_of(data, key))
+```
+
+这样调用点变成 `_dict_of(data, "deep_root_causes")`，`or` 只剩在被调方里**一处**，
+不用在 10 个调用点各算一分。这是"抽函数不降 CCN"的反例——**抽的是那个 `or` 本身**，
+就降了。
 
 ### 经验：`scripts/` 没有单元测试，等价性必须靠"真实产物差分"
-
 `src/` 的重构能靠 `pytest` 兜底，`scripts/` 不能——它们零测试覆盖。所以本批换了个判据：
 **让新旧两版各跑一遍真实业务，然后比产物的 sha256**。
 

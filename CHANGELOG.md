@@ -4,6 +4,46 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.44] - 2026-10-25
+
+### Changed — `scripts/` 技术债清理（批次 35）：`compare_ai_vs_manual_review.py` CCN 归零
+
+第三个超额最大的脚本，3 个超标函数、超额量 73：
+
+| 函数 | 原 CCN | 拆分方式 |
+|------|--------|----------|
+| `main` | **50** / 151 行 | 拆 `_detail_row` + `build_detail`（建明细）、`_stage_block`/`_by_product_line`/`_confusion`/`_line_stats`/`_dup_reason_groups`/`_time_stats`/`build_summary`（汇总）、`_print_summary`（控制台） |
+| `load_ai` | 21 | 拆 `_stage_labels` / `_non_empty` / `_ai_summary` / `_read_progress` / `_list_of` / `_dict_of` / `_count_of` |
+| `load_manual` | 17 | 拆 `_MANUAL_COLUMNS`（表头候选表）+ `_normalize_header` / `_column_index` / `_cell_text` / `_normalize_urid` / `_urid_of_row` / `_manual_row` / `_load_manual_sheet` |
+
+复算辅助也归零：`build_summary` 18 → `_count_where`/`_blank_block`/`_dup_block`/`_ai_distribution`/`_problem_category_counts`；
+`_ai_summary` 7、`_by_product_line` 6 各拆一个单点辅助。
+
+### 行为等价性证据
+
+脚本零单元测试覆盖，故做两层差分；**判据是"新旧互比"，不是"和历史产物比"**：
+
+1. **真实数据全链路**（当前 `output/progress_*.json` 181 单 + 从历史对比 JSON 反向
+   构造的等价人工表）：控制台输出 13 行逐字节相同；落盘 JSON 的 `_summary` 全部
+   字段与 181 条 `detail` **逐字段相同**，唯一差异是 `generated_at` 时间戳。
+2. **合成边界数据**（另一张造的表 + 5 份构造的 progress JSON）：覆盖
+   `load_manual` 的 sheet 名过滤 / 只有表头的表 / 缺 urId 列的表 / 表头带空格 /
+   urId 为 float·int·空·带空格 / 超短行；`load_ai` 的坏 JSON / 无 urId /
+   `labels` 含空名与非枚举标签 / `confidence` 为 None 或缺失 / 五个字段为 None。
+   新旧输出 **135 行归一化后完全一致**。
+
+⚠️ **踩到的一个坑（已写进技术债计划的经验）**：一开始拿当前跑出的结果去和历史
+归档的 `ai_vs_manual_comparison.json` 比，发现 39 单对不上——排查后确认是
+`progress_*.json` 在历史对比之后被重跑过，属**数据漂移**而非代码差异。差分的基线
+必须是"同一份输入下新旧两版的输出"，不能是"上一次的产物"。
+
+### 待办（记录为债，本批不修）
+
+真实人工表 `DEFAULT_XLSX`（`E:\work\...\新电泄漏缺陷完整复盘结论.xlsx`）不在本机，
+因此本批的真实数据对跑用的是**反向构造**的等价表（字段结构相同、人工列取自历史
+对比 JSON）。原表在手时应再跑一次 `python scripts/compare_ai_vs_manual_review.py`
+确认输出一致。
+
 ## [0.10.43] - 2026-10-25
 
 ### Changed — `scripts/` 技术债清理（批次 34）：两个最大脚本的 CCN 归零
