@@ -9,20 +9,19 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **107** |
-| 涉及文件 | **42** |
-| `src/` | **34 个函数 / 13 个文件** |
+| 超标函数（CCN > 5） | **103** |
+| 涉及文件 | **41** |
+| `src/` | **30 个函数 / 12 个文件** |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 10 / 42 |
+| 有测试保护的文件 | 10 / 41 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **71 个文件**（63 个源文件 + 1 个测试文件，
-> 共 224 个函数归零）。
+> 起点是 331 个函数 / 112 个文件。已清零 **72 个文件**（64 个源文件 + 1 个测试文件，
+> 共 228 个函数归零）。
 
 ### 下一步目标（按超标量降序，`src/` 优先）
 
 | 文件 | 函数数 | 最大 CCN |
 |---|---|---|
-| `src/api/routes/reviews.py` | 4 | 22 |
 | `src/api/server.py` | 3 | 20 |
 | `src/cli/review_check.py` | 2 | 20 |
 | `src/rules/engine.py` | 4 | 20 |
@@ -36,6 +35,8 @@
 | `src/cli/commands/recurrence.py` | 1 | 9 |
 | `src/api/routes/reports.py` | 1 | 7 |
 
+> ✅ 2026-10-25：`src/api/routes/reviews.py` 已清零（4 → 0，最重 `upload_review_file`
+> CCN 22 / 177 行）。6 处内联 `raise HTTPException` 字典收敛成 3 个构造器。
 > ✅ 2026-10-25：`src/analyzer/requirement_context.py`（1 → 0，CCN 27）与
 > `src/preprocessor/processor.py`（1 → 0，CCN 24 / 143 行）已清零。对跑抓到一个真 bug：
 > `_as_int_id` 少做一次 `int()`，`bool` 内部 ID 会从 `1` 变成 `True`。
@@ -218,6 +219,49 @@
 | 2026-10-25 | P2-a(24) | `src/ui/streamlit_app.py` 13 函数（**69**/19/13/12/9/8/8/7/7/7/7/6/6）→ 0；70 场景 519 行 `st.*` 调用序列完全一致；**`src/ui/` 全部达标**；覆盖率 92.29% 持平 |
 | 2026-10-25 | P2-a(25) | `src/embedding/generator.py` 4 函数（28/14/7/6）→ 0；391 行对跑完全一致（比真值+缓存键+熔断/限流计数+异常上下文+发出请求）；合并 3 处逐字重复实现；覆盖率 92.29% → **92.42%** |
 | 2026-10-25 | P2-a(26) | `src/analyzer/requirement_context.py`（27）+ `src/preprocessor/processor.py`（24/143 行）→ 0；319 + 179 行对跑一致；**对跑抓到 `bool` 内部 ID 从 `1` 变 `True` 的真 bug**；覆盖率 92.42% 持平 |
+| 2026-10-25 | P2-a(27) | `src/api/routes/reviews.py` 4 函数（**22**/177 行、9、6、6）→ 0；390 行对跑一致（比 HTTP 状态码 + 响应体三字段）；6 处内联 HTTPException 字典收敛成 3 个构造器；**发现 `InvalidFilePath` 分支新旧均不可达**；覆盖率 92.40% |
+
+### 经验：对跑要比"对外契约"，不是比"内部调用序列"
+
+`api/routes/reviews.py` 这批的对跑判据选了 **HTTP 状态码 + 响应体
+`detail.error` / `detail.message` / `detail.detail`**，而不是"`HTTPException` 在
+第几行被抛出"或"调了哪些内部函数"。理由：这些端点的对外契约就是响应体，内部怎么拆
+（一个大函数 vs 十个 helper）不影响使用者。比内部序列会让每个 helper 的增删都变成
+"差异"，把真正的契约变化淹没掉。
+
+**判据怎么选**：
+- 渲染类（Streamlit / Jinja）→ 比**渲染出的调用序列/文本**
+- HTTP 端点 → 比**状态码 + 响应体逐字段**
+- CLI → 比**退出码 + 控制台文本 + 落盘产物**
+- 库函数 → 比**返回值 + 抛出的异常类型/上下文 + 副作用（缓存、计数器）**
+
+### 经验：随机 id 要"替换成定值"，不是"删掉"
+
+对跑里 `job_id` 是 `uuid4().hex`，直接影响 `Compare-Object` 每次都报差异。
+第一版 `body.pop("job_id")` 删掉它——这等于**放弃了"这个字段存不存在"的校验**，
+而字段存在性恰恰是响应契约的一部分（前端读不到 `job_id` 就完全没法用了）。
+正确做法是替换成定值 `body["job_id"] = "<uuid>"`，保留字段、抹掉随机性。
+
+### 经验：写 `asyncio.to_thread` 的替身，替身自己也得是 `async def`
+
+对跑里为了注入解析异常，把 `rv.asyncio.to_thread` 换成
+`def to_thread_stub(fn, *a): return fn(*a)`。结果是 `await` 拿到的是
+`boom()` 返回的 **coroutine 对象本身**（没 await 它），下游 `parsed.task_ids` 报
+`AttributeError`。替身必须 `async def` 且内部 `await fn(...)`。
+
+同类坑：任何"包装一个 async 函数"的桩，签名和 await 语义都要与真身一致。
+
+### 经验：`TestClient` 必须在 `TemporaryDirectory` 内部关闭
+
+`with tempfile.TemporaryDirectory() as tmp: client = make_client(tmp)` 这种写法在
+Windows 上报 `PermissionError: [WinError 32] 另一个程序正在使用此文件: 'jobs.db'`
+——因为 `TemporaryDirectory.__exit__` 先跑，SQLite 句柄还开着。要写成
+
+```python
+with tempfile.TemporaryDirectory() as tmp:
+    with make_client(tmp) as client:
+        ...
+```
 
 ### 经验：`isinstance(x, int)` 通过后仍要真的 `int()` 一次
 
