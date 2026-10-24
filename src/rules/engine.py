@@ -12,7 +12,38 @@ from src.utils.diff_utils import is_test_file, iter_added_lines_by_file
 from .models import Rule, RuleViolation
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from src.config.models import RulesConfig
+
+#: 可检查代码内容的上限（500KB），防止大 diff 导致正则回溯性能问题。
+_MAX_CONTENT_SIZE = 500_000
+#: 证据行最多保留几条（再多对人工复核没帮助，只会淹没报告）。
+_MAX_EVIDENCES = 5
+#: 证据行截断长度。
+_EVIDENCE_LINE_CHARS = 200
+
+#: 自定义规则文件 → `Rule` 字段的映射表 `(字段名, 缺省值)`。
+#: YAML 与 JSON 共用这一份：加字段只需改这里一处。
+_RULE_FIELD_DEFAULTS: tuple[tuple[str, Any], ...] = (
+    ("id", ""),
+    ("name", ""),
+    ("description", ""),
+    ("category", "custom"),
+    ("severity", "medium"),
+    ("pattern", ""),
+    ("condition", ""),
+    ("message", ""),
+    ("enabled", True),
+    ("context_pattern", ""),
+    ("exclude_pattern", ""),
+    ("context_in_window", False),
+)
+
+
+def _rule_fields(rule_data: dict[str, Any]) -> dict[str, Any]:
+    """按 `_RULE_FIELD_DEFAULTS` 从原始字典取值（缺字段用缺省值）。"""
+    return {name: rule_data.get(name, default) for name, default in _RULE_FIELD_DEFAULTS}
 
 
 def _load_rules_config() -> RulesConfig:
@@ -296,36 +327,30 @@ class RulesEngine:
 
         return count
 
+    def _add_rules_from_data(self, data: Any) -> int:
+        """把已解析的 YAML/JSON 数据里的 rules 装载进 `self._rules`，返回条数。
+
+        YAML 与 JSON 走**同一份**字段映射表：两个加载器此前各写一遍一模一样的
+        14 行 `Rule(...)` 构造，任意一侧加字段都会漏掉另一侧（实测 YAML 侧加
+        `context_in_window` 时就有过一次）。
+        """
+        if not data or "rules" not in data:
+            return 0
+        for rule_data in data["rules"]:
+            rule = Rule(
+                **_rule_fields(rule_data),
+            )
+            if rule.id:
+                self._rules[rule.id] = rule
+        return len(data["rules"])
+
     def _load_rules_from_yaml(self, file_path: Path) -> int:
         """Load rules from YAML file."""
         try:
             import yaml
 
             with file_path.open(encoding="utf-8") as f:
-                data = yaml.safe_load(f)
-
-            if not data or "rules" not in data:
-                return 0
-
-            for rule_data in data["rules"]:
-                rule = Rule(
-                    id=rule_data.get("id", ""),
-                    name=rule_data.get("name", ""),
-                    description=rule_data.get("description", ""),
-                    category=rule_data.get("category", "custom"),
-                    severity=rule_data.get("severity", "medium"),
-                    pattern=rule_data.get("pattern", ""),
-                    condition=rule_data.get("condition", ""),
-                    message=rule_data.get("message", ""),
-                    enabled=rule_data.get("enabled", True),
-                    context_pattern=rule_data.get("context_pattern", ""),
-                    exclude_pattern=rule_data.get("exclude_pattern", ""),
-                    context_in_window=rule_data.get("context_in_window", False),
-                )
-                if rule.id:
-                    self._rules[rule.id] = rule
-
-            return len(data.get("rules", []))
+                return self._add_rules_from_data(yaml.safe_load(f))
         except Exception as e:
             logger.error(f"Failed to load rules from {file_path}: {e}")
             return 0
@@ -334,30 +359,7 @@ class RulesEngine:
         """Load rules from JSON file."""
         try:
             with file_path.open(encoding="utf-8") as f:
-                data = json.load(f)
-
-            if not data or "rules" not in data:
-                return 0
-
-            for rule_data in data["rules"]:
-                rule = Rule(
-                    id=rule_data.get("id", ""),
-                    name=rule_data.get("name", ""),
-                    description=rule_data.get("description", ""),
-                    category=rule_data.get("category", "custom"),
-                    severity=rule_data.get("severity", "medium"),
-                    pattern=rule_data.get("pattern", ""),
-                    condition=rule_data.get("condition", ""),
-                    message=rule_data.get("message", ""),
-                    enabled=rule_data.get("enabled", True),
-                    context_pattern=rule_data.get("context_pattern", ""),
-                    exclude_pattern=rule_data.get("exclude_pattern", ""),
-                    context_in_window=rule_data.get("context_in_window", False),
-                )
-                if rule.id:
-                    self._rules[rule.id] = rule
-
-            return len(data.get("rules", []))
+                return self._add_rules_from_data(json.load(f))
         except Exception as e:
             logger.error(f"Failed to load rules from {file_path}: {e}")
             return 0
@@ -374,6 +376,89 @@ class RulesEngine:
         """Get rules by category."""
         return [r for r in self._rules.values() if r.category == category]
 
+    @staticmethod
+    def _commit_parts(commit: dict[str, Any]) -> list[str]:
+        """单个 commit 的可检查内容：有 diff 取新增行（跳过测试文件），否则降级取 message。"""
+        diff = commit.get("diff", "")
+        if not diff:
+            # 降级：使用commit message
+            return [commit.get("message", "")]
+        return [
+            added
+            for file_path, added in iter_added_lines_by_file(diff)
+            if not is_test_file(file_path)
+        ]
+
+    @staticmethod
+    def _collect_dev_content(dev: dict[str, Any]) -> list[str]:
+        """从 development 段收集可检查的代码内容（diff 新增行 / 降级 commit message / 新代码）。"""
+        code_parts: list[str] = []
+        # 首先尝试从commits中获取diff（按文件段拆分，只取新增行）
+        for commit in dev.get("commits", []):
+            code_parts.extend(RulesEngine._commit_parts(commit))
+        # code_changes 只检测新代码；old_content 是变更前代码，
+        # 混入会把"被删除的代码"误判为本次引入的违规
+        for change in dev.get("code_changes", []):
+            new_content = change.get("new_content", "")
+            if new_content and not is_test_file(change.get("file_path", "")):
+                code_parts.append(new_content)
+        return code_parts
+
+    @staticmethod
+    def _collect_code_content(task_data: dict[str, Any]) -> str:
+        """把 task_data 里所有可检查的代码内容拼成一段（限 500KB）。"""
+        dev = task_data.get("development")
+        code_parts = RulesEngine._collect_dev_content(dev) if isinstance(dev, dict) else []
+        # 使用 join 代替 += 拼接，限制总大小
+        return "\n".join(code_parts)[:_MAX_CONTENT_SIZE]
+
+    def _context_gate_passes(self, rule: Rule, code_content: str) -> bool:
+        """`context_pattern` 正向前提：代码里没有该上下文时不触发。
+
+        #72：防 java-004 这类仅凭创建集合就误判的规则在单线程场景误报。
+        """
+        if not rule.context_pattern:
+            return True
+        if not rule.context_in_window:
+            return bool(re.search(rule.context_pattern, code_content, rule.flags))
+        # 作用域限定：只在主 pattern 命中行 ±窗口内找 context，
+        # 避免同文件全局匹配把远距离并发信号误接到单线程集合
+        # （12049314 实测 71%~83% 误报，见 #72）。
+        return self._context_in_window(rule.pattern, rule.context_pattern, code_content, rule.flags)
+
+    @staticmethod
+    def _excluded(rule: Rule, code_content: str) -> bool:
+        """`exclude_pattern` 负向排除：命中即不触发。
+
+        #72：防 java-001 getter 链、java-003 已关闭资源等安全形态误报。
+        """
+        if not rule.exclude_pattern:
+            return False
+        return bool(re.search(rule.exclude_pattern, code_content, rule.flags))
+
+    def _should_scan(self, rule: Rule, code_content: str) -> bool:
+        """该规则是否要在当前内容上跑主 pattern：启用 + 过正向前提 + 未被负向排除。"""
+        if not rule.enabled or not rule.pattern:
+            return False
+        return self._context_gate_passes(rule, code_content) and not self._excluded(
+            rule, code_content
+        )
+
+    def _rule_violation(self, rule: Rule, code_content: str) -> RuleViolation | None:
+        """单条规则对当前内容的判定结果；不触发返回 None。"""
+        if not self._should_scan(rule, code_content):
+            return None
+        evidence = self._match_with_context(rule, code_content)
+        if not evidence:
+            return None
+        return RuleViolation(
+            rule_id=rule.id,
+            rule_name=rule.name,
+            severity=rule.severity,
+            message=rule.message,
+            evidence=evidence,
+        )
+
     def check(self, task_data: dict[str, Any]) -> list[RuleViolation]:
         """Check task data against all rules.
 
@@ -386,73 +471,12 @@ class RulesEngine:
         生产环境违规（如 11964009 在 __tests__/DeepLink.test.js 中的
         mock token 被误判为敏感信息硬编码）。
         """
-        violations = []
-
-        # 收集可检查的代码内容
-        code_parts: list[str] = []
-        max_content_size = 500_000  # 500KB 上限，防止大 diff 导致性能问题
-
-        if task_data.get("development"):
-            dev = task_data["development"]
-            if isinstance(dev, dict):
-                # 首先尝试从commits中获取diff（按文件段拆分，只取新增行）
-                for commit in dev.get("commits", []):
-                    diff = commit.get("diff", "")
-                    if diff:
-                        for file_path, added in iter_added_lines_by_file(diff):
-                            if is_test_file(file_path):
-                                continue
-                            code_parts.append(added)
-                    else:
-                        # 降级：使用commit message
-                        code_parts.append(commit.get("message", ""))
-
-                # code_changes 只检测新代码；old_content 是变更前代码，
-                # 混入会把"被删除的代码"误判为本次引入的违规
-                for change in dev.get("code_changes", []):
-                    new_content = change.get("new_content", "")
-                    if new_content and not is_test_file(change.get("file_path", "")):
-                        code_parts.append(new_content)
-
-        # 使用 join 代替 += 拼接，限制总大小
-        code_content = "\n".join(code_parts)[:max_content_size]
-
+        code_content = self._collect_code_content(task_data)
+        violations: list[RuleViolation] = []
         for rule in self._rules.values():
-            if not rule.enabled:
-                continue
-
-            # #72：context_pattern 是正向前提——代码里没有该上下文时，
-            # 即使主 pattern 语法命中也不触发（防 java-004 这类仅凭创建
-            # 集合就误判的规则在单线程场景误报）。
-            if rule.context_pattern:
-                if rule.context_in_window:
-                    # 作用域限定：只在主 pattern 命中行 ±窗口内找 context，
-                    # 避免同文件全局匹配把远距离并发信号误接到单线程集合
-                    # （12049314 实测 71%~83% 误报，见 #72）。
-                    if not self._context_in_window(
-                        rule.pattern, rule.context_pattern, code_content, rule.flags
-                    ):
-                        continue
-                elif not re.search(rule.context_pattern, code_content, rule.flags):
-                    continue
-            # #72：exclude_pattern 是负向排除——命中即不触发（防 java-001
-            # getter 链、java-003 已关闭资源等安全形态误报）。
-            if rule.exclude_pattern and re.search(rule.exclude_pattern, code_content, rule.flags):
-                continue
-
-            if rule.pattern:
-                evidence = self._match_with_context(rule, code_content)
-                if evidence:
-                    violations.append(
-                        RuleViolation(
-                            rule_id=rule.id,
-                            rule_name=rule.name,
-                            severity=rule.severity,
-                            message=rule.message,
-                            evidence=evidence,
-                        )
-                    )
-
+            violation = self._rule_violation(rule, code_content)
+            if violation is not None:
+                violations.append(violation)
         return violations
 
     @staticmethod
@@ -484,6 +508,61 @@ class RulesEngine:
         return False
 
     @staticmethod
+    def _evidence_line(code_content: str, start: int, end: int) -> str:
+        """取匹配区间所在的整行（去掉首尾空白），超长截断。"""
+        line_start = code_content.rfind("\n", 0, start) + 1
+        line_end = code_content.find("\n", end)
+        if line_end == -1:
+            line_end = len(code_content)
+        return code_content[line_start:line_end].strip()[:_EVIDENCE_LINE_CHARS]
+
+    @staticmethod
+    def _group_value(match: re.Match[str], value_group: Any) -> str:
+        """取指定捕获组的值；组不存在或超出 lastindex 时返回空串。"""
+        if not match.lastindex:
+            return ""
+        if match.lastindex < value_group:
+            return ""
+        return match.group(value_group) or ""
+
+    @staticmethod
+    def _value_excluded(
+        match: re.Match[str], value_group: Any, value_exclude: str | None, flags: int
+    ) -> bool:
+        """`options.value_group` + `options.value_exclude` 的捕获组后置排除。
+
+        如 security-001 排除点分配置键路径误报：取值命中 exclude 正则时该匹配不算违规。
+        两个旋钮缺一即不做后置排除；捕获组取不到值也算"不排除"。
+        """
+        if not value_group or not value_exclude:
+            return False
+        value = RulesEngine._group_value(match, value_group)
+        if not value:
+            return False
+        return bool(re.fullmatch(value_exclude, value, flags))
+
+    @staticmethod
+    def _finditer_safe(rule: Rule, code_content: str) -> Iterator[re.Match[str]]:
+        """按规则 flags 迭代匹配；非法正则只告警、返回空迭代（不中断整轮扫描）。"""
+        try:
+            yield from re.finditer(rule.pattern, code_content, rule.flags)
+        except re.error as e:
+            logger.warning(f"规则 {rule.id} 正则执行失败: {e}")
+
+    @staticmethod
+    def _evidence_of(
+        match: re.Match[str],
+        code_content: str,
+        value_group: Any,
+        value_exclude: str | None,
+        flags: int,
+    ) -> str:
+        """单次匹配的证据行；被 value_exclude 排除或所在行为空时返回空串。"""
+        if RulesEngine._value_excluded(match, value_group, value_exclude, flags):
+            return ""
+        return RulesEngine._evidence_line(code_content, match.start(), match.end())
+
+    @staticmethod
     def _match_with_context(rule: Rule, code_content: str) -> list[str]:
         """正则匹配并返回带上下文的证据行（最多5条）。
 
@@ -495,25 +574,13 @@ class RulesEngine:
         捕获组做后置排除（如 security-001 排除点分配置键路径误报）。
         """
         evidences: list[str] = []
-        value_group = rule.options.get("value_group") if rule.options else None
-        value_exclude = rule.options.get("value_exclude") if rule.options else None
-        try:
-            for m in re.finditer(rule.pattern, code_content, rule.flags):
-                if value_group and value_exclude:
-                    value = (
-                        m.group(value_group) if m.lastindex and m.lastindex >= value_group else ""
-                    )
-                    if value and re.fullmatch(value_exclude, value, rule.flags):
-                        continue
-                line_start = code_content.rfind("\n", 0, m.start()) + 1
-                line_end = code_content.find("\n", m.end())
-                if line_end == -1:
-                    line_end = len(code_content)
-                line = code_content[line_start:line_end].strip()
-                if line:
-                    evidences.append(line[:200])
-                if len(evidences) >= 5:
-                    break
-        except re.error as e:
-            logger.warning(f"规则 {rule.id} 正则执行失败: {e}")
+        options = rule.options or {}
+        value_group = options.get("value_group")
+        value_exclude = options.get("value_exclude")
+        for m in RulesEngine._finditer_safe(rule, code_content):
+            line = RulesEngine._evidence_of(m, code_content, value_group, value_exclude, rule.flags)
+            if line:
+                evidences.append(line)
+            if len(evidences) >= _MAX_EVIDENCES:
+                break
         return evidences

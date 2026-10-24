@@ -9,21 +9,19 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **100** |
-| 涉及文件 | **40** |
-| `src/` | **27 个函数 / 11 个文件** |
+| 超标函数（CCN > 5） | **94** |
+| 涉及文件 | **38** |
+| `src/` | **21 个函数 / 9 个文件** |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 9 / 40 |
+| 有测试保护的文件 | 7 / 38 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **73 个文件**（65 个源文件 + 1 个测试文件，
-> 共 231 个函数归零）。**超标函数总数首次跌破 100。**
+> 起点是 331 个函数 / 112 个文件。已清零 **75 个文件**（67 个源文件 + 1 个测试文件，
+> 共 235 个函数归零）。
 
 ### 下一步目标（按超标量降序，`src/` 优先）
 
 | 文件 | 函数数 | 最大 CCN |
 |---|---|---|
-| `src/cli/review_check.py` | 2 | 20 |
-| `src/rules/engine.py` | 4 | 20 |
 | `src/analyzer/handlers/analyze.py` | 2 | 18 |
 | `src/analysis/sql_change_analyzer.py` | 3 | 17 |
 | `src/analyzer/duplicate/detector.py` | 4 | 16 |
@@ -34,6 +32,11 @@
 | `src/cli/commands/recurrence.py` | 1 | 9 |
 | `src/api/routes/reports.py` | 1 | 7 |
 
+> ✅ 2026-10-25：`src/cli/review_check.py` 已清零（2 → 0，`check` CCN 20）。
+> ✅ 2026-10-25：`src/rules/engine.py` 已清零（4 → 0，`check` CCN 20、`_match_with_context`
+> CCN 14）。**YAML/JSON 两个加载器里各写一遍的一模一样的 14 行 `Rule(...)` 构造**
+> 收成一份 `_RULE_FIELD_DEFAULTS` 映射表。对跑抓到一处真实行为变更（config 失败
+> 会短路其余探测）。
 > ✅ 2026-10-25：`src/api/server.py` 已清零（3 → 0，`lifespan` CCN 20、
 > `_recover_jobs` CCN 19、`create_app` CCN 15/112 行）。`_recover_jobs` 里**逐字重复
 > 三遍的分页循环**合并成 `_paginate_job_ids`，62 行 → 12 行。覆盖率 92.40% → 92.50%。
@@ -223,8 +226,49 @@
 | 2026-10-25 | P2-a(26) | `src/analyzer/requirement_context.py`（27）+ `src/preprocessor/processor.py`（24/143 行）→ 0；319 + 179 行对跑一致；**对跑抓到 `bool` 内部 ID 从 `1` 变 `True` 的真 bug**；覆盖率 92.42% 持平 |
 | 2026-10-25 | P2-a(27) | `src/api/routes/reviews.py` 4 函数（**22**/177 行、9、6、6）→ 0；390 行对跑一致（比 HTTP 状态码 + 响应体三字段）；6 处内联 HTTPException 字典收敛成 3 个构造器；**发现 `InvalidFilePath` 分支新旧均不可达**；覆盖率 92.40% |
 | 2026-10-25 | P2-a(28) | `src/api/server.py` 3 函数（20、**19**、15/112 行）→ 0；299 行对跑一致（比路由表+state+调用序列+双进程租约）；**逐字重复 3 遍的分页循环合并**，`_recover_jobs` 62→12 行；覆盖率 92.40% → **92.50%**；超标函数总数首次跌破 100 |
+| 2026-10-25 | P2-a(29) | `src/cli/review_check.py` 2 函数（**20**、6）→ 0 + `src/rules/engine.py` 4 函数（**20**、14、6、6）→ 0；221 行 + 300 行对跑一致；**YAML/JSON 各写一遍的 14 行 `Rule(...)` 构造收成一份**；对跑抓到真实行为变更（config 失败短路其余探测）；覆盖率 92.50% → **92.55%** |
 
-### 经验：断言"某字符串出现过"时，先确认它真的被打印了
+### 经验：`None` 有两种含义时，返回 `None` 就是行为变更
+
+`review_check.check` 里的 `manager` 变量有两种"空"：**没构造出来**（`ConfigManager(...)`
+本身抛异常）与**构造出来了但 `load()` 没通过**。旧代码在 `try` 内先构造再 load，
+`except` 里不改 `manager`，所以第二种情况下它**仍然非空**，下游三项探测照常跑。
+
+重构时我写了 `_load_manager` 在 `except` 分支 `return None, ...`，把这两种情况合并成一个
+`None` —— 于是校验失败时 token/llm/embedding 三项全部被跳过。用户必须"先修完 config
+才能发现网关也连不上"，多跑好几轮。
+
+**判据**：抽函数时，凡是把"局部变量 + 控制流"改写成"返回值"，都要问一遍**这个返回值
+有几种空态**。有两种就必须显式区分（返回已构造对象、或用独立标志位），不能糊成
+`None`。对跑输出把差异摊成了 `-out[1] ok token 凭据有效` 这样一行，读代码是看不出来的。
+
+### 经验：先数"同一段代码写了几遍"，再决定拆还是合并
+
+`rules/engine.py` 的 `_load_rules_from_yaml` 与 `_load_rules_from_json` 各有 14 行
+**逐字相同**的 `Rule(id=..., name=..., ...)` 字段构造。这不只是重复代码：
+
+- 以前加字段必须**记得同步改两处**。`context_in_window` 就是后加的字段，
+  只要漏掉 JSON 侧，同一条自定义规则换个扩展名行为就不同——这类缺陷只在
+  "有人真的用 JSON 规则文件"时才暴露。
+- 抽成 `_RULE_FIELD_DEFAULTS: tuple[tuple[str, Any], ...]` 映射表 +
+  `_rule_fields(rule_data)` 之后，加字段是**改一处表**。
+
+同批 `_recover_jobs`（上一轮）也是同一模式：分页循环写三遍 → 抽一次。
+
+**判据**：拆函数前先数形状出现次数。出现 ≥2 次时，**合并**同时降 CCN 和降维护成本；
+只拆不合并，CCN 降了但"改一处漏一处"的风险一点没减。
+
+### 经验：对跑脚本引用 API 前，先 `Select-String "def "` 看真实签名
+
+`rules/engine.py` 里我以为有 `load_builtin_rules()`，实际只有私有的 `_load_builtin_rules()`；
+`__init__` 已经自动装载内置规则和自定义路径；`load_custom_rules` 收的是**单个 `Path`**
+而不是路径列表；`Rule` 的 `description` 是**必填**（无默认值）。对跑脚本因此连错四处，
+每处都是 `AttributeError` / `TypeError` 打回来。
+
+**别按记忆写调用**：动手前用 `Select-String -Pattern "    def "` 或读一遍构造签名，
+比"写完跑、报错再改"少三轮往返。这不是逻辑问题，纯是省时间。
+
+## 经验：断言"某字符串出现过"时，先确认它真的被打印了
 
 `lifespan` 的 fail-closed 分支抛 `RuntimeError("拒绝启动：...")`。对跑里写了
 `log("  EXC", type(e).__name__)` 和 `log("  message-has-refuse", "拒绝启动" in msg)`，
