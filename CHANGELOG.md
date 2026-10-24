@@ -4,6 +4,50 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.31] - 2026-10-24
+
+### Changed — 技术债清理：`image_evidence.py` + `review/base.py` 的 8 个超标函数降到 CCN ≤ 5
+
+`src/analyzer/image_evidence.py` 4 → 0，`src/analyzer/review/base.py` 4 → 0。
+技术债基线 142 函数 / 50 文件 → **134 函数 / 48 文件**，`src/` 69 → **61**。
+
+| 文件 | 超标函数 | 拆分去向 |
+|---|---|---|
+| `image_evidence.py` | `get_image_evidence` 11 | `_task_urid` / `_read_images` / `_evidence_text` / `_evidence_payload` |
+| | `download_images` 9 | `_download_one` / `_image_dest` / `_usable` |
+| | `_load_cached_evidence` 9 | `_read_evidence_cache` / `_is_stale` / `_evidence_lines` |
+| | `_vision_read` 6 | `_image_data_url` / `_call_vision` |
+| `review/base.py` | `_review_candidate` 11 | `_unanimous_verdict` / `_flatten` / `_diverged_item` |
+| | `build_context_window` 10 | `_locate_evidence_lines` / `_first_hit` / `_format_numbered` |
+| | `parse_verdict_json` 8 | `_strip_code_fence` / `_as_dict_or_none` |
+| | `_collect_round.ask` 8 | `_ask_one` / `_build_user_prompt` / `_round_feedback` / `_failure_opinion` |
+
+### 记录的坑
+
+- **`download_images` 的"可用"判据是"存在且非空"**，不是"存在"。重构时先用
+  `dest.exists()` 收口两条 append 分支，零字节文件会被当成下载成功 —— 已改回
+  `_usable()` = `exists() and st_size > 0`，并让断点续传与下载后校验共用同一个判据。
+- **对跑脚本第一版是假通过**：占位符夹具写成 `https://x/cos-devspace/...`，而
+  `_PLACEHOLDER_RE` 只认 `${tenantCosEndpoint}` 与 `https://dev.iwhalecloud.com` 两种前缀，
+  `extract_image_refs` 全程返回 `[]` ⇒ 下载/读图链路一次都没执行，31 条用例几乎全是
+  "两边都返回空"。已在脚本头部加**夹具自检**（`assert extract_image_refs(PH)` +
+  打印 mock 是否真的替换成功），通过后链路才真正跑到。
+- `DelphiReviewerBase._parse_opinion` 是**同步**方法，对跑脚本里写成 `async def` 会得到
+  `'coroutine' object has no attribute 'verdict'`；7 条 review 用例一开始全报这个。
+
+### 等价性举证
+
+`git stash` 前后对跑，`Compare-Object` 逐字节一致，**94 条**：`download_images` 10 种
+（无引用 / 成功 / 404 / 空 body / 抛异常 / 续传命中非空 / 续传命中空文件 / 无扩展名 /
+`${tenantCosEndpoint}` 形态 / 两图）、`get_image_evidence` 20 种（三种单号键名 / 缓存命中 /
+缓存含 `real_root_cause` / 缓存条目 content 为空 / 缺 `image_evidence` 键 / 描述 hash 变更 /
+无 hash / JSON 损坏 / 非 dict / 下载失败 / 视觉返回空串 / 视觉返回 None / 空 API key 等）、
+`build_context_window` 10 种、`parse_verdict_json` 16 种、多轮共识循环 7 种
+（首轮一致 / 次轮一致 / 三轮仍分歧 / 三专家 / 单专家 / 一位专家抛异常 / max_rounds=1）。
+比较面包含返回值、写入磁盘的文件树与 JSON 内容、真实发起的 URL、视觉调用次数。
+
+全量：**2859 passed + 1 xfailed / 3 skipped**，覆盖率 **92.18% → 92.26%**。
+
 ## [0.10.30] - 2026-10-24
 
 ### refactor: `src/cli/commands/analyze.py` 5 个超标函数全部降到 CCN ≤ 5

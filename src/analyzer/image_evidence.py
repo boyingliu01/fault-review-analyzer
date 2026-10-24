@@ -117,13 +117,45 @@ class ImageEvidenceExtractor:
     # ------------------------------------------------------------------
     # 图片下载
     # ------------------------------------------------------------------
+    async def _download_one(self, url: str, dest: Path, urid: int) -> bool:
+        """下载单张图片到 `dest`；成功写盘返回 True。
+
+        失败只记 WARNING 并返回 False —— 单张图下载失败继续下一张（COS 侧的网络/
+        证书/解码异常类型不可枚举，见 `noqa: BLE001`）。
+        """
+        import httpx
+
+        try:
+            # 异步下载：避免在事件循环内阻塞，拖慢批量并发分析
+            async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=True) as client:
+                response = await client.get(url)
+            if response.status_code == 200 and response.content:
+                dest.write_bytes(response.content)
+                return True
+            logger.warning(
+                "[图片证据] {urid} 图片下载失败 HTTP {status}",
+                urid=urid,
+                status=response.status_code,
+            )
+        except Exception as e:  # noqa: BLE001 单张图下载失败继续下一张；COS 侧网络/证书/解码异常类型不可枚举
+            logger.warning("[图片证据] {urid} 图片下载异常: {err}", urid=urid, err=str(e)[:80])
+        return False
+
+    @staticmethod
+    def _image_dest(urid_dir: Path, index: int, fname: str) -> Path:
+        """第 `index` 张图的落盘路径。"""
+        return urid_dir / f"image_{index}{Path(fname).suffix or '.img'}"
+
+    @staticmethod
+    def _usable(path: Path) -> bool:
+        """图片文件是否可用：存在且非空（空文件当作下载失败）。"""
+        return path.exists() and path.stat().st_size > 0
+
     async def download_images(self, urid: int, description: str) -> list[Path]:
         """下载单子的占位符图片，返回已存在的图片路径列表（断点续传）。
 
         图片保存为 <out_dir>/<urid>/image_<i><ext>。
         """
-        import httpx
-
         refs = extract_image_refs(description)
         if not refs:
             return []
@@ -133,66 +165,61 @@ class ImageEvidenceExtractor:
         paths: list[Path] = []
 
         for i, (taskpath, uuid, fname) in enumerate(refs, 1):
-            url = resolve_url(taskpath, uuid, fname)
-            ext = Path(fname).suffix or ".img"
-            dest = urid_dir / f"image_{i}{ext}"
-            # 断点续传：已存在且非空则跳过
-            if dest.exists() and dest.stat().st_size > 0:
+            dest = self._image_dest(urid_dir, i, fname)
+            # 断点续传：已存在且非空则跳过下载
+            if not self._usable(dest):
+                await self._download_one(resolve_url(taskpath, uuid, fname), dest, urid)
+            if self._usable(dest):
                 paths.append(dest)
-                continue
-            try:
-                # 异步下载：避免在事件循环内阻塞，拖慢批量并发分析
-                async with httpx.AsyncClient(
-                    timeout=self._timeout, follow_redirects=True
-                ) as client:
-                    r = await client.get(url)
-                if r.status_code == 200 and r.content:
-                    dest.write_bytes(r.content)
-                    paths.append(dest)
-                else:
-                    logger.warning(
-                        "[图片证据] {urid} 图片下载失败 HTTP {status}",
-                        urid=urid,
-                        status=r.status_code,
-                    )
-            except Exception as e:  # noqa: BLE001 单张图下载失败继续下一张；COS 侧网络/证书/解码异常类型不可枚举
-                logger.warning("[图片证据] {urid} 图片下载异常: {err}", urid=urid, err=str(e)[:80])
         return paths
 
     # ------------------------------------------------------------------
     # 视觉读图
     # ------------------------------------------------------------------
+    @staticmethod
+    def _image_data_url(image_path: Path) -> str:
+        """图片 → `data:image/<ext>;base64,...`。"""
+        b64 = base64.b64encode(image_path.read_bytes()).decode()
+        suffix = image_path.suffix.lstrip(".").lower() or "png"
+        return f"data:image/{suffix};base64,{b64}"
+
+    @staticmethod
+    async def _call_vision(
+        api_key: str,
+        base_url: str | None,
+        model: str,
+        data_url: str,
+    ) -> str:
+        """调视觉模型读一张图，返回文本（无内容时空串）。"""
+        from openai import AsyncOpenAI
+
+        client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+        try:
+            response = await client.chat.completions.create(
+                model=model,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": _VISION_PROMPT},
+                            {"type": "image_url", "image_url": {"url": data_url}},
+                        ],
+                    }
+                ],
+                max_tokens=2000,
+            )
+            return response.choices[0].message.content or ""
+        finally:
+            await client.close()
+
     async def _vision_read(self, image_path: Path) -> str:
         """调用视觉 LLM 读取单张图片，返回提取文本。失败返回空串。"""
         try:
-            from openai import AsyncOpenAI
-
             api_key, base_url = self._load_llm_config()
             if not api_key:
                 return ""
-
-            b64 = base64.b64encode(image_path.read_bytes()).decode()
-            suffix = image_path.suffix.lstrip(".").lower() or "png"
-            data_url = f"data:image/{suffix};base64,{b64}"
-
-            client = AsyncOpenAI(api_key=api_key, base_url=base_url)
-            try:
-                response = await client.chat.completions.create(
-                    model=self._vision_model,
-                    messages=[
-                        {
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": _VISION_PROMPT},
-                                {"type": "image_url", "image_url": {"url": data_url}},
-                            ],
-                        }
-                    ],
-                    max_tokens=2000,
-                )
-                return response.choices[0].message.content or ""
-            finally:
-                await client.close()
+            data_url = self._image_data_url(image_path)
+            return await self._call_vision(api_key, base_url, self._vision_model, data_url)
         except Exception as e:  # noqa: BLE001 有意覆盖 openai 未安装(ImportError)、网关异常与响应结构异常，读图失败退化为无该图证据
             logger.warning(
                 "[图片证据] 视觉读图失败 {path}: {err}", path=image_path.name, err=str(e)[:80]
@@ -212,49 +239,68 @@ class ImageEvidenceExtractor:
 
         return hashlib.sha256((description or "").encode("utf-8")).hexdigest()[:16]
 
-    def _load_cached_evidence(self, urid: int, description_hash: str) -> str:
-        """读取已缓存的证据文本；存在且描述未变更则返回，否则空串（触发重提取）。"""
+    def _read_evidence_cache(self, urid: int) -> dict[str, Any] | None:
+        """读证据缓存文件；不可读或结构非预期都返回 None（并按原因记 WARNING）。
+
+        两种失败都记日志是刻意的：不记会让"这张单没截图"与"缓存坏了"在结果上
+        完全不可区分。
+        """
         fp = self._evidence_cache_path(urid)
         if not fp.exists():
-            return ""
+            return None
         try:
             data = json.loads(fp.read_text(encoding="utf-8"))
-        except Exception as e:  # noqa: BLE001 缓存不可读只影响本单证据补全，降级重提取；不记日志会让"这张单没截图"与"缓存坏了"在结果上完全不可区分
+        except Exception as e:  # noqa: BLE001 缓存不可读只影响本单证据补全，降级重提取
             logger.warning(
                 "[图片证据] {urid} 证据缓存不可读，按无证据重新提取: {path} ({err})",
                 urid=urid,
                 path=str(fp),
                 err=f"{type(e).__name__}: {e}"[:120],
             )
-            return ""
-        if not isinstance(data, dict):
-            # JSON 合法但结构非预期（历史版本/人工改动）：读它会在这里或下游炸掉
-            logger.warning(
-                "[图片证据] {urid} 证据缓存结构非预期({kind})，忽略并重新提取",
-                urid=urid,
-                kind=type(data).__name__,
-            )
-            return ""
-        # 描述 hash 不一致 → 缓存陈旧（任务单后来补传/修改了内容），失效
-        cached_hash = data.get("description_hash", "")
-        if cached_hash and cached_hash != description_hash:
-            logger.info(
-                "[图片证据] {urid} 描述已变更({old}→{new})，缓存失效",
-                urid=urid,
-                old=cached_hash,
-                new=description_hash,
-            )
-            return ""
-        # 组装证据文本
-        parts: list[str] = []
-        for img in data.get("image_evidence", []):
-            content = img.get("content", "")
-            if content:
-                parts.append(f"[图片 {img.get('image', '')}] {content}")
+            return None
+        if isinstance(data, dict):
+            return data
+        # JSON 合法但结构非预期（历史版本/人工改动）：读它会在这里或下游炸掉
+        logger.warning(
+            "[图片证据] {urid} 证据缓存结构非预期({kind})，忽略并重新提取",
+            urid=urid,
+            kind=type(data).__name__,
+        )
+        return None
+
+    def _is_stale(self, urid: int, cached_hash: Any, description_hash: str) -> bool:
+        """缓存是否因描述变更而失效（未记录 hash 的历史缓存一律当作有效）。"""
+        if not cached_hash or cached_hash == description_hash:
+            return False
+        logger.info(
+            "[图片证据] {urid} 描述已变更({old}→{new})，缓存失效",
+            urid=urid,
+            old=cached_hash,
+            new=description_hash,
+        )
+        return True
+
+    @staticmethod
+    def _evidence_lines(data: dict[str, Any]) -> str:
+        """缓存结构 → 证据文本（每张图一行 + 可选综合判断）。"""
+        parts = [
+            f"[图片 {img.get('image', '')}] {img.get('content', '')}"
+            for img in data.get("image_evidence", [])
+            if img.get("content", "")
+        ]
         rc = data.get("real_root_cause", "")
         if rc:
             parts.append(f"[综合判断] {rc}")
         return "\n".join(parts)
+
+    def _load_cached_evidence(self, urid: int, description_hash: str) -> str:
+        """读取已缓存的证据文本；存在且描述未变更则返回，否则空串（触发重提取）。"""
+        data = self._read_evidence_cache(urid)
+        if data is None:
+            return ""
+        if self._is_stale(urid, data.get("description_hash", ""), description_hash):
+            return ""
+        return self._evidence_lines(data)
 
     def _save_evidence(self, urid: int, payload: dict[str, Any]) -> None:
         # 走原子写：这里是**视觉模型读图结果**的缓存，裸 write_text 被中断会留下半截
@@ -265,6 +311,41 @@ class ImageEvidenceExtractor:
     # ------------------------------------------------------------------
     # 主入口
     # ------------------------------------------------------------------
+    @staticmethod
+    def _task_urid(task_data: dict[str, Any]) -> Any:
+        """从任务数据取单号（三种键名兼容）。"""
+        return task_data.get("urId") or task_data.get("task_id") or task_data.get("taskId")
+
+    async def _read_images(self, image_paths: list[Path]) -> list[dict[str, str]]:
+        """逐张读图，只保留有文字的图。"""
+        evidence_list: list[dict[str, str]] = []
+        for path in image_paths:
+            text = await self._vision_read(path)
+            if text:
+                evidence_list.append({"image": path.name, "type": "", "content": text, "clue": ""})
+        return evidence_list
+
+    @staticmethod
+    def _evidence_text(evidence_list: list[dict[str, str]]) -> str:
+        """证据条目 → 多行文本。"""
+        return "\n".join(f"[图片 {e['image']}] {e['content']}" for e in evidence_list)
+
+    def _evidence_payload(
+        self,
+        urid: int,
+        title: str,
+        desc_hash: str,
+        evidence_list: list[dict[str, str]],
+    ) -> dict[str, Any]:
+        """写入缓存的载荷（含描述 hash，供后续失效判断）。"""
+        return {
+            "urId": urid,
+            "title": title,
+            "description_hash": desc_hash,
+            "image_evidence": evidence_list,
+            "real_root_cause": "",
+        }
+
     async def get_image_evidence(self, task_data: dict[str, Any]) -> str:
         """获取单起故障的图片证据文本。
 
@@ -277,13 +358,11 @@ class ImageEvidenceExtractor:
         Returns:
             图片证据文本（多行），无则空串。
         """
-        urid = task_data.get("urId") or task_data.get("task_id") or task_data.get("taskId")
-        description = task_data.get("description", "")
-        title = task_data.get("title", "")
-
+        urid = self._task_urid(task_data)
         if urid is None:
             return ""
-
+        description = task_data.get("description", "")
+        title = task_data.get("title", "")
         desc_hash = self._description_hash(description)
 
         # 1. 已有有效缓存 → 直接返回
@@ -291,35 +370,14 @@ class ImageEvidenceExtractor:
         if cached:
             return cached
 
-        # 2. 无占位符图片 → 返回空
-        refs = extract_image_refs(description)
-        if not refs:
-            return ""
-
-        # 3. 下载图片
+        # 2+N. 无占位符图片 / 下载失败 / 没读到文字 → 都返回空
         image_paths = await self.download_images(int(urid), description)
-        if not image_paths:
-            return ""
-
-        # 4. 视觉读图
-        evidence_list: list[dict[str, str]] = []
-        for path in image_paths:
-            text = await self._vision_read(path)
-            if text:
-                evidence_list.append({"image": path.name, "type": "", "content": text, "clue": ""})
-
+        evidence_list = await self._read_images(image_paths)
         if not evidence_list:
             return ""
 
-        # 5. 缓存（含描述 hash，供后续失效判断）
-        payload = {
-            "urId": int(urid),
-            "title": title,
-            "description_hash": desc_hash,
-            "image_evidence": evidence_list,
-            "real_root_cause": "",
-        }
-        self._save_evidence(int(urid), payload)
-
-        # 组装返回
-        return "\n".join(f"[图片 {e['image']}] {e['content']}" for e in evidence_list)
+        # 缓存（含描述 hash）
+        self._save_evidence(
+            int(urid), self._evidence_payload(int(urid), title, desc_hash, evidence_list)
+        )
+        return self._evidence_text(evidence_list)

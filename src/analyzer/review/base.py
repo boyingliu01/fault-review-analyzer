@@ -86,6 +86,32 @@ class ExpertOpinion:
         }
 
 
+def _first_hit(lines: list[str], needle: str, taken: list[int]) -> int | None:
+    """`needle` 首次出现的行号（跳过已占用的行）；没有则 None。"""
+    for i, line in enumerate(lines):
+        if needle in line and i not in taken:
+            return i
+    return None
+
+
+def _locate_evidence_lines(lines: list[str], evidence_lines: list[str]) -> list[int]:
+    """每条证据定位到**首个**包含它的行号（同一行不重复计入）。"""
+    targets: list[int] = []
+    for ev in evidence_lines:
+        needle = ev.strip()[:60]
+        if not needle:
+            continue
+        hit = _first_hit(lines, needle, targets)
+        if hit is not None:
+            targets.append(hit)
+    return targets
+
+
+def _format_numbered(lines: list[str], lo: int, hi: int) -> str:
+    """带行号的文本片段（行号从 `lo` 起，1-based）。"""
+    return "\n".join(f"{j + 1:>4}: {lines[j]}" for j in range(lo, hi))
+
+
 def build_context_window(
     code_snippet: str, evidence_lines: list[str], context_lines: int, fallback_lines: int = 60
 ) -> str:
@@ -94,50 +120,46 @@ def build_context_window(
     多条命中行分别开窗（去重合并）；全部未命中时兜底取片段前 fallback_lines 行。
     """
     lines = code_snippet.splitlines()
-    targets: list[int] = []
-    for ev in evidence_lines:
-        needle = ev.strip()[:60]
-        if not needle:
-            continue
-        for i, ln in enumerate(lines):
-            if needle in ln and i not in targets:
-                targets.append(i)
-                break
+    targets = _locate_evidence_lines(lines, evidence_lines)
     if not targets:
-        return "\n".join(f"{i + 1:>4}: {ln}" for i, ln in enumerate(lines[:fallback_lines]))
-    windows: list[str] = []
-    for idx in sorted(targets):
-        lo = max(0, idx - context_lines)
-        hi = min(len(lines), idx + context_lines + 1)
-        window = "\n".join(f"{j + 1:>4}: {lines[j]}" for j in range(lo, hi))
-        windows.append(window)
+        return _format_numbered(lines, 0, min(len(lines), fallback_lines))
+    windows = [
+        _format_numbered(
+            lines, max(0, idx - context_lines), min(len(lines), idx + context_lines + 1)
+        )
+        for idx in sorted(targets)
+    ]
     return "\n    ...（多条命中行分别开窗）...\n".join(windows)
+
+
+def _strip_code_fence(text: str) -> str:
+    """去掉 markdown ``` 代码围栏（可带语言标记）。"""
+    if not text.startswith("```"):
+        return text
+    text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+    return re.sub(r"```\s*$", "", text).strip()
+
+
+def _as_dict_or_none(raw: str) -> dict[str, Any] | None:
+    """把一段文本按 JSON 解析；不是合法 JSON 或不是 dict 都返回 None。"""
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def parse_verdict_json(response: str) -> dict[str, Any] | None:
     """解析专家评审响应（支持 markdown code block 与花括号提取）。"""
     if not response:
         return None
-    text = response.strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
-        text = re.sub(r"```\s*$", "", text).strip()
-    try:
-        data = json.loads(text)
-        if isinstance(data, dict):
-            return data
-    except json.JSONDecodeError:
-        pass
+    text = _strip_code_fence(response.strip())
+    direct = _as_dict_or_none(text)
+    if direct is not None:
+        return direct
     # 兜底：提取首个平衡 JSON 对象
     match = re.search(r"\{[^{}]*\}", text, re.DOTALL)
-    if match:
-        try:
-            data = json.loads(match.group())
-            if isinstance(data, dict):
-                return data
-        except json.JSONDecodeError:
-            return None
-    return None
+    return _as_dict_or_none(match.group()) if match else None
 
 
 class DelphiReviewerBase:
@@ -204,23 +226,22 @@ class DelphiReviewerBase:
             "items": items,
         }
 
-    async def _review_candidate(
-        self, fault_info: dict[str, Any], candidate: dict[str, Any]
+    @staticmethod
+    def _flatten(rounds: list[dict[str, ExpertOpinion]]) -> list[ExpertOpinion]:
+        """所有轮次的所有意见（按轮次、按专家插入顺序）。"""
+        return [op for one_round in rounds for op in one_round.values()]
+
+    @staticmethod
+    def _unanimous_verdict(round_ops: dict[str, ExpertOpinion]) -> str | None:
+        """本轮是否全票一致；一致时返回该 verdict，否则 None。"""
+        verdicts = {op.verdict for op in round_ops.values()}
+        return verdicts.pop() if len(verdicts) == 1 else None
+
+    def _diverged_item(
+        self, candidate: dict[str, Any], rounds: list[dict[str, ExpertOpinion]]
     ) -> dict[str, Any]:
-        material = self._build_material(fault_info, candidate)
-        previous: dict[str, ExpertOpinion] = {}
-        rounds: list[dict[str, ExpertOpinion]] = []
-        for round_no in range(1, self._config.max_rounds + 1):
-            round_ops = await self._collect_round(material, round_no, previous)
-            rounds.append(round_ops)
-            verdicts = {op.verdict for op in round_ops.values()}
-            previous = round_ops
-            if len(verdicts) == 1:  # unanimous（consensus_rule 参数位预留）
-                verdict = verdicts.pop()
-                flat = [op for r in rounds for op in r.values()]
-                reason = next(op.reason for op in round_ops.values() if op.verdict == verdict)
-                return self._final_item(candidate, verdict, True, round_no, flat, reason)
-        flat = [op for r in rounds for op in r.values()]
+        """多轮跑完仍不一致时的最终条目。"""
+        flat = self._flatten(rounds)
         verdict_strs = ", ".join(sorted({op.verdict for op in flat}))
         return self._final_item(
             candidate,
@@ -231,6 +252,78 @@ class DelphiReviewerBase:
             f"专家分歧（{verdict_strs}），需人工裁决",
         )
 
+    async def _review_candidate(
+        self, fault_info: dict[str, Any], candidate: dict[str, Any]
+    ) -> dict[str, Any]:
+        material = self._build_material(fault_info, candidate)
+        previous: dict[str, ExpertOpinion] = {}
+        rounds: list[dict[str, ExpertOpinion]] = []
+        for round_no in range(1, self._config.max_rounds + 1):
+            round_ops = await self._collect_round(material, round_no, previous)
+            rounds.append(round_ops)
+            previous = round_ops
+            verdict = self._unanimous_verdict(round_ops)
+            if verdict is None:  # 本轮仍分歧 → 继续下一轮
+                continue
+            # unanimous（consensus_rule 参数位预留）
+            reason = next(op.reason for op in round_ops.values() if op.verdict == verdict)
+            return self._final_item(
+                candidate, verdict, True, round_no, self._flatten(rounds), reason
+            )
+        return self._diverged_item(candidate, rounds)
+
+    @staticmethod
+    def _round_feedback(persona: str, previous: dict[str, ExpertOpinion]) -> str:
+        """把其他专家上一轮的意见排成匿名反馈块（不含自己）。"""
+        others = [op for name, op in previous.items() if name != persona]
+        return "\n".join(
+            f"- 专家{chr(65 + i)}（匿名）: {op.verdict} — {op.reason[:150]}"
+            for i, op in enumerate(others)
+        )
+
+    def _build_user_prompt(
+        self,
+        material: dict[str, str],
+        persona: str,
+        round_no: int,
+        previous: dict[str, ExpertOpinion],
+    ) -> str:
+        """组装某专家本轮的 user prompt（per-persona 指令 + 可选的首轮反馈）。"""
+        # per-persona 指令键（结论域差异化评审视角）；无该键回退共享 base_prompt（违规域形态）
+        user_prompt = material.get(f"base_prompt_{persona}") or material["base_prompt"]
+        if round_no <= 1 or not previous:
+            return user_prompt
+        feedback = self._round_feedback(persona, previous)
+        # 只有一位专家时 feedback 为空串，旧实现此时也不会追加（others 为空 → 不 append）
+        if not feedback:
+            return user_prompt
+        return user_prompt + ROUND_FEEDBACK_TEMPLATE.format(
+            round_no=round_no, other_opinions=feedback
+        )
+
+    async def _ask_one(
+        self,
+        persona: str,
+        provider: OpenAILLMProvider,
+        material: dict[str, str],
+        round_no: int,
+        previous: dict[str, ExpertOpinion],
+    ) -> ExpertOpinion:
+        """让一位专家发表本轮意见。"""
+        user_prompt = self._build_user_prompt(material, persona, round_no, previous)
+        response = await provider.generate(self.system_prompt, user_prompt)
+        return self._parse_opinion(persona, round_no, response, material)
+
+    def _failure_opinion(self, persona: str, round_no: int, error: BaseException) -> ExpertOpinion:
+        """专家调用失败时的兜底意见（verdict 由域决定，见 INV-1）。"""
+        logger.warning(f"评审专家 {persona} 调用失败: {error}")
+        return ExpertOpinion(
+            reviewer=persona,
+            round_no=round_no,
+            verdict=self.opinion_failure_verdict,
+            reason=f"reviewer_error: {error}",
+        )
+
     async def _collect_round(
         self,
         material: dict[str, str],
@@ -238,20 +331,7 @@ class DelphiReviewerBase:
         previous: dict[str, ExpertOpinion],
     ) -> dict[str, ExpertOpinion]:
         async def ask(persona: str, provider: OpenAILLMProvider) -> ExpertOpinion:
-            # per-persona 指令键（结论域差异化评审视角）；无该键回退共享 base_prompt（违规域形态）
-            user_prompt = material.get(f"base_prompt_{persona}") or material["base_prompt"]
-            if round_no > 1 and previous:
-                others = [op for p, op in previous.items() if p != persona]
-                if others:
-                    feedback = "\n".join(
-                        f"- 专家{chr(65 + i)}（匿名）: {op.verdict} — {op.reason[:150]}"
-                        for i, op in enumerate(others)
-                    )
-                    user_prompt += ROUND_FEEDBACK_TEMPLATE.format(
-                        round_no=round_no, other_opinions=feedback
-                    )
-            response = await provider.generate(self.system_prompt, user_prompt)
-            return self._parse_opinion(persona, round_no, response, material)
+            return await self._ask_one(persona, provider, material, round_no, previous)
 
         pairs = list(self._providers.items())
         results = await asyncio.gather(
@@ -261,13 +341,7 @@ class DelphiReviewerBase:
         ops: dict[str, ExpertOpinion] = {}
         for (persona, _), res in zip(pairs, results, strict=True):
             if isinstance(res, BaseException):
-                logger.warning(f"评审专家 {persona} 调用失败: {res}")
-                ops[persona] = ExpertOpinion(
-                    reviewer=persona,
-                    round_no=round_no,
-                    verdict=self.opinion_failure_verdict,  # INV-1：域决定兜底
-                    reason=f"reviewer_error: {res}",
-                )
+                ops[persona] = self._failure_opinion(persona, round_no, res)
             else:
                 ops[persona] = res
         return ops
