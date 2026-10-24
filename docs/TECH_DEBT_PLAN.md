@@ -161,6 +161,53 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-23 | P2-a(12) | `analysis/improvement_recommender.py` 8 函数（CCN 27/22/15/11/11/10/10/9）→ 0；155 行快照相同 |
 | 2026-10-23 | P2-a(13) | `tests/test_dependency_hygiene.py` 6 函数（11/10/7/6/6/6）→ 0；消掉 3 份重复判据；185 条成对判定 + 100 行与旧版一致 |
 
+### 🔴 本机环境缺陷：门禁跑的是**系统 Python**，不是项目 venv
+
+连续三次提交都在同一处判红：
+
+```
+FAILED tests/test_dependency_hygiene.py::TestSecretToolConsistencySelfCheck
+       ::test_self_check_passes_on_clean_tree
+FAILED tests/test_dependency_hygiene.py::TestDeadTypeIgnoresAreGated
+       ::test_mypy_src_reports_no_unused_ignore
+❌ BLOCKED - Coverage check FAILED
+```
+
+从 pytest 的失败详情里能看到真相：
+
+```
+CompletedProcess(args=['C:\Program Files\Python312\python.exe', ...],
+                 returncode=1,
+                 stdout='... 当前环境已安装      : 1.4.0 ...')
+```
+
+| 解释器 | detect-secrets |
+|---|---|
+| `C:\Program Files\Python312\python.exe`（**PATH 上的**） | **1.4.0** |
+| `.venv\Scripts\python.exe`（**项目锁定的**） | **1.5.0** |
+
+**根因**：`githooks/adapters/python.sh` 跑的是**裸 `pytest`**，靠 PATH 解析；而 PATH 上
+的 `pytest.exe` 是 user site-packages 的那份（系统 Python），不是 `.venv` 的。
+于是 hook 里的 pytest 用系统 Python 起进程 ⇒ `sys.executable` = 系统 Python ⇒
+测试里的 `detect-secrets` 是 1.4.0 ⇒ 与 `pyproject.toml` 锁定的 1.5.0 不一致 ⇒ 判红。
+
+**为什么我本地一直跑绿**：我每次都显式用 `.venv\Scripts\python.exe -m pytest`，
+从来没让 PATH 决定解释器。⇒ **"本地全绿"与"门禁全绿"测的不是同一个解释器。**
+
+**本机修法（会话级，不改全局 PATH）**：
+
+```powershell
+$env:PATH = "D:\Study\LLM\Bug聚类分析\.venv\Scripts;$env:PATH"
+git commit ...
+```
+
+> ⚠️ 这是**环境配置债**，不是代码债：`githooks/` 里没有任何 venv 发现逻辑
+> （`git grep "\.venv\|VIRTUAL_ENV" -- githooks/` 只命中一条 mutmut 注释）。
+> 长期有两个选项：① 在 `githooks/adapters/python.sh` 里加 venv 探测（改的是上游
+> 拥有制的 adapter 层，按既有裁定**不动**）；② 开发者本机把 venv 的 Scripts 前置到
+> PATH（须写进 `AGENTS.md` 的开发环境须知）。当前按 ② 处理并在此备案。
+
+
 ### 🔴 Gate 3 的"只扫 CHANGED_FILES"已经开始反噬（本轮连中两次）
 
 本轮两次提交被拦，**拦下的全是既有超标函数**，不是新写的：

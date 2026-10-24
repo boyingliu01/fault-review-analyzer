@@ -4,6 +4,50 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.22] - 2026-10-23
+
+### docs: 记录"门禁跑的是系统 Python 而非项目 venv"这一本机环境缺陷
+
+方向修正。0.10.21 里我先按"并行资源不足"归因，给两个测试加了 `_mypy_actually_ran`
+等环境故障判据——**归因文案变准了，但提交照旧三次判红在同一处**。继续追失败详情
+才看到真相：
+
+```
+CompletedProcess(args=['C:\Program Files\Python312\python.exe', ...],
+                 returncode=1,
+                 stdout='... 当前环境已安装      : 1.4.0 ...')
+```
+
+| 解释器 | detect-secrets |
+|---|---|
+| `C:\Program Files\Python312\python.exe`（PATH 上的 `pytest.exe` 用它起） | **1.4.0** |
+| `.venv\Scripts\python.exe`（`pyproject.toml` 锁定的） | **1.5.0** |
+
+`githooks/adapters/python.sh` 跑**裸 `pytest`**，靠 PATH 解析；本机 PATH 上的
+`pytest.exe` 来自 user site-packages，不是 `.venv` 的。⇒ 门禁里的 `sys.executable`
+是系统 Python ⇒ detect-secrets 1.4.0 ≠ 锁定 1.5.0 ⇒ 判红。
+
+> 🔴 **"本地全绿" ≠ "门禁全绿"**。我全程用 `.venv\Scripts\python.exe -m pytest`，
+> 从没让 PATH 决定解释器——那条命令**绕过了真正的门禁执行路径**。
+> 这一条解释了本会话此前所有"本地绿、门禁红"的诡异现象，比本轮任何一处重构都重要。
+
+本机修法（会话级，不改全局 PATH）：
+
+```powershell
+$env:PATH = "<repo>\.venv\Scripts;$env:PATH"
+```
+
+已写入 `AGENTS.md` 的 Setup & Environment（带完整因果链与排查命令）。
+`githooks/` 里没有任何 venv 发现逻辑，adapter 层属上游拥有制（既有裁定），暂不改；
+长期若要根治，应在 adapter 里加 venv 探测，并给 xp-gate 提 issue。
+
+### 修正 0.10.21 的两处表述
+
+- 那两个测试的失败**不是**"xdist 并行导致系统资源不足"（`WinError 1450` 是我在
+  pytest 直接起 8 worker 时遇到的另一回事，与门禁无关）。
+- `_mypy_actually_ran` / `"版本三方核对" in output` 这两道环境故障判据**保留**：
+  归因分离本身是对的（"没跑起来"不该被报成"有类型错误"），只是它不是本次阻断的病因。
+
 ## [0.10.21] - 2026-10-23
 
 ### refactor(src): `analysis/improvement_recommender.py` 8 个超标函数全部归零
@@ -191,6 +235,42 @@ assert proc.returncode == 0, ...
 
 累计已清零 **47 个源文件 + 1 个测试文件**。
 测试 2859（持平），覆盖率 91.57% → **91.71%**。
+
+### 🔴 本机环境缺陷：门禁跑的是**系统 Python**，不是项目 venv
+
+上面那条归因修复让报错变准了，但**提交仍然连续三次判红在同一处**。真正的根因在
+pytest 的失败详情里：
+
+```
+CompletedProcess(args=['C:\Program Files\Python312\python.exe', ...],
+                 returncode=1,
+                 stdout='... 当前环境已安装      : 1.4.0 ...')
+```
+
+| 解释器 | detect-secrets |
+|---|---|
+| `C:\Program Files\Python312\python.exe`（PATH 上的） | **1.4.0** |
+| `.venv\Scripts\python.exe`（项目锁定的） | **1.5.0** |
+
+`githooks/adapters/python.sh` 跑的是**裸 `pytest`**，靠 PATH 解析；而本机 PATH 上的
+`pytest.exe` 来自 user site-packages（系统 Python），不是 `.venv`。
+于是 hook 里的 pytest 用系统 Python 起进程 ⇒ 测试里的 `sys.executable` 是系统
+Python ⇒ detect-secrets 是 1.4.0 ⇒ 与锁定的 1.5.0 冲突 ⇒ 判红。
+
+> **为什么我本地一直跑绿**：我每次都显式用 `.venv\Scripts\python.exe -m pytest`，
+> 从没让 PATH 决定解释器。⇒ **"本地全绿"与"门禁全绿"测的不是同一个解释器。**
+> 这条比本轮任何一处重构都重要：它解释了此前所有"本地绿、门禁红"的诡异现象。
+
+本机修法（会话级，不改全局 PATH）：
+
+```powershell
+$env:PATH = "D:\Study\LLM\Bug聚类分析\.venv\Scripts;$env:PATH"
+git commit ...
+```
+
+已同步记入 `AGENTS.md` 的开发环境须知与 `docs/TECH_DEBT_PLAN.md`。
+`githooks/` 里**没有**任何 venv 发现逻辑（`git grep "\.venv\|VIRTUAL_ENV" -- githooks/`
+只命中一条 mutmut 注释），而按既有裁定 adapter 层属上游拥有制、不动。
 
 ## [0.10.20] - 2026-10-23
 

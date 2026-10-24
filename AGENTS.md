@@ -34,6 +34,21 @@ output/               # 生成报告 (可安全清理)
 - Python >=3.10 (支持3.10/3.11/3.12)
 - 安装: `pip install -e ".[dev]"`
 - 配置: 复制 `.env.example` → `.env`，填写 API keys
+- 🔴 **提交前必须把 venv 的 Scripts 前置到 PATH（2026-10-23 实测踩坑）**：
+  ```powershell
+  $env:PATH = "<repo>\.venv\Scripts;$env:PATH"
+  ```
+  **为什么**：`githooks/adapters/python.sh` 跑的是**裸 `pytest`**，靠 PATH 解析。本机 PATH 上的
+  `pytest.exe` 来自 user site-packages（系统 Python `C:\Program Files\Python312\python.exe`），
+  **不是** `.venv` 的。于是门禁里的 pytest 用**系统 Python** 起进程，测试里 `sys.executable`
+  也指向系统 Python ⇒ `detect-secrets` 是 **1.4.0**，与 `pyproject.toml` 锁定的 **1.5.0**
+  冲突 ⇒ `TestSecretToolConsistencySelfCheck` 与 `TestDeadTypeIgnoresAreGated` 必然判红，
+  提交被 `❌ BLOCKED` 挡住。
+  ⚠️ **"本地全绿" ≠ "门禁全绿"**：用 `.venv\Scripts\python.exe -m pytest` 跑永远绿，
+  因为那条命令绕过了 PATH。两者测的**不是同一个解释器**。
+  `githooks/` 里没有任何 venv 发现逻辑（`git grep "\.venv\|VIRTUAL_ENV" -- githooks/` 只命中
+  一条 mutmut 注释），adapter 层属上游拥有制暂不改，故本机须自行前置 PATH。
+
 - **配置口径（M5-3 已落地，2026-09-14）**：
   - 环境变量是唯一事实源；`.env` 与 `config/config.yaml` 都按**仓库根优先、cwd 次之**解析，且
     `override=False`（已导出的环境变量赢过 `.env` 文件）。从别的目录启动不再静默丢配置。
