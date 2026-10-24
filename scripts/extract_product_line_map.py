@@ -47,6 +47,52 @@ def find_col(header: list[str], *names: str) -> int:
     return -1
 
 
+def _cell(row: tuple, idx: int) -> object | None:
+    """按列索引取单元格；该行列数不足时给 None。"""
+    return row[idx] if idx < len(row) else None
+
+
+def _header_of(rows: list[tuple]) -> list[str]:
+    """首行表头，统一转成去空格字符串（None → 空串）。"""
+    return [str(c).strip() if c is not None else "" for c in rows[0]]
+
+
+def _urid_text(cell: object | None) -> str | None:
+    """urId 单元格归一成字符串；空值返回 None（该行跳过）。
+
+    `int(...)` 对 `11757372.0` 这类 float 会得到 `11757372`，是原实现的口径；
+    `int("11757372")` 这类字符串也照样成立。
+    """
+    if cell is None or str(cell).strip() == "":
+        return None
+    if isinstance(cell, int | float | str):
+        return str(int(cell))
+    return str(int(str(cell)))
+
+
+def _add_row(mapping: dict[str, list[str]], row: tuple, i_urid: int, i_line: int) -> None:
+    """把一行并入映射：urId 有效**且**产品线非空才记。"""
+    urid = _urid_text(_cell(row, i_urid))
+    line = _cell(row, i_line)
+    line_s = str(line).strip() if line is not None else ""
+    if urid is not None and line_s:
+        mapping[urid].append(line_s)
+
+
+def _add_sheet(mapping: dict[str, list[str]], fp: Path, title: str, rows: list[tuple]) -> None:
+    """处理一个 sheet：表头缺列就打印跳过、否则逐行并入。"""
+    if len(rows) < 2:
+        return
+    header = _header_of(rows)
+    i_urid = find_col(header, "urId")
+    i_line = find_col(header, "责任产品线")
+    if i_urid < 0 or i_line < 0:
+        print(f"  跳过（缺 urId/责任产品线 列）: {fp.name} [{title}]")
+        return
+    for row in rows[1:]:
+        _add_row(mapping, row, i_urid, i_line)
+
+
 def extract(src_dir: Path) -> dict[str, list[str]]:
     """扫描 defect sheet，汇总 urId → [责任产品线取值,...]（保留重复以检测冲突）。"""
     mapping: dict[str, list[str]] = defaultdict(list)
@@ -56,69 +102,93 @@ def extract(src_dir: Path) -> dict[str, list[str]]:
     for fp in files:
         wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
         for ws in wb.worksheets:
-            if not ws.title.startswith(DEFECT_SHEET_PREFIX):
-                continue
-            rows = list(ws.iter_rows(values_only=True))
-            if len(rows) < 2:
-                continue
-            header = [str(c).strip() if c is not None else "" for c in rows[0]]
-            i_urid = find_col(header, "urId")
-            i_line = find_col(header, "责任产品线")
-            if i_urid < 0 or i_line < 0:
-                print(f"  跳过（缺 urId/责任产品线 列）: {fp.name} [{ws.title}]")
-                continue
-            for row in rows[1:]:
-                urid = row[i_urid] if i_urid < len(row) else None
-                line = row[i_line] if i_line < len(row) else None
-                if urid is None or str(urid).strip() == "":
-                    continue
-                line_s = str(line).strip() if line is not None else ""
-                if line_s:
-                    mapping[str(int(urid))].append(line_s)
+            if ws.title.startswith(DEFECT_SHEET_PREFIX):
+                _add_sheet(mapping, fp, ws.title, list(ws.iter_rows(values_only=True)))
         wb.close()
     return mapping
 
 
-def main() -> None:
+_ERR_NO_DIR = (
+    f"[错误] 未提供业务复盘 xlsx 所在目录。请传入位置参数，或设置 {SRC_DIR_ENV} "
+    "环境变量（目录需含名为 defect* 的 sheet、带『urId』『责任产品线』列的 xlsx）。"
+)
+
+
+def _resolve_src_dir() -> Path:
+    """定数据源目录：位置参数优先，其次环境变量；都没有则报错退出。"""
     if len(sys.argv) > 1:
-        src_dir = Path(sys.argv[1])
-    else:
-        env_src = os.environ.get(SRC_DIR_ENV, "").strip()
-        if not env_src:
-            print(
-                f"[错误] 未提供业务复盘 xlsx 所在目录。请传入位置参数，或设置 {SRC_DIR_ENV} "
-                "环境变量（目录需含名为 defect* 的 sheet、带『urId』『责任产品线』列的 xlsx）。",
-                file=sys.stderr,
-            )
-            raise SystemExit(1)
-        src_dir = Path(env_src)
+        return Path(sys.argv[1])
+    env_src = os.environ.get(SRC_DIR_ENV, "").strip()
+    if not env_src:
+        print(_ERR_NO_DIR, file=sys.stderr)
+        raise SystemExit(1)
+    return Path(env_src)
+
+
+def _require_mapping(mapping: dict[str, list[str]], src_dir: Path) -> None:
+    """一条都没提取到就报错退出。"""
+    if mapping:
+        return
+    print(
+        f"[错误] 在 {src_dir} 未提取到任何 urId→责任产品线映射"
+        "（目录下无 defect* sheet，或缺『urId』『责任产品线』列）。",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+
+
+def _resolve_conflicts(
+    mapping: dict[str, list[str]],
+) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """把 urId → [多表取值] 压成单一取值，并挑出跨表冲突的 urId。
+
+    冲突时取字典序第一个（原实现口径），明细由调用方写进 `_meta.conflicts`。
+    """
+    resolved: dict[str, str] = {}
+    conflicts: dict[str, list[str]] = {}
+    for urid, lines in mapping.items():
+        uniq = sorted(set(lines))
+        resolved[urid] = uniq[0]
+        if len(uniq) > 1:
+            conflicts[urid] = uniq
+    return resolved, conflicts
+
+
+def _distribution(resolved: dict[str, str]) -> dict[str, int]:
+    """各产品线的 urId 个数。"""
+    dist: dict[str, int] = defaultdict(int)
+    for v in resolved.values():
+        dist[v] += 1
+    return dist
+
+
+def _print_result(
+    resolved: dict[str, str],
+    dist: dict[str, int],
+    conflicts: dict[str, list[str]],
+    out_file: Path,
+) -> None:
+    """末屏统计（顺序与文案是既有输出契约）。"""
+    print(f"提取 {len(resolved)} 个 urId → 责任产品线")
+    print(f"产品线分布: {dict(dist)}")
+    if conflicts:
+        print(f"跨表取值冲突 {len(conflicts)} 个（已取字典序第一个，见 _meta.conflicts）:")
+        for u, vals in list(conflicts.items())[:20]:
+            print(f"  {u}: {vals}")
+    print(f"已写入: {out_file}")
+
+
+def main() -> None:
+    src_dir = _resolve_src_dir()
     if not src_dir.is_dir():
         print(f"[错误] 数据源目录不存在或不是目录: {src_dir}", file=sys.stderr)
         raise SystemExit(1)
 
     mapping = extract(src_dir)
-    if not mapping:
-        print(
-            f"[错误] 在 {src_dir} 未提取到任何 urId→责任产品线映射"
-            "（目录下无 defect* sheet，或缺『urId』『责任产品线』列）。",
-            file=sys.stderr,
-        )
-        raise SystemExit(1)
+    _require_mapping(mapping, src_dir)
 
-    # 冲突检测：同一 urId 在多表取值不一致
-    resolved: dict[str, str] = {}
-    conflicts: dict[str, list[str]] = {}
-    for urid, lines in mapping.items():
-        uniq = sorted(set(lines))
-        if len(uniq) == 1:
-            resolved[urid] = uniq[0]
-        else:
-            conflicts[urid] = uniq
-            resolved[urid] = uniq[0]  # 冲突时取字典序第一个，明细记入 _meta
-
-    dist: dict[str, int] = defaultdict(int)
-    for v in resolved.values():
-        dist[v] += 1
+    resolved, conflicts = _resolve_conflicts(mapping)
+    dist = _distribution(resolved)
 
     out = {
         "_meta": {
@@ -134,14 +204,7 @@ def main() -> None:
     }
     out_file = OUT_DIR / "product_line_map.json"
     atomic_write_json(out_file, out)
-
-    print(f"提取 {len(resolved)} 个 urId → 责任产品线")
-    print(f"产品线分布: {dict(dist)}")
-    if conflicts:
-        print(f"跨表取值冲突 {len(conflicts)} 个（已取字典序第一个，见 _meta.conflicts）:")
-        for u, vals in list(conflicts.items())[:20]:
-            print(f"  {u}: {vals}")
-    print(f"已写入: {out_file}")
+    _print_result(resolved, dist, conflicts, out_file)
 
 
 if __name__ == "__main__":
