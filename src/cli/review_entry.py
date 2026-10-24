@@ -36,6 +36,7 @@ from src.utils.logger import use_correlation_id
 if TYPE_CHECKING:
     from src.analyzer.pipeline import PipelineResult
     from src.config import ConfigManager
+    from src.config.models import AppConfig, EmbeddingConfig
 
 app = typer.Typer(
     name="fault-review",
@@ -57,29 +58,46 @@ _FORMAT_ALIASES: dict[str, ReportFormat] = {
 }
 
 
+_UNIMPLEMENTED_FORMATS = frozenset({"pdf", "excel", "xlsx"})
+
+
+def _format_choices() -> str:
+    """报错文案里的可选格式列表（排序后逗号分隔）。"""
+    return ", ".join(sorted(_FORMAT_ALIASES))
+
+
+def _parse_one_format(token: str) -> ReportFormat | None:
+    """单个 `--format` token → ReportFormat；空白 token 返回 None，其余非法直接抛错。"""
+    key = token.strip().lower()
+    if not key:
+        return None
+    if key in _UNIMPLEMENTED_FORMATS:
+        raise typer.BadParameter(
+            f"{key} 格式未实现（PDF 转换从未接入，excel 属批量导出链路）；可选：{_format_choices()}"
+        )
+    fmt = _FORMAT_ALIASES.get(key)
+    if fmt is None:
+        raise typer.BadParameter(f"未知格式 {token!r}；可选：{_format_choices()}")
+    return fmt
+
+
+def _dedupe(formats: list[ReportFormat]) -> list[ReportFormat]:
+    """按首次出现去重，保持顺序。"""
+    out: list[ReportFormat] = []
+    for fmt in formats:
+        if fmt not in out:
+            out.append(fmt)
+    return out
+
+
 def _parse_formats(raw: list[str]) -> tuple[ReportFormat, ...]:
     """`--format` 可重复；只收 markdown/html/json，pdf/excel 明确拒绝。
 
     PDF 在这条路上从没实现过（`ReportGenerator` 直接抛错），允许它进来等于让
     团队拿到一个"命令跑成功但文件是坏的"的产物，不如启动时就拒掉并说明原因。
     """
-    formats: list[ReportFormat] = []
-    for token in raw:
-        key = token.strip().lower()
-        if not key:
-            continue
-        if key in {"pdf", "excel", "xlsx"}:
-            raise typer.BadParameter(
-                f"{key} 格式未实现（PDF 转换从未接入，excel 属批量导出链路）；"
-                f"可选：{', '.join(sorted(_FORMAT_ALIASES))}"
-            )
-        fmt = _FORMAT_ALIASES.get(key)
-        if fmt is None:
-            raise typer.BadParameter(
-                f"未知格式 {token!r}；可选：{', '.join(sorted(_FORMAT_ALIASES))}"
-            )
-        if fmt not in formats:
-            formats.append(fmt)
+    parsed = [f for f in (_parse_one_format(token) for token in raw) if f is not None]
+    formats = _dedupe(parsed)
     if not formats:
         raise typer.BadParameter("--format 至少要一个（默认 json,html）")
     return tuple(formats)
@@ -98,6 +116,60 @@ def _apply_delphi_toggle(manager: ConfigManager, enabled: bool | None) -> None:
     review = manager.get_config().review
     review.enabled = enabled
     review.conclusion_review.enabled = enabled
+
+
+_CREDENTIAL_HINT = (
+    "请在当前目录的 .env 里同时填 LLM_API_KEY 与 LLM_BASE_URL"
+    "（只填 key 不填 base_url 会被 fail-closed 拦下：避免内部故障数据静默送往公网）。"
+)
+
+
+def _exit_missing_key_for_llm() -> None:
+    """`--llm` 但没配 key：必然白跑一趟，启动就拒。"""
+    typer.echo(
+        "需要 LLM 分析，但 LLM_API_KEY 未配置。\n"
+        f"{_CREDENTIAL_HINT}\n"
+        "确实只要规则初筛，请加 --no-llm。",
+        err=True,
+    )
+    raise typer.Exit(2)
+
+
+def _exit_missing_key_for_delphi() -> None:
+    """显式 `--delphi-review` 但没配 key：复审整步会静默跳过，启动就拒。"""
+    typer.echo(
+        "显式要求了 --delphi-review，但 LLM_API_KEY 未配置：复审器无凭据时整步跳过，\n"
+        "产物里的 conclusion_review / delphi_review 会是 null——那不代表复核通过，"
+        "而是一次复核都没发生。\n"
+        f"{_CREDENTIAL_HINT}\n"
+        "只要规则初筛请去掉 --delphi-review。",
+        err=True,
+    )
+    raise typer.Exit(2)
+
+
+def _warn_review_skipped() -> None:
+    """配置档默认开复审而本次没配 key：能跑，但要告知产物里没有复审。"""
+    typer.echo(
+        "[提示] --no-llm 且未配 LLM_API_KEY，配置档里的 Delphi 复审本次不会执行"
+        "（产物中 conclusion_review / delphi_review 为 null）。",
+        err=True,
+    )
+
+
+def _review_enabled(config: AppConfig) -> bool:
+    """两处复审开关是否任一开启。"""
+    return bool(config.review.enabled or config.review.conclusion_review.enabled)
+
+
+def embedding_provides_vectors(embedding: EmbeddingConfig) -> bool:
+    """embedding 段能否真走向量通道：本地 provider 不需要 key，其余没有 key 就退化。"""
+    return bool(embedding.api_key) or embedding.provider == "local"
+
+
+def delphi_was_skipped(config: AppConfig, *, use_llm: bool, delphi: bool | None) -> bool:
+    """本次是否一定不会执行 Delphi 复审（三种情形任一成立）。"""
+    return delphi is False or not use_llm or not _review_enabled(config)
 
 
 def _preflight_or_exit(manager: ConfigManager, *, use_llm: bool, delphi: bool | None) -> None:
@@ -119,38 +191,34 @@ def _preflight_or_exit(manager: ConfigManager, *, use_llm: bool, delphi: bool | 
     config = manager.get_config()
     if config.llm.api_key.strip():
         return
-
-    credential_hint = (
-        "请在当前目录的 .env 里同时填 LLM_API_KEY 与 LLM_BASE_URL"
-        "（只填 key 不填 base_url 会被 fail-closed 拦下：避免内部故障数据静默送往公网）。"
-    )
     if use_llm:
-        typer.echo(
-            "需要 LLM 分析，但 LLM_API_KEY 未配置。\n"
-            f"{credential_hint}\n"
-            "确实只要规则初筛，请加 --no-llm。",
-            err=True,
-        )
-        raise typer.Exit(2)
-
+        _exit_missing_key_for_llm()
     if delphi:
-        typer.echo(
-            "显式要求了 --delphi-review，但 LLM_API_KEY 未配置：复审器无凭据时整步跳过，\n"
-            "产物里的 conclusion_review / delphi_review 会是 null——那不代表复核通过，"
-            "而是一次复核都没发生。\n"
-            f"{credential_hint}\n"
-            "只要规则初筛请去掉 --delphi-review。",
-            err=True,
-        )
-        raise typer.Exit(2)
+        _exit_missing_key_for_delphi()
+    if _review_enabled(config):
+        _warn_review_skipped()
 
-    if config.review.enabled or config.review.conclusion_review.enabled:
-        # 配置档默认开了复审而本次没配 key：能跑，但要告知产物里没有复审。
-        typer.echo(
-            "[提示] --no-llm 且未配 LLM_API_KEY，配置档里的 Delphi 复审本次不会执行"
-            "（产物中 conclusion_review / delphi_review 为 null）。",
-            err=True,
-        )
+
+_KEYWORD_DEGRADED_NOTE = (
+    "本次规范召回未走向量通道（无 embedding 凭据），退化为关键词重叠。"
+    "⚠️ 关键词路径的相似度阈值（0.55）结构性不可达（实测上限约 0.08，见 issue #56），"
+    "因此 standard_matches **实际恒为空**、match_mode 报 keyword_degraded_no_match——"
+    "**不要**据此得出'该故障不违反任何规范'的结论，只说明本次没能力判定。"
+)
+
+_NO_LLM_NOTE = (
+    "本次未启用 LLM（--no-llm）：labels / root_causes 为空，代码变更分析缺 "
+    "LLM 语义摘要，产物只含规则初筛与模板结论。"
+)
+
+
+def _delphi_skip_reason(use_llm: bool, delphi: bool | None) -> str:
+    """复审被跳过时的原因文案（调用方已确认确实跳过了）。"""
+    if delphi is False:
+        return "显式 --no-delphi-review"
+    if not use_llm:
+        return "--no-llm"
+    return "配置档里两处复审开关均未开启"
 
 
 def _skill_degradations(
@@ -182,33 +250,19 @@ def _skill_degradations(
 
     # 1. 规范召回的通道（向量 vs 关键词）
     embedding = config.embedding
-    if not embedding.api_key and embedding.provider != "local":
-        notes.append(
-            "本次规范召回未走向量通道（无 embedding 凭据），退化为关键词重叠。"
-            "⚠️ 关键词路径的相似度阈值（0.55）结构性不可达（实测上限约 0.08，见 issue #56），"
-            "因此 standard_matches **实际恒为空**、match_mode 报 keyword_degraded_no_match——"
-            "**不要**据此得出'该故障不违反任何规范'的结论，只说明本次没能力判定。"
-        )
+    if not embedding_provides_vectors(embedding):
+        notes.append(_KEYWORD_DEGRADED_NOTE)
 
     # 2. Delphi 复审是否真的跑了
-    review_enabled = bool(config.review.enabled or config.review.conclusion_review.enabled)
-    if delphi is False or not use_llm or not review_enabled:
-        reason = (
-            "显式 --no-delphi-review"
-            if delphi is False
-            else ("--no-llm" if not use_llm else "配置档里两处复审开关均未开启")
-        )
+    if delphi_was_skipped(config, use_llm=use_llm, delphi=delphi):
         notes.append(
-            f"本次未执行 Delphi 多专家复审（{reason}）：产物中 conclusion_review / "
-            "delphi_review 为 null，含义是**一次复核都没发生**，不是复核通过。"
+            f"本次未执行 Delphi 多专家复审（{_delphi_skip_reason(use_llm, delphi)}）：产物中 "
+            "conclusion_review / delphi_review 为 null，含义是**一次复核都没发生**，不是复核通过。"
         )
 
     # 3. LLM 能力本身是否启用（影响标签/根因/代码语义分析三块）
     if not use_llm:
-        notes.append(
-            "本次未启用 LLM（--no-llm）：labels / root_causes 为空，代码变更分析缺 "
-            "LLM 语义摘要，产物只含规则初筛与模板结论。"
-        )
+        notes.append(_NO_LLM_NOTE)
 
     return notes
 
@@ -238,6 +292,121 @@ def _preflight_standards_or_exit() -> None:
         err=True,
     )
     raise typer.Exit(2)
+
+
+def _resolve_profile(config_path: Path | None) -> Path | None:
+    """配置档：显式 -c 优先，否则用随包的复盘全链路档（存在才用）。"""
+    if config_path:
+        return config_path
+    return DEFAULT_PROFILE_PATH if DEFAULT_PROFILE_PATH.is_file() else None
+
+
+def _echo_degradations(degradations: list[DegradationNote]) -> None:
+    """把本次所有证据缺口打到 stderr（产物里也有一份）。"""
+    if not degradations:
+        return
+    typer.echo(f"[提示] 本次有 {len(degradations)} 条证据缺口，已随产物落盘：")
+    for note in degradations:
+        typer.echo(f"  · [{note.step}] {note.reason}")
+
+
+def _echo_failure(error: str, correlation_id: str) -> None:
+    """失败退出：把 pipeline 判定可外泄的消息与本次关联 id 递给用户。"""
+    # 只透出 pipeline 判定可外泄的消息（它已对意外异常做过掩蔽，见 #9）。
+    typer.echo(f"[失败] {error}", err=True)
+    # 掩蔽是有代价的：真异常的类型只活在日志的 extra 字段里，而 console 格式不渲染
+    # extra（#31 已把这笔债记账）。分发工具不能把每个团队都变成日志考古专家，
+    # 所以这里把本次执行的关联 id 递到手边——`run_single` 继承外层已绑定的 id
+    # （`use_correlation_id` 的既定语义），这一个 id 就能定位到那一行。
+    # 措辞得写准"默认看不到 exception_type"：实测 console 形态只有
+    # `Analysis pipeline failed` 一行，加了 LOG_FORMAT=json 才带出 extra 里的
+    # exception_type 与 task_id。只说"日志里含 exception_type"会把团队引到一条
+    # 走不通的路上（他们照着 grep 会发现根本没有这个字段）。
+    typer.echo(
+        f"  日志关联 id：{correlation_id}。设 LOG_FORMAT=json 重跑，同一 id 的那行日志"
+        "会带出 exception_type 与 task_id（默认 console 格式不打印这两个字段）；"
+        "要看更细的现场再设 LOG_LEVEL=DEBUG。",
+        err=True,
+    )
+
+
+def _write_reports(
+    task_id: int, chosen: tuple[ReportFormat, ...], result: PipelineResult, output_dir: Path
+) -> list[Path]:
+    """按本次要求的格式落盘，返回写出的路径列表（顺序同 `chosen`）。"""
+    # 主格式走 result.report，其余走 result.reports——两份出自同一次映射。
+    rendered: dict[str, str] = {chosen[0].value: result.report, **result.reports}
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    for fmt in chosen:
+        text = rendered.get(fmt.value, "")
+        if not text:
+            # 渲染缺失不该被静默跳过——那会让团队以为"只少一种格式"，实际是链路没跑完。
+            typer.echo(f"[内部错误] 格式 {fmt.value} 没有产出内容", err=True)
+            raise typer.Exit(3)
+        path = output_dir / f"review_{task_id}.{REPORT_FILE_EXTENSIONS[fmt]}"
+        path.write_text(text, encoding="utf-8")
+        written.append(path)
+    return written
+
+
+async def _run_single(
+    pipeline: AnalysisPipeline, task_id: int, sql_task_no: str | None
+) -> PipelineResult:
+    """跑单条并确保关掉 pipeline。"""
+    try:
+        return await pipeline.run_single(task_id, sql_task_no=sql_task_no)
+    finally:
+        await pipeline.close()
+
+
+def _merge_entry_facts(result: PipelineResult, entry_facts: list[str]) -> None:
+    """把入口层的执行事实并到 pipeline 登记的降级前面。
+
+    #49：入口层的执行事实与 pipeline 登记的降级合并，**重渲染一次**让它们进产物。
+
+    为什么必须重渲染：渲染只发生在 `run_single` 内部的 `_generate_result_report`，
+    那时入口还不知道"本次是 --no-llm / --no-delphi-review / 没配 embedding"这些由
+    参数与配置决定的事实。不重渲染的话这几条仍只活在 stderr 上——而 skill 的用法是
+    把文件转发出去，stderr 不会跟着走（这正是本 issue 的病灶）。
+
+    重渲染走同一条口（`rerender_result_report`），不在这里另拼入参：那份
+    result→入参 映射只许有一份，抄一份就会漏字段（#26 预研事实 4）。
+    合并在失败分支**之前**做：失败时也把已登记的降级打给用户看（[提示] 行），
+    那些降级说明"在炸掉之前已经缺了什么"，对定位同样是有效信息。
+    """
+    result.degradations = [
+        *(DegradationNote(step="skill", reason=fact, impact="") for fact in entry_facts),
+        *result.degradations,
+    ]
+
+
+def _finish(
+    pipeline: AnalysisPipeline,
+    result: PipelineResult,
+    *,
+    entry_facts: list[str],
+    correlation_id: str,
+    task_id: int,
+    chosen: tuple[ReportFormat, ...],
+    output_dir: Path,
+) -> None:
+    """跑完之后的收尾：合并降级 → 失败判定 → 重渲染 → 落盘 → 打印。"""
+    _merge_entry_facts(result, entry_facts)
+    _echo_degradations(result.degradations)
+
+    if result.error:
+        _echo_failure(result.error, correlation_id)
+        raise typer.Exit(1)
+
+    pipeline.rerender_result_report(result.task_data or {}, result)
+    written = _write_reports(task_id, chosen, result, output_dir)
+
+    typer.echo(f"完成，用时 {result.processing_time:.1f}s。产物：")
+    for path in written:
+        typer.echo(f"  {path}")
+    typer.echo(f"\n{REVIEW_DISCLAIMER}")
 
 
 @app.command()
@@ -279,9 +448,7 @@ def review(
     # （直接 `list(formats)` 会在 None 上抛 TypeError——第一条真跑就炸）。
     chosen = _parse_formats(list(formats) if formats else [f.value for f in DEFAULT_FORMATS])
 
-    # 配置档：显式 -c 优先，否则用随包的复盘全链路档（存在才用，缺失时退回默认解析）
-    profile = config_path or (DEFAULT_PROFILE_PATH if DEFAULT_PROFILE_PATH.is_file() else None)
-    manager = load_config_or_exit(profile)
+    manager = load_config_or_exit(_resolve_profile(config_path))
     _apply_delphi_toggle(manager, delphi_review)
     _preflight_or_exit(manager, use_llm=use_llm, delphi=delphi_review)
     _preflight_standards_or_exit()
@@ -304,76 +471,20 @@ def review(
     pipeline = AnalysisPipeline(manager, pipeline_config)
     typer.echo(f"正在复盘单号 {task_id}（LLM={'on' if use_llm else 'off'}）…")
 
-    async def run() -> PipelineResult:
-        try:
-            return await pipeline.run_single(task_id, sql_task_no=sql_task_no)
-        finally:
-            await pipeline.close()
-
     # 外层先绑一个 correlation_id：`run_single` 的既定语义是"已绑定则继承不重置"，
     # 所以这个 id 就是本次执行全部日志行的 id，失败时能原样递到用户手上（见下）。
     with use_correlation_id() as correlation_id:
-        result = asyncio.run(run())
+        result = asyncio.run(_run_single(pipeline, task_id, sql_task_no))
 
-    # #49：入口层的执行事实与 pipeline 登记的降级合并，**重渲染一次**让它们进产物。
-    #
-    # 为什么必须重渲染：渲染只发生在 `run_single` 内部的 `_generate_result_report`，
-    # 那时入口还不知道"本次是 --no-llm / --no-delphi-review / 没配 embedding"这些由
-    # 参数与配置决定的事实。不重渲染的话这几条仍只活在 stderr 上——而 skill 的用法是
-    # 把文件转发出去，stderr 不会跟着走（这正是本 issue 的病灶）。
-    #
-    # 重渲染走同一条口（`rerender_result_report`），不在这里另拼入参：那份
-    # result→入参 映射只许有一份，抄一份就会漏字段（#26 预研事实 4）。
-    # 合并在失败分支**之前**做：失败时也把已登记的降级打给用户看（下面的 [提示] 行），
-    # 那些降级说明"在炸掉之前已经缺了什么"，对定位同样是有效信息。
-    entry_notes = [DegradationNote(step="skill", reason=fact, impact="") for fact in entry_facts]
-    result.degradations = entry_notes + list(result.degradations)
-
-    if result.degradations:
-        typer.echo(f"[提示] 本次有 {len(result.degradations)} 条证据缺口，已随产物落盘：")
-        for note in result.degradations:
-            typer.echo(f"  · [{note.step}] {note.reason}")
-
-    if result.error:
-        # 只透出 pipeline 判定可外泄的消息（它已对意外异常做过掩蔽，见 #9）。
-        typer.echo(f"[失败] {result.error}", err=True)
-        # 掩蔽是有代价的：真异常的类型只活在日志的 extra 字段里，而 console 格式不渲染
-        # extra（#31 已把这笔债记账）。分发工具不能把每个团队都变成日志考古专家，
-        # 所以这里把本次执行的关联 id 递到手边——`run_single` 继承外层已绑定的 id
-        # （`use_correlation_id` 的既定语义），这一个 id 就能定位到那一行。
-        # 措辞得写准"默认看不到 exception_type"：实测 console 形态只有
-        # `Analysis pipeline failed` 一行，加了 LOG_FORMAT=json 才带出 extra 里的
-        # exception_type 与 task_id。只说"日志里含 exception_type"会把团队引到一条
-        # 走不通的路上（他们照着 grep 会发现根本没有这个字段）。
-        typer.echo(
-            f"  日志关联 id：{correlation_id}。设 LOG_FORMAT=json 重跑，同一 id 的那行日志"
-            "会带出 exception_type 与 task_id（默认 console 格式不打印这两个字段）；"
-            "要看更细的现场再设 LOG_LEVEL=DEBUG。",
-            err=True,
-        )
-        raise typer.Exit(1)
-
-    pipeline.rerender_result_report(result.task_data or {}, result)
-
-    # 主格式走 result.report，其余走 result.reports——两份出自同一次映射。
-    rendered: dict[str, str] = {chosen[0].value: result.report, **result.reports}
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-    written: list[Path] = []
-    for fmt in chosen:
-        text = rendered.get(fmt.value, "")
-        if not text:
-            # 渲染缺失不该被静默跳过——那会让团队以为"只少一种格式"，实际是链路没跑完。
-            typer.echo(f"[内部错误] 格式 {fmt.value} 没有产出内容", err=True)
-            raise typer.Exit(3)
-        path = output_dir / f"review_{task_id}.{REPORT_FILE_EXTENSIONS[fmt]}"
-        path.write_text(text, encoding="utf-8")
-        written.append(path)
-
-    typer.echo(f"完成，用时 {result.processing_time:.1f}s。产物：")
-    for path in written:
-        typer.echo(f"  {path}")
-    typer.echo(f"\n{REVIEW_DISCLAIMER}")
+    _finish(
+        pipeline,
+        result,
+        entry_facts=entry_facts,
+        correlation_id=correlation_id,
+        task_id=task_id,
+        chosen=chosen,
+        output_dir=output_dir,
+    )
 
 
 if __name__ == "__main__":
