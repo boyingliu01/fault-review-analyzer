@@ -12,10 +12,29 @@
 | 超标函数（CCN > 5） | **207** |
 | 涉及文件 | **58** |
 | 累计超标量 Σ(CCN−5) | **1409**（CCN 总和 2444） |
+| `src/` | **134 个函数 / 29 个文件** |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**，按用户裁决留到最后） |
 | 有测试保护的文件 | 26 / 58；**32 个无测试**（其中 29 个在 `scripts/`） |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **54 个文件**（331−207=124 个函数已归零）。
+> 起点是 331 个函数 / 112 个文件。已清零 **55 个文件**（47 个源文件 + 1 个测试文件，
+> 共 124 个函数归零）。
+
+### 下一步目标（按超标量降序，`src/` 优先）
+
+| 文件 | 函数数 | 超标量 | 最大 CCN |
+|---|---|---|---|
+| `src/ui/streamlit_app.py` | 13 | 113 | 69（`_render_single_detail`） |
+| `src/api/client.py` | 12 | 68 | 27 |
+| `src/api/file_parsers.py` | 7 | 55 | 29 |
+| `src/analyzer/pipeline.py` | 12 | 52 | 17 |
+| `src/report/generator.py` | 7 | 40 | 15 |
+| `src/api/server.py` | 3 | 39 | 20 |
+| `src/analyzer/duplicate/detector.py` | 4 | 35 | 16 |
+| `src/embedding/generator.py` | 4 | 35 | 28 |
+
+> `src/ui/streamlit_app.py` 的 `_render_single_detail`（CCN 69 / 187 NLOC）是全仓最大单点，
+> 但它跑在 Streamlit 渲染层、测试是 mock 驱动，等价验证成本最高 —— 建议放在 `src/` 批次末段。
+> 与之相对，`src/api/client.py`、`src/api/file_parsers.py` 是纯逻辑、测试覆盖足，先啃性价比更高。
 >
 > ✅ **`scripts/` 中"有测试保护"的文件已全部清零**——剩余 29 个脚本文件全部无测试，
 > 需要先决定"补测试 / 直接删 / 接受手工验证"。
