@@ -4,6 +4,73 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.27] - 2026-10-24
+
+### refactor: `src/report/generator.py` 7 个超标函数全部降到 CCN ≤ 5
+
+| 原函数 | 原 CCN | 拆分后的职责划分 |
+|---|---|---|
+| `_export_excel` | 15 | `_fill_summary_sheet` / `_fill_charts_sheet` / `_fill_tables_sheet` / `_dataset_row` / `_bold_first_row` |
+| `build_single_report_payload` | 12 | `_or_empty`（`None` → `[]`，十余处归口） |
+| `normalize_degradations` | 11 | `_normalize_one` / `_from_string` / `_from_mapping` / `_from_object` / `_degradation_note` |
+| `render_batch_review_report` | 11 | `_batch_meta_lines` / `_elapsed_text` / `_render_batch_markdown` / `_render_batch_html` / `_BATCH_DETAIL_HEADERS` |
+| `generate` | 9 | `_resolve_output_path` / `_generate_report` / `_export_excel_with_path` / `_require_output_path` |
+| `_generate_markdown` | 9 | `_markdown_charts` / `_markdown_tables` / `_markdown_table` |
+| `_task_detail_rows` | 8 | `_task_detail_row` / `_or_dash` / `_joined_or_dash` |
+
+### 🔴 又一处"两种来源的 None 处理不一样"，这次如实保留
+
+`normalize_degradations` 有两条来源路径，对 `reason` 的 None 处理**本来就不同**：
+
+```python
+# dict 来源（旧代码）
+reason = str(item.get("reason", "")).strip()        # → {"reason": None} 得到字面量 "None"
+# 对象来源（旧代码）
+reason = str(getattr(item, "reason", "") or "").strip()  # → None 归空串，整条丢弃
+```
+
+合并成 `_degradation_note` 时**顺手统一成 `or ""` 最自然**，但那样 dict 来源的
+`{"reason": None}` 就从"产出一条 reason='None'"变成"什么都不产出"——产物字节变了。
+
+所以 `_from_mapping` 传裸值、`_from_object` 传 `or ""` 后的值，差异写在
+`_degradation_note` 的 docstring 里。对跑用例 `deg[9]`（`{"reason": None}`
+⇒ `[{'reason': 'None', ...}]`）与 `deg[13]`（`Note(None, "r", None)`
+⇒ `[{'reason': 'r', ...}]`）**同时钉住这两条不同的路径**。
+
+（上一批 `job_runner._summarize_names` 栽在同一个形状上：空串在两条路径上待遇不同。
+这已经是第二次，记在这里当作模式。）
+
+### 一处差点造成的静默丢失
+
+改 `generate` 时我用"整块替换"把 `_generate_content` 一并吞掉了。`mypy` 立刻报
+`"ReportGenerator" has no attribute "_generate_content"`，但我**恢复时漏了 PDF 分支**：
+
+```python
+elif format == ReportFormat.PDF:
+    raise self._pdf_not_implemented()
+```
+
+是我回头 `git show HEAD:` 逐行对照原实现才发现的。**教训：删掉的整块代码，
+恢复时必须回原版逐行 diff，不能凭记忆重写** —— 少一个分支，测试未必红
+（PDF 分支本来就没有正常路径测试），但用户会拿到一个"静默落到 else"的格式。
+
+### 等价性举证
+
+59 条用例，`Compare-Object` 逐字节一致（`git stash` 前后对跑）。
+这一批改的多是**产物渲染**，所以重点比对输出字节而不是内部状态：
+
+- `normalize_degradations` 18 种（三种来源 × reason 为空/空白/None/0/正常、混合列表）
+- `build_single_report_payload` 15 种 + **键顺序**（渲染依赖顺序，`tuple(payload.keys())`）
+- `generate` 11 组（md/json/html/pdf/excel × 有无文件 × 有无图表表格），
+  markdown/html/json 比字符串，excel 比 sheet 内容的字节长度
+- `generate_batch` 3 种格式
+- `render_batch_review_report` 11 种（空任务、全字段、缺字段、含 `|` 与换行的转义、
+  耗时 None、非法格式），markdown 与 html 两种形态全比
+
+过程记录：`deg[12..17]` 一度报差异 —— tag 里写了 `{case!r}`，对象 repr 含内存地址，
+两次运行必然不同（假阳性）。**对跑用例的 tag 也不许含随机内容**，
+这是上一批"临时文件名"同一个坑的第二次。
+
 ## [0.10.26] - 2026-10-24
 
 ### refactor: `src/api/file_parsers.py` 7 个超标函数全部降到 CCN ≤ 5

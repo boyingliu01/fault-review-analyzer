@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from jinja2 import Environment, FileSystemLoader, Template, select_autoescape
 from loguru import logger
@@ -12,7 +12,7 @@ from loguru import logger
 from src.core.exceptions import ReportGenerationError
 from src.utils.helpers import normalize_evidence
 
-from .models import BatchReport, BatchReviewReport, ClusterReport
+from .models import BatchReport, BatchReviewReport, BatchReviewTaskEntry, ClusterReport
 from .standards_wording import build_match_note
 
 # #64 现象 A 的渲染形状：一个类别标题 + 该类别下的根因列表（顺序即首次出现顺序）。
@@ -761,6 +761,54 @@ h3 { color: #4a5568; }
 """
 
 
+def _degradation_note(step: Any, reason: Any, impact: Any) -> dict[str, str]:
+    """组装一条降级记录；`reason` 为空则视为"没有这条"（返回空 dict）。
+
+    ⚠️ `str(...)` 之前**不加** `or ""`：旧实现对 dict 来源就是裸 `str()`，
+    所以 `{"reason": None}` 会变成字面量 `"None"` 并被保留。这里如实复刻，
+    改掉就改变了产物文案（虽然那条记录本身是垃圾数据）。
+    """
+    text = str(reason).strip()
+    if not text:
+        return {}
+    return {"step": str(step), "reason": text, "impact": str(impact)}
+
+
+def _from_string(item: str) -> dict[str, str]:
+    """`str` 来源：包成 step="skill" 的一条（原文即 reason）。"""
+    text = item.strip()
+    if not text:
+        return {}
+    return {"step": "skill", "reason": text, "impact": ""}
+
+
+def _from_mapping(item: dict[str, Any]) -> dict[str, str]:
+    """`dict` 来源：按 `step`/`reason`/`impact` 三个键取（缺键给空串）。"""
+    return _degradation_note(item.get("step", ""), item.get("reason", ""), item.get("impact", ""))
+
+
+def _from_object(item: Any) -> dict[str, str]:
+    """pydantic 模型 / dataclass：按属性取值（取不到给空串）。
+
+    与 dict 来源不同，这里属性**缺失或为 None** 时旧实现是 `or ""`，
+    所以 None 归空串而不是字面量 "None" —— 两种来源的这个差异是原样保留的。
+    """
+    return _degradation_note(
+        getattr(item, "step", "") or "",
+        getattr(item, "reason", "") or "",
+        getattr(item, "impact", "") or "",
+    )
+
+
+def _normalize_one(item: Any) -> dict[str, str]:
+    """单条来源 → 归一后的 dict；空 dict 表示"这条不该进产物"。"""
+    if isinstance(item, str):
+        return _from_string(item)
+    if isinstance(item, dict):
+        return _from_mapping(item)
+    return _from_object(item)
+
+
 def normalize_degradations(
     degradations: Iterable[Any] | None,
 ) -> list[dict[str, str]]:
@@ -776,35 +824,7 @@ def normalize_degradations(
     这里只做**形状**归一，不做措辞加工——登记点写的文案就是产物里的文案。降级清单
     只陈述执行事实，不陈述结论质量（不引入"产物可信度"评分，见使用说明 §6.2）。
     """
-    notes: list[dict[str, str]] = []
-    for item in degradations or []:
-        if isinstance(item, str):
-            text = item.strip()
-            if text:
-                notes.append({"step": "skill", "reason": text, "impact": ""})
-            continue
-        if isinstance(item, dict):
-            reason = str(item.get("reason", "")).strip()
-            if reason:
-                notes.append(
-                    {
-                        "step": str(item.get("step", "")),
-                        "reason": reason,
-                        "impact": str(item.get("impact", "")),
-                    }
-                )
-            continue
-        # pydantic 模型 / dataclass：按属性取值，取不到就跳过（不猜、不 toString）
-        reason = str(getattr(item, "reason", "") or "").strip()
-        if reason:
-            notes.append(
-                {
-                    "step": str(getattr(item, "step", "") or ""),
-                    "reason": reason,
-                    "impact": str(getattr(item, "impact", "") or ""),
-                }
-            )
-    return notes
+    return [note for note in map(_normalize_one, degradations or []) if note]
 
 
 def group_root_causes(causes: Iterable[dict[str, Any]]) -> list[RootCauseGroup]:
@@ -822,6 +842,15 @@ def group_root_causes(causes: Iterable[dict[str, Any]]) -> list[RootCauseGroup]:
         cause_type = str(cause.get("cause_type") or "").strip() or "未分类"
         groups.setdefault(cause_type, []).append(cause)
     return [{"cause_type": cause_type, "causes": items} for cause_type, items in groups.items()]
+
+
+def _or_empty(value: list[Any] | None) -> list[Any]:
+    """`None` → `[]`；其余原样（**falsy 的非 None 也原样**：空列表本来就是空列表）。
+
+    载荷里十来处都是这个语义，逐个写 `x or []` 会让 CCN 逐行往上叠，
+    也会把"空 tuple 要不要转 list"这种问题留成隐患 —— 这里不做类型转换。
+    """
+    return [] if value is None else value
 
 
 def build_single_report_payload(
@@ -875,7 +904,7 @@ def build_single_report_payload(
     「数据库脚本证据」整节不出现。
     """
     normalized_causes = [
-        {**rc, "evidence": normalize_evidence(rc.get("evidence"))} for rc in (root_causes or [])
+        {**rc, "evidence": normalize_evidence(rc.get("evidence"))} for rc in _or_empty(root_causes)
     ]
     # 证据形状归一（#14）：`RootCause.evidence` 注解是 list[str]，但 LLM 常输出一整段
     # 字符串，而 dataclass 不做运行时校验 —— 字符串一路传到模板的
@@ -887,18 +916,18 @@ def build_single_report_payload(
         "task_id": task_data.get("task_id", 0),
         "title": task_data.get("title", ""),
         "summary": task_data.get("summary", ""),
-        "segments": segments or [],
-        "labels": labels or [],
+        "segments": _or_empty(segments),
+        "labels": _or_empty(labels),
         "root_causes": normalized_causes,
         # #64 现象 A：模板按"类别 → 该类别的根因"渲染，标题集合因此无重复。
         # 分组不放模板（jinja 的 `groupby` 会先 `sorted()`，把模型给的排序换成字典序）。
         # ⚠️ 它是 `root_causes` 的**同一批对象**换个形状，不是新增信息 —— JSON 读者二选一即可。
         "root_cause_groups": group_root_causes(normalized_causes),
-        "suggestions": suggestions or [],
-        "improvements": improvements or [],
-        "violations": violations or [],
+        "suggestions": _or_empty(suggestions),
+        "improvements": _or_empty(improvements),
+        "violations": _or_empty(violations),
         "code_change_analysis": code_change_analysis,
-        "standard_matches": standard_matches or [],
+        "standard_matches": _or_empty(standard_matches),
         # #64：模式与说明成对出现。判据是 `标准条款非空 或 跑过匹配`——只看空列表不行
         # （空列表恰是四种成因共有的外观），只看模式也不行（老缓存/旧调用点只给条款不给模式）。
         "standards_match_mode": standards_match_mode,
@@ -909,9 +938,9 @@ def build_single_report_payload(
         "conclusion_review": conclusion_review,
         "delphi_review": delphi_review,
         "degradations": normalize_degradations(degradations),
-        "stage_status": stage_status or {},
+        "stage_status": {} if stage_status is None else stage_status,
         "sql_change_summary": sql_change_summary,
-        "sql_probe_chain": sql_probe_chain or [],
+        "sql_probe_chain": _or_empty(sql_probe_chain),
         "metadata": {"generated_at": generated_at, "disclaimer": REVIEW_DISCLAIMER},
     }
 
@@ -1129,34 +1158,76 @@ class ReportGenerator:
                 f"报告数据校验失败: {', '.join(errors)}",
                 context={"format": str(format), "errors": list(errors)},
             )
-
-        # Excel 导出为二进制文件（GAP G11）
-        if format == ReportFormat.EXCEL:
-            if not (filename and self.output_dir):
-                raise ReportGenerationError(
-                    "Excel 导出需要同时提供 filename 与 output_dir",
-                    error_code="REPORT_001",
-                    context={"format": str(format), "has_filename": bool(filename)},
-                )
-            ext = self._get_format_extension(format)
-            full_filename = filename if filename.endswith(f".{ext}") else f"{filename}.{ext}"
-            output_path = self.output_dir / full_filename
-            self._export_excel(data, output_path)
-            return output_path
-
-        # Get content (always string from _generate_content now)
-        content = self._generate_content(data, format)
-
-        if filename and self.output_dir:
-            ext = self._get_format_extension(format)
-            full_filename = filename if filename.endswith(f".{ext}") else f"{filename}.{ext}"
-            output_path = self.output_dir / full_filename
-            self.save_report(content, output_path)
-            return output_path
-
-        return content
+        return self._generate_report(data, format, filename)
 
     def _generate_content(self, data: ReportData, format: ReportFormat) -> str:
+        """Generate report content in specified format."""
+        if format == ReportFormat.JSON:
+            import json
+
+            return json.dumps(data.to_dict(), ensure_ascii=False, indent=2)
+        elif format == ReportFormat.HTML:
+            return self._generate_html(data)
+        elif format == ReportFormat.MARKDOWN:
+            return self._generate_markdown(data)
+        elif format == ReportFormat.PDF:
+            raise self._pdf_not_implemented()
+        else:
+            raise ValueError(f"Unsupported report format: {format}")
+
+    def _resolve_output_path(self, format: ReportFormat, filename: str | None) -> Path | None:
+        """按格式补扩展名并拼出输出路径；缺 filename 或 output_dir 时返回 None。
+
+        `filename` 已经带了正确后缀就不重复追加。
+        """
+        if not (filename and self.output_dir):
+            return None
+        ext = self._get_format_extension(format)
+        full_filename = filename if filename.endswith(f".{ext}") else f"{filename}.{ext}"
+        return self.output_dir / full_filename
+
+    def _generate_report(
+        self, data: ReportData, format: ReportFormat, filename: str | None
+    ) -> Path | str:
+        """Excel 走二进制导出，其余格式产出文本并按需落盘。
+
+        Excel 必须先解析出路径（它没有"返回字符串"这种形态），其余格式
+        没有路径时直接把内容返回给调用方。
+        """
+        output_path = self._resolve_output_path(format, filename)
+        if format == ReportFormat.EXCEL:
+            return self._export_excel_with_path(data, output_path, format, filename)
+        content = self._generate_content(data, format)
+        if output_path is not None:
+            self.save_report(content, output_path)
+            return output_path
+        return content
+
+    @staticmethod
+    def _require_output_path(
+        output_path: Path | None, format: ReportFormat, filename: str | None
+    ) -> Path:
+        """Excel 导出必须先有落盘路径（它没有"返回字符串"这种形态）。"""
+        if output_path is None:
+            raise ReportGenerationError(
+                "Excel 导出需要同时提供 filename 与 output_dir",
+                error_code="REPORT_001",
+                context={"format": str(format), "has_filename": bool(filename)},
+            )
+        return output_path
+
+    def _export_excel_with_path(
+        self,
+        data: ReportData,
+        output_path: Path | None,
+        format: ReportFormat,
+        filename: str | None,
+    ) -> Path:
+        """Excel 导出：路径缺失即拒（REPORT_001），否则写盘并返回路径。"""
+        path = self._require_output_path(output_path, format, filename)
+        self._export_excel(data, path)
+        return path
+
         """Generate report content in specified format."""
         if format == ReportFormat.JSON:
             import json
@@ -1187,6 +1258,61 @@ class ReportGenerator:
         """Get file extension for report format."""
         return REPORT_FILE_EXTENSIONS.get(format, "txt")
 
+    def _fill_summary_sheet(self, ws: Any, data: ReportData) -> None:
+        """Sheet 1「摘要」：标题/类型/生成时间 + 摘要字段逐行。"""
+        ws.title = "摘要"
+        ws.append(["标题", data.title])
+        ws.append(["类型", data.type.value])
+        ws.append(["生成时间", data.generated_at.strftime("%Y-%m-%d %H:%M:%S")])
+        ws.append([])
+        ws.append(["字段", "值"])
+        for key, value in data.summary.items():
+            ws.append([str(key), self._excel_cell_value(value)])
+
+    def _dataset_row(self, dataset: dict[str, Any]) -> list[Any]:
+        """一个数据系列 → 一行：`[系列名, 值1, 值2, ...]`。"""
+        values = [self._excel_cell_value(v) for v in dataset.get("data", [])]
+        return [dataset.get("label", "")] + values
+
+    def _fill_charts_sheet(self, ws: Any, data: ReportData) -> None:
+        """Sheet 2「图表数据」：每张图一段（标题/类型/标签/各数据系列），图间空行分隔。"""
+        if not data.charts:
+            ws.append(["暂无图表数据"])
+            return
+        for chart in data.charts:
+            ws.append([chart.title])
+            ws.append(["类型", chart.type])
+            ws.append(["标签"] + [str(label) for label in chart.labels])
+            for dataset in chart.datasets:
+                ws.append(self._dataset_row(dataset))
+            ws.append([])
+
+    def _fill_tables_sheet(self, ws: Any, data: ReportData) -> None:
+        """Sheet 3「表格数据」：每张表一段（标题/表头/数据行），表间空行分隔。"""
+        if not data.tables:
+            ws.append(["暂无表格数据"])
+            return
+        for table in data.tables:
+            ws.append([table.title])
+            ws.append(list(table.headers))
+            for row in table.rows:
+                ws.append([self._excel_cell_value(cell) for cell in row])
+            ws.append([])
+
+    @staticmethod
+    def _bold_first_row(ws: Any, font_cls: Any) -> None:
+        """把首行（表头）加粗；空 sheet 直接跳过。
+
+        `font_cls` 由调用方传 `openpyxl.styles.Font` —— 导入刻意留在
+        `_export_excel` 的 try 块里，这样 `openpyxl.styles` 缺失也走同一条
+        REPORT_002 提示（否则会变成裸 ImportError）。
+        """
+        header_row = ws[1]
+        if header_row is None:
+            return
+        for cell in header_row:
+            cell.font = font_cls(bold=True)
+
     def _export_excel(self, data: ReportData, output_path: Path) -> None:
         """导出 Excel 报告（GAP G11）。
 
@@ -1215,52 +1341,17 @@ class ReportGenerator:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         wb = Workbook()
 
-        # Sheet 1: 摘要
         ws_summary = wb.active
         assert ws_summary is not None
-        ws_summary.title = "摘要"
-        ws_summary.append(["标题", data.title])
-        ws_summary.append(["类型", data.type.value])
-        ws_summary.append(["生成时间", data.generated_at.strftime("%Y-%m-%d %H:%M:%S")])
-        ws_summary.append([])
-        ws_summary.append(["字段", "值"])
-        for key, value in data.summary.items():
-            ws_summary.append([str(key), self._excel_cell_value(value)])
-
-        # Sheet 2: 图表数据
+        self._fill_summary_sheet(ws_summary, data)
         ws_charts = wb.create_sheet("图表数据")
-        if data.charts:
-            for chart in data.charts:
-                ws_charts.append([chart.title])
-                ws_charts.append(["类型", chart.type])
-                ws_charts.append(["标签"] + [str(label) for label in chart.labels])
-                for dataset in chart.datasets:
-                    ws_charts.append(
-                        [dataset.get("label", "")]
-                        + [self._excel_cell_value(v) for v in dataset.get("data", [])]
-                    )
-                ws_charts.append([])
-        else:
-            ws_charts.append(["暂无图表数据"])
-
-        # Sheet 3: 表格数据
+        self._fill_charts_sheet(ws_charts, data)
         ws_tables = wb.create_sheet("表格数据")
-        if data.tables:
-            for table in data.tables:
-                ws_tables.append([table.title])
-                ws_tables.append(list(table.headers))
-                for row in table.rows:
-                    ws_tables.append([self._excel_cell_value(cell) for cell in row])
-                ws_tables.append([])
-        else:
-            ws_tables.append(["暂无表格数据"])
+        self._fill_tables_sheet(ws_tables, data)
 
         # 表头加粗
         for ws in (ws_summary, ws_charts, ws_tables):
-            header_row = ws[1]
-            if header_row is not None:
-                for cell in header_row:
-                    cell.font = Font(bold=True)
+            self._bold_first_row(ws, Font)
 
         wb.save(output_path)
         logger.info(f"Excel 报告已导出: {output_path}")
@@ -1367,6 +1458,35 @@ class ReportGenerator:
             template.render(**data.to_dict())
         )  # nosemgrep: python.flask.security.xss.audit.direct-use-of-jinja2.direct-use-of-jinja2
 
+    @staticmethod
+    def _markdown_charts(charts: list[Any]) -> str:
+        """Charts 段；无图表返回空串（整节不出现）。"""
+        if not charts:
+            return ""
+        md = "\n## Charts\n"
+        for chart in charts:
+            md += f"### {chart.title}\n"
+            md += f"Type: {chart.type}\n"
+            md += f"Labels: {', '.join(chart.labels)}\n"
+        return md
+
+    @staticmethod
+    def _markdown_table(table: Any) -> str:
+        """单张表的 GFM 片段：标题 + 表头 + 分隔行 + 数据行。"""
+        md = f"### {table.title}\n"
+        md += "| " + " | ".join(table.headers) + " |\n"
+        md += "| " + " | ".join(["---" for _ in table.headers]) + " |\n"
+        for row in table.rows:
+            md += "| " + " | ".join(str(cell) for cell in row) + " |\n"
+        return md
+
+    @staticmethod
+    def _markdown_tables(tables: list[Any]) -> str:
+        """Tables 段（GFM 表格）；无表格返回空串（整节不出现）。"""
+        if not tables:
+            return ""
+        return "\n## Tables\n" + "".join(ReportGenerator._markdown_table(table) for table in tables)
+
     def _generate_markdown(self, data: ReportData) -> str:
         """Generate Markdown report from ReportData."""
         md = f"# {data.title}\n\n"
@@ -1376,22 +1496,8 @@ class ReportGenerator:
         for key, value in data.summary.items():
             md += f"- **{key}**: {value}\n"
 
-        if data.charts:
-            md += "\n## Charts\n"
-            for chart in data.charts:
-                md += f"### {chart.title}\n"
-                md += f"Type: {chart.type}\n"
-                md += f"Labels: {', '.join(chart.labels)}\n"
-
-        if data.tables:
-            md += "\n## Tables\n"
-            for table in data.tables:
-                md += f"### {table.title}\n"
-                md += "| " + " | ".join(table.headers) + " |\n"
-                md += "| " + " | ".join(["---" for _ in table.headers]) + " |\n"
-                for row in table.rows:
-                    md += "| " + " | ".join(str(cell) for cell in row) + " |\n"
-
+        md += self._markdown_charts(data.charts)
+        md += self._markdown_tables(data.tables)
         return md
 
     def save_report(self, content: str, output_path: Path) -> None:
@@ -1468,81 +1574,101 @@ def _escape_markdown_cell(value: str) -> str:
     return value.replace("|", "\\|").replace("\n", " ").replace("\r", " ")
 
 
-def _task_detail_rows(report: BatchReviewReport) -> list[list[str]]:
-    """任务明细行（渲染与导出共用）：缺失值显示 -。"""
-    rows: list[list[str]] = []
-    for task in report.tasks:
-        rows.append(
-            [
-                str(task.task_id),
-                task.status,
-                task.conclusion_source or "-",
-                task.conclusion_quality or "-",
-                "、".join(task.labels_summary) or "-",
-                "、".join(task.root_causes_summary) or "-",
-                task.error or "-",
-                _format_passthrough(task.passthrough) or "-",
-            ]
-        )
-    return rows
+def _or_dash(value: str | None) -> str:
+    """空值显示 `-`（明细表里"没有"和"空串"一律当缺失）。"""
+    return value or "-"
 
 
-def render_batch_review_report(report: BatchReviewReport, fmt: str) -> str:
-    """渲染批量复盘报告（S8）：markdown 或 html，透传列标注"来自复盘文件"。"""
-    if fmt not in ("markdown", "html"):
-        raise ValueError(f"unsupported format: {fmt}")
-    elapsed = "-" if report.elapsed_seconds is None else f"{report.elapsed_seconds:g}"
-    template_name = report.detected_template or "-"
-    batch_name = report.batch_name or "-"
-    detail_rows = _task_detail_rows(report)
-    headers = [
-        "task_id",
-        "状态",
-        "结论来源",
-        "结论质量",
-        "标签",
-        "根因",
-        "错误",
-        _PASSTHROUGH_COLUMN_MD,
+def _joined_or_dash(values: list[str]) -> str:
+    """名称列表用顿号连接；空列表显示 `-`。"""
+    return "、".join(values) or "-"
+
+
+def _task_detail_row(task: BatchReviewTaskEntry) -> list[str]:
+    """单个任务 → 明细表一行（缺失值显示 -）。"""
+    return [
+        str(task.task_id),
+        task.status,
+        _or_dash(task.conclusion_source),
+        _or_dash(task.conclusion_quality),
+        _joined_or_dash(task.labels_summary),
+        _joined_or_dash(task.root_causes_summary),
+        _or_dash(task.error),
+        _or_dash(_format_passthrough(task.passthrough)),
     ]
 
-    if fmt == "markdown":
-        lines = [
-            "# 批量复盘报告",
-            "",
-            f"- job_id: {report.job_id}",
-            f"- 批次名称: {batch_name}",
-            f"- 状态: {report.status}",
-            f"- 耗时(秒): {elapsed}",
-            f"- 识别模板: {template_name}",
-            f"- 统计: {_totals_line(report)}",
-            "",
-            "## 任务明细",
-            "",
-            "| " + " | ".join(headers) + " |",
-            "|" + "---|" * len(headers),
-        ]
-        for row in detail_rows:
-            lines.append("| " + " | ".join(_escape_markdown_cell(value) for value in row) + " |")
-        lines.append("")
-        return "\n".join(lines)
 
-    head_cells = "".join(f"<th>{html.escape(name)}</th>" for name in headers)
+def _task_detail_rows(report: BatchReviewReport) -> list[list[str]]:
+    """任务明细行（渲染与导出共用）：缺失值显示 -。"""
+    return [_task_detail_row(task) for task in report.tasks]
+
+
+#: 批量复盘明细表的列名（markdown 与 html 共用）。
+_BATCH_DETAIL_HEADERS: Final = (
+    "task_id",
+    "状态",
+    "结论来源",
+    "结论质量",
+    "标签",
+    "根因",
+    "错误",
+    _PASSTHROUGH_COLUMN_MD,
+)
+
+
+def _elapsed_text(report: BatchReviewReport) -> str:
+    """耗时显示：`None` → `-`，否则 `%g`（去掉无意义的尾零）。"""
+    if report.elapsed_seconds is None:
+        return "-"
+    return f"{report.elapsed_seconds:g}"
+
+
+def _batch_meta_lines(report: BatchReviewReport) -> list[tuple[str, str]]:
+    """头部元信息 `(标签, 值)`：两种格式同一份事实、同一顺序。"""
+    return [
+        ("job_id", report.job_id),
+        ("批次名称", report.batch_name or "-"),
+        ("状态", report.status),
+        ("耗时(秒)", _elapsed_text(report)),
+        ("识别模板", report.detected_template or "-"),
+        ("统计", _totals_line(report)),
+    ]
+
+
+def _render_batch_markdown(report: BatchReviewReport, detail_rows: list[list[str]]) -> str:
+    """markdown 形态：元信息列表 + GFM 明细表。"""
+    lines = ["# 批量复盘报告", ""]
+    lines += [f"- {label}: {value}" for label, value in _batch_meta_lines(report)]
+    lines += [
+        "",
+        "## 任务明细",
+        "",
+        "| " + " | ".join(_BATCH_DETAIL_HEADERS) + " |",
+        "|" + "---|" * len(_BATCH_DETAIL_HEADERS),
+    ]
+    lines += [
+        "| " + " | ".join(_escape_markdown_cell(value) for value in row) + " |"
+        for row in detail_rows
+    ]
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _render_batch_html(report: BatchReviewReport, detail_rows: list[list[str]]) -> str:
+    """html 形态：元信息 `<ul>` + 明细 `<table>`（所有文本都 html.escape）。"""
+    head_cells = "".join(f"<th>{html.escape(name)}</th>" for name in _BATCH_DETAIL_HEADERS)
     body_rows = [
         "<tr>" + "".join(f"<td>{html.escape(value)}</td>" for value in row) + "</tr>"
         for row in detail_rows
     ]
+    meta_items = "".join(
+        f"<li>{html.escape(label)}: {html.escape(value)}</li>"
+        for label, value in _batch_meta_lines(report)
+    )
     return (
         "<html><head><meta charset='utf-8'><title>批量复盘报告</title></head><body>"
         "<h1>批量复盘报告</h1>"
-        "<ul>"
-        f"<li>job_id: {html.escape(report.job_id)}</li>"
-        f"<li>批次名称: {html.escape(batch_name)}</li>"
-        f"<li>状态: {html.escape(report.status)}</li>"
-        f"<li>耗时(秒): {elapsed}</li>"
-        f"<li>识别模板: {html.escape(template_name)}</li>"
-        f"<li>统计: {html.escape(_totals_line(report))}</li>"
-        "</ul>"
+        f"<ul>{meta_items}</ul>"
         "<h2>任务明细</h2>"
         "<table border='1'>"
         f"<thead><tr>{head_cells}</tr></thead>"
@@ -1550,6 +1676,16 @@ def render_batch_review_report(report: BatchReviewReport, fmt: str) -> str:
         "</table>"
         "</body></html>"
     )
+
+
+def render_batch_review_report(report: BatchReviewReport, fmt: str) -> str:
+    """渲染批量复盘报告（S8）：markdown 或 html，透传列标注"来自复盘文件"。"""
+    if fmt not in ("markdown", "html"):
+        raise ValueError(f"unsupported format: {fmt}")
+    detail_rows = _task_detail_rows(report)
+    if fmt == "markdown":
+        return _render_batch_markdown(report, detail_rows)
+    return _render_batch_html(report, detail_rows)
 
 
 def export_batch_summary_xlsx(report: BatchReviewReport, path: Path) -> None:
