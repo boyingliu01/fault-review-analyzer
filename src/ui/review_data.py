@@ -59,47 +59,93 @@ def primary_cause(rec: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 # 批次加载与推断
 # ---------------------------------------------------------------------------
+#: 时间戳正则：all_analysis_YYYYMMDD_HHMMSS.json
+_TIMESTAMP_PATTERN = re.compile(r"(\d{8})_(\d{6})")
+
+
+def _is_pending_rebuild(rec: dict[str, Any]) -> bool:
+    """该单是否是"结论域复审撤销、待重建"状态。"""
+    return (rec.get("conclusion_review") or {}).get("conclusion_status") == "pending_rebuild"
+
+
+def _keep_in_batch(rec: dict[str, Any]) -> bool:
+    """该单是否计入批次：有 urId、无 error，且（有根因 或 待重建）。
+
+    待重建的空结论单必须保留 —— 结论域复审不该因为"没根因"就把单丢掉。
+    """
+    if not rec.get("urId") or rec.get("error"):
+        return False
+    return bool(rec.get("root_causes")) or _is_pending_rebuild(rec)
+
+
+def _parse_created_at(stem: str) -> tuple[str, str]:
+    """从文件名推断 `(created_at, batch_id 后缀)`；无时间戳时给空串 + 原 stem。
+
+    ⚠️ 两件事**独立判定**，不要合并：
+    - `batch_id` 后缀只看"正则是否匹配"（匹配就用 `YYYYMMDD-HHMMSS`，哪怕它是
+      非法时间，如 `20261332_250000`）；
+    - `created_at` 还要求能被 `strptime` 解析。
+    旧实现就是这个行为，合并会让非法时间戳文件的 batch_id 从
+    `batch-20261332-250000` 变成 `batch-all_analysis_...`。
+    """
+    matched = _TIMESTAMP_PATTERN.search(stem)
+    if not matched:
+        return "", stem
+    date_part, time_part = matched.group(1), matched.group(2)
+    suffix = f"{date_part}-{time_part}"
+    try:
+        created_at = datetime.strptime(f"{date_part} {time_part}", "%Y%m%d %H%M%S").strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
+    except ValueError:
+        return "", suffix
+    return created_at, suffix
+
+
+def _load_analysis_file(fp: Path) -> dict[str, Any] | None:
+    """读一个 all_analysis_*.json；坏文件返回 None（跳过，不中断整批）。
+
+    ⚠️ 只有 `json.load` 被 try 包住 —— 与原实现一致。若文件合法但顶层不是 dict
+    （比如 `[1,2]`），`json.load` 成功返回 list，随后 `data.get(...)` 会抛
+    AttributeError。这看着"不稳健"，但**它是既有行为**：本批次只做等价重构，
+    顺手加 `isinstance(data, dict)` 会让这条路径从"抛异常"变成"静默跳过"，
+    属于行为变更，不该由重构提交承担（要做应当独立修复并补测试）。
+    """
+    try:
+        with fp.open(encoding="utf-8") as fh:
+            data: dict[str, Any] = json.load(fh)
+    except Exception:
+        return None
+    return data
+
+
+def _batch_entry(fp: Path, data: dict[str, Any]) -> dict[str, Any] | None:
+    """单文件 → 批次条目；没有任何合格单时返回 None（该文件不进批次列表）。"""
+    urids = [r.get("urId") for r in data.get("results", []) if _keep_in_batch(r)]
+    if not urids:
+        return None
+    created_at, suffix = _parse_created_at(fp.stem)
+    name = f"分析批次 {created_at}" if created_at else fp.stem
+    return {
+        "batch_id": f"batch-{suffix}",
+        "name": name,
+        "created_at": created_at,
+        "source": fp.name,
+        "urids": urids,
+        "count": len(urids),
+    }
+
+
 def _read_all_analysis_batches() -> list[dict[str, Any]]:
     """从 all_analysis_*.json 文件名时间戳推断批次。"""
     batches: list[dict[str, Any]] = []
     for fp in sorted(_OUT_DIR.glob("all_analysis_*.json")):
-        try:
-            with fp.open(encoding="utf-8") as fh:
-                data = json.load(fh)
-        except Exception:
+        data = _load_analysis_file(fp)
+        if data is None:
             continue
-
-        def _keep_in_batch(r: dict[str, Any]) -> bool:
-            if not r.get("urId") or r.get("error"):
-                return False
-            if r.get("root_causes"):
-                return True
-            # pending_rebuild 空结论单保留进批次（结论域复审不丢单）
-            return (r.get("conclusion_review") or {}).get("conclusion_status") == "pending_rebuild"
-
-        urids = [r.get("urId") for r in data.get("results", []) if _keep_in_batch(r)]
-        if not urids:
-            continue
-        # 从文件名提取时间戳：all_analysis_YYYYMMDD_HHMMSS.json
-        m = re.search(r"(\d{8})_(\d{6})", fp.stem)
-        created_at = ""
-        if m:
-            try:
-                created_at = datetime.strptime(
-                    f"{m.group(1)} {m.group(2)}", "%Y%m%d %H%M%S"
-                ).strftime("%Y-%m-%d %H:%M:%S")
-            except ValueError:
-                created_at = ""
-        batches.append(
-            {
-                "batch_id": f"batch-{m.group(1)}-{m.group(2)}" if m else f"batch-{fp.stem}",
-                "name": f"分析批次 {created_at}" if created_at else fp.stem,
-                "created_at": created_at,
-                "source": fp.name,
-                "urids": urids,
-                "count": len(urids),
-            }
-        )
+        entry = _batch_entry(fp, data)
+        if entry is not None:
+            batches.append(entry)
     return batches
 
 
@@ -121,31 +167,25 @@ def _infer_unfiled_batch(known_urids: set[int]) -> list[dict[str, Any]]:
     ]
 
 
+def _load_explicit_batches() -> list[dict[str, Any]]:
+    """读 batches.json 里的显式批次；文件不存在或损坏都返回 `[]`（回退推断）。"""
+    batches: list[dict[str, Any]] = _read_json_key(_OUT_DIR / "batches.json", "batches") or []
+    return batches
+
+
+def _merge_unfiled_batches(batches: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """把孤儿 progress 归入"未归档"批次（无孤儿时原样返回）。"""
+    known_urids = {u for b in batches for u in b.get("urids", [])}
+    return batches + _infer_unfiled_batch(known_urids)
+
+
 def load_batches() -> list[dict[str, Any]]:
     """加载批次列表（优先级：batches.json > all_analysis 推断 > 孤儿归并）。
 
     返回按 created_at 排序的批次列表。
     """
-    # 1. 显式 batches.json
-    batches: list[dict[str, Any]] = []
-    batches_file = _OUT_DIR / "batches.json"
-    if batches_file.exists():
-        try:
-            data = json.loads(batches_file.read_text(encoding="utf-8"))
-            batches = data.get("batches", [])
-        except Exception:
-            batches = []  # 损坏则回退到自动推断
-
-    # 2. 若无显式批次，从 all_analysis 推断
-    if not batches:
-        batches = _read_all_analysis_batches()
-
-    # 3. 孤儿 progress 归入未归档批次
-    known_urids = {u for b in batches for u in b.get("urids", [])}
-    unfiled = _infer_unfiled_batch(known_urids)
-    if unfiled:
-        batches.extend(unfiled)
-
+    batches = _load_explicit_batches() or _read_all_analysis_batches()
+    batches = _merge_unfiled_batches(batches)
     # 排序：有 created_at 的按时间升序，无时间戳的排最后
     batches.sort(key=lambda b: b.get("created_at") or "9999")
     return batches
@@ -167,16 +207,25 @@ def save_batches(batches: list[dict[str, Any]]) -> None:
 # ---------------------------------------------------------------------------
 # 批次批注
 # ---------------------------------------------------------------------------
+def _read_json_key(path: Path, key: str) -> Any:
+    """读 JSON 文件里的某个键；文件不存在、损坏、或形状不是 dict 都返回 None。
+
+    ⚠️ `except Exception` 是刻意的：这些是**用户可编辑的数据文件**
+    （batches.json / annotations.json），手工改坏、半截写入、编码错误都可能出现，
+    任何一个都不该让整个看板崩掉 —— 一律按"没有这份数据"处理。
+    """
+    if not path.exists():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return payload.get(key)
+    except Exception:
+        return None
+
+
 def load_annotations() -> dict[str, list[dict[str, Any]]]:
     """加载批次批注，过滤掉不存在的 batch_id。"""
-    annotations_file = _OUT_DIR / "annotations.json"
-    if not annotations_file.exists():
-        return {}
-    try:
-        data = json.loads(annotations_file.read_text(encoding="utf-8"))
-        annotations = data.get("annotations", {})
-    except Exception:
-        return {}
+    annotations = _read_json_key(_OUT_DIR / "annotations.json", "annotations") or {}
     # 过滤掉不存在的 batch_id
     valid_ids = {b["batch_id"] for b in load_batches()}
     return {bid: anns for bid, anns in annotations.items() if bid in valid_ids}
@@ -219,22 +268,60 @@ def build_detail_url(urid: int) -> str:
 # ---------------------------------------------------------------------------
 # 统计 DataFrame 构建
 # ---------------------------------------------------------------------------
+def _empty_pareto_df(label_col: str) -> pd.DataFrame:
+    """空表骨架：计数列 int64、累计占比 float64（让 Streamlit 空态也有正确 dtype）。"""
+    count_col = "覆盖缺陷数" if label_col == "改进措施" else "缺陷数"
+    return pd.DataFrame(
+        {col: pd.Series(dtype="int64") for col in [label_col, count_col, "占比(%)"]}
+        | {"累计占比(%)": pd.Series(dtype="float64")}
+    )
+
+
+def _pareto_df(
+    items: list[tuple[str, int]],
+    label_col: str,
+) -> pd.DataFrame:
+    """`(名称, 计数)` 列表 → 帕累托表（按计数降序 + 占比 + 累计占比）。"""
+    total = sum(cnt for _, cnt in items)
+    rows = [
+        {label_col: name, "计数": cnt, "占比(%)": round(cnt / total * 100, 1)}
+        for name, cnt in sorted(items, key=lambda x: x[1], reverse=True)
+    ]
+    df = pd.DataFrame(rows)
+    df["累计占比(%)"] = (df["计数"].cumsum() / df["计数"].sum() * 100).round(1)
+    return df
+
+
 def build_summary_df(recs: dict[int, dict[str, Any]]) -> pd.DataFrame:
     """构建根因分布统计（按缺陷数降序 + 累计占比，用于帕累托图）。"""
     if not recs:
-        return pd.DataFrame(
-            {col: pd.Series(dtype="int64") for col in ["根因类型", "缺陷数", "占比(%)"]}
-            | {"累计占比(%)": pd.Series(dtype="float64")}
-        )
+        return _empty_pareto_df("根因类型")
     cause_counter = Counter(primary_cause(rec) for rec in recs.values())
-    total = len(recs)
-    items: list[tuple[str, int, float]] = [
-        (cause, cnt, round(cnt / total * 100, 1)) for cause, cnt in cause_counter.items()
-    ]
-    items.sort(key=lambda x: x[1], reverse=True)
-    df = pd.DataFrame([{"根因类型": c, "缺陷数": n, "占比(%)": p} for c, n, p in items])
-    df["累计占比(%)"] = (df["缺陷数"].cumsum() / df["缺陷数"].sum() * 100).round(1)
-    return df
+    return _pareto_df(list(cause_counter.items()), "根因类型").rename(columns={"计数": "缺陷数"})
+
+
+def _measure_names(rec: dict[str, Any]) -> list[str]:
+    """单条记录里的改进措施文本，**保首次出现顺序**去重（空措施记为"未填写"）。
+
+    ⚠️ 必须返回保序的 list，不能返回 set。`Counter.update` 按插入顺序建键，
+    后续 `sorted(key=count, reverse=True)` 是**稳定**排序 —— 所以计数相同的
+    措施，最终顺序完全由插入顺序决定。返回 set 会让同计数措施的次序随哈希
+    种子漂移，帕累托图的长条顺序就变了（测试未必红，图会变）。
+    """
+    names: list[str] = []
+    for imp in rec.get("improvements") or []:
+        measure = str(imp.get("measure", "")).strip() or "未填写"
+        if measure not in names:
+            names.append(measure)
+    return names
+
+
+def _count_measures(recs: dict[int, dict[str, Any]]) -> Counter[str]:
+    """聚合改进措施：同一单内相同文本只计一次（计数即"覆盖缺陷数"）。"""
+    counter: Counter[str] = Counter()
+    for rec in recs.values():
+        counter.update(_measure_names(rec))
+    return counter
 
 
 def build_improvement_summary_df(recs: dict[int, dict[str, Any]]) -> pd.DataFrame:
@@ -245,43 +332,30 @@ def build_improvement_summary_df(recs: dict[int, dict[str, Any]]) -> pd.DataFram
     （帕累托标准口径，累计线终点为 100%）。
     """
     if not recs:
-        return pd.DataFrame(
-            {col: pd.Series(dtype="int64") for col in ["改进措施", "覆盖缺陷数", "占比(%)"]}
-            | {"累计占比(%)": pd.Series(dtype="float64")}
-        )
-    measure_counter: Counter[str] = Counter()
-    for rec in recs.values():
-        seen: set[str] = set()
-        for imp in rec.get("improvements", []) or []:
-            m = str(imp.get("measure", "")).strip() or "未填写"
-            if m not in seen:
-                seen.add(m)
-                measure_counter[m] += 1
+        return _empty_pareto_df("改进措施")
+    measure_counter = _count_measures(recs)
     if not measure_counter:
-        return pd.DataFrame(
-            {col: pd.Series(dtype="int64") for col in ["改进措施", "覆盖缺陷数", "占比(%)"]}
-            | {"累计占比(%)": pd.Series(dtype="float64")}
-        )
-    total_covered = sum(measure_counter.values())
-    items: list[tuple[str, int, float]] = [
-        (m, cnt, round(cnt / total_covered * 100, 1)) for m, cnt in measure_counter.items()
-    ]
-    items.sort(key=lambda x: x[1], reverse=True)
-    df = pd.DataFrame([{"改进措施": m, "覆盖缺陷数": n, "占比(%)": p} for m, n, p in items])
-    df["累计占比(%)"] = (df["覆盖缺陷数"].cumsum() / df["覆盖缺陷数"].sum() * 100).round(1)
-    return df
+        return _empty_pareto_df("改进措施")
+    return _pareto_df(list(measure_counter.items()), "改进措施").rename(
+        columns={"计数": "覆盖缺陷数"}
+    )
+
+
+def _tally_rules(recs: dict[int, dict[str, Any]]) -> tuple[Counter[str], dict[str, str]]:
+    """聚合违规：`(rule_id 计数, rule_id → 首次出现的 rule_name)`。"""
+    counter: Counter[str] = Counter()
+    names: dict[str, str] = {}
+    for rec in recs.values():
+        for violation in rec.get("violations", []):
+            rule_id = violation.get("rule_id", "未知")
+            counter[rule_id] += 1
+            names.setdefault(rule_id, violation.get("rule_name", ""))
+    return counter, names
 
 
 def build_violation_df(recs: dict[int, dict[str, Any]]) -> pd.DataFrame:
     """构建规范违规分布（含条款内容，按 rule_id 聚合，rule_name 取首次值）。"""
-    rule_counter: Counter[str] = Counter()
-    rule_names: dict[str, str] = {}
-    for rec in recs.values():
-        for v in rec.get("violations", []):
-            rid = v.get("rule_id", "未知")
-            rule_counter[rid] += 1
-            if rid not in rule_names:
-                rule_names[rid] = v.get("rule_name", "")
+    rule_counter, rule_names = _tally_rules(recs)
     if not rule_counter:
         return pd.DataFrame(
             {"规范条款": pd.Series(dtype="object"), "条款内容": pd.Series(dtype="object")}
@@ -289,40 +363,50 @@ def build_violation_df(recs: dict[int, dict[str, Any]]) -> pd.DataFrame:
         )
     return pd.DataFrame(
         [
-            {"规范条款": r, "条款内容": rule_names.get(r, ""), "违规次数": c}
-            for r, c in rule_counter.most_common()
+            {"规范条款": rid, "条款内容": rule_names.get(rid, ""), "违规次数": count}
+            for rid, count in rule_counter.most_common()
         ]
     )
 
 
+def _root_cause_brief(root_causes: list[dict[str, Any]]) -> str:
+    """根因摘要：前两条 `类型:描述前60字`，分号连接。"""
+    return "; ".join(
+        f"{rc.get('cause_type', '')}:{rc.get('description', '')[:60]}" for rc in root_causes[:2]
+    )
+
+
+def _improvement_brief(improvements: list[dict[str, Any]]) -> str:
+    """改进建议摘要：前三条 `[优先级]措施前50字`，分号连接。"""
+    return "; ".join(
+        f"[{imp.get('priority', '')}]{imp.get('measure', '')[:50]}" for imp in improvements[:3]
+    )
+
+
+def _detail_row(urid: int, rec: dict[str, Any]) -> dict[str, Any]:
+    """单起缺陷 → 明细表一行。"""
+    root_causes = rec.get("root_causes", [])
+    improvements = rec.get("improvements", [])
+    violations = rec.get("violations", [])
+    return {
+        "urId": urid,
+        "标题": rec.get("title", ""),
+        "首要根因": primary_cause(rec),
+        "根因数": len(root_causes),
+        "根因摘要": _root_cause_brief(root_causes),
+        "规范违规": "; ".join(v.get("rule_id", "") for v in violations),
+        "违规数": len(violations),
+        "改进建议数": len(improvements),
+        "改进建议摘要": _improvement_brief(improvements),
+        "有代码变更": "是" if rec.get("has_code_change") else "否",
+        "研发云链接": build_detail_url(urid),
+        "处理耗时(秒)": round(rec.get("processing_time", 0), 1),
+    }
+
+
 def build_detail_df(recs: dict[int, dict[str, Any]]) -> pd.DataFrame:
     """构建缺陷明细表（含研发云链接列，支持筛选）。"""
-    rows = []
-    for u, rec in recs.items():
-        rcs = rec.get("root_causes", [])
-        imps = rec.get("improvements", [])
-        viols = rec.get("violations", [])
-        rows.append(
-            {
-                "urId": u,
-                "标题": rec.get("title", ""),
-                "首要根因": primary_cause(rec),
-                "根因数": len(rcs),
-                "根因摘要": "; ".join(
-                    f"{rc.get('cause_type', '')}:{rc.get('description', '')[:60]}" for rc in rcs[:2]
-                ),
-                "规范违规": "; ".join(v.get("rule_id", "") for v in viols),
-                "违规数": len(viols),
-                "改进建议数": len(imps),
-                "改进建议摘要": "; ".join(
-                    f"[{imp.get('priority', '')}]{imp.get('measure', '')[:50]}" for imp in imps[:3]
-                ),
-                "有代码变更": "是" if rec.get("has_code_change") else "否",
-                "研发云链接": build_detail_url(u),
-                "处理耗时(秒)": round(rec.get("processing_time", 0), 1),
-            }
-        )
-    return pd.DataFrame(rows)
+    return pd.DataFrame([_detail_row(urid, rec) for urid, rec in recs.items()])
 
 
 def get_detail_by_urid(recs: dict[int, dict[str, Any]], urid: int) -> dict[str, Any]:

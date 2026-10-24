@@ -4,6 +4,78 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.28] - 2026-10-24
+
+### refactor: `src/ui/review_data.py` 7 个超标函数全部降到 CCN ≤ 5
+
+| 原函数 | 原 CCN | 拆分后的职责划分 |
+|---|---|---|
+| `build_improvement_summary_df` | 12 | `_count_measures` / `_measure_names` / `_pareto_df` / `_empty_pareto_df` |
+| `_read_all_analysis_batches` | 10 | `_load_analysis_file` / `_batch_entry` / `_parse_created_at` / `_keep_in_batch` / `_is_pending_rebuild` / `_TIMESTAMP_PATTERN` |
+| `load_batches` | 8 | `_load_explicit_batches` / `_merge_unfiled_batches` / `_read_json_key` |
+| `load_annotations` | 6 | `_read_json_key`（与 `_load_explicit_batches` 共用） |
+| `build_summary_df` | 6 | `_pareto_df` / `_empty_pareto_df`（与改进措施表共用） |
+| `build_violation_df` | 6 | `_tally_rules` |
+| `build_detail_df` | 6 | `_detail_row` / `_root_cause_brief` / `_improvement_brief` |
+
+### 🔴 对跑抓到三处真实差异（两处必须改，一处必须**不改**）
+
+**① 必须不改：我"顺手变得更稳健"，但那属于行为变更**
+
+`_read_all_analysis_batches` 旧实现只在 `json.load` 外面有 try。若文件是合法 JSON
+但顶层不是 dict（`[1,2]`），`json.load` 成功、随后 `data.get(...)` 抛
+`AttributeError` —— **未捕获，整批崩掉**。
+
+我第一版加了 `return data if isinstance(data, dict) else None`，把它变成"静默跳过"。
+更稳健，但对跑 `batches[infer-not-dict]` 立刻报出：
+旧版 `AttributeError`，新版 `[]`。
+
+这是**行为变更**，不该由重构提交承担（虽然它确实是个缺陷）。已回退，并把
+"为什么这里不加 isinstance"写进 docstring。真要修，应当独立提交 + 补测试。
+
+**② 必须改：返回 set 破坏了排序稳定性**
+
+`_count_measures` 里我把单内去重写成集合推导，返回 `set[str]`。
+`Counter.update` 按插入顺序建键、`sorted(key=count, reverse=True)` 是**稳定排序**
+—— 所以**计数相同**的措施，最终顺序完全由插入顺序决定。
+
+返回 set 后，同样 1 次计数的"加测试"和"改设计"次序随哈希漂移，
+帕累托图长条顺序变了。对跑 `build_improvement_summary_df[full]` 直接照出来。
+
+改回保序 list（线性 `measure not in names` 去重，单内措施数是个位数，不构成性能问题）。
+
+**③ 差点改错：把 batch_id 后缀和 created_at 合并判定**
+
+旧实现里两件事是**独立**的：
+
+```python
+m = re.search(r"(\d{8})_(\d{6})", fp.stem)
+created_at = ""                       # strptime 失败 → ""
+if m: ... strptime ...                # 失败只是 created_at 留空
+"batch_id": f"batch-{m.group(1)}-{m.group(2)}" if m else f"batch-{fp.stem}"
+```
+
+即：`all_analysis_20261332_250000.json`（8+6 位数字但不是合法时间）会得到
+`batch_id = "batch-20261332-250000"`（用了非法时间戳），`created_at = ""`。
+
+我第一版在 strptime 失败时返回 `("", fp.stem)`，于是 batch_id 变成
+`batch-all_analysis_20261332_250000` —— **对跑用例 `batches[infer-bad-timestamp]`
+把这条钉住了**才发现。已拆成"后缀只看正则是否匹配 / created_at 还要能 strptime"。
+
+### 等价性举证
+
+53 条用例，`Compare-Object` 逐字节一致（`git stash` 前后对跑）。
+这批改的是**数据面**，所以比的是 DataFrame 的列顺序 + dtype + 值，
+以及批次列表的逐字段结构（`_OUT_DIR` 用 monkeypatch 指临时目录驱动）：
+
+- `load_batches` 16 种（空、显式、显式损坏、顶层非 dict、推断有/无时间戳、
+  非法时间戳、pending_rebuild 保留、混合过滤、损坏 JSON、无 results、
+  全部被过滤、多文件排序、孤儿归并）
+- `load_annotations` 5 种（缺失、损坏、非 dict、空、按 valid batch_id 过滤）
+- 四种 DataFrame × 5 组数据（空、全字段、单条、仅 pending、无改进）
+  —— 20 条，每条都比 columns + dtypes + records
+- `primary_cause` 7 种、`build_detail_url` 2 种、`get_detail_by_urid` 2 种
+
 ## [0.10.27] - 2026-10-24
 
 ### refactor: `src/report/generator.py` 7 个超标函数全部降到 CCN ≤ 5
