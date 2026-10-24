@@ -27,6 +27,17 @@ if TYPE_CHECKING:
     from src.preprocessor.models import ProcessedTask
 
 
+def _resolve_task_no(task_data: dict[str, Any]) -> str:
+    """从 task_data 取单号。
+
+    三个候选键按优先级尝试：`TaskInfo.model_dump()` 后字段名是 `task_id`，
+    但历史数据与测试桩还会给 `task_no` / `taskId`。全空返回空串。
+    """
+    return str(
+        task_data.get("task_no") or task_data.get("taskId") or task_data.get("task_id") or ""
+    )
+
+
 class _LLMClientAdapter:
     """Adapter that converts generate(system, user) to generate(prompt)."""
 
@@ -141,6 +152,27 @@ class AnalyzeHandler:
         """
         return await fetch_introduce_task_diff(self._resolve_api_client(), task_data)
 
+    @staticmethod
+    def _build_root_cause_segments(
+        preprocessed: ProcessedTask,
+        introduce_task_diff: str,
+        incident_context: dict[str, Any] | None,
+    ) -> list[dict[str, Any]]:
+        """组装根因分析的输入 segments（原文本 + 可选引入单 diff + 可选 Incident）。"""
+        segments: list[dict[str, Any]] = [
+            {"type": s.type, "content": s.content} for s in preprocessed.segments
+        ]
+        if introduce_task_diff:
+            # 引入单 diff 作为独立 segment 注入（标签映射见 reasoning.generator）
+            segments.append({"type": "introduce_task_diff", "content": introduce_task_diff})
+        if incident_context:
+            # 关联 Incident 信息作为独立 segment 注入（S6, design.md §5；
+            # DR-007 人工结论列在 render_incident_context 内过滤）
+            segments.append(
+                {"type": "incident", "content": render_incident_context(incident_context)}
+            )
+        return segments
+
     async def analyze_root_cause(
         self,
         task_data: dict[str, Any],
@@ -168,17 +200,9 @@ class AnalyzeHandler:
         if not self._root_cause_analyzer.is_available:
             return []
 
-        segments = [{"type": s.type, "content": s.content} for s in preprocessed.segments]
-        if introduce_task_diff:
-            # 引入单 diff 作为独立 segment 注入（标签映射见 reasoning.generator）
-            segments.append({"type": "introduce_task_diff", "content": introduce_task_diff})
-        if incident_context:
-            # 关联 Incident 信息作为独立 segment 注入（S6, design.md §5；
-            # DR-007 人工结论列在 render_incident_context 内过滤）
-            segments.append(
-                {"type": "incident", "content": render_incident_context(incident_context)}
-            )
-
+        segments = self._build_root_cause_segments(
+            preprocessed, introduce_task_diff, incident_context
+        )
         result = await self._root_cause_analyzer.analyze(task_data, segments)
 
         return [
@@ -214,6 +238,97 @@ class AnalyzeHandler:
         """Set or replace the image evidence extractor（与主链路共用实例）。"""
         self._image_evidence_extractor = extractor
 
+    async def _collect_existing_analysis(
+        self, api_client: Any, task_no: str, degradations: list[DegradationNote] | None
+    ) -> ExistingFaultAnalysis:
+        """取现有故障复盘结论；API 不可用/结构异常时降级为空结论并登记 gap。"""
+        if api_client is None:
+            return ExistingFaultAnalysis()
+        try:
+            existing_api_data = await api_client.get_fault_analysis(task_no)
+            return self._convert_api_to_existing_analysis(existing_api_data)
+        except Exception as e:  # noqa: BLE001 接口返回结构不可控，取不到既有结论时以空结论继续分析即可
+            logger.warning(f"获取故障复盘结论失败，使用空结论: {e}")
+            if degradations is not None:
+                # 不写异常消息本体（#32 文案边界）：接口异常常带 URL 与响应原文。
+                degradations.append(
+                    DegradationNote(
+                        step="analyze.existing_fault_analysis",
+                        reason="既有故障复盘结论拉取失败，本次按无历史结论继续",
+                        impact="深度根因分析缺少既有复盘结论作为对照输入",
+                    )
+                )
+            return ExistingFaultAnalysis()
+
+    async def _inject_image_evidence(
+        self,
+        task_data: dict[str, Any],
+        description: str,
+        degradations: list[DegradationNote] | None,
+    ) -> str:
+        """把故障单截图提取内容并入描述；提取失败退化为纯文本描述。"""
+        try:
+            # 与主分析链路共用同一实例（缓存与限流状态同源）
+            evidence = await self._get_image_evidence_extractor().get_image_evidence(task_data)
+        except Exception as e:  # noqa: BLE001 截图证据是增强项（提取器内部已逐图降级），失败退化为纯文本描述
+            logger.warning(f"图片证据注入失败(忽略，降级为纯描述): {str(e)[:80]}")
+            if degradations is not None:
+                degradations.append(
+                    DegradationNote(
+                        step="analyze.deep_image_evidence",
+                        reason="深度根因链路的截图证据注入失败，本次按纯文字描述分析",
+                        impact="深度结论缺少截图内容支撑",
+                    )
+                )
+            return description
+        if not evidence:
+            return description
+        return f"{description}\n\n## 故障单截图证据\n{evidence}"
+
+    async def _collect_requirement_context(
+        self, api_client: Any, task_data: dict[str, Any], degradations: list[DegradationNote] | None
+    ) -> RequirementContext:
+        """采集需求-测试传导链证据；失败降级为 gap 声明并并入统一的降级结构。"""
+        requirement_ctx = RequirementContext()
+        try:
+            requirement_ctx = await fetch_requirement_context(api_client, task_data)
+        except Exception as e:  # noqa: BLE001 采集内部已逐字段降级，这里兜住未预期异常并显式记 gap，不让整单失败
+            logger.warning(f"需求上下文采集失败(降级忽略): {str(e)[:80]}")
+            requirement_ctx.data_gaps.append("需求上下文采集过程异常")
+        # data_gaps 并入统一的降级结构（#32 AC②）：它此前只进 FaultAnalysisInput 给 LLM 看，
+        # 不在 PipelineResult 对外字段里 —— 读产物的人看不到"需求链证据没采到"。
+        if degradations is not None:
+            degrade_requirement_gaps(requirement_ctx, degradations)
+        return requirement_ctx
+
+    @staticmethod
+    def _build_fault_input(
+        task_data: dict[str, Any],
+        task_no: str,
+        description: str,
+        requirement_ctx: RequirementContext,
+        prior_root_causes: list[dict[str, Any]] | None,
+        introduce_task_diff: str,
+        incident_context: dict[str, Any] | None,
+    ) -> FaultAnalysisInput:
+        """把 task_data + 三件套证据组装成 DeepRootCauseAnalyzer 的输入模型。"""
+        return FaultAnalysisInput(
+            task_no=task_no,
+            title=task_data.get("title", ""),
+            description=description,
+            task_src=task_data.get("task_src", ""),
+            created_date=task_data.get("created_date", task_data.get("createdDate", "")),
+            finish_date=task_data.get("finish_date", task_data.get("finishDate", "")),
+            product_module_id=task_data.get("product_module_id")
+            or task_data.get("productModuleId"),
+            product_version_id=task_data.get("product_version_id")
+            or task_data.get("productVersionId"),
+            prior_root_causes=prior_root_causes or [],
+            introduce_task_diff=introduce_task_diff,
+            requirement_context=requirement_ctx,
+            incident_context=incident_context,
+        )
+
     async def analyze_root_cause_deep(
         self,
         task_data: dict[str, Any],
@@ -248,86 +363,29 @@ class AnalyzeHandler:
             Deep root cause analysis result dict, or empty dict if unavailable.
         """
         analyzer = self._get_deep_root_cause_analyzer()
-        if analyzer is None or analyzer.llm_client is None:
-            return {}
-
         # TaskInfo.model_dump() 后的字段名是 task_id（不是 task_no/taskId）
-        task_no = str(
-            task_data.get("task_no") or task_data.get("taskId") or task_data.get("task_id") or ""
-        )
-        if not task_no:
+        task_no = _resolve_task_no(task_data)
+        if analyzer is None or analyzer.llm_client is None or not task_no:
             return {}
 
         api_client = self._resolve_api_client()
-
-        # 获取现有故障复盘结论（API 不可用时降级为空）
-        existing_analysis = ExistingFaultAnalysis()
-        if api_client is not None:
-            try:
-                existing_api_data = await api_client.get_fault_analysis(task_no)
-                existing_analysis = self._convert_api_to_existing_analysis(existing_api_data)
-            except Exception as e:  # noqa: BLE001 接口返回结构不可控，取不到既有结论时以空结论继续分析即可
-                logger.warning(f"获取故障复盘结论失败，使用空结论: {e}")
-                if degradations is not None:
-                    # 不写异常消息本体（#32 文案边界）：接口异常常带 URL 与响应原文。
-                    degradations.append(
-                        DegradationNote(
-                            step="analyze.existing_fault_analysis",
-                            reason="既有故障复盘结论拉取失败，本次按无历史结论继续",
-                            impact="深度根因分析缺少既有复盘结论作为对照输入",
-                        )
-                    )
-
-        # 图片证据注入：把故障单截图提取内容并入描述，
-        # 使 5 层深挖基于完整信息（描述+截图）而非残缺文本。
-        description = task_data.get("description", "")
-        try:
-            # 与主分析链路共用同一实例（缓存与限流状态同源）
-            evidence = await self._get_image_evidence_extractor().get_image_evidence(task_data)
-            if evidence:
-                description = f"{description}\n\n## 故障单截图证据\n{evidence}"
-        except Exception as e:  # noqa: BLE001 截图证据是增强项（提取器内部已逐图降级），失败退化为纯文本描述
-            logger.warning(f"图片证据注入失败(忽略，降级为纯描述): {str(e)[:80]}")
-            if degradations is not None:
-                degradations.append(
-                    DegradationNote(
-                        step="analyze.deep_image_evidence",
-                        reason="深度根因链路的截图证据注入失败，本次按纯文字描述分析",
-                        impact="深度结论缺少截图内容支撑",
-                    )
-                )
-
-        # 需求-测试传导链证据采集（例行检查输入，失败时降级为 gap 声明）
-        requirement_ctx = RequirementContext()
-        try:
-            requirement_ctx = await fetch_requirement_context(api_client, task_data)
-        except Exception as e:  # noqa: BLE001 采集内部已逐字段降级，这里兜住未预期异常并显式记 gap，不让整单失败
-            logger.warning(f"需求上下文采集失败(降级忽略): {str(e)[:80]}")
-            requirement_ctx.data_gaps.append("需求上下文采集过程异常")
-        # data_gaps 并入统一的降级结构（#32 AC②）：它此前只进 FaultAnalysisInput 给 LLM 看，
-        # 不在 PipelineResult 对外字段里 —— 读产物的人看不到"需求链证据没采到"。
-        if degradations is not None:
-            degrade_requirement_gaps(requirement_ctx, degradations)
-
-        fault_input = FaultAnalysisInput(
-            task_no=task_no,
-            title=task_data.get("title", ""),
-            description=description,
-            task_src=task_data.get("task_src", ""),
-            created_date=task_data.get("created_date", task_data.get("createdDate", "")),
-            finish_date=task_data.get("finish_date", task_data.get("finishDate", "")),
-            product_module_id=task_data.get("product_module_id")
-            or task_data.get("productModuleId"),
-            product_version_id=task_data.get("product_version_id")
-            or task_data.get("productVersionId"),
-            prior_root_causes=prior_root_causes or [],
-            introduce_task_diff=introduce_task_diff,
-            requirement_context=requirement_ctx,
-            incident_context=incident_context,
+        existing_analysis = await self._collect_existing_analysis(api_client, task_no, degradations)
+        description = await self._inject_image_evidence(
+            task_data, task_data.get("description", ""), degradations
         )
-
-        result = await analyzer.analyze(fault_input, existing_analysis)
-        return asdict(result)
+        requirement_ctx = await self._collect_requirement_context(
+            api_client, task_data, degradations
+        )
+        fault_input = self._build_fault_input(
+            task_data,
+            task_no,
+            description,
+            requirement_ctx,
+            prior_root_causes,
+            introduce_task_diff,
+            incident_context,
+        )
+        return asdict(await analyzer.analyze(fault_input, existing_analysis))
 
     def _get_deep_root_cause_analyzer(self) -> DeepRootCauseAnalyzer | None:
         """Get or create DeepRootCauseAnalyzer."""

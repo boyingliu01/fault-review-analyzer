@@ -9,21 +9,19 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **94** |
-| 涉及文件 | **38** |
-| `src/` | **21 个函数 / 9 个文件** |
+| 超标函数（CCN > 5） | **89** |
+| 涉及文件 | **36** |
+| `src/` | **16 个函数 / 7 个文件** |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 7 / 38 |
+| 有测试保护的文件 | 5 / 36 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **75 个文件**（67 个源文件 + 1 个测试文件，
-> 共 235 个函数归零）。
+> 起点是 331 个函数 / 112 个文件。已清零 **77 个文件**（69 个源文件 + 1 个测试文件，
+> 共 242 个函数归零）。**`src/` 从 200 个降到 16 个，完成度 92%。**
 
 ### 下一步目标（按超标量降序，`src/` 优先）
 
 | 文件 | 函数数 | 最大 CCN |
 |---|---|---|
-| `src/analyzer/handlers/analyze.py` | 2 | 18 |
-| `src/analysis/sql_change_analyzer.py` | 3 | 17 |
 | `src/analyzer/duplicate/detector.py` | 4 | 16 |
 | `src/cli/commands/report.py` | 2 | 16 |
 | `src/analyzer/handlers/code_analysis.py` | 3 | 15 |
@@ -32,6 +30,10 @@
 | `src/cli/commands/recurrence.py` | 1 | 9 |
 | `src/api/routes/reports.py` | 1 | 7 |
 
+> ✅ 2026-10-25：`src/analyzer/handlers/analyze.py` 已清零（2 → 0，`analyze_root_cause_deep`
+> CCN 18 / 73 行）+ `src/analysis/sql_change_analyzer.py` 已清零（3 → 0，状态机
+> `_strip_comments_and_mask_literals` CCN 17）。对跑发现一处 `try` 边界挪动导致的
+> 行为变更（转换函数的异常不再被降级）。
 > ✅ 2026-10-25：`src/cli/review_check.py` 已清零（2 → 0，`check` CCN 20）。
 > ✅ 2026-10-25：`src/rules/engine.py` 已清零（4 → 0，`check` CCN 20、`_match_with_context`
 > CCN 14）。**YAML/JSON 两个加载器里各写一遍的一模一样的 14 行 `Rule(...)` 构造**
@@ -227,8 +229,46 @@
 | 2026-10-25 | P2-a(27) | `src/api/routes/reviews.py` 4 函数（**22**/177 行、9、6、6）→ 0；390 行对跑一致（比 HTTP 状态码 + 响应体三字段）；6 处内联 HTTPException 字典收敛成 3 个构造器；**发现 `InvalidFilePath` 分支新旧均不可达**；覆盖率 92.40% |
 | 2026-10-25 | P2-a(28) | `src/api/server.py` 3 函数（20、**19**、15/112 行）→ 0；299 行对跑一致（比路由表+state+调用序列+双进程租约）；**逐字重复 3 遍的分页循环合并**，`_recover_jobs` 62→12 行；覆盖率 92.40% → **92.50%**；超标函数总数首次跌破 100 |
 | 2026-10-25 | P2-a(29) | `src/cli/review_check.py` 2 函数（**20**、6）→ 0 + `src/rules/engine.py` 4 函数（**20**、14、6、6）→ 0；221 行 + 300 行对跑一致；**YAML/JSON 各写一遍的 14 行 `Rule(...)` 构造收成一份**；对跑抓到真实行为变更（config 失败短路其余探测）；覆盖率 92.50% → **92.55%** |
+| 2026-10-25 | P2-a(30) | `src/analyzer/handlers/analyze.py` 2 函数（**18**/73 行、7）→ 0 + `src/analysis/sql_change_analyzer.py` 3 函数（**17** 状态机、10、8）→ 0；208 行对跑一致（含 28 个 strip 边界 + 11 种 isRollBack 取值）；**对跑抓到 `try` 边界挪动**（转换函数异常不再被降级）；覆盖率 92.55% → **92.58%**；`src/` 完成度 92% |
 
-### 经验：`None` 有两种含义时，返回 `None` 就是行为变更
+### 经验：抽 `except` 块时，`try` 的**边界**和它的**内容**一样要逐字核对
+
+`analyze_root_cause_deep` 里旧代码是：
+
+```python
+try:
+    existing_api_data = await api_client.get_fault_analysis(task_no)
+    existing_analysis = self._convert_api_to_existing_analysis(existing_api_data)
+except Exception:
+    # 降级成空结论
+```
+
+拆函数时我顺手写成"先 `await` 拿数据、出了 `try` 再转换"——看起来更整齐（转换不是
+I/O，不该在 try 里）。但注释写得很清楚：**"接口返回结构不可控"**。旧版的意思是
+"接口连不上**或返回形状不对**，都降级成空结论继续分析"；新版遇到后者会直接炸掉整单。
+
+**判据**：抽 `except` 块时，把 `try` 里的**每一条语句**单独看一遍，问"它抛异常时
+旧行为是什么、新行为是什么"。只搬 `await` 而不搬转换、只搬 I/O 而不搬解析，
+是最容易发生的一种"看起来更干净"的静默行为变更。
+
+同类前科（本仓已累计 3 次）：把 `if x: return a` 改成 `return a if x else b` 时
+顺手交换了求值顺序；把两个 `except` 合并时改变了 catch 范围；把"先构造再 load"
+写成"构造失败就 return None"（见 P2-a(29)）。
+
+### 经验：表驱动只在"分支形状完全同构"时才划算
+
+`_strip_comments_and_mask_literals` 拆到 `_advance_one` 后 CCN 仍 8。我试过
+`(probe, handler)` 元组表 + `None` 哨兵，结果比直写三函数更绕：开引号那一支要
+**返回新的 quote 状态**，注释那两支只返回新下标，形状不同构，只能靠 `None` 哨兵
+区分，代码反而更长。
+
+退回后拆成 `_is_line_comment` / `_is_block_comment` / `_peek` 三个判定谓词 +
+直写的 `if` 链，CCN 落到 5，可读性也更好。
+
+**判据**：写表驱动前先看各分支的**输入签名与返回签名是否一致**。不一致就不要硬套表
+——条件判定提成谓词函数同样能降 CCN，而且不损失可读性。
+
+## 经验：`None` 有两种含义时，返回 `None` 就是行为变更
 
 `review_check.check` 里的 `manager` 变量有两种"空"：**没构造出来**（`ConfigManager(...)`
 本身抛异常）与**构造出来了但 `load()` 没通过**。旧代码在 `try` 内先构造再 load，

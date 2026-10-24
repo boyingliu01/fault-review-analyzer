@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING
 
@@ -121,6 +122,77 @@ _COLUMN_PATTERNS: dict[SqlStatementCategory, tuple[re.Pattern[str], ...]] = {
 }
 
 
+def _consume_line_comment(sql: str, i: int) -> int:
+    """跳过一条 `--` 行注释，返回换行符位置（调用方不产出任何字符）。"""
+    n = len(sql)
+    while i < n and sql[i] != "\n":
+        i += 1
+    return i
+
+
+def _consume_block_comment(sql: str, i: int) -> int:
+    """跳过一条 `/* */` 块注释，返回 `*/` 之后的位置（未闭合则到串尾）。"""
+    n = len(sql)
+    i += 2
+    while i + 1 < n and not (sql[i] == "*" and sql[i + 1] == "/"):
+        i += 1
+    return i + 2
+
+
+def _consume_quoted(sql: str, i: int, quote: str, out: list[str]) -> tuple[int, str | None]:
+    """消费一个引号内的字符，返回 `(新下标, 新 quote 状态)`。
+
+    引号内的文本替换为空格（保持语句骨架，如 ``UPDATE t SET c = ''`` 仍可命中
+    UPDATE 规则），但字面量内的伪 DDL 不再参与匹配。
+    """
+    ch = sql[i]
+    nxt = sql[i + 1] if i + 1 < len(sql) else ""
+    if ch == "\\" and nxt:
+        # 走查修复（tech-R2）：MySQL 反斜杠转义（\'/\"）——转义对不闭合引号，
+        # 否则 'it\'s' 会提前闭合、其后的真实 DDL 被整体遮蔽成漏报
+        out.append("  ")
+        return i + 2, quote
+    if ch == quote:
+        out.append(ch)
+        return i + 1, None
+    out.append(" ")
+    return i + 1, quote
+
+
+def _is_line_comment(sql: str, i: int) -> bool:
+    """`--` 行注释起始。"""
+    return sql[i] == "-" and _peek(sql, i + 1) == "-"
+
+
+def _is_block_comment(sql: str, i: int) -> bool:
+    """`/*` 块注释起始。"""
+    return sql[i] == "/" and _peek(sql, i + 1) == "*"
+
+
+def _peek(sql: str, i: int) -> str:
+    """取下标处字符；越界返回空串。"""
+    return sql[i] if i < len(sql) else ""
+
+
+def _advance_one(sql: str, i: int, quote: str | None, out: list[str]) -> tuple[int, str | None]:
+    """消费当前位置的一个"语法单元"，返回 `(新下标, 新 quote 状态)`。
+
+    四种形态：引号内字符 / 开引号 / 注释（行 or 块）/ 普通字符。
+    """
+    if quote is not None:
+        return _consume_quoted(sql, i, quote, out)
+    if sql[i] in ("'", '"'):
+        out.append(sql[i])
+        return i + 1, sql[i]
+    if _is_line_comment(sql, i):
+        return _consume_line_comment(sql, i), None
+    if _is_block_comment(sql, i):
+        out.append(" ")
+        return _consume_block_comment(sql, i), None
+    out.append(sql[i])
+    return i + 1, None
+
+
 def _strip_comments_and_mask_literals(sql: str) -> str:
     """单遍扫描：剥注释（换为空格）+ 遮蔽字符串字面量内文本。
 
@@ -129,43 +201,9 @@ def _strip_comments_and_mask_literals(sql: str) -> str:
     """
     out: list[str] = []
     i = 0
-    n = len(sql)
     quote: str | None = None
-    while i < n:
-        ch = sql[i]
-        nxt = sql[i + 1] if i + 1 < n else ""
-        if quote is not None:
-            if ch == "\\" and nxt:
-                # 走查修复（tech-R2）：MySQL 反斜杠转义（\'/\"）——转义对不闭合引号，
-                # 否则 'it\'s' 会提前闭合、其后的真实 DDL 被整体遮蔽成漏报
-                out.append("  ")
-                i += 2
-                continue
-            if ch == quote:
-                out.append(ch)
-                quote = None
-            else:
-                out.append(" ")
-            i += 1
-            continue
-        if ch in ("'", '"'):
-            quote = ch
-            out.append(ch)
-            i += 1
-            continue
-        if ch == "-" and nxt == "-":
-            while i < n and sql[i] != "\n":
-                i += 1
-            continue
-        if ch == "/" and nxt == "*":
-            i += 2
-            while i + 1 < n and not (sql[i] == "*" and sql[i + 1] == "/"):
-                i += 1
-            i += 2
-            out.append(" ")
-            continue
-        out.append(ch)
-        i += 1
+    while i < len(sql):
+        i, quote = _advance_one(sql, i, quote, out)
     return "".join(out)
 
 
@@ -218,6 +256,47 @@ def _is_rollback_flag(value: str) -> bool:
     return str(value).strip().lower() in {"y", "true"}
 
 
+def _accumulate_statements(
+    cleaned: str,
+    category_counts: dict[str, int],
+    tables: set[str],
+    columns: set[str],
+) -> int:
+    """把一段已清洗 SQL 切成语句并累加计数/表/列，返回语句条数。"""
+    counted = 0
+    for statement in _split_statements(cleaned):
+        text = statement.strip()
+        if not text:
+            continue
+        category = _classify(text)
+        category_counts[category.value] += 1
+        counted += 1
+        _extract_tables(text, tables)
+        _extract_columns(text, category, columns)
+    return counted
+
+
+@dataclass(frozen=True)
+class _ParsedScript:
+    """单个脚本的解析结果：回滚 / 空 / 可解析三种互斥形态。
+
+    `is_rollback=True` 时 content 恒为 None——回滚脚本不进类别解析。
+    """
+
+    is_rollback: bool
+    content: str | None
+
+
+def _classify_script(script: SqlScript) -> _ParsedScript:
+    """把脚本归为回滚 / 空 / 可解析三态之一。"""
+    if _is_rollback_flag(script.is_rollback):
+        return _ParsedScript(is_rollback=True, content=None)
+    content = script.sql_content
+    if not content or not content.strip():
+        return _ParsedScript(is_rollback=False, content=None)
+    return _ParsedScript(is_rollback=False, content=content)
+
+
 def parse_sql_scripts(scripts: list[SqlScript]) -> SqlChangeSummary:
     """解析脚本列表，输出确定性 `SqlChangeSummary`。
 
@@ -232,22 +311,12 @@ def parse_sql_scripts(scripts: list[SqlScript]) -> SqlChangeSummary:
     statement_count = 0
 
     for script in scripts:
-        if _is_rollback_flag(script.is_rollback):
-            rollback_count += 1
+        parsed = _classify_script(script)
+        rollback_count += parsed.is_rollback
+        if parsed.content is None:
             continue
-        content = script.sql_content
-        if not content or not content.strip():
-            continue
-        cleaned = _strip_comments_and_mask_literals(content)
-        for statement in _split_statements(cleaned):
-            text = statement.strip()
-            if not text:
-                continue
-            category = _classify(text)
-            category_counts[category.value] += 1
-            statement_count += 1
-            _extract_tables(text, tables)
-            _extract_columns(text, category, columns)
+        cleaned = _strip_comments_and_mask_literals(parsed.content)
+        statement_count += _accumulate_statements(cleaned, category_counts, tables, columns)
 
     return SqlChangeSummary(
         category_counts=category_counts,
@@ -260,6 +329,26 @@ def parse_sql_scripts(scripts: list[SqlScript]) -> SqlChangeSummary:
 
 #: prompt 注入的每脚本原文截断预算（设计 R-8：每脚本原文头部 ≤2000 字符）
 SCRIPT_HEAD_CHARS = 1900  # 走查 arch-R2-2：脚本单段独立注入后仍留 ~100 字符余量给段头
+
+
+def _summary_line(summary: SqlChangeSummary) -> str:
+    """解析摘要那一行（类别计数 / 表 / 列 / 回滚数 + 类别全集说明）。"""
+    counts = "、".join(f"{k}×{v}" for k, v in summary.category_counts.items() if v) or "无"
+    return (
+        f"解析摘要：语句 {summary.statement_count} 条（{counts}）；"
+        f"涉及表：{'、'.join(summary.tables) or '无'}；"
+        f"涉及列：{'、'.join(summary.columns) or '无'}；"
+        f"回滚脚本 {summary.rollback_count} 条。"
+        "类别全集：add_column/modify_column/alter_type/drop_column/create_index/"
+        "drop_index/add_constraint/update_backfill/create_table/drop_table/other"
+    )
+
+
+def _script_line(index: int, script: SqlScript) -> str:
+    """单个脚本的行：段头元数据 + 头部原文（截断到 `SCRIPT_HEAD_CHARS`）。"""
+    rollback = "Y" if _is_rollback_flag(script.is_rollback) else "N"
+    head = (script.sql_content or "")[:SCRIPT_HEAD_CHARS]
+    return f"【脚本{index}】db_type={script.db_type or '未知'} isRollBack={rollback}\n{head}"
 
 
 def build_sql_evidence_text(
@@ -281,17 +370,6 @@ def build_sql_evidence_text(
         return ""
     parts: list[str] = ["数据库脚本证据"]
     if summary is not None:
-        counts = "、".join(f"{k}×{v}" for k, v in summary.category_counts.items() if v) or "无"
-        parts.append(
-            f"解析摘要：语句 {summary.statement_count} 条（{counts}）；"
-            f"涉及表：{'、'.join(summary.tables) or '无'}；"
-            f"涉及列：{'、'.join(summary.columns) or '无'}；"
-            f"回滚脚本 {summary.rollback_count} 条。"
-            "类别全集：add_column/modify_column/alter_type/drop_column/create_index/"
-            "drop_index/add_constraint/update_backfill/create_table/drop_table/other"
-        )
-    for i, script in enumerate(scripts, 1):
-        rollback = "Y" if str(script.is_rollback).strip().lower() in {"y", "true"} else "N"
-        head = (script.sql_content or "")[:SCRIPT_HEAD_CHARS]
-        parts.append(f"【脚本{i}】db_type={script.db_type or '未知'} isRollBack={rollback}\n{head}")
+        parts.append(_summary_line(summary))
+    parts.extend(_script_line(i, script) for i, script in enumerate(scripts, 1))
     return "\n".join(parts)
