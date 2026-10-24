@@ -80,6 +80,130 @@ def _warn_if_no_analysis(analysis: dict[str, Any], task_id: int) -> None:
         )
 
 
+def _generate_single_task(
+    cache_manager: CacheManager,
+    generator: ReportGenerator,
+    output: Path,
+    task_id: int,
+    fmt: ReportFormat,
+) -> None:
+    """单任务分支：渲染单故障报告；无分析内容时仍落盘但 exit 1。"""
+    console.print(f"[cyan]生成任务 {task_id} 的分析报告...[/cyan]")
+    # #18b：渲染走 src/report/single_render.py 共享链（与 UI 报告下载同源，
+    # 字节级一致是同源的结构性结果，不是靠两边对齐实现）
+    try:
+        report, analysis = render_single_report(cache_manager, task_id, fmt)
+    except LookupError:
+        console.print(f"[red]任务 {task_id} 不在缓存中[/red]")
+        console.print("[yellow]请先使用 fetch 命令获取任务数据[/yellow]")
+        return
+    _warn_if_no_analysis(analysis, task_id)
+    stem = _single_stem(analysis, task_id)
+    output_path = _write_report(generator, output, stem, report, fmt)
+    if not _has_analysis(analysis):
+        # 空壳报告不是"成功交付一份复盘报告"。exit 0 让脚本与 CI 看不出区别，
+        # 而这份文件的名字曾经和 analyze 的产物同名——覆盖过一次就再没人发现。
+        # 注意顺序：失败路径**不打印**绿色成功行，避免"先报成功再报失败"的认知混淆。
+        console.print(f"[yellow]已落盘基本信息版（exit 1，不作为成功交付）: {output_path}[/yellow]")
+        raise typer.Exit(1) from None
+    console.print(f"[green]报告已生成: {output_path}[/green]")
+
+
+def _generate_cluster(
+    cache_manager: CacheManager,
+    generator: ReportGenerator,
+    output: Path,
+    cluster_id: int,
+    fmt: ReportFormat,
+) -> None:
+    """单聚类分支：渲染聚类报告；聚类内无任务时直接返回。"""
+    from src.report.models import ClusterReport
+
+    console.print(f"[cyan]生成聚类 {cluster_id} 的分析报告...[/cyan]")
+    all_tasks = cache_manager.get_all_tasks()
+    cluster_tasks = [t for t in all_tasks if t.get("cluster_id") == cluster_id]
+    if not cluster_tasks:
+        console.print(f"[yellow]聚类 {cluster_id} 中没有任务[/yellow]")
+        return
+    cluster_report = ClusterReport(
+        cluster_id=cluster_id,
+        task_count=len(cluster_tasks),
+        labels=[],
+        common_root_causes=[],
+        summary="聚类分析报告",
+        suggestions=["建议优化代码质量", "加强测试覆盖"],
+    )
+    report = generator.generate_cluster(cluster_report, format=fmt)
+    output_path = _write_report(generator, output, f"cluster_{cluster_id}_report", report, fmt)
+    console.print(f"[green]报告已生成: {output_path}[/green]")
+
+
+def _report_batch_shortfall(no_analysis_ids: list[int], allow_partial: bool) -> None:
+    """批量结果里存在"只有原始工单"的任务时的收尾：警告或 Exit(1)。
+
+    默认严格模式——批量里混有无分析单必须非零退出，否则 CI/脚本无法识别批量
+    产物里的空壳报告。`--allow-partial` 提供宽松出口，但宽松仍是显式选择。
+    """
+    if not no_analysis_ids:
+        return
+    where = ", ".join(str(i) for i in no_analysis_ids)
+    if allow_partial:
+        console.print(
+            f"[yellow]宽松模式（--allow-partial）：其中 {len(no_analysis_ids)} 个"
+            f"只有原始工单（已另名落盘为 *_basic_report）：{where}。"
+            f"请尽快执行 analyze 命令补分析。[/yellow]"
+        )
+        return
+    console.print(
+        f"[yellow]其中 {len(no_analysis_ids)} 个只有原始工单"
+        f"（已另名落盘为 *_basic_report，报告无分析内容）：{where}。"
+        f"请先执行 analyze 命令；"
+        f"如需容忍部分失败请加 --allow-partial。[/yellow]"
+    )
+    raise typer.Exit(1) from None
+
+
+def _generate_batch_one(
+    cache_manager: CacheManager,
+    generator: ReportGenerator,
+    output: Path,
+    task: dict[str, Any],
+    fmt: ReportFormat,
+    shortfall: list[int],
+) -> None:
+    """批量里的单任务渲染；task 无 task_id 时跳过，无分析内容时登记进 `shortfall`。"""
+    tid = task.get("task_id")
+    if not tid:
+        return
+    analysis = cache_manager.load_analysis(int(tid)) or {}
+    if not _has_analysis(analysis):
+        shortfall.append(int(tid))
+    _warn_if_no_analysis(analysis, int(tid))
+    report = generator.generate_single(task_data=task, format=fmt, **_analysis_kwargs(analysis))
+    _write_report(generator, output, _single_stem(analysis, int(tid)), report, fmt)
+
+
+def _generate_batch(
+    cache_manager: CacheManager,
+    generator: ReportGenerator,
+    output: Path,
+    fmt: ReportFormat,
+    allow_partial: bool,
+) -> None:
+    """批量分支：为缓存里全部任务生成报告，收尾按严格/宽松模式决定退出码。"""
+    console.print("[yellow]批量生成报告...[/yellow]")
+    all_tasks = cache_manager.get_all_tasks()
+    if not all_tasks:
+        console.print("[yellow]缓存中没有任务数据[/yellow]")
+        return
+    output.mkdir(parents=True, exist_ok=True)
+    shortfall: list[int] = []
+    for task in all_tasks:
+        _generate_batch_one(cache_manager, generator, output, task, fmt, shortfall)
+    console.print(f"[green]已为 {len(all_tasks)} 个任务生成报告[/green]")
+    _report_batch_shortfall(shortfall, allow_partial)
+
+
 @app.command()
 def generate(
     task_id: int | None = typer.Argument(None, help="任务ID"),
@@ -105,92 +229,22 @@ def generate(
     with CacheManager(db_path=cache_path) as cache_manager:
         if task_id is not None:
             fmt = _resolve_format(format, _SINGLE_FORMATS, "单故障报告")
-            console.print(f"[cyan]生成任务 {task_id} 的分析报告...[/cyan]")
-            # #18b：渲染走 src/report/single_render.py 共享链（与 UI 报告下载同源，
-            # 字节级一致是同源的结构性结果，不是靠两边对齐实现）
-            try:
-                report, analysis = render_single_report(cache_manager, task_id, fmt)
-            except LookupError:
-                console.print(f"[red]任务 {task_id} 不在缓存中[/red]")
-                console.print("[yellow]请先使用 fetch 命令获取任务数据[/yellow]")
-                return
-            _warn_if_no_analysis(analysis, task_id)
-            stem = _single_stem(analysis, task_id)
-            output_path = _write_report(generator, output, stem, report, fmt)
-            if not _has_analysis(analysis):
-                # 空壳报告不是"成功交付一份复盘报告"。exit 0 让脚本与 CI 看不出区别，
-                # 而这份文件的名字曾经和 analyze 的产物同名——覆盖过一次就再没人发现。
-                # 注意顺序：失败路径**不打印**绿色成功行，避免"先报成功再报失败"的认知混淆。
-                console.print(
-                    f"[yellow]已落盘基本信息版（exit 1，不作为成功交付）: {output_path}[/yellow]"
-                )
-                raise typer.Exit(1) from None
-            console.print(f"[green]报告已生成: {output_path}[/green]")
+            _generate_single_task(cache_manager, generator, output, task_id, fmt)
         elif cluster_id is not None:
             fmt = _resolve_format(format, _CLUSTER_FORMATS, "聚类报告")
-            console.print(f"[cyan]生成聚类 {cluster_id} 的分析报告...[/cyan]")
-            all_tasks = cache_manager.get_all_tasks()
-            cluster_tasks = [t for t in all_tasks if t.get("cluster_id") == cluster_id]
-            if not cluster_tasks:
-                console.print(f"[yellow]聚类 {cluster_id} 中没有任务[/yellow]")
-                return
-            from src.report.models import ClusterReport
-
-            cluster_report = ClusterReport(
-                cluster_id=cluster_id,
-                task_count=len(cluster_tasks),
-                labels=[],
-                common_root_causes=[],
-                summary="聚类分析报告",
-                suggestions=["建议优化代码质量", "加强测试覆盖"],
-            )
-            report = generator.generate_cluster(cluster_report, format=fmt)
-            output_path = _write_report(
-                generator, output, f"cluster_{cluster_id}_report", report, fmt
-            )
-            console.print(f"[green]报告已生成: {output_path}[/green]")
+            _generate_cluster(cache_manager, generator, output, cluster_id, fmt)
         else:
             fmt = _resolve_format(format, _SINGLE_FORMATS, "单故障报告")
-            console.print("[yellow]批量生成报告...[/yellow]")
-            all_tasks = cache_manager.get_all_tasks()
-            if not all_tasks:
-                console.print("[yellow]缓存中没有任务数据[/yellow]")
-                return
-            output.mkdir(parents=True, exist_ok=True)
-            no_analysis_ids: list[int] = []
-            for task in all_tasks:
-                tid = task.get("task_id")
-                if not tid:
-                    continue
-                analysis = cache_manager.load_analysis(int(tid)) or {}
-                if not _has_analysis(analysis):
-                    no_analysis_ids.append(int(tid))
-                _warn_if_no_analysis(analysis, int(tid))
-                report = generator.generate_single(
-                    task_data=task, format=fmt, **_analysis_kwargs(analysis)
-                )
-                _write_report(generator, output, _single_stem(analysis, int(tid)), report, fmt)
-            console.print(f"[green]已为 {len(all_tasks)} 个任务生成报告[/green]")
-            if no_analysis_ids:
-                # 与单任务分支同口径（走查批 PUSH7 两位专家的 Major）：默认严格模式——
-                # 批量里混有无分析单必须非零退出，否则 CI/脚本无法识别批量产物里的
-                # 空壳报告。--allow-partial 提供宽松出口（PUSH7b Round 2 B/C 的 Major：
-                # CI 侧需要区分"部分成功可降级使用"的场景），但宽松仍是显式选择。
-                where = ", ".join(str(i) for i in no_analysis_ids)
-                if allow_partial:
-                    console.print(
-                        f"[yellow]宽松模式（--allow-partial）：其中 {len(no_analysis_ids)} 个"
-                        f"只有原始工单（已另名落盘为 *_basic_report）：{where}。"
-                        f"请尽快执行 analyze 命令补分析。[/yellow]"
-                    )
-                else:
-                    console.print(
-                        f"[yellow]其中 {len(no_analysis_ids)} 个只有原始工单"
-                        f"（已另名落盘为 *_basic_report，报告无分析内容）：{where}。"
-                        f"请先执行 analyze 命令；"
-                        f"如需容忍部分失败请加 --allow-partial。[/yellow]"
-                    )
-                    raise typer.Exit(1) from None
+            _generate_batch(cache_manager, generator, output, fmt, allow_partial)
+
+
+#: `list_reports` 认的报告文件 glob（只认本命令的 `*report*` 命名）。
+_REPORT_GLOBS = ("*report*.md", "*report*.html", "*report*.json")
+
+
+def _collect_report_files(output: Path) -> list[Path]:
+    """搜集 output 目录下的报告文件（按路径排序）。"""
+    return sorted(path for pattern in _REPORT_GLOBS for path in output.glob(pattern))
 
 
 def _write_report(
@@ -213,12 +267,7 @@ def list_reports(
 
     # 只认本命令的命名（*_report.<后缀>）：output 目录里还有分析中间产物，
     # 全量 glob 会把它们当报告列出。
-    report_files = sorted(
-        path
-        for pattern in ("*report*.md", "*report*.html", "*report*.json")
-        for path in output.glob(pattern)
-    )
-
+    report_files = _collect_report_files(output)
     if not report_files:
         console.print("[yellow]没有找到报告文件[/yellow]")
         return

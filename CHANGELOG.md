@@ -4,6 +4,90 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.40] - 2026-10-25
+
+### Changed — 技术债清理：`duplicate/detector.py` 与 `cli/commands/report.py`
+
+`src/analyzer/duplicate/detector.py` 4 → **0**（`candidate_from_task` CCN 16、
+`find_all_pairs` CCN 16、`_match` CCN 12、`find_related` CCN 11）。
+`src/cli/commands/report.py` 2 → **0**（`generate` CCN 16 / 95 行、`list_reports` CCN 6）。
+技术债基线 89 函数 / 36 文件 → **83 函数 / 34 文件**，`src/` 16 → **10**。
+覆盖率 92.58% → **92.58%**（持平，2859 passed）。
+
+`find_all_pairs`（CCN 16，三层扫描挤在一个函数里）拆成三个层各一个方法：
+
+| 新函数 | 职责 |
+|---|---|
+| `_group_by_issue` | 按 issue_no 分组（无 issue_no 的单不进组） |
+| `_issue_no_group_pairs` | 一个组内的配对 + 被覆盖的 id 集合 |
+| `_content_layer_pairs` | 剩余单两两扫描 |
+
+`find_related`（CCN 11）拆成 `_classify_candidate`（单个候选一次 `_match`，
+返回 `(第〇层可复用对, 内容层候选)` + `_better`（rank 竞争）+ `_best_content_match`
+（一趟扫描）。`_match` 拆出 `_is_explicit` / `_diff_similarity` /
+`_verdict_source` / `_passes_threshold` 四个纯判定。
+
+`generate`（CCN 16 / 95 行，三个分支各写一遍自己的收尾）拆成
+`_generate_single_task` / `_generate_cluster` / `_generate_batch` +
+`_generate_batch_one` + `_report_batch_shortfall`。
+
+### 等价性对跑
+
+**218 行**完全一致。
+
+**`detector.py`**（纯函数，逐字段比）：
+- `candidate_from_task` **19 种** task_data 形态（含 `task_id` 字符串/None/0、
+  `development` None/空、`commits` None/空/无 diff/空 diff/None diff、
+  `related_task_nos` list/tuple/空/None）× 顺序敏感
+- `_is_reviewed` **10 种** progress 形态（`reviewed_at` 有值/空串/None、
+  `conclusion_review` None/空 dict、`root_causes` 有/空/缺）
+- `resolve_master` 7 组（复审结论优先 → 日期更早 → id 更小，含日期空 vs 有）
+- `_match` 15 组（含 issue_no 三态、显式关系双向、单边无 diff、
+  **描述 1000 字符 vs 900+100 的 `_DESC_SLICE` 截断边界**）
+- `find_related` 10 组（issue_no 命中但对方无结论 / 自己是主单 / 多候选取 rank 高）
+- `find_all_pairs` 10 组（同 issue 组有主/无主、多组、组+内容层混合、
+  纯内容层三单全同、**禁止重复配对**）
+- `_similarity` 6 组、`_normalize` 6 组
+
+**`report.py`**（CLI，退出码 + stdout 逐行 + 落盘文件名与内容）：
+- 15 组 `generate` 调用：单任务（有分析 / 无分析 / 不在缓存 / html / json /
+  非法格式）、聚类（有任务 / 无任务 / html）、批量（空缓存 / 全有 / 全无 /
+  混合 / 混合+`--allow-partial` / 任务缺 `task_id`）
+- 3 组 `list`（空目录 / 有报告 / 混入非报告文件）+ 不存在的输出目录
+
+### 又一次「抽函数反而涨 CCN」
+
+`find_related` 第一版把 issue_no 分支搬进 `_issue_no_pair`，主循环里的
+`if m.source == "issue_no"` 判定**留在原地**——CCN 从 11 降到 10，几乎没动。
+第二版把 `best` 更新也搬出去，结果**涨到 8**（`pair is not None`、
+`match is not None and (...)`、`best is None` 三重判空叠加）。
+
+退回后改成"一次 `_match` 出两种结果"的 `_classify_candidate`，CCN 落到 5 以下。
+
+**判据（本仓第 2 次踩）**：抽函数时如果**判定条件本身留在调用方**，
+那只是把代码搬家，不算降低复杂度。要么把"判定 + 动作"整段搬走，
+要么把多个判空合并成一次返回（本例用 `tuple` 承载"两种互斥结果"）。
+
+### ⚠️ 一处差点改成 `KeyError`
+
+`_generate_batch` 第一版把 `shortfall.append(int(task["task_id"]))` 写在循环体外，
+但旧代码用的是 `task.get("task_id")`（字段可能缺失，缺失就 `continue`）。
+`task["task_id"]` 遇到缺字段直接 `KeyError`。改成让 `_generate_batch_one`
+自己接收 `shortfall` 列表并追加，`tid` 只从 `.get()` 取一次。
+
+**教训**：拆"取值 → 判定 → 收集"三步时，**取值的容错方式**（`.get()` vs `[]`）
+必须跟着走。搬到另一处再从零写一遍，最容易把 `.get()` 写成 `[]`。
+
+### 记录的其他坑
+
+- **`_SINGLE_FORMATS` 是 `set[ReportFormat]`，不能直接 `sorted()`** —
+  `ReportFormat` 是 `Enum` 但没实现 `__lt__`，对跑脚本里 `sorted(rc._SINGLE_FORMATS)`
+  直接 `TypeError`。要 `sorted(x.value for x in ...)`。
+- `_consider_candidate` 返回 `(pair, best)` 二元组那版被砍掉：调用方
+  `pair, best = ...` 之后还要判 `pair is not None` 再 `return`，比原版更绕。
+  **多返回值只在"两个值都要用"时划算**；这里命中 pair 就立即返回，
+  `best` 是后续才用的，拆成单值返回更清楚。
+
 ## [0.10.39] - 2026-10-25
 
 ### Changed — 技术债清理：`analyzer/handlers/analyze.py` 与 `analysis/sql_change_analyzer.py`

@@ -9,27 +9,29 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **89** |
-| 涉及文件 | **36** |
-| `src/` | **16 个函数 / 7 个文件** |
+| 超标函数（CCN > 5） | **83** |
+| 涉及文件 | **34** |
+| `src/` | **10 个函数 / 5 个文件** |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 5 / 36 |
+| 有测试保护的文件 | 3 / 34 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **77 个文件**（69 个源文件 + 1 个测试文件，
-> 共 242 个函数归零）。**`src/` 从 200 个降到 16 个，完成度 92%。**
+> 起点是 331 个函数 / 112 个文件。已清零 **79 个文件**（71 个源文件 + 1 个测试文件，
+> 共 248 个函数归零）。**`src/` 从 200 个降到 10 个，完成度 95%。**
 
 ### 下一步目标（按超标量降序，`src/` 优先）
 
 | 文件 | 函数数 | 最大 CCN |
 |---|---|---|
-| `src/analyzer/duplicate/detector.py` | 4 | 16 |
-| `src/cli/commands/report.py` | 2 | 16 |
 | `src/analyzer/handlers/code_analysis.py` | 3 | 15 |
 | `src/analyzer/handlers/cluster.py` | 3 | 13 |
 | `src/api/middleware.py` | 2 | 12 |
 | `src/cli/commands/recurrence.py` | 1 | 9 |
 | `src/api/routes/reports.py` | 1 | 7 |
 
+> ✅ 2026-10-25：`src/analyzer/duplicate/detector.py` 已清零（4 → 0，`candidate_from_task`
+> CCN 16、`find_all_pairs` CCN 16、`_match` CCN 12、`find_related` CCN 11）+
+> `src/cli/commands/report.py` 已清零（2 → 0，`generate` CCN 16 / 95 行）。
+> 对跑 218 行一致；两次踩到"抽函数但判定条件留在调用方"→ CCN 不降反涨。
 > ✅ 2026-10-25：`src/analyzer/handlers/analyze.py` 已清零（2 → 0，`analyze_root_cause_deep`
 > CCN 18 / 73 行）+ `src/analysis/sql_change_analyzer.py` 已清零（3 → 0，状态机
 > `_strip_comments_and_mask_literals` CCN 17）。对跑发现一处 `try` 边界挪动导致的
@@ -230,6 +232,8 @@
 | 2026-10-25 | P2-a(28) | `src/api/server.py` 3 函数（20、**19**、15/112 行）→ 0；299 行对跑一致（比路由表+state+调用序列+双进程租约）；**逐字重复 3 遍的分页循环合并**，`_recover_jobs` 62→12 行；覆盖率 92.40% → **92.50%**；超标函数总数首次跌破 100 |
 | 2026-10-25 | P2-a(29) | `src/cli/review_check.py` 2 函数（**20**、6）→ 0 + `src/rules/engine.py` 4 函数（**20**、14、6、6）→ 0；221 行 + 300 行对跑一致；**YAML/JSON 各写一遍的 14 行 `Rule(...)` 构造收成一份**；对跑抓到真实行为变更（config 失败短路其余探测）；覆盖率 92.50% → **92.55%** |
 | 2026-10-25 | P2-a(30) | `src/analyzer/handlers/analyze.py` 2 函数（**18**/73 行、7）→ 0 + `src/analysis/sql_change_analyzer.py` 3 函数（**17** 状态机、10、8）→ 0；208 行对跑一致（含 28 个 strip 边界 + 11 种 isRollBack 取值）；**对跑抓到 `try` 边界挪动**（转换函数异常不再被降级）；覆盖率 92.55% → **92.58%**；`src/` 完成度 92% |
+
+| 2026-10-25 | P2-a(31) | `src/analyzer/duplicate/detector.py` 4 函数（**16**、**16**、12、11）→ 0 + `src/cli/commands/report.py` 2 函数（**16**/95 行、6）→ 0；218 行对跑一致（含 19 种 task_data 形态 + 10 种 progress 形态 + 「禁止重复配对」+ 15 组 CLI 退出码/落盘）；**两次踩到「抽函数但判定条件留在调用方」** → CCN 不降反涨；覆盖率持平 **92.58%**；`src/` 完成度 **95%**（200 → 10） |
 
 ### 经验：抽 `except` 块时，`try` 的**边界**和它的**内容**一样要逐字核对
 
@@ -1303,3 +1307,36 @@ pandas 合成一张含 NaN 的 3 行表 → embedding 与 RulesEngine 换成替�
 （CLI 入口把参数解析、编排、报告打印全塞在一起），而不是"很多小函数各超一点"。
 所以 `scripts/` 的实际优先级应改为**按超额总量排**（`Σ(CCN−5)` 大的先做），
 而不是按函数个数。这是实测修正，已反映到队列排序依据里。
+
+### 经验：抽函数时判定条件留在调用方，只是搬家不算降复杂度
+
+`find_related`（CCN 11）第一版把 issue_no 分支的**动作**搬进了 `_issue_no_pair`，
+但 `if m.source == "issue_no"` 判定还留在主循环 —— CCN 只从 11 降到 10。
+第二版把 `best` 更新也搬出去，反而**涨到 8**：调用方要判 `pair is not None`、
+`match is not None and (...)`、`best is None` 三重叠加。
+
+最终版把"一次 `_match` 出两种互斥结果"整体封装进 `_classify_candidate`
+（返回 `(第〇层可复用对, 内容层候选 match)`），调用方变成 `pair, match = ...`
+加两个独立 `if`，CCN 落到 5 以下。
+
+**判据**：抽函数前先问"判定条件本身能不能一起搬走"。如果不能，说明这个判定是
+**调用方语境的一部分**，那就不该硬搬 —— 应该改成分派（把输入变成一个能直接
+决定后续动作的返回值），而不是把 `if` 和它的 body 拆到两个函数里。
+
+同类前科（本仓第 2 次）：`sql_change_analyzer._advance_one` 试过表驱动，也是
+"分支形状不同构"（一部分返回新状态、一部分只返回新下标），退回直写才降下来。
+
+### 经验：拆「取值 → 判定 → 收集」时，取值的容错方式必须跟着走
+
+`_generate_batch` 原写法里 `tid = task.get("task_id")` 是**容错取值**（字段可能缺失，
+缺失就 `continue`），后面 `no_analysis_ids.append(int(tid))` 用的是这个已容错的变量。
+
+第一版我把收集挪到循环体外，写成 `shortfall.append(int(task["task_id"]))`
+—— 一旦某个 task 缺 `task_id`，`KeyError` 直接炸掉整个批量。
+
+改成让 `_generate_batch_one` 自己接收 `shortfall` 并追加，`tid` 只在函数开头
+从 `.get()` 取一次。
+
+**判据**：搬一段 `tid = obj.get(k)` 到新函数时，顺手检查它后面所有用到 `tid`
+的地方 —— 尤其是新写的那些。别在新位置重新从 `obj[k]` 取一遍：字段名一样、
+意图一样，但容错方式在搬家时被丢掉了。

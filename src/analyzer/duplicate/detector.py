@@ -98,6 +98,47 @@ def _similarity(a: str, b: str) -> float:
     return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    """把可能是 None 的映射归一成 dict（cache 数据里字段缺失与 None 都算"没有"）。"""
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    """把可能是 None 的序列归一成 list。
+
+    ⚠️ 不只认 `list`：cache 里这些字段可能是 tuple 或任意可迭代容器，
+    旧实现用 `value or ()` 接受全部有值容器，这里保持同口径。
+    """
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    if isinstance(value, (tuple, set, frozenset)):
+        return list(value)
+    return []
+
+
+def _is_reviewed(
+    progress_record: dict[str, Any] | None,
+) -> bool:
+    """已复盘判定：`conclusion_review.reviewed_at` 存在**且**顶层 `root_causes` 非空。"""
+    review = _as_dict(_as_dict(progress_record).get("conclusion_review"))
+    if not review.get("reviewed_at"):
+        return False
+    return bool(_as_dict(progress_record).get("root_causes"))
+
+
+def _diffs_of(task_data: dict[str, Any]) -> tuple[str, ...]:
+    """该单所有 commit 的非空 diff。"""
+    commits = _as_list(_as_dict(task_data.get("development")).get("commits"))
+    return tuple(str(c.get("diff") or "") for c in commits if c.get("diff"))
+
+
+def _opt_str(value: Any) -> str:
+    """取 str 字段，None / 空都归一成空串（cache 里字段可能缺失）。"""
+    return str(value or "")
+
+
 def candidate_from_task(
     task_data: dict[str, Any],
     progress_record: dict[str, Any] | None = None,
@@ -108,18 +149,14 @@ def candidate_from_task(
     已复盘判定沿用 progress 记录真实结构：conclusion_review.reviewed_at
     存在且顶层 root_causes 非空。
     """
-    commits = (task_data.get("development") or {}).get("commits") or []
-    diffs = tuple(str(c.get("diff") or "") for c in commits if c.get("diff"))
-    review = (progress_record or {}).get("conclusion_review") or {}
-    reviewed = bool(review.get("reviewed_at")) and bool((progress_record or {}).get("root_causes"))
     return TaskCandidate(
         task_id=int(task_data.get("task_id", 0) or 0),
-        title=str(task_data.get("title") or ""),
-        description=str(task_data.get("description") or ""),
-        diffs=diffs,
-        related_task_nos=tuple(str(x) for x in (task_data.get("related_task_nos") or ())),
-        has_reviewed_conclusion=reviewed,
-        created_date=str(task_data.get("create_time") or ""),
+        title=_opt_str(task_data.get("title")),
+        description=_opt_str(task_data.get("description")),
+        diffs=_diffs_of(task_data),
+        related_task_nos=tuple(str(x) for x in _as_list(task_data.get("related_task_nos"))),
+        has_reviewed_conclusion=_is_reviewed(progress_record),
+        created_date=_opt_str(task_data.get("create_time")),
         issue_no=issue_no,
     )
 
@@ -135,6 +172,59 @@ class DuplicateDetector:
             return a.task_id if a.created_date < b.created_date else b.task_id
         return min(a.task_id, b.task_id)
 
+    def _issue_no_pair(
+        self, target: TaskCandidate, other: TaskCandidate, match: _Match
+    ) -> RelatedPair | None:
+        """第〇层确定性关联的可复用对；不构成可复用时返回 None。
+
+        主单须已有复审结论且不是 target 自己。
+        """
+        if not other.has_reviewed_conclusion:
+            return None
+        if self.resolve_master(target, other) != other.task_id:
+            return None
+        return self._pair(target, match, other.task_id)
+
+    def _classify_candidate(
+        self, target: TaskCandidate, other: TaskCandidate
+    ) -> tuple[RelatedPair | None, _Match | None]:
+        """对单个候选做一次 `_match`，返回 `(第〇层可复用对, 内容层候选 match)`。
+
+        两者互斥：第〇层命中时内容层为 None（确定性关联不参与 best 竞争）。
+        """
+        if other.task_id == target.task_id:
+            return None, None
+        match = self._match(target, other)
+        if match is None:
+            return None, None
+        if match.source == "issue_no":
+            return self._issue_no_pair(target, other, match), None
+        return None, match
+
+    @staticmethod
+    def _better(current: _Match | None, candidate: _Match | None) -> _Match | None:
+        """内容层 best 竞争：rank 更高者胜；候选为 None 时保留当前。"""
+        if candidate is None:
+            return current
+        if current is None:
+            return candidate
+        return candidate if candidate.rank() > current.rank() else current
+
+    def _best_content_match(
+        self, target: TaskCandidate, candidates: Sequence[TaskCandidate]
+    ) -> tuple[RelatedPair | None, _Match | None]:
+        """一趟扫描同时得到 `(第〇层可复用对, 内容层最佳 match)`。
+
+        第〇层命中即终止（确定性关联优先于内容层比较）。
+        """
+        best: _Match | None = None
+        for c in candidates:
+            pair, match = self._classify_candidate(target, c)
+            if pair is not None:
+                return pair, None
+            best = self._better(best, match)
+        return None, best
+
     def find_related(
         self, target: TaskCandidate, candidates: Sequence[TaskCandidate]
     ) -> RelatedPair | None:
@@ -143,26 +233,73 @@ class DuplicateDetector:
         target 自身为主单（对方均无可复用结论）时返回 None——此时应正常
         走复盘流程，其结论将作为后续关联单的复用来源。
         """
-        best: _Match | None = None
-        for c in candidates:
-            if c.task_id == target.task_id:
-                continue
-            m = self._match(target, c)
-            if m is None:
-                continue
-            if m.source == "issue_no":
-                # 第〇层确定性关联：主单须已有复审结论且不是 target 自己
-                if c.has_reviewed_conclusion and self.resolve_master(target, c) == c.task_id:
-                    return self._pair(target, m, c.task_id)
-                continue
-            if best is None or m.rank() > best.rank():
-                best = m
+        pair, best = self._best_content_match(target, candidates)
+        if pair is not None:
+            return pair
         if best is None:
             return None
         master_id = self.resolve_master(target, best.other)
         if master_id == target.task_id:
             return None
         return self._pair(target, best, master_id)
+
+    def _issue_no_group_pairs(
+        self, members: list[TaskCandidate]
+    ) -> tuple[list[RelatedPair], set[int]]:
+        """一个 issue_no 组内的配对（主从判定）。
+
+        返回 `(pairs, covered_ids)`。组内无已复盘主单时返回 `([], set())`
+        ——无可复用结论，这些单应留到内容层继续扫描。
+        """
+        if len(members) < 2:
+            return [], set()
+        # 主从排序：已复盘优先 -> created_date 更早 -> task_id 更小
+        ordered = sorted(
+            members,
+            key=lambda x: (not x.has_reviewed_conclusion, x.created_date, x.task_id),
+        )
+        master = ordered[0]
+        if not master.has_reviewed_conclusion:
+            return [], set()
+        deterministic = _Match(
+            other=master,
+            title_sim=1.0,
+            desc_sim=1.0,
+            diff_sim=1.0,
+            verdict="strong",
+            source="issue_no",
+        )
+        pairs = [self._pair(m, deterministic, master.task_id) for m in ordered[1:]]
+        return pairs, {m.task_id for m in members}
+
+    def _ordered_pair(self, a: TaskCandidate, b: TaskCandidate, match: _Match) -> RelatedPair:
+        """按主从规则把 (a, b) 归一成 `RelatedPair`（slave 为从句单）。"""
+        master, slave = (a, b) if self.resolve_master(a, b) == a.task_id else (b, a)
+        return self._pair(slave, match, master.task_id)
+
+    def _content_layer_pairs(self, rest: Sequence[TaskCandidate]) -> list[RelatedPair]:
+        """内容相似度层：剩余单两两扫描，按主从方向生成配对。"""
+        pairs: list[RelatedPair] = []
+        for i, a in enumerate(rest):
+            for b in rest[i + 1 :]:
+                m = self._match(a, b)
+                if m is None or m.source == "issue_no":
+                    # issue 层配对已在前段完整处理（含组内无已复盘主单
+                    # 时不生成配对的语义），此处不再二次命中
+                    continue
+                pairs.append(self._ordered_pair(a, b, m))
+        return pairs
+
+    @staticmethod
+    def _group_by_issue(
+        candidates: Sequence[TaskCandidate],
+    ) -> dict[str, list[TaskCandidate]]:
+        """按 issue_no 分组；无 issue_no 的单不进任何组（留给内容层）。"""
+        by_issue: dict[str, list[TaskCandidate]] = defaultdict(list)
+        for c in candidates:
+            if c.issue_no:
+                by_issue[c.issue_no].append(c)
+        return dict(by_issue)
 
     def find_all_pairs(self, candidates: Sequence[TaskCandidate]) -> list[RelatedPair]:
         """全量扫描：issue no 组配对（主从判定）+ 剩余单内容层两两扫描。
@@ -173,45 +310,52 @@ class DuplicateDetector:
         """
         pairs: list[RelatedPair] = []
         covered: set[int] = set()
-
-        by_issue: dict[str, list[TaskCandidate]] = defaultdict(list)
-        for c in candidates:
-            if c.issue_no:
-                by_issue[c.issue_no].append(c)
-        for members in by_issue.values():
-            if len(members) < 2:
-                continue
-            ordered = sorted(
-                members,
-                key=lambda x: (not x.has_reviewed_conclusion, x.created_date, x.task_id),
-            )
-            master = ordered[0]
-            if not master.has_reviewed_conclusion:
-                continue  # 组内无已复盘单，无可复用
-            covered.update(m.task_id for m in members)
-            deterministic = _Match(
-                other=master,
-                title_sim=1.0,
-                desc_sim=1.0,
-                diff_sim=1.0,
-                verdict="strong",
-                source="issue_no",
-            )
-            pairs.extend(self._pair(m, deterministic, master.task_id) for m in ordered[1:])
-
+        for members in self._group_by_issue(candidates).values():
+            group_pairs, group_covered = self._issue_no_group_pairs(members)
+            pairs.extend(group_pairs)
+            covered.update(group_covered)
         rest = [c for c in candidates if c.task_id not in covered]
-        for i, a in enumerate(rest):
-            for b in rest[i + 1 :]:
-                m = self._match(a, b)
-                if m is None or m.source == "issue_no":
-                    # issue 层配对已在前段完整处理（含组内无已复盘主单
-                    # 时不生成配对的语义），此处不再二次命中
-                    continue
-                master_id = self.resolve_master(a, b)
-                master = a if master_id == a.task_id else b
-                slave = b if master_id == a.task_id else a
-                pairs.append(self._pair(slave, m, master.task_id))
+        pairs.extend(self._content_layer_pairs(rest))
         return pairs
+
+    @staticmethod
+    def _verdict_source(explicit: bool, desc_sim: float, diff_sim: float) -> tuple[str, str]:
+        """判定 (verdict, source)：显式关系最优先，其次描述/ diff 强佐证，余为 borderline。"""
+        if explicit:
+            return "strong", "explicit"
+        if desc_sim >= STRONG_DESC_SIM or diff_sim >= STRONG_DIFF_SIM:
+            return "strong", "content"
+        return "borderline", "content"
+
+    @staticmethod
+    def _is_explicit(a: TaskCandidate, b: TaskCandidate) -> bool:
+        """显式关系层：任一方的 related_task_nos 点名了对方 task_id。"""
+        return str(b.task_id) in a.related_task_nos or str(a.task_id) in b.related_task_nos
+
+    @staticmethod
+    def _diff_similarity(a: TaskCandidate, b: TaskCandidate) -> float:
+        """diff 相似度；diff 强佐证须双方均有 diff（单边无 diff 不构成佐证）。"""
+        if not (a.diffs and b.diffs):
+            return 0.0
+        return _similarity("\n".join(a.diffs), "\n".join(b.diffs))
+
+    @staticmethod
+    def _title_similarity(a: TaskCandidate, b: TaskCandidate) -> float:
+        return _similarity(_normalize(a.title), _normalize(b.title))
+
+    @staticmethod
+    def _desc_similarity(a: TaskCandidate, b: TaskCandidate) -> float:
+        return _similarity(
+            _normalize(a.description)[:_DESC_SLICE], _normalize(b.description)[:_DESC_SLICE]
+        )
+
+    @staticmethod
+    def _passes_threshold(explicit: bool, t_sim: float, d_sim: float) -> bool:
+        """内容层门槛：非显式关系要求标题过 TITLE_SIM_THRESHOLD，且标题/描述至少一个
+        过 PAIR_SIM_THRESHOLD。"""
+        if not explicit and t_sim < TITLE_SIM_THRESHOLD:
+            return False
+        return max(t_sim, d_sim) >= PAIR_SIM_THRESHOLD
 
     def _match(self, a: TaskCandidate, b: TaskCandidate) -> _Match | None:
         """两单关联判定（不含主从方向）。"""
@@ -225,23 +369,13 @@ class DuplicateDetector:
                 verdict="strong",
                 source="issue_no",
             )
-        explicit = str(b.task_id) in a.related_task_nos or str(a.task_id) in b.related_task_nos
-        t_sim = _similarity(_normalize(a.title), _normalize(b.title))
-        if not explicit and t_sim < TITLE_SIM_THRESHOLD:
+        explicit = self._is_explicit(a, b)
+        t_sim = self._title_similarity(a, b)
+        d_sim = self._desc_similarity(a, b)
+        if not self._passes_threshold(explicit, t_sim, d_sim):
             return None
-        d_sim = _similarity(
-            _normalize(a.description)[:_DESC_SLICE], _normalize(b.description)[:_DESC_SLICE]
-        )
-        if max(t_sim, d_sim) < PAIR_SIM_THRESHOLD:
-            return None
-        # diff 强佐证须双方均有 diff：单边无 diff（如样例对 B 单）不构成佐证
-        f_sim = _similarity("\n".join(a.diffs), "\n".join(b.diffs)) if a.diffs and b.diffs else 0.0
-        if explicit:
-            verdict, source = "strong", "explicit"
-        elif d_sim >= STRONG_DESC_SIM or f_sim >= STRONG_DIFF_SIM:
-            verdict, source = "strong", "content"
-        else:
-            verdict, source = "borderline", "content"
+        f_sim = self._diff_similarity(a, b)
+        verdict, source = self._verdict_source(explicit, d_sim, f_sim)
         return _Match(
             other=b,
             title_sim=t_sim,
