@@ -9,23 +9,26 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **14** |
-| 涉及文件 | **9** |
+| 超标函数（CCN > 5） | **8** |
+| 涉及文件 | **6** |
 | `src/` | **0（已清零）** |
-| `scripts/` | 14 个函数 / 9 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 0 / 9 |
+| `scripts/` | 8 个函数 / 6 个文件（**全部无测试**，按用户裁决留到最后） |
+| 有测试保护的文件 | 0 / 6 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **106 个文件**（76 个源文件 + 1 个测试文件 +
-> 20 个 `scripts/` 脚本，共 348 个函数归零）。**`src/` 从约 200 个降到 0，完成度 100%。**
-> 累计超额量从 417 降到 **45**（消掉 89%）。
+> 起点是 331 个函数 / 112 个文件。已清零 **109 个文件**（76 个源文件 + 1 个测试文件 +
+> 23 个 `scripts/` 脚本，共 354 个函数归零）。**`src/` 从约 200 个降到 0，完成度 100%。**
+> 累计超额量从 417 降到 **18**（消掉 96%）。
 
-### 下一步目标（`scripts/`，按超额总量 Σ(CCN−5) 降序）
+### 下一步目标（`scripts/`，剩余全部）
 
-| 文件 | 函数数 | 最大 CCN | 超额 |
+| 文件 | 函数 | 超标函数 | 超额 |
 |---|---|---|---|
-| `scripts/run_sample_analysis.py` | 2 | 10 | 10 |
-| `scripts/generate_image_evidence.py` | 2 | 10 | 10 |
-| `scripts/rerun_deep_analysis.py` | 2 | 9 | 9 |
+| `scripts/run_sample_parallel.py` | — | `run_all` 10 | 5 |
+| `scripts/rerun_deep_analysis.py` | — | `_rerun_one` 9、`load_task_from_cache` 6 | 5 |
+| `scripts/rerun_improvements.py` | — | `main` 8 | 3 |
+| `scripts/strict_check.py` | — | `main` 7 | 2 |
+| `scripts/run_deep_analysis.py` | — | `_pending_urids` 6、`main` 6 | 2 |
+| `scripts/gen_sample_fixtures.py` | — | `generate` 6 | 1 |
 
 > ✅ 2026-10-25 批次 34：**两个最大的脚本清零**（6→0、7→0，共 13 个函数），
 > 超额量 183 消掉。`generate_client_report.py` 的最大 CCN 从 **51** 降到无超标，
@@ -263,6 +266,55 @@
 | 2026-10-25 | P2-a(41-42) | `scripts/rerun_violations.py` 3 函数（**15**、10、6）+ `scripts/restore_revoked_for_rerun.py` 1 函数（**15**）+ `scripts/generate_report.py` 3 函数（**13**、9、9）→ **全 0**；分别对跑：真实 181 progress + 伪造缓存命中 43 行、合成目录 13×5 形态 88 行、真实 181 progress **2780 行**（含 xlsx 逐单元格样式比对 + 空数据边界）；超标函数 30 → **23**，文件 16 → **13**，超额量消掉 42 |
 | 2026-10-25 | P2-a(43) | `scripts/verify_delivery.py` 2 函数（**13**、10）+ `scripts/check_secret_tool_consistency.py` 1 函数（**15**）→ **全 0**；前者 122 行逐位一致（11 种 `--check` 分支含空扫描假绿 + 10 种 A1–A6 判定组合），后者 **711 行**逐位一致（`pin×installed×baseline` 全 64 组合 + exe 缺失 + quiet）；超标函数 23 → **20**，文件 13 → **11**，超额量消掉 23。**同时记账一处既有缺陷**：`verify_delivery.py` 真实运行本来就在红（`build_delivery_tree` 报 45 条"未知真实单号"，`CHANGELOG.md` 与 `data/standards/online-source/docs/106581.md` 里的单号不在 `TICKET_MAP`），与本批无关，已登记待办
 | 2026-10-25 | P2-a(44) | `scripts/reanalyze_with_images.py` 3 函数（**13**、7、7）+ `scripts/fetch_standards_online.py` 3 函数（9、8、7）→ **全 0**；前者 219 行逐位一致（13 种 JSON 解析输入 + 14 种单篇场景 + 7 种 main 场景），后者 130 行逐位一致（9 种令牌输入 + 4 组树 + 6 种拉取场景）；超标函数 20 → **14**，文件 11 → **9**，超额量消掉 21
+| 2026-10-25 | P2-a(45) | `scripts/resolve_cos_images.py` 2 函数（**11**、10）+ `scripts/run_sample_analysis.py` 2 函数（10、9）+ `scripts/generate_image_evidence.py` 2 函数（10、7）→ **全 0**；分别 128 / 28 / 65 行逐位一致（后者显式断言落盘字典**键顺序**，前者用假 httpx 覆盖 10 种下载场景，末者覆盖"有缓存且无占位符必须走缓存分支返回 True"）；超标函数 14 → **8**，文件 9 → **6**，超额量消掉 27
+
+### 经验：`**dict` 展开会改变 JSON 落盘字段顺序
+
+`run_sample_analysis._record` 原本 12 个字段按固定顺序写。我把 `labels`/`root_causes`/
+`violations`/`improvements`/`standard_matches` 五个 `or []` 合成一个 `_record_lists`
+并用 `**` 展开，结果 `code_change_analysis` 从第 10 位跑到了第 12 位——**JSON 文件的
+键顺序变了**。字段集合完全一样，但落盘内容不一样。
+
+改成两段展开（`_record_lists` 前 3 个 → 字面量 `code_change_analysis` → `_record_tail`
+后 2 个）才保住原顺序，并把完整键序列写进 docstring。
+
+⇒ **`**` 展开前先确认插入位置。**"字段集合一样"不等于"落盘内容一样"。
+验证手段：对跑时不能只比 `json.loads(a) == json.loads(b)`（dict 比较忽略顺序），
+要么比 `list(d.keys())`，要么比**原始文本**。
+
+### 经验：连写 N 次 `x or 默认值` 就是 N 分 CCN
+
+`run_sample_analysis._record` 里 7 个字段各写一次 `result.x or []` / `or {}`，
+直接吃掉 7 分。抽成泛型辅助：
+
+```python
+_T = TypeVar("_T")
+
+def _or_default(value: _T | None, default: _T) -> _T:
+    return value or default
+```
+
+之后每个字段只剩一次调用（不占分）。
+
+这是"抽出去就减分"的**正面**例子。对比批次 41 的 `_classify`：那里的两个相邻
+`if x is None` 必须**合并成一个单点入口**才减分，单纯外移不减分。差别在于
+**「判断」有没有跟着搬走**——`or` 是一个决策点，把它搬进辅助函数，调用点就不再分叉。
+
+补充：用 `object` 当返回类型会让 mypy 把整条下游类型链污染成 `object`
+（`task_data.get()` 全报 `attr-defined`）。必须用 `TypeVar`。
+
+### 经验：`pool.map` 传额外参数用 `functools.partial`，不要用 `lambda`
+
+`resolve_cos_images.download_images` 里 `_download` 原本是内嵌闭包（直接读外层
+`timeout`）。抽成模块级 `_download_one(task, timeout)` 后，`pool.map` 需要绑定 `timeout`：
+
+- `lambda t: _download_one(t, timeout)` → ruff `E731`（不要给 lambda 赋值），而且
+  在函数内定义闭包本身也是一个决策点。
+- `functools.partial(_download_one, timeout=timeout)` → 干净，且调用协议一致
+  （同样只接收一个 `task` 参数）。
+
+⇒ 抽闭包为模块级函数时，**捕获的自由变量就是那几个额外参数**，用 `partial` 绑定。
+
 
 ### 经验：带时间戳的产物，对跑时每个场景必须用干净目录
 
