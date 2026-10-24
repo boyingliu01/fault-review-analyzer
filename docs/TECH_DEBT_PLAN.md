@@ -9,20 +9,19 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **113** |
-| 涉及文件 | **45** |
-| `src/` | **40 个函数 / 16 个文件** |
+| 超标函数（CCN > 5） | **109** |
+| 涉及文件 | **44** |
+| `src/` | **36 个函数 / 15 个文件** |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 13 / 45 |
+| 有测试保护的文件 | 12 / 44 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **68 个文件**（60 个源文件 + 1 个测试文件，
-> 共 218 个函数归零）。
+> 起点是 331 个函数 / 112 个文件。已清零 **69 个文件**（61 个源文件 + 1 个测试文件，
+> 共 222 个函数归零）。
 
 ### 下一步目标（按超标量降序，`src/` 优先）
 
 | 文件 | 函数数 | 最大 CCN |
 |---|---|---|
-| `src/embedding/generator.py` | 4 | 28 |
 | `src/analyzer/requirement_context.py` | 1 | 27 |
 | `src/preprocessor/processor.py` | 1 | 24 |
 | `src/api/routes/reviews.py` | 4 | 22 |
@@ -39,6 +38,9 @@
 | `src/cli/commands/recurrence.py` | 1 | 9 |
 | `src/api/routes/reports.py` | 1 | 7 |
 
+> ✅ 2026-10-25：`src/embedding/generator.py` 已清零（4 → 0，最重 `embed_batch` CCN 28）。
+> 合并了 3 处逐字重复的实现（`embed_batch` 的有/无缓存双分支、`_local_embed_*` 里两份
+> SHA256 向量化、两处 `except` 造异常），覆盖 92.29% → **92.42%**。
 > ✅ 2026-10-25：`src/ui/streamlit_app.py` 已清零（13 → 0，最重 `_render_single_detail`
 > **CCN 69 / 187 行**，是 `src/` 里最大的超标函数）。**`src/ui/` 至此全部达标。**
 > ✅ 2026-10-24：`src/analyzer/image_evidence.py` 已清零（4 → 0，最重 `get_image_evidence` CCN 11）。
@@ -212,6 +214,32 @@
 | 2026-10-24 | P2-a(22) | `src/analyzer/image_evidence.py` 4 函数（11/9/9/6）+ `src/analyzer/review/base.py` 4 函数（11/10/8/8）→ 0；94 条对跑逐字节一致；覆盖率 92.18% → **92.26%** |
 | 2026-10-24 | P2-a(23) | `src/analysis/code_change_analyzer.py` 4 函数（13/10/6/6）+ `src/cli/review_entry.py` 4 函数（13/10/7/6）→ 0；71 条对跑逐字节一致（CLI 端比退出码+控制台全文）；覆盖率 92.26% → **92.29%** |
 | 2026-10-25 | P2-a(24) | `src/ui/streamlit_app.py` 13 函数（**69**/19/13/12/9/8/8/7/7/7/7/6/6）→ 0；70 场景 519 行 `st.*` 调用序列完全一致；**`src/ui/` 全部达标**；覆盖率 92.29% 持平 |
+| 2026-10-25 | P2-a(25) | `src/embedding/generator.py` 4 函数（28/14/7/6）→ 0；391 行对跑完全一致（比真值+缓存键+熔断/限流计数+异常上下文+发出请求）；合并 3 处逐字重复实现；覆盖率 92.29% → **92.42%** |
+
+### 经验：两个 `except` 块长得一样，不代表它们做的打点一样
+
+`embed_text` 与 `_embed_batch_internal` 的 `except` 块看起来同构，但前者在失败时调
+`self._rate_limiter.record_failure()`，后者**不调**。把它们合并成一个公共的
+"造异常 + 打点"函数，会给批量路径凭空多记一次限流失败 —— 而这是可观测的行为
+（限流器的自适应窗口会被错误地收窄）。
+
+最后只共享了"造 `EmbeddingError`"那一步（纯函数、无副作用），打点顺序仍留在各自的
+`except` 里。对跑为此专门加 `batch/remote-err` 用例，比 `limiter` 的
+`acquire/success/failure` 三个计数，确认批量失败后仍是 `(0, 0, 0)`。
+
+**判据**：抽公共 `except` 时，先列出每个块的**副作用清单**（计数器、日志、缓存、
+状态迁移），只有副作用完全一致才能合并；"造异常"通常可以单独抽，因为它是纯的。
+
+### 经验：自检断言本身也会骗人
+
+对跑脚本里写了 `assert any("EXC EmbeddingError" in ln for ln in OUT)`，当场失败。
+第一反应是"代码没走到类型化失败分支"，于是去翻实现 —— 实际是断言写错了：
+`log()` 把每个参数**单独 repr** 后空格相连，输出形如
+`'EXC' 'EmbeddingError' '向量化失败: RuntimeError'`，串里根本没有连续子串
+`EXC EmbeddingError`。
+
+正确顺序是：自检失败时**先打印 OUT 再看**，不要先改被测代码。这次差一点就去
+"修"一个根本没坏的分支。
 
 ### 经验：抽函数时把"防御性检查"一起挪位 = 行为变更（第 2 次）
 

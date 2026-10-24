@@ -4,6 +4,72 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.34] - 2026-10-25
+
+### Changed — 技术债清理：`embedding/generator.py` 的 4 个超标函数降到 CCN ≤ 5
+
+`src/embedding/generator.py` 4 → **0**（最重 `embed_batch` CCN 28）。
+技术债基线 113 函数 / 45 文件 → **109 函数 / 44 文件**，`src/` 40 → **36**。
+
+| 超标函数 | 原 CCN | 拆分去向 |
+|---|---|---|
+| `embed_batch` | 28 | `_split_cached`（三分类：空文本/命中/未命中）/ `_embed_uncached`（按 provider 分派）/ `_fill_one_by_one`（视觉模型逐条）/ 模块级 `_compact` / `_fill` |
+| `embed_text` | 14 | `_cache_hit_or_validate` / `_guarded_single_call` / `_single_remote_call`（视觉 vs 通用分派）/ `_store_and_return` / 模块级 `_raise_translated` |
+| `_local_embed_single` | 7 | 模块级 `_hash_vector`（与 `_local_embed_batch` 内那份**逐字重复**的实现合并） |
+| `_get_client` | 6 | 模块级 `_OPENAI_COMPATIBLE_PROVIDERS` 常量 / `_ZHIPU_BASE_URL` 常量 / `_make_openai_client` |
+
+顺带消掉的三处重复形状（这才是真正的降 CCN 收益点）：
+
+- `embed_batch` 前半段"有缓存 / 无缓存"两个分支除了 `self._cache.get(text)`
+  之外**逐字相同**，合并成 `_split_cached` 后 `self._cache is not None` 这个判断
+  从 6 处降到 2 处（`_cached` / `_store` 各一处）。
+- `_local_embed_single` 与 `_local_embed_batch` 里的 SHA256 向量化是**同一段代码写了两遍**
+  （一处闭包 `text_to_vector`、一处循环体），合并成模块级 `_hash_vector`。
+- `embed_text` 与 `_embed_batch_internal` 的 `except` 块形状相同，抽出 `_embedding_error`
+  只负责造异常，**打点顺序仍留在各自的 except 里**（两者对 `rate_limiter.record_failure()`
+  的处理不同，见下）。
+
+### 等价性对跑
+
+391 行输出，新旧版本 `Compare-Object` **完全一致**。判据逐条比：
+
+- 返回值本身
+- 缓存键集合（`LRUEmbeddingCache._cache` 的 keys）
+- 熔断器 `record_success` 次数 / `record_failure` 记录的异常类型序列
+- 限流器 `acquire` / `record_success` / `record_failure` 计数
+- 抛出的异常类型 + `.context` 键值 + `.__cause__` 类型
+- 实际发出的 HTTP 请求（url / payload / headers / timeout）
+
+覆盖 5 个 provider × 3 种文本（空串/纯空白/正常）、4 个 provider × 5 种批量
+（空列表/全空/正常/混合/单元素）、缓存开关、熔断打开、远程 RuntimeError、
+远程 ValueError、client 造不出来、sentence-transformers 单条与批量、
+zhipu 固定 base_url、火山视觉 base_url 的四种形态与 HTTP 404、`close()` 幂等、
+`get_dimension` / `cosine_similarity` / `embed_tasks`。
+
+### 🔴 记录：`embed_text` 与 `_embed_batch_internal` 的失败打点**不是**同一套
+
+两者 `except` 块看起来一样，但 `embed_text` 在失败时调
+`self._rate_limiter.record_failure()`，而 `_embed_batch_internal` **不调**。
+所以只共享了"造异常"那一步，没把打点一起收进公共函数 —— 否则会给批量路径
+凭空多记一次限流失败，那是行为变更。对跑里 `batch/remote-err` 用例专门比了
+`limiter` 的三个计数，确认批量失败后限流器状态还是 `(0, 0, 0)`。
+
+### 记录的其他坑
+
+- **块替换又吃掉了一个 `def` 行（第 5 次）**：补 `_raise_translated` 时
+  `old_string` 用的是 `def _compact(...)` 那一行，`new_string` 却没把它写回去，
+  `_compact` 只剩函数体、注释悬空。`ruff check` 立刻报 `F821 Undefined name`
+  才被发现。这次是按"块替换后立刻 lint"的纪律抓到，没有流到测试阶段。
+- **`Callable` 只用于注解**：写进 `from collections.abc import Callable` 会触发
+  `TC003`（应移入 type-checking 块）。移进已有的 `TYPE_CHECKING` 块即可。
+- **`_make_openai_client` 的 `base_url` 必须允许 `None`**：`self.base_url` 的类型是
+  `str | None`，改动前是直接透传给 `AsyncOpenAI(base_url=...)` 的。收紧成 `str`
+  会让 mypy 报 `arg-type` —— 而这个 `None` 是真实可能出现的（配置没给 base_url）。
+- **对跑脚本的自检断言写错了格式**：`log()` 把每个参数单独 `repr` 后空格相连，
+  所以输出是 `'EXC' 'EmbeddingError' '...'`，而我按 `EXC EmbeddingError` 去查，
+  断言失败。**教训：自检断言本身也会骗人** —— 当时第一反应是"代码没走到那条分支"，
+  实际是断言写错。后来改成先打印 OUT 再看，才发现分支走了。
+
 ## [0.10.33] - 2026-10-25
 
 ### Changed — 技术债清理：`streamlit_app.py` 的 13 个超标函数全部降到 CCN ≤ 5
