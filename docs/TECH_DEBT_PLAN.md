@@ -9,24 +9,25 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **142** |
-| 涉及文件 | **50** |
-| `src/` | **69 个函数 / 21 个文件** |
+| 超标函数（CCN > 5） | **134** |
+| 涉及文件 | **48** |
+| `src/` | **61 个函数 / 19 个文件** |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 21 / 50 |
+| 有测试保护的文件 | 16 / 48 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **63 个文件**（55 个源文件 + 1 个测试文件，
-> 共 189 个函数归零）。
+> 起点是 331 个函数 / 112 个文件。已清零 **65 个文件**（57 个源文件 + 1 个测试文件，
+> 共 197 个函数归零）。
 
 ### 下一步目标（按超标量降序，`src/` 优先）
 
 | 文件 | 函数数 | 最大 CCN |
 |---|---|---|
 | `src/ui/streamlit_app.py` | 13 | 69（`_render_single_detail`） |
-| `src/analyzer/image_evidence.py` | 4 | 11 |
-| `src/analyzer/review/base.py` | 4 | 11 |
 | `src/analysis/code_change_analyzer.py` | 4 | 13 |
 | `src/cli/review_entry.py` | 4 | 13 |
+
+> ✅ 2026-10-24：`src/analyzer/image_evidence.py` 已清零（4 → 0，最重 `get_image_evidence` CCN 11）。
+> ✅ 2026-10-24：`src/analyzer/review/base.py` 已清零（4 → 0，最重 `_review_candidate` CCN 11）。
 
 > ✅ 2026-10-24：`src/cli/commands/analyze.py` 已清零（5 → 0，最重 `_save_cluster_report` CCN 17）。
 > ✅ 2026-10-24：`src/feedback/recurrence_detector.py` 已清零（6 → 0，最重 `detect` CCN 12）。
@@ -193,6 +194,40 @@
 | 2026-10-24 | P2-a(19) | `src/ui/review_data.py` 7 函数（12/10/8/6/6/6/6）→ 0；53 条对跑**抓到 3 处差异**（1 处必须回退、1 处必须修、1 处差点改错）；覆盖率 92.17% 持平 |
 | 2026-10-24 | P2-a(20) | `src/feedback/recurrence_detector.py` 6 函数（12/11/9/8/6/6）→ 0；92 条对跑一致；**含顺序不变性**（issue #38）；覆盖率 92.17% → **92.18%** |
 | 2026-10-24 | P2-a(21) | `src/cli/commands/analyze.py` 5 函数（17/15/9/6/6）→ 0；60 条对跑比**退出码+控制台全文+落盘内容**一致；覆盖率 92.18% 持平 |
+| 2026-10-24 | P2-a(22) | `src/analyzer/image_evidence.py` 4 函数（11/9/9/6）+ `src/analyzer/review/base.py` 4 函数（11/10/8/8）→ 0；94 条对跑逐字节一致；覆盖率 92.18% → **92.26%** |
+
+### 经验：等价性对跑脚本自己也要有"不许空输出"自检
+
+`image_evidence.py` 这轮第一版脚本给出 **31 条"一致"结果，几乎全是假的**：
+
+我把占位符夹具写成 `https://x/cos-devspace/task/T1/UUIDAAA/a.png`，而
+`_PLACEHOLDER_RE` 只认 `${tenantCosEndpoint}` 与 `https://dev.iwhalecloud.com` 两种前缀。
+于是 `extract_image_refs` 全程返回 `[]`，`download_images` 一进去就 `return []`，
+视觉读图一次都没调用 —— **下载/读图/缓存整条链路根本没被执行**，而那些
+"两边都返回空列表"当然是"一致"的。
+
+唯一的线索是 `### TOTAL_LINES` 只有 31，而用例清单写着 60 多条。
+
+判据：**对跑脚本要在加载被测模块之后、跑用例之前，先打印并断言夹具真的生效**
+（这里用 `assert extract_image_refs(PH)` 加一行 `httpx.AsyncClient is FakeClient`）。
+这类断言不验证业务，只验证"我测的东西真的是我要测的那个"。
+
+### 经验：重构时"收口两条分支"最容易改掉隐含判据
+
+`download_images` 旧代码两条分支都 `paths.append(dest)`，看着可以合成一条：
+
+```python
+if not (dest.exists() and dest.stat().st_size > 0):
+    await self._download_one(...)
+if dest.exists():          # ← 错
+    paths.append(dest)
+```
+
+差别在**零字节文件**：旧实现只把"存在**且非空**"算作可用，把空文件当作下载失败。
+改成 `exists()` 后，一次写到一半被中断的下载会被当成成功，交给视觉模型读一个空文件。
+
+判据：**"两个分支能合并"只是表象，先逐字对比两边的判断条件**，再决定合并成什么。
+现在两边共用 `_usable(path) = path.exists() and path.stat().st_size > 0`，判据只有一份。
 
 ### 经验：降 CCN 的真正收益点是"消掉重复形状"，不是"切小函数"
 
