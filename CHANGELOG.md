@@ -4,6 +4,194 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.21] - 2026-10-23
+
+### refactor(src): `analysis/improvement_recommender.py` 8 个超标函数全部归零
+
+| 函数 | 清理前 | 现状 |
+|---|---|---|
+| `evidence_override_category` | CCN 27 | 0 |
+| `regenerate_improvements` | CCN 22 | 0 |
+| `_categorize_root_cause` | CCN 15 | 0 |
+| `_label_name_to_internal` | CCN 11 | 0 |
+| `_coalesce_llm_measure` | CCN 11 | 0 |
+| `_merge_duplicate_measures` | CCN 10 | 0 |
+| `_build_db_measure_detail` | CCN 10 | 0 |
+| `_generate_measure_for_root_cause` | CCN 9 | 0 |
+
+### 两个 if/elif 长链改成**数据表**
+
+`_categorize_root_cause`（7 分支）与 `_label_name_to_internal`（6 分支）是同一形状：
+按顺序匹配关键词、命中即返回。改成模块级元组表：
+
+```python
+_FALLBACK_CATEGORY_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("性能", "数据库", "sql", "索引", "全表扫描", "慢查询"), "性能/数据库类"),
+    ...
+)
+```
+
+⚠️ **表的顺序就是语义**。这里有个真实的历史缺陷作为反例：
+「需求类」曾经排在「性能/数据库类」之前，导致"SQL 性能"被错归需求类
+（issue 12028333 被配了"需求评审 checklist"）。所以表上写了注释钉死这个约束。
+
+### 🔴 差点把"违规证据"整段静默丢掉（本轮最险的一处）
+
+拆 `_collect_specific_categories` 时我顺手把 violations 分支也写成了
+`self._override_category_of(self._violation_to_internal(v))`，看着很对称，实际是错的：
+
+- `_std_category_to_internal` 是**英文 → 中文**的映射（`"security"` → `"违规类"`）
+- `_violation_to_internal` 返回的**已经是中文类目**
+- 再喂一遍英文映射表 ⇒ 查不到 ⇒ 返回 `None` ⇒ **全部违规证据被静默丢弃**
+
+后果不是崩溃，而是 `evidence_override_category` 对含违规证据的单据返回 `None`，
+静默退化成关键词兜底——"看起来跑完了"。已拆成独立的
+`_violation_override_of`，并在 docstring 里写明这两个函数的返回值坐标不同。
+
+> 这是本会话"合并两个长得像的函数"第 5 次踩坑。判据仍然是同一条：
+> **先找不对称点，再动手**。
+
+### 🟡 保留的既有行为
+
+`_build_db_measure_detail` 里 `category_counts.get(c, 0) > 0` 在值非数字时会抛
+`TypeError`。原样保留（既有行为，不在本轮范围），只把它抽成 `_has_index_action`。
+
+### 等价比对（155 行输出，完全一致）
+
+覆盖 8 个目标函数 + `_sort_by_priority` / `filter_by_priority` / `_get_template` /
+`generate_report`：
+
+- `_categorize_root_cause` 18 种根因文本（含"SQL 性能需求"这类跨类目串）
+- `_std_category_to_internal` 14 种（含大小写、None、空串、未知值）
+- `_violation_to_internal` 8 种（显式 category 优先、`SEC-`/`SEC_`/`DB-`/`DB_` 前缀、小写）
+- `_label_name_to_internal` 15 种（含严重度/模块这类**不该映射**的标签）
+- `evidence_override_category` 16 种输入 × `multi_cause` 两个取值 = 32 条
+- `_build_db_measure_detail` 9 种（索引/约束/零计数/表截断/空输入）
+- `_coalesce_llm_measure` 13 种（非法 priority、中文 priority、非 dict 项、混合）
+- `_merge_duplicate_measures` 8 组 + **每组都验证返回对象与入参是同一对象**
+  （原地修改语义）
+- `_generate_measure_for_root_cause` 9 种（优先级三档、override、DB 细节三条路径）
+- `regenerate_improvements` 13 种端到端场景（JSON 全量快照）
+
+### refactor(tests): `test_dependency_hygiene.py` 6 个超标函数归零
+
+改动这个文件修上面那个归因缺陷后，Gate 3 立刻报出 **6 个既有超标函数**：
+
+```
+❌ BLOCKED - 6 functions with CCN > 5 found.
+_eagerly_imported_modules.collect        11
+_offenders_for                           10
+_codecov_step_bodies                      7
+test_src_names_only_declared_extras        6
+_assert_mutation_goes_red                 6
+test_source_files_have_no_dead_type_ignore 6
+```
+
+又一次印证：**它们一直都在，只是此前这个文件没进过变更集**，Gate 3 只扫
+`CHANGED_FILES`。修法是抽函数 + 消重复：
+
+| 原位置 | 抽成 | 副作用 |
+|---|---|---|
+| `collect` 内联的 3 种判断 | `_SKIPPED_DEFS` / `_is_type_checking_if` / `_imported_roots` / `_import_from_roots` | — |
+| `_codecov_step_bodies` 与 `_offenders_for` **各自重写了一遍切块逻辑** | 模块级 `_codecov_blocks` / `_is_step_start` | **消掉真实重复**：两处判据此前会漂移 |
+| 两处各写一遍的 token+fail_ci 判据 | `_codecov_step_is_valid` | **消掉第三份重复** |
+| `_assert_mutation_goes_red` 的两个 `if` | `_mutate_file` 用 `None` 哨兵返回 bool，末尾 `any(changed)` | — |
+| `_scan_src_extra_names` 的扫描循环 | `_scan_src_extra_names` 方法 | — |
+| 逐行扫 `type: ignore` | `_lines_with_purged_codes` | — |
+
+> 这轮不只是"给 CCN 打补丁"：`_codecov_step_bodies` 和 `_offenders_for` 本来就是
+> **同一判据的两份手抄副本**（注释都各写了一遍"判据必须落在 `uses: codecov/` 上"）。
+> 消重复是真正的收益，CCN 下降只是顺带。
+
+#### 两个自己踩出来的 CCN 回归（都被 lizard 当场抓住）
+
+1. `_imported_roots` 抽出后 CCN 变成 6 —— `isinstance(...) and node.module and not
+   node.level` 里每个 `and` 都算一次分支。改成两个 `if` + 独立函数。
+2. `_assert_mutation_goes_red` **从 6 涨到 8** —— `bool(a and b) or bool(c and d)`
+   这一行就贡献了 4 个分支，比原来的两个 `if` 还多。改成 `_mutate_file` 内部判空、
+   外层 `any(changed)`。
+
+> 教训：**"抽函数"不自动降 CCN**。把 `a and b and c` 搬进新函数，分支数跟着搬过去；
+> 只有把**判断本身**消掉（换数据结构 / 加哨兵 / 用 `any`）才会真降。
+
+### 等价比对（判据等价，185 条 + 100 行）
+
+这些函数是**断言用的判据**，重构风险不是"输出变了"而是"判据悄悄变成恒绿/恒红"。
+故不比字符串，比**对同一批输入给出的判定结果**：
+
+- 旧版直接跑（搬出来的辅助函数在旧版不存在，只比到第 100 行）→ **100 行完全一致**
+  （`_eagerly_imported_modules` 对 40 个真实 `src/*.py` + 10 个人工 fixture，
+  含 `TYPE_CHECKING` / `typing.TYPE_CHECKING` / 相对导入 / `try: import` /
+  函数体 / 类体 / 嵌套）
+- 其余 6 个符号旧版里没有，改用**脚本内独立参照实现**（字面照抄重构前写法）
+  与新实现并排求值 → **185 条成对判定全部相等，0 条未配对**。覆盖
+  `_imported_roots`(60 个真实 import 节点) / `_codecov_blocks`(7 个真实 workflow
+  + 7 个人工 YAML) / `_is_step_start`(10 行 × 5 种缩进) / `_codecov_step_is_valid`
+  (6 种 token×fail_ci 组合) / `_offenders_for` / `_lines_with_purged_codes`
+  (含含目标码的反向对照文件)
+
+#### 顺手修的一处：删掉了 `self` 参数上的 `@staticmethod`
+
+`ruff format` 把 `@staticmethod` 挪到了我新写的 `_codecov_step_bodies(self)` 上方，
+mypy 立刻报 `Missing positional argument "self"`。已改回实例方法。
+
+
+### 🔴 test: 修掉两个"把环境故障误报成代码缺陷"的测试
+
+提交时门禁连续两次判红，报的都是 `tests/test_dependency_hygiene.py`：
+
+```
+FAILED TestSecretToolConsistencySelfCheck::test_self_check_passes_on_clean_tree
+FAILED TestDeadTypeIgnoresAreGated::test_mypy_src_reports_no_unused_ignore
+❌ BLOCKED - Coverage check FAILED
+```
+
+但这两个测试**单独跑、以及用门禁同样的参数在外部跑全量都通过**
+（2859 passed，覆盖率 91.71%）。而在 git hook 里跑就失败。
+
+病灶是这两个测试都要起**重型子进程**（`detect-secrets` 元数据读取、`mypy src/`）。
+git hook 里 xdist 并行 + hook 自身进程 ⇒ 实测撞上
+`OSError: [WinError 1450] 系统资源不足`。子进程被掐死时 returncode 非零，
+而旧断言只有一个：
+
+```python
+assert proc.returncode == 0, f"`mypy src/` 非零退出：\n..."
+```
+
+⇒ 于是"资源不足"被读成"存在未使用的 type: ignore"，读者会去翻一个**根本不存在**
+的缺陷。这正是本项目反复在治的那类病：**失败与成功外观一致 / 故障归因指向错误目标**。
+
+修法：先判"子进程有没有真的跑起来"，再判结果。
+
+```python
+if proc.returncode != 0:
+    assert _mypy_actually_ran(combined), (
+        "mypy 子进程非零退出，但输出里没有任何 mypy 特征串 —— "
+        "这是**环境故障**（多为并行跑测试时系统资源不足），不是类型错误。"
+    )
+assert proc.returncode == 0, ...
+```
+
+`_mypy_actually_ran` 认 `: error:` / `: note:` / `Success:` / `mypy` 这几个特征串；
+`detect-secrets` 那条同法处理（认"版本三方核对"/"三者一致"/"不一致"）。
+
+**反向验证**（11 条，全对）：空输出、`WinError 1450`、`MemoryError`、裸 traceback
+都判"没跑起来"；`Success:`、真实 error、真实 unused-ignore 都判"跑起来了"。
+
+> ⚠️ 这只是让**归因正确**，并没有解决 hook 环境下的资源不足本身。
+> 该问题会在每次提交时重现，需要在 xp-gate 侧或其他层面处理（记为已知环境问题）。
+
+### 基线推进
+
+| 指标 | 本轮开始 | 本轮结束 |
+|---|---|---|
+| 超标函数（`src/` + `scripts/`） | 215 | **207** |
+| 涉及文件 | 59 | **58** |
+| 本次顺带清零的测试文件 | — | `test_dependency_hygiene.py`（6 个） |
+
+累计已清零 **47 个源文件 + 1 个测试文件**。
+测试 2859（持平），覆盖率 91.57% → **91.71%**。
+
 ## [0.10.20] - 2026-10-23
 
 ### refactor(src): `analysis/standards_matcher.py` 4 个超标函数全部归零
@@ -20,68 +208,44 @@
 
 ### 🔴 覆盖率掉了（91.32% → 91.27%），原因是"新增分支无测试"
 
-这是本会话第 N 次验证同一条规律：**重构引入的每个新分支都必须有测试，否则覆盖率必掉**。
+本会话又一次验证同一条规律：**重构引入的每个新分支都必须有测试，否则覆盖率必掉**。
 本轮抽出的 `_retrieve_by_embedding_or_none` 有两条 `return None` 路径（无 generator /
 召回抛异常），原有测试全走"无 embedding"的降级路径，两条新分支都是空白。
 
 补了 `TestEmbeddingPathDegradation`（5 条）：embedding 正常 ⇒ `similarity_only`；
 批量 embedding 失败；查询向量失败；两个反向对照。覆盖率回到 **91.57%**
-（比重构前还高 0.25pt——新测试顺带覆盖了部分原本只有偶发执行的路径）。
+（比重构前还高 0.25pt）。
 
 ### 🟡 一个**未修复的既有语义缺陷**：降级后仍贴 `similarity_only`
-
-补测试时断言写错过一次，反而挖出一处真实缺陷：
 
 - `_retrieve_by_embedding_or_none` 召回抛异常 ⇒ 回落到**关键词**候选
 - 但 `_degraded_result` 的判据是 **"有没有配 embedding generator"**，不是"这次向量
   召回成没成"
 - 于是这些用字面重合度算出来的候选，被贴上 `similarity_only`（"按向量相似度判定"）
 
-这与 #56 是同一族问题（**模式标签与真实来源不符**），但它**不是本轮重构引入的**，
-本轮的重构保持了字节级一致（28 行快照完全相同）。按"不改无关行为"的原则，
-**本轮不动它**，只在测试里把这个既有语义显式锁住并写清它为什么可疑：
-
-```python
-assert result.match_mode == "similarity_only", (
-    "既有语义下应报 similarity_only ... 若改了这条语义，请同步本测试与模块 docstring"
-)
-```
-
-> 已记入 `docs/TECH_DEBT_PLAN.md` 作为新的待办项（独立缺陷，不混在 CCN 清理里做）。
+与 #56 同族（**模式标签与真实来源不符**），但**不是本轮重构引入的**。
+按"不改无关行为"原则本轮不动，只在测试里把既有语义显式锁住。已提 issue #75。
 
 ### 🟡 门禁拦下一个**既有**超标测试函数（Gate 3 只看 CHANGED_FILES）
 
 提交时 Gate 3 报 `❌ BLOCKED - 1 functions with CCN > 5`，命中
 `tests/knowledge/test_standards_matcher.py:361` 的
-`test_relations_default_to_related_without_llm`（CCN 6 / 17 NLOC）。
+`test_relations_default_to_related_without_llm`（CCN 6）。
 
-**这个函数不是我写的**，它是既有测试。在此之前它一直没被拦，纯粹因为
-Gate 3 只扫 `CHANGED_FILES`，而这个文件此前没进过变更集。本轮改动了它
-（新增 `TestEmbeddingPathDegradation`），它才第一次进入扫描范围。
+**这个函数不是新写的**，是既有测试。它此前一直没被拦，只因为 Gate 3 只扫
+`CHANGED_FILES`，而这个文件此前没进过变更集。本轮改动了它（新增测试类），
+它才第一次进入扫描范围。
 
-这暴露了门禁的一个结构性问题：**只要不碰的文件永远不会被检查**，
-"门禁全绿"下仍可能存在大量既有超标。这也是为什么本项目的技术债要用
-`scripts/ccn_debt_report.py` 全量统计（219 个超标函数），而不能只看门禁。
+⇒ **"门禁全绿"不等于"没有超标函数"**，只是"本次改动的文件没有超标函数"。
+这也是必须用 `scripts/ccn_debt_report.py` 做全量统计的原因。
 
 修法：把三条断言各抽成 `_all_related` / `_no_confidence_field` / `_empty_evidence`
 静态方法，测试语义不变（30 passed）。
 
 ### 等价比对（28 行输出，完全一致）
 
-覆盖：空/空白查询、空规范库、4 种关键词查询、3 种 embedding 情形（正常/批量失败/
-查询失败）、缓存命中（第二次不再 embed）、缓存因规则内容变更而失效、损坏的缓存文件、
-9 种 LLM 精排响应（正常/violated 优先/unrelated/未知 rule_id/空数组/无 JSON/带前后杂文/
-非法 relation/缺 evidence）、LLM 抛异常、关键词路径 + 精排、**候选对象原地修改验证**、
-3 种 top_k 截断。
-
-### 基线推进
-
-| 指标 | 本轮开始 | 本轮结束 |
-|---|---|---|
-| 超标函数 | 219 | **215** |
-| 涉及文件 | 60 | **59** |
-
-累计已清零 **46 个文件**。测试 2855 → **2859**，覆盖率 91.32% → **91.57%**。
+覆盖：空/空白查询、空规范库、4 种关键词查询、3 种 embedding 情形、缓存命中、缓存失效、
+损坏缓存、9 种 LLM 精排响应、LLM 抛异常、**候选对象原地修改验证**、3 种 top_k 截断。
 
 ## [0.10.19] - 2026-10-23
 

@@ -93,6 +93,39 @@ def _distribution_names(specs: list[str]) -> set[str]:
     return names
 
 
+_SKIPPED_DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def _is_type_checking_if(node: ast.If) -> bool:
+    """该 if 是不是 `if TYPE_CHECKING:`（或 `if typing.TYPE_CHECKING:`）。
+
+    只跳过这一种 if：`try: import x / except ImportError` 在顶层是真运行期依赖。
+    """
+    test = node.test
+    return (
+        getattr(test, "id", None) == "TYPE_CHECKING"
+        or getattr(test, "attr", None) == "TYPE_CHECKING"
+    )
+
+
+def _imported_roots(node: ast.AST) -> set[str]:
+    """单个 AST 节点直接声明的第三方包根名（不含子节点）。"""
+    if isinstance(node, ast.Import):
+        return {alias.name.split(".")[0] for alias in node.names}
+    if isinstance(node, ast.ImportFrom):
+        return _import_from_roots(node)
+    return set()
+
+
+def _import_from_roots(node: ast.ImportFrom) -> set[str]:
+    """`from x import y` 的根名；相对导入（`level > 0`）与无模块名的不算。"""
+    if not node.module:
+        return set()
+    if node.level:
+        return set()
+    return {node.module.split(".")[0]}
+
+
 def _eagerly_imported_modules(path: Path) -> set[str]:
     """模块**顶层**（import 时就会执行）的第三方包根名。
 
@@ -105,19 +138,11 @@ def _eagerly_imported_modules(path: Path) -> set[str]:
 
     def collect(node: ast.AST) -> None:
         for child in ast.iter_child_nodes(node):
-            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            if isinstance(child, _SKIPPED_DEFS):
                 continue
-            if isinstance(child, ast.If):
-                test = child.test
-                if (
-                    getattr(test, "id", None) == "TYPE_CHECKING"
-                    or getattr(test, "attr", None) == "TYPE_CHECKING"
-                ):
-                    continue
-            if isinstance(child, ast.Import):
-                out.update(alias.name.split(".")[0] for alias in child.names)
-            elif isinstance(child, ast.ImportFrom) and child.module and not child.level:
-                out.add(child.module.split(".")[0])
+            if isinstance(child, ast.If) and _is_type_checking_if(child):
+                continue
+            out.update(_imported_roots(child))
             collect(child)
 
     collect(ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))
@@ -249,14 +274,19 @@ class TestExtraNamesInHintsAreDeclared:
     _HINT = re.compile(r"fault-review-analyzer\[([A-Za-z0-9][A-Za-z0-9._-]*)\]")
     _EXTRA_KWARG = re.compile(r'\bextra\s*(?::[\w\[\] ]+)?=\s*"([A-Za-z0-9][A-Za-z0-9._-]*)"')
 
-    def test_src_names_only_declared_extras(self) -> None:
-        declared = set(_load_pyproject()["project"]["optional-dependencies"])
+    def _scan_src_extra_names(self) -> set[tuple[str, str]]:
+        """扫 src/ 下所有 `.py`，收集 (相对路径, extra 名字)。"""
         found: set[tuple[str, str]] = set()
         for path in REPO_ROOT.glob("src/**/*.py"):
             text = path.read_text(encoding="utf-8")
             rel = path.relative_to(REPO_ROOT).as_posix()
             for pattern in (self._HINT, self._EXTRA_KWARG):
                 found.update((rel, match.group(1)) for match in pattern.finditer(text))
+        return found
+
+    def test_src_names_only_declared_extras(self) -> None:
+        declared = set(_load_pyproject()["project"]["optional-dependencies"])
+        found = self._scan_src_extra_names()
 
         assert found, (
             "前提失效：src/ 里已不出现任何 extra 名字，本测试与上面两条正则可一并删除"
@@ -424,7 +454,13 @@ class TestSecretToolConsistencySelfCheck:
         assert self.SCRIPT.is_file(), f"缺少 {self.SCRIPT}（#46 AC3 的承载体）"
 
     def test_self_check_passes_on_clean_tree(self) -> None:
-        """干净树上必须 exit 0，且输出里三个版本都被打印出来。"""
+        """干净树上必须 exit 0，且输出里三个版本都被打印出来。
+
+        ⚠️ 与 `test_mypy_src_reports_no_unused_ignore` 同族问题：本测试要起子进程去
+        读 `detect-secrets` 的元数据，git hook 里 xdist 并行时实测会被系统资源掐死
+        （`WinError 1450`）。此时 returncode 非零，旧断言会把它误报成
+        "三版本不一致"。先用脚本自己的输出特征区分"判红"与"没跑起来"。
+        """
         result = subprocess.run(  # noqa: S603
             [sys.executable, str(self.SCRIPT)],
             cwd=str(REPO_ROOT),
@@ -432,8 +468,14 @@ class TestSecretToolConsistencySelfCheck:
             text=True,
             encoding="utf-8",
         )
+        output = result.stdout + result.stderr
+        ran = "版本三方核对" in output or "三者一致" in output or "不一致" in output
+        assert ran, (
+            "自检脚本没有产生任何预期输出 —— 这是**环境故障**（多为并行跑测试时"
+            f"系统资源不足），不是版本不一致：\nreturncode={result.returncode}\n{output}"
+        )
         assert result.returncode == 0, (
-            f"三版本一致性自检在干净树上失败（#46 AC3 未达成）：\n{result.stdout}\n{result.stderr}"
+            f"三版本一致性自检在干净树上失败（#46 AC3 未达成）：\n{output}"
         )
         assert "三者一致" in result.stdout, result.stdout
 
@@ -456,6 +498,33 @@ class TestSecretToolConsistencySelfCheck:
             baseline_new=f'"version": "{mutated}"',
         )
 
+    def _stage_mutation_tree(self, tmp_path: Path) -> Path:
+        """把 pyproject / .secrets.baseline / 自检脚本拷进临时树，返回该树根。"""
+        root = tmp_path / "repo"
+        (root / "scripts").mkdir(parents=True)
+        for name in ("pyproject.toml", ".secrets.baseline"):
+            (root / name).write_text(
+                (REPO_ROOT / name).read_text(encoding="utf-8"), encoding="utf-8"
+            )
+        (root / "scripts" / self.SCRIPT.name).write_text(
+            self.SCRIPT.read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        return root
+
+    @staticmethod
+    def _mutate_file(path: Path, old: str | None, new: str | None) -> bool:
+        """把 `path` 里的 `old` 替换成 `new`；返回"是否真的变了"。
+
+        两个值任一为 None 即视为"本次不改这个文件"，返回 False。
+        锚点缺失直接判失败（避免空变异把反证变成恒绿）。
+        """
+        if old is None or new is None:
+            return False
+        text = path.read_text(encoding="utf-8")
+        assert old in text, f"变异锚点缺失：{old}"
+        path.write_text(text.replace(old, new), encoding="utf-8")
+        return True
+
     def _assert_mutation_goes_red(
         self,
         tmp_path: Path,
@@ -469,30 +538,12 @@ class TestSecretToolConsistencySelfCheck:
         做法：把 pyproject / .secrets.baseline / 脚本三者拷进 tmp 目录，保持它们的
         相对位置（脚本用 `Path(__file__).parent.parent` 找仓库根），再跑变异副本。
         """
-        root = tmp_path / "repo"
-        (root / "scripts").mkdir(parents=True)
-        for name in ("pyproject.toml", ".secrets.baseline"):
-            (root / name).write_text(
-                (REPO_ROOT / name).read_text(encoding="utf-8"), encoding="utf-8"
-            )
-        (root / "scripts" / self.SCRIPT.name).write_text(
-            self.SCRIPT.read_text(encoding="utf-8"), encoding="utf-8"
-        )
-
-        mutated = False
-        if pyproject_old and pyproject_new:
-            path = root / "pyproject.toml"
-            text = path.read_text(encoding="utf-8")
-            assert pyproject_old in text, f"变异锚点缺失：{pyproject_old}"
-            path.write_text(text.replace(pyproject_old, pyproject_new), encoding="utf-8")
-            mutated = True
-        if baseline_old and baseline_new:
-            path = root / ".secrets.baseline"
-            text = path.read_text(encoding="utf-8")
-            assert baseline_old in text, f"变异锚点缺失：{baseline_old}"
-            path.write_text(text.replace(baseline_old, baseline_new), encoding="utf-8")
-            mutated = True
-        assert mutated, "本测试未施加任何变异——反证不成立"
+        root = self._stage_mutation_tree(tmp_path)
+        changed = [
+            self._mutate_file(root / "pyproject.toml", pyproject_old, pyproject_new),
+            self._mutate_file(root / ".secrets.baseline", baseline_old, baseline_new),
+        ]
+        assert any(changed), "本测试未施加任何变异——反证不成立"
 
         result = subprocess.run(  # noqa: S603
             [sys.executable, str(root / "scripts" / self.SCRIPT.name), "--quiet"],
@@ -639,39 +690,13 @@ class TestCodecovStepIsNotAVacuousGate:
     CI = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 
     def _codecov_step_bodies(self) -> list[str]:
-        """把 ci.yml 里**实际调用** codecov action 的步骤块切出来。
-
-        ⚠️ 判据必须落在 `uses: codecov/...` 上，**不能**只是"块里出现了 codecov 字样"——
-        本文件删掉该步骤后，`Run tests` 的注释里仍会写着为什么删（#47 的可追溯性要求），
-        用字样匹配会把那条注释所在的整块当成"仍存在上传步骤"，测试永远红。
-        这正是本仓清理的同族病灶：判据比它要判的东西宽，就会得出与事实相反的结论。
-
-        切法：以 `- ` 步骤项起头，到下一个**同一缩进的** `- ` 项为止（YAML 里 job 名
-        顶格、步骤 4 空格、步骤内 `- uses:` 6 空格，层级不同）。
-        """
-        text = self.CI.read_text(encoding="utf-8")
-        blocks: list[str] = []
-        current: list[str] = []
-        current_indent: int | None = None
-        for line in text.splitlines():
-            stripped = line.lstrip()
-            indent = len(line) - len(stripped)
-            if stripped.startswith("- ") and (current_indent is None or indent == current_indent):
-                blocks.append("\n".join(current))
-                current = [line]
-                current_indent = indent
-            else:
-                current.append(line)
-        blocks.append("\n".join(current))
-        return [b for b in blocks if re.search(r"^\s*uses:\s*codecov/", b, re.MULTILINE)]
+        """本仓 ci.yml 里**实际调用** codecov action 的步骤块（判据见 `_codecov_blocks`）。"""
+        return _codecov_blocks(self.CI)
 
     def test_no_vacuous_codecov_step(self) -> None:
-        offenders: list[str] = []
-        for block in self._codecov_step_bodies():
-            has_token = "secrets.CODECOV_TOKEN" in block
-            blocks_failures = "fail_ci_if_error: true" in block
-            if not (has_token and blocks_failures):
-                offenders.append(block.strip())
+        offenders = [
+            b.strip() for b in self._codecov_step_bodies() if not _codecov_step_is_valid(b)
+        ]
         assert not offenders, (
             "CI 里存在「无 token 或失败不阻塞」的 codecov 上传步骤（#47）：\n"
             + "\n---\n".join(offenders)
@@ -788,26 +813,56 @@ class TestCodecovStepIsNotAVacuousGate:
     @staticmethod
     def _offenders_for(ci_path: Path) -> list[str]:
         """对给定 ci.yml 路径求"不合法 codecov 步骤"清单（与主断言同一判据）。"""
-        text = ci_path.read_text(encoding="utf-8")
-        blocks: list[str] = []
-        current: list[str] = []
-        current_indent: int | None = None
-        for line in text.splitlines():
-            stripped = line.lstrip()
-            indent = len(line) - len(stripped)
-            if stripped.startswith("- ") and (current_indent is None or indent == current_indent):
-                blocks.append("\n".join(current))
-                current = [line]
-                current_indent = indent
-            else:
-                current.append(line)
-        blocks.append("\n".join(current))
-        candidates = [b for b in blocks if re.search(r"^\s*uses:\s*codecov/", b, re.MULTILINE)]
-        return [
-            b
-            for b in candidates
-            if not ("secrets.CODECOV_TOKEN" in b and "fail_ci_if_error: true" in b)
-        ]
+        return [b for b in _codecov_blocks(ci_path) if not _codecov_step_is_valid(b)]
+
+
+def _codecov_blocks(ci_path: Path) -> list[str]:
+    """切出 ci.yml 里**实际调用** codecov action 的步骤块。
+
+    ⚠️ 判据落在 `uses: codecov/...` 上，**不能**只是"块里出现了 codecov 字样"——
+    删掉该步骤后注释里仍会写着为什么删（#47 可追溯性），用字样匹配会把注释块当成
+    "仍存在上传步骤"，测试永远红。这正是本仓清理的同族病灶：
+    判据比它要判的东西宽，就会得出与事实相反的结论。
+
+    切法：以 `- ` 步骤项起头，到下一个**同一缩进的** `- ` 项为止（YAML 里 job 名
+    顶格、步骤 4 空格、步骤内 `- uses:` 6 空格，层级不同）。
+    """
+    blocks: list[str] = []
+    current: list[str] = []
+    current_indent: int | None = None
+    for line in ci_path.read_text(encoding="utf-8").splitlines():
+        is_start, indent = _is_step_start(line, current_indent)
+        if is_start:
+            blocks.append("\n".join(current))
+            current = [line]
+            current_indent = indent
+        else:
+            current.append(line)
+    blocks.append("\n".join(current))
+    return [b for b in blocks if re.search(r"^\s*uses:\s*codecov/", b, re.MULTILINE)]
+
+
+def _is_step_start(line: str, current_indent: int | None) -> tuple[bool, int]:
+    """该行是否是一个新的步骤项起点；返回 (是否起点, 该行缩进)。"""
+    stripped = line.lstrip()
+    indent = len(line) - len(stripped)
+    is_start = stripped.startswith("- ") and (current_indent is None or indent == current_indent)
+    return is_start, indent
+
+
+def _codecov_step_is_valid(block: str) -> bool:
+    """codecov 步骤是否"真能传上去且失败会阻塞"：带 token 且 fail_ci_if_error: true。"""
+    return "secrets.CODECOV_TOKEN" in block and "fail_ci_if_error: true" in block
+
+
+def _mypy_actually_ran(combined: str) -> bool:
+    """输出里是否出现 mypy 自己的特征串（用来区分"判红"与"没跑起来"）。
+
+    mypy 任何真实输出都含 `: error:` / `: note:` / `Success:` / `Found N error` 之一，
+    或显式打印了它自己的版本/用法。子进程被系统资源掐死时这四类都不会出现。
+    """
+    markers = (": error:", ": note:", "Success:", "error:", "mypy")
+    return any(m in combined for m in markers)
 
 
 class TestDeadTypeIgnoresAreGated:
@@ -866,7 +921,14 @@ class TestDeadTypeIgnoresAreGated:
         )
 
     def test_mypy_src_reports_no_unused_ignore(self) -> None:
-        """② 开关真的生效：`mypy src/` 必须零 error。"""
+        """② 开关真的生效：`mypy src/` 必须零 error。
+
+        ⚠️ **必须把"mypy 报了错"与"mypy 根本没跑起来"分开判**：git hook 里用 xdist
+        并行跑全量时，本测试要起一个重型子进程，实测会撞上
+        `OSError: [WinError 1450] 系统资源不足`——此时 mypy 的 returncode 也是非零，
+        旧断言会把它误报成"存在类型错误"，读者会去翻根本不存在的 unused-ignore。
+        所以先看输出里有没有 mypy 的特征串；没有就说明是环境故障，直接说明。
+        """
         proc = subprocess.run(  # noqa: S603
             [sys.executable, "-m", "mypy", "src/"],
             cwd=str(REPO_ROOT),
@@ -879,6 +941,13 @@ class TestDeadTypeIgnoresAreGated:
         assert not unused, (
             "`mypy src/` 仍报未使用的 type: ignore（#42 未清干净）：\n  " + "\n  ".join(unused)
         )
+        if proc.returncode != 0:
+            assert _mypy_actually_ran(combined), (
+                "mypy 子进程非零退出，但输出里没有任何 mypy 特征串 —— "
+                "这是**环境故障**（多为并行跑测试时系统资源不足），"
+                "不是类型错误。请在资源空载时重跑本测试确认：\n"
+                f"returncode={proc.returncode}\n{combined[-2000:]}"
+            )
         assert proc.returncode == 0, f"`mypy src/` 非零退出：\n{combined[-2000:]}"
 
     def test_counterproof_a_dead_ignore_would_be_caught(self, tmp_path: Path) -> None:
@@ -918,6 +987,17 @@ class TestDeadTypeIgnoresAreGated:
             f"本门禁的判据是空转的（#42 反证失败）。mypy 输出：\n{combined[-1500:]}"
         )
 
+    @staticmethod
+    def _lines_with_purged_codes(rel: str, purged_codes: tuple[str, ...]) -> list[str]:
+        """`rel` 里带 `type: ignore` 且命中已清除错误码的行（含行号）。"""
+        out: list[str] = []
+        for lineno, line in enumerate(
+            (REPO_ROOT / rel).read_text(encoding="utf-8").splitlines(), 1
+        ):
+            if "type: ignore" in line and any(code in line for code in purged_codes):
+                out.append(f"{rel}:{lineno}: {line.strip()}")
+        return out
+
     def test_source_files_have_no_dead_type_ignore(self) -> None:
         """③ 文本锁：这两个文件里不该再有 `[import-untyped]` / `[union-attr]` 这类
         **已证实失效**的豁免。
@@ -931,13 +1011,11 @@ class TestDeadTypeIgnoresAreGated:
         活的，允许存在。
         """
         purged_codes = ("[import-untyped]", "[union-attr]", "[assignment]")
-        offenders: list[str] = []
-        for rel in self.SOURCE_FILES:
-            for lineno, line in enumerate(
-                (REPO_ROOT / rel).read_text(encoding="utf-8").splitlines(), 1
-            ):
-                if "type: ignore" in line and any(code in line for code in purged_codes):
-                    offenders.append(f"{rel}:{lineno}: {line.strip()}")
+        offenders = [
+            line
+            for rel in self.SOURCE_FILES
+            for line in self._lines_with_purged_codes(rel, purged_codes)
+        ]
         assert not offenders, "本批已清除的失效豁免又出现了（#42 回退）：\n  " + "\n  ".join(
             offenders
         )

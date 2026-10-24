@@ -9,14 +9,13 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **219** |
-| 涉及文件 | **60** |
-| 累计超标量 Σ(CCN−5) | **1496** |
-| `src/` | 146 个函数 / 31 个文件 |
-| `scripts/` | 73 个函数 / 29 个文件（**全部无测试**） |
-| 有测试保护的文件 | 28 / 60（**32 个无测试**） |
+| 超标函数（CCN > 5） | **207** |
+| 涉及文件 | **58** |
+| 累计超标量 Σ(CCN−5) | **1409**（CCN 总和 2444） |
+| `scripts/` | 73 个函数 / 29 个文件（**全部无测试**，按用户裁决留到最后） |
+| 有测试保护的文件 | 26 / 58；**32 个无测试**（其中 29 个在 `scripts/`） |
 
-> 起点是 331 / 112。已清零 **45 个文件**（`src/` 33 个 + `scripts/` 12 个）。
+> 起点是 331 个函数 / 112 个文件。已清零 **54 个文件**（331−207=124 个函数已归零）。
 >
 > ✅ **`scripts/` 中"有测试保护"的文件已全部清零**——剩余 29 个脚本文件全部无测试，
 > 需要先决定"补测试 / 直接删 / 接受手工验证"。
@@ -158,6 +157,78 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-23 | P2-a(8) | `config/manager.py`、`feedback/notifier.py`、`utils/diff_utils.py` → 0；66 行快照相同 |
 | 2026-10-23 | P2-a(9) | `analysis/violation_detector.py`、`analyzer/handlers/standards.py` → 0；142 行快照相同 |
 | 2026-10-23 | P2-a(10) | `api/job_notifier.py`、`analysis/root_cause/analyzer.py` → 0；97 行快照含 2 个 prompt 的 SHA256 |
+| 2026-10-23 | P2-a(11) | `analysis/standards_matcher.py` 4 函数 → 0；28 行快照相同；补 5 条 embedding 路径测试，覆盖率 91.32% → 91.57% |
+| 2026-10-23 | P2-a(12) | `analysis/improvement_recommender.py` 8 函数（CCN 27/22/15/11/11/10/10/9）→ 0；155 行快照相同 |
+| 2026-10-23 | P2-a(13) | `tests/test_dependency_hygiene.py` 6 函数（11/10/7/6/6/6）→ 0；消掉 3 份重复判据；185 条成对判定 + 100 行与旧版一致 |
+
+### 🔴 Gate 3 的"只扫 CHANGED_FILES"已经开始反噬（本轮连中两次）
+
+本轮两次提交被拦，**拦下的全是既有超标函数**，不是新写的：
+
+1. `tests/knowledge/test_standards_matcher.py:361` `test_relations_default_to_related_without_llm` (CCN 6)
+2. `tests/test_dependency_hygiene.py` 里 **6 个**（11/10/7/6/6/6）
+
+它们一直都在，此前从未被拦，只因为这个文件没进过变更集。
+
+> **推论：任何一个 `src/` 或 `tests/` 文件被改动，就要准备好把该文件全部超标函数清零。**
+> 这是"改一行 → 清一整个文件"的连带成本，排期时必须算进去。
+> 也再次说明：`scripts/ccn_debt_report.py` 的全量统计才是真账本，门禁绿只是"本次没新增"。
+
+### 🔴 第 6 次"合并长得像的函数"事故：违规证据差点整段丢失
+
+拆 `_collect_specific_categories` 时把 violations 分支写成
+`self._override_category_of(self._violation_to_internal(v))`，看着对称，实际是错的：
+
+- `_std_category_to_internal` 是**英文 → 中文**（`"security"` → `"违规类"`）
+- `_violation_to_internal` 返回的**已经是中文**
+- 再喂英文映射表 ⇒ 查不到 ⇒ `None` ⇒ 违规证据**全部静默丢弃**
+
+不崩溃、不报错，只是 `evidence_override_category` 对含违规证据的单据返回 `None`，
+静默退化成关键词兜底。修法：拆出独立的 `_violation_override_of`，
+并在两个函数的 docstring 里写明"返回值坐标不同"。
+
+> 这条坑已经踩了 6 次（`extract_removed_lines` 的 `"--- "` 顺序、`_is_skippable_meta`、
+> `introduce_diff` 的 `""` 哨兵、`excel_reader` 的三态哨兵、英文/中文类目、
+> `_codecov_step_bodies` 与 `_offenders_for` 的两份手抄判据）。
+> **判据唯一：先找不对称点，再动手。长得像 ≠ 同构。**
+
+### 📌 "抽函数"不自动降 CCN（本轮实测两例）
+
+把 `a and b and c` 搬进新函数，**分支数跟着搬过去**，CCN 一点没降：
+
+| 函数 | 动作 | CCN |
+|---|---|---|
+| `_imported_roots` | 新抽出 | 6（`isinstance() and node.module and not node.level` 三个分支） |
+| `_assert_mutation_goes_red` | 抽出 `_stage_mutation_tree` + `_mutate_file` | **6 → 8**（`bool(a and b) or bool(c and d)` 一行贡献 4 个） |
+
+只有把**判断本身**消掉才会真降：换数据结构（元组表）、加 `None` 哨兵、
+改用 `any(...)`。这两个坑都是 lizard 当场抓出来的——**每次重构必须立刻跑 lizard 复测**。
+
+
+### 用户裁决（2026-10-23）：`scripts/` 的 29 个无测试文件留到最后统一处理
+
+剩余 59 个超标文件里有 29 个在 `scripts/` 下（73 个函数，**全部无测试**）。
+用户明确选择：**先只清 `src/`**（都有测试保护，改动有回归兜底），
+`scripts/` 放到最后一批再统一决策（补测试 / 删 / 接受等价性验证）。
+⇒ 后续每个 `src/` 文件都优先，`scripts/` 剩余项一律跳过。
+
+同时确定：下一阶段**按文件大小降序**推进（一次清掉多个函数的文件，单位工作量收益最高）。
+
+### 🟡 已提 issue #75：降级后仍贴 `similarity_only`（模式标签与真实来源不符）
+
+`_degraded_result` 的判据是"有没有配 embedding generator"，而非"这次向量召回成没成"。
+向量服务挂了会回落到关键词候选，却仍报 `similarity_only`。与 #56 同族。
+用户裁决：**提 issue 记录，暂不修**（与 CCN 清理解耦）。
+
+### 🔴 Gate 3 只扫 `CHANGED_FILES` ⇒ 不碰的文件永远不被检查
+
+提交 0.10.20 时 Gate 3 拦下 `tests/knowledge/test_standards_matcher.py:361` 的
+`test_relations_default_to_related_without_llm`（CCN 6）——一个**既有**测试函数。
+它此前从未被拦，只因为该文件没进过变更集；本轮改动它才第一次进入扫描范围。
+
+这解释了为什么必须用 `scripts/ccn_debt_report.py` 做**全量**统计：
+"门禁全绿"**不等于**"没有超标函数"，前者只是"本次改动的文件没有超标函数"。
+
 
 ### 🟢 `any()` 替换 `or` 长链：**这次是安全的**
 
