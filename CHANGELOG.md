@@ -4,6 +4,48 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.48] - 2026-10-25
+
+### Changed — `scripts/` 技术债清理（批次 39）：两个脚本 CCN 归零
+
+| 文件 | 原超标函数 | 超额 | 拆分方式 |
+|------|-----------|------|----------|
+| `fetch_project_map.py` | 2（`main` **17**、`fetch_one` 10） | 17 | `fetch_one` 拆 `_post_detail`/`_api_task`/`_entry_of`；`main` 拆 `_init_base_url`/`_auth_headers`/`_collect_urids`/`_urid_of`/`_load_existing`/`_fetch_all`/`_pending`/`_nonempty_count` |
+| `extract_product_line_map.py` | 2（`extract` **17**、`main` 10） | 17 | `extract` 拆 `_add_sheet`/`_add_row`/`_header_of`/`_cell`/`_urid_text`；`main` 拆 `_resolve_src_dir`/`_require_mapping`/`_resolve_conflicts`/`_distribution`/`_print_result` |
+
+### 行为等价性证据
+
+**`fetch_project_map.py`（全假件，不联网；48 行逐位一致）**：`fetch_one` 10 种响应/异常序列——
+正常返回、无 `taskNo` 走 `taskId` 兜底、`apiTask` 为空、业务码非法且无 data、业务码非法但有 data、
+`data` 键缺失、`data` 为空 dict、`异常→成功`、连续 3 次异常、2 次异常后拿到空 task；
+`main` 6 种场景——首跑抓 3 条（其中 1 条返回 None）、重跑 todo 为空不写盘、`--force` 重抓、
+全部返回 None 只写空 dict、未配置 `API_BASE_URL` 走 `SystemExit(1)`、空 output 目录。
+
+**`extract_product_line_map.py`（造真 xlsx；56 行逐位一致）**：8 个 sheet 形态（两列齐全 /
+前缀不符应忽略 / 完全空 / 只有表头 / 缺 `urId` 列 / 缺产品线列 / 超短行）+ 12 种 urId 与产品线取值
+（int / `1002.0` / `"1003"` / None / 空串 / 全空格 / 产品线是数字 123）+ 同表冲突 + 跨文件冲突；
+`main` 8 种入口——位置参数、环境变量、位置参数优先于环境变量、两者都没有、
+目录不存在、目录存在但无匹配 xlsx、有 xlsx 但一条都没提取到、环境变量是空白串。
+产物 `_meta`（除 `generated_at`/`source_dir`）与 `map` 全量 JSON 比对。
+
+### 踩坑记录
+
+1. **`httpx` 不能整个换成 `SimpleNamespace`。** 为了给 `main` 打桩我第一版写了
+   `sys.modules["httpx"] = SimpleNamespace(AsyncClient=...)`，结果 `src.api.client` 在
+   **import 期**就要 `httpx.Response` 做类型注解，直接
+   `AttributeError: 'types.SimpleNamespace' object has no attribute 'Response'`。
+   改成「保留真 httpx，只临时替换 `httpx.AsyncClient` 这个属性」，用完再换回来。
+2. **`fetch_one` 的"失败"其实分三种，原实现只对一种重试。** 原代码里
+   `if not task: return None` 是**立刻返回**（不重试），而 `except: sleep(1.5)` 才重试。
+   我第一次抽 `_post_detail` 时让两种都返回 `None`，导致「响应里没有 apiTask」也会
+   白白重试 3 次。修法是让 `_post_detail` 区分三态：可用 entry / `{}`（有响应但没数据，
+   外层立刻放弃）/ `None`（请求异常，外层重试）。
+3. **mypy 不接受 `int(cell)`，`cell: object`。** 原实现写 `int(urid)` 是因为 `urid`
+   是 `Any`；我把它收窄成 `object | None` 之后 mypy 报
+   `No overload variant of "int" matches argument type "object"`。
+   **不能用 `int(str(cell))` 糊过去**——`str(1002.0)` 是 `"1002.0"`，`int("1002.0")` 会抛
+   `ValueError`，而 `int(1002.0)` 是 `1002`，语义不同。正确写法是 `isinstance` 收窄后再 `int`。
+
 ## [0.10.47] - 2026-10-25
 
 ### Changed — `scripts/` 技术债清理（批次 38）：两个脚本 CCN 归零
