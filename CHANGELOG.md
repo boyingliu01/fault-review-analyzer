@@ -4,6 +4,58 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.32] - 2026-10-24
+
+### Changed — 技术债清理：`code_change_analyzer.py` + `review_entry.py` 的 8 个超标函数降到 CCN ≤ 5
+
+`src/analysis/code_change_analyzer.py` 4 → 0，`src/cli/review_entry.py` 4 → 0。
+技术债基线 134 函数 / 48 文件 → **126 函数 / 46 文件**，`src/` 61 → **53**。
+
+| 文件 | 超标函数 | 拆分去向 |
+|---|---|---|
+| `code_change_analyzer.py` | `_llm_analyze_changes` 13 | `_diff_preview` / `_build_llm_prompt` / `_invoke_provider` / `_resolve_coroutine` / `_prepare_llm_prompt` |
+| | `generate_analysis_text` 10 | `_diff_stats_text` / `_file_types_text` / `_modules_text` / `_patterns_text` / `_summary_parts` |
+| | `parse_commits` 6 | `_commit_timestamp` / `_to_code_change` |
+| | `identify_changed_modules` 6 | `_module_of` |
+| `review_entry.py` | `review` 13 | `_resolve_profile` / `_echo_degradations` / `_echo_failure` / `_write_reports` / `_run_single` / `_merge_entry_facts` / `_finish` |
+| | `_skill_degradations` 10 | `_KEYWORD_DEGRADED_NOTE` / `_NO_LLM_NOTE` / `_delphi_skip_reason` / `embedding_provides_vectors` / `delphi_was_skipped` |
+| | `_parse_formats` 7 | `_parse_one_format` / `_format_choices` / `_dedupe` |
+| | `_preflight_or_exit` 6 | `_CREDENTIAL_HINT` / `_exit_missing_key_for_llm` / `_exit_missing_key_for_delphi` / `_warn_review_skipped` / `_review_enabled` |
+
+### 记录的坑
+
+- **`review_entry.py` 里没有 `import Any`**。抽出的两个辅助函数先用 `Any` 做注解，
+  ruff `F821` 与 mypy `name-defined` 同时报。改用真实类型（`AppConfig` /
+  `EmbeddingConfig` / `DegradationNote` / `PipelineResult`）后两条都消失 ——
+  `from __future__ import annotations` 已存在，所以把 `AppConfig` / `EmbeddingConfig`
+  放进 `TYPE_CHECKING` 块即可，不会引入运行期导入。
+- **`_llm_analyze_changes` 的 `hasattr` 检查顺序**：旧版先判 `_llm_provider` 真值、
+  再组装 prompt、最后才 `hasattr(..., "generate")`。合并成一个前置检查后三条仍都在
+  同一条"返回空串"的出口上，但**只要有一条落到不同出口就是行为变更**，所以
+  对跑把 `generate` 签名、返回 None、返回超长串、抛异常、在运行中的事件循环里调用
+  这几种都单列了用例。
+- 抽取辅助函数时用 `edit` 做块替换，**两次把 `def` 与 docstring 留成了孤儿**
+  （一次是 `_llm_analyze_changes` 被重复插入，一次是 `_prepare_llm_prompt` 覆盖掉
+  了原本的 `def` 行）。两次都是 `ruff check` / `mypy` 立刻报语法或未定义才发现的。
+  规则：块替换后立刻跑 `ruff check` + `mypy`，不要攒着最后一起跑。
+
+### 等价性举证
+
+`git stash` 前后对跑，`Compare-Object` 逐字节一致，**71 条**：
+`parse_commits` 11 种（ISO+Z / 无 Z / 非法 ISO / datetime 对象 / int 时间戳 / None /
+缺键 / list / files_changed 非列表 / 混合多 commit）、`analyze_diff` 8 种（空 / git 格式 /
+研发云格式 / 新增文件 / 删除文件 / 只有 hunk / 双文件 / 无标记）、
+`detect_file_types` 与 `identify_changed_modules` 各 1 组（含大写扩展名、`.tar.gz`、
+Windows 反斜杠、`tests/` 排除）、`generate_change_summary` 3 种、
+`extract_code_patterns` 5 种、`generate_analysis_text` 5 种、
+`_llm_analyze_changes` 14 种（无 provider / 无 generate / 双参签名 / 单参签名 /
+async 签名 / 抛异常 / 无 diff / 无 commit / 超长回复 / None 回复 / 超长 diff /
+缺 files_changed / 六条 commit / 在已运行的事件循环内调用）、
+`_parse_formats` 16 种、CLI 端 4 种（无参、`--help` 全文、pdf、未知格式）——
+CLI 端比的是**退出码 + 控制台全文 + 异常类型**。
+
+全量：**2859 passed + 1 xfailed / 3 skipped**，覆盖率 92.26% → **92.29%**。
+
 ## [0.10.31] - 2026-10-24
 
 ### Changed — 技术债清理：`image_evidence.py` + `review/base.py` 的 8 个超标函数降到 CCN ≤ 5

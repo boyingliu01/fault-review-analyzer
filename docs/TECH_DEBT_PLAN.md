@@ -9,22 +9,20 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **134** |
-| 涉及文件 | **48** |
-| `src/` | **61 个函数 / 19 个文件** |
+| 超标函数（CCN > 5） | **126** |
+| 涉及文件 | **46** |
+| `src/` | **53 个函数 / 17 个文件** |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 16 / 48 |
+| 有测试保护的文件 | 14 / 46 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **65 个文件**（57 个源文件 + 1 个测试文件，
-> 共 197 个函数归零）。
+> 起点是 331 个函数 / 112 个文件。已清零 **67 个文件**（59 个源文件 + 1 个测试文件，
+> 共 205 个函数归零）。
 
 ### 下一步目标（按超标量降序，`src/` 优先）
 
 | 文件 | 函数数 | 最大 CCN |
 |---|---|---|
 | `src/ui/streamlit_app.py` | 13 | 69（`_render_single_detail`） |
-| `src/analysis/code_change_analyzer.py` | 4 | 13 |
-| `src/cli/review_entry.py` | 4 | 13 |
 
 > ✅ 2026-10-24：`src/analyzer/image_evidence.py` 已清零（4 → 0，最重 `get_image_evidence` CCN 11）。
 > ✅ 2026-10-24：`src/analyzer/review/base.py` 已清零（4 → 0，最重 `_review_candidate` CCN 11）。
@@ -195,6 +193,25 @@
 | 2026-10-24 | P2-a(20) | `src/feedback/recurrence_detector.py` 6 函数（12/11/9/8/6/6）→ 0；92 条对跑一致；**含顺序不变性**（issue #38）；覆盖率 92.17% → **92.18%** |
 | 2026-10-24 | P2-a(21) | `src/cli/commands/analyze.py` 5 函数（17/15/9/6/6）→ 0；60 条对跑比**退出码+控制台全文+落盘内容**一致；覆盖率 92.18% 持平 |
 | 2026-10-24 | P2-a(22) | `src/analyzer/image_evidence.py` 4 函数（11/9/9/6）+ `src/analyzer/review/base.py` 4 函数（11/10/8/8）→ 0；94 条对跑逐字节一致；覆盖率 92.18% → **92.26%** |
+| 2026-10-24 | P2-a(23) | `src/analysis/code_change_analyzer.py` 4 函数（13/10/6/6）+ `src/cli/review_entry.py` 4 函数（13/10/7/6）→ 0；71 条对跑逐字节一致（CLI 端比退出码+控制台全文）；覆盖率 92.26% → **92.29%** |
+
+### 经验：用 `edit` 做块替换后，**立刻**跑 `ruff check` + `mypy`，不要攒着
+
+`code_change_analyzer.py` 这一批我连着出两次同类事故：
+
+1. 把 `_llm_analyze_changes` 的方法体整段替换成 `_prepare_llm_prompt` + 新的
+   `_llm_analyze_changes`，但 `old_string` 只匹配到了函数体——于是旧的 `def` 行与
+   三行 docstring 留在原地，**下面直接跟了一个新的 `def`**，`_llm_analyze_changes`
+   变成空函数体加一个嵌套定义。
+2. 反过来修的时候 `old_string` 从 `def _llm_analyze_changes` 起、`new_string` 也
+   以它起，结果又把 `_prepare_llm_prompt` 覆盖没了。
+
+两次都是**紧接着跑 `ruff check` 才发现的**：若按"先把几个函数都改完再统一验证"的
+节奏，这两处会一起混进最后那次全量测试，而全量测试未必踩中 —— (1) 的症状是
+`_llm_analyze_changes` 返回里面的函数对象，只有专门测它的用例才会红。
+
+判据：**块替换是这一整轮里最容易留伤口的操作，所以验证粒度必须跟它对齐** ——
+每替换一块就跑一次 lint + type check（各 2 秒），不要等到批次末尾。
 
 ### 经验：等价性对跑脚本自己也要有"不许空输出"自检
 
