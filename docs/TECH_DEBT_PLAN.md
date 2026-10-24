@@ -9,22 +9,23 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **23** |
-| 涉及文件 | **13** |
+| 超标函数（CCN > 5） | **20** |
+| 涉及文件 | **11** |
 | `src/` | **0（已清零）** |
-| `scripts/` | 23 个函数 / 13 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 0 / 13 |
+| `scripts/` | 20 个函数 / 11 个文件（**全部无测试**，按用户裁决留到最后） |
+| 有测试保护的文件 | 0 / 11 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **102 个文件**（76 个源文件 + 1 个测试文件 +
-> 16 个 `scripts/` 脚本，共 334 个函数归零）。**`src/` 从约 200 个降到 0，完成度 100%。**
-> 累计超额量从 417 降到 **89**（消掉 79%）。
+> 起点是 331 个函数 / 112 个文件。已清零 **104 个文件**（76 个源文件 + 1 个测试文件 +
+> 18 个 `scripts/` 脚本，共 341 个函数归零）。**`src/` 从约 200 个降到 0，完成度 100%。**
+> 累计超额量从 417 降到 **66**（消掉 84%）。
 
 ### 下一步目标（`scripts/`，按超额总量 Σ(CCN−5) 降序）
 
 | 文件 | 函数数 | 最大 CCN | 超额 |
 |---|---|---|---|
-| `scripts/verify_delivery.py` | 2 | 13 | 13 |
-| `scripts/check_secret_tool_consistency.py` | 1 | 15 | 10 |
+| `scripts/reanalyze_with_images.py` | 3 | 13 | 13 |
+| `scripts/fetch_standards_online.py` | 3 | 9 | 9 |
+| `scripts/run_sample_analysis.py` | 2 | 10 | 10 |
 
 > ✅ 2026-10-25 批次 34：**两个最大的脚本清零**（6→0、7→0，共 13 个函数），
 > 超额量 183 消掉。`generate_client_report.py` 的最大 CCN 从 **51** 降到无超标，
@@ -132,6 +133,7 @@
 |---|---|---|
 | P0-1 | `scripts/ccn_debt_report.py` 进仓并加测试 | 自带测试锁口径（Warnings 区块解析、风险排序） |
 | P0-2 | 把"债务数字"接进文档，防止后续漂移 | 本文件 §0 与实跑一致 |
+| P0-3 | **`verify_delivery.py` 真实运行在红**：`build_delivery_tree` 自检报 45 条"未知真实单号"（`CHANGELOG.md` 11948713/11834534/11874684，`data/standards/online-source/docs/106581.md` 11546904/11547236/11537913 等不在 `TICKET_MAP`）。**2026-10-25 批次 43 实测，改动前的 HEAD 同样红** | 二选一：补齐 `TICKET_MAP`，或确认交付树脱敏正则漏了这两类输入；`python scripts/verify_delivery.py` 回到 exit 0 |
 
 ### P1：`scripts/` 剩余 48 个文件（**先做**）
 
@@ -259,6 +261,31 @@
 | 2026-10-25 | P2-a(39) | `scripts/fetch_project_map.py` 2 函数（**17**、10）+ `scripts/extract_product_line_map.py` 2 函数（**17**、10）→ **全 0**；前者全假件对跑 48 行逐位一致（10 种响应/异常序列 × 6 种 main 场景），后者造真 xlsx 对跑 56 行逐位一致（8 种 sheet 形态 × 12 种取值形态 × 8 种入口，产物 `_meta`+`map` 全量 JSON 比对）；超标函数 37 → **33**，文件 20 → **18**，超额量消掉 34 |
 | 2026-10-25 | P2-a(40) | `scripts/run_single_verify.py` 1 函数（**18**/65 行）+ `scripts/run_delphi_review.py` 2 函数（**16**、8）→ **全 0**；前者全假件对跑 15 种 PipelineResult 组合共 173 行逐位一致（含"error 非空时只打表头、一个数据段都不打"这条 return 语义），后者全假件对跑 compute_violations 7 种分支 + run 10 种场景共 118 行逐位一致（含落盘 progress 的 delphi_review 结构逐字段比对）；超标函数 33 → **30**，文件 17 → **16**，超额量消掉 14 |
 | 2026-10-25 | P2-a(41-42) | `scripts/rerun_violations.py` 3 函数（**15**、10、6）+ `scripts/restore_revoked_for_rerun.py` 1 函数（**15**）+ `scripts/generate_report.py` 3 函数（**13**、9、9）→ **全 0**；分别对跑：真实 181 progress + 伪造缓存命中 43 行、合成目录 13×5 形态 88 行、真实 181 progress **2780 行**（含 xlsx 逐单元格样式比对 + 空数据边界）；超标函数 30 → **23**，文件 16 → **13**，超额量消掉 42 |
+| 2026-10-25 | P2-a(43) | `scripts/verify_delivery.py` 2 函数（**13**、10）+ `scripts/check_secret_tool_consistency.py` 1 函数（**15**）→ **全 0**；前者 122 行逐位一致（11 种 `--check` 分支含空扫描假绿 + 10 种 A1–A6 判定组合），后者 **711 行**逐位一致（`pin×installed×baseline` 全 64 组合 + exe 缺失 + quiet）；超标函数 23 → **20**，文件 13 → **11**，超额量消掉 23。**同时记账一处既有缺陷**：`verify_delivery.py` 真实运行本来就在红（`build_delivery_tree` 报 45 条"未知真实单号"，`CHANGELOG.md` 与 `data/standards/online-source/docs/106581.md` 里的单号不在 `TICKET_MAP`），与本批无关，已登记待办
+
+### 经验：基线跑不通时，等价性不能拿"运行成功"当锚点
+
+`verify_delivery.py` 按文档用法真跑，直接 `exit 2`：
+
+```
+ERROR: 未知真实单号 11948713（CHANGELOG.md）——请补充 TICKET_MAP 或确认合成号
+… 共 45 条错误
+构建/自检失败（exit 2）
+```
+
+失败点在 `build_delivery_tree.py` 的自检，**改动前的 HEAD 版本跑出同样结果**。于是这个脚本
+连"改前 vs 改后各跑一遍真实输入、比控制台输出"这条最常用的等价性手段都用不了——两边都只有
+一条 exit 2 就退出了，覆盖率是零。
+
+退路是把**判定逻辑与外部世界隔开**：`run_build` / `load_verify` /
+`check_delivery_secrets` / `subprocess.run` 全部打桩，直接驱动 A1–A6 的每个分支。
+这样拿到的 122 行证据，比"真实跑一次成功"要强得多——因为真实输入只覆盖了"构建成功且全绿"
+这一条路径。
+
+⇒ **先确认基线到底跑不跑得通，再决定证据怎么取。** 跑不通不是"不能做等价性验证"的
+理由，而是"要往更下层打桩"的信号。同时把跑不通本身作为技术债单独记账，不要顺手在本批
+里改掉——那会把"重构"和"修 bug"混在一个 diff 里。
+
 
 ### 经验：抽一个函数不一定够——要把抽完之后**剩下**的判断数一遍
 

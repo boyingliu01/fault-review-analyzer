@@ -48,48 +48,181 @@ def run_build(source: str, report: Path, out: Path | None = None) -> str:
     return str(data["tree"])
 
 
-def check_delivery_secrets(staging: Path) -> tuple[bool, str]:
-    """在导出的 T' 上跑交付版 `gen_secrets_baseline.py --check`（= CI security job 的口径）。
+def _secrets_env() -> dict[str, str]:
+    """子进程环境：PATH 前置"当前解释器同目录"（venv/Scripts）。
 
-    跑的是随包的脚本本体、cwd 是 staging，与交付仓 fresh clone 里 CI 的行为一致；
-    PATH 前置"当前解释器同目录"（venv/Scripts），保证子进程找到与仓库锁定同版本的
-    detect-secrets（脚本自身也优先找解释器同目录，此处是双保险）。
-
-    非空性守卫：`--check` 在"扫描面为空"时也是 exit 0（detect-secrets 不带 `--all-files`
-    时只枚举 git 跟踪文件，非 git 目录会静默扫 0 个文件——2026-09-29 实测过这个假绿）。
-    基线里若有 finding 而报 0 处扫描，必须判红，否则 A6 本身就是摆设。
+    保证子进程找到与仓库锁定同版本的 detect-secrets（脚本自身也优先找解释器同目录，
+    此处是双保险）。
     """
-    script = staging / "scripts" / "gen_secrets_baseline.py"
-    if not script.exists():
-        return False, "T' 缺 scripts/gen_secrets_baseline.py（security job 无从执行）"
     env = {**os.environ}
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
-    proc = subprocess.run(
+    return env
+
+
+def _run_secrets_check(staging: Path, script: Path) -> subprocess.CompletedProcess[str]:
+    """在 staging 里跑随包的 `gen_secrets_baseline.py --check`。
+
+    cwd 是 staging，与交付仓 fresh clone 里 CI 的行为一致。
+    """
+    return subprocess.run(
         [sys.executable, str(script), "--check"],
         cwd=staging,
         capture_output=True,
         text=True,
         encoding="utf-8",
-        env=env,
+        env=_secrets_env(),
     )
+
+
+def _pinned_findings(staging: Path) -> int:
+    """交付基线里的 finding 总条数。"""
+    pinned: Any = json.loads((staging / ".secrets.baseline").read_text(encoding="utf-8"))
+    return sum(len(v) for v in pinned.get("results", {}).values())
+
+
+def _first_line(text: str) -> str:
+    """取首个非空行（空文本给 "(无输出)"）。"""
+    lines = text.splitlines()
+    return lines[0] if lines else "(无输出)"
+
+
+def _check_pass(staging: Path, out: str, returncode: int) -> tuple[bool, str]:
+    """--check 返回 0 时的判定：还要防"空扫描假绿"。
+
+    非空性守卫：`--check` 在"扫描面为空"时也是 exit 0（detect-secrets 不带 `--all-files`
+    时只枚举 git 跟踪文件，非 git 目录会静默扫 0 个文件——2026-09-29 实测过这个假绿）。
+    基线里若有 finding 而报 0 处扫描，必须判红，否则 A6 本身就是摆设。
+    """
+    pinned_n = _pinned_findings(staging)
+    scanned = re.search(r"当前扫描\s*(\d+)\s*处", out)
+    if pinned_n and not (scanned and int(scanned.group(1)) > 0):
+        return False, (
+            f"空扫描假绿：交付基线内有 {pinned_n} 条 finding，但 --check 报 0 处扫描"
+            "（detect-secrets 在非 git 目录默认不扫任何文件）"
+        )
+    return True, (scanned.group(0) if scanned else _first_line(out))
+
+
+def _check_fail(proc: subprocess.CompletedProcess[str], out: str) -> tuple[bool, str]:
+    """--check 非 0 时取 stderr 首行（stderr 为空则退回 stdout）。"""
+    return False, _first_line((proc.stderr or "").strip() or out)
+
+
+def check_delivery_secrets(staging: Path) -> tuple[bool, str]:
+    """在导出的 T' 上跑交付版 `gen_secrets_baseline.py --check`（= CI security job 的口径）。"""
+    script = staging / "scripts" / "gen_secrets_baseline.py"
+    if not script.exists():
+        return False, "T' 缺 scripts/gen_secrets_baseline.py（security job 无从执行）"
+    proc = _run_secrets_check(staging, script)
     out = (proc.stdout or "").strip()
     if proc.returncode == 0:
-        pinned: Any = json.loads((staging / ".secrets.baseline").read_text(encoding="utf-8"))
-        pinned_n = sum(len(v) for v in pinned.get("results", {}).values())
-        scanned = re.search(r"当前扫描\s*(\d+)\s*处", out)
-        if pinned_n and not (scanned and int(scanned.group(1)) > 0):
-            return False, (
-                f"空扫描假绿：交付基线内有 {pinned_n} 条 finding，但 --check 报 0 处扫描"
-                "（detect-secrets 在非 git 目录默认不扫任何文件）"
-            )
-        return True, (scanned.group(0) if scanned else out.splitlines()[0] if out else "(无输出)")
-    detail = ((proc.stderr or "").strip() or out).splitlines()
-    return False, (detail[0] if detail else "(无输出)")
+        return _check_pass(staging, out, proc.returncode)
+    return _check_fail(proc, out)
 
 
 def load_verify(report: Path) -> dict[str, list[str]]:
     v: Any = json.loads(report.read_text(encoding="utf-8"))["verify_vs_oracle"]
     return {k: [str(p) for p in v[k]] for k in ("equal", "diff", "t_only", "o_only")}
+
+
+def _a1_diff(v: dict[str, list[str]]) -> tuple[list[str], list[str]]:
+    """A1：返回 (清单外 blob 不等, 清单陈旧)。"""
+    off = sorted(set(v["diff"]) - P.INTENTIONAL_DIFF)
+    stale = sorted(P.INTENTIONAL_DIFF - set(v["diff"]))
+    return off, stale
+
+
+def _a2_only(v: dict[str, list[str]]) -> tuple[list[str], list[str]]:
+    """A2：返回 (意外缺失, 清单陈旧)。"""
+    allow = P.ORACLE_ONLY_ALLOWED | P.MAINLINE_DELETED
+    off = sorted(set(v["o_only"]) - allow)
+    stale = sorted(allow - set(v["o_only"]))
+    return off, stale
+
+
+def _a3_missing(v: dict[str, list[str]]) -> list[str]:
+    """A3：必备文件里缺的那些。"""
+    built = set(v["equal"]) | set(v["diff"]) | set(v["t_only"])
+    return sorted((P.MUST_INCLUDE | P.REINSTATE_FILES) - built)
+
+
+def _diff_failures(v: dict[str, list[str]]) -> tuple[bool, list[str]]:
+    """A1：返回 (是否合格, 违例消息)。"""
+    off, stale = _a1_diff(v)
+    msgs: list[str] = []
+    if off:
+        msgs.append(f"A1 清单外 blob 不等（{len(off)}）：{off}")
+    if stale:
+        msgs.append(f"A1 清单陈旧（{len(stale)}，条目已回等/消失，应清理）：{stale}")
+    return not (off or stale), msgs
+
+
+def _only_failures(v: dict[str, list[str]]) -> tuple[bool, list[str]]:
+    """A2：返回 (是否合格, 违例消息)。"""
+    off, stale = _a2_only(v)
+    msgs: list[str] = []
+    if off:
+        msgs.append(f"A2 意外缺失（{len(off)}）：{off}")
+    if stale:
+        msgs.append(f"A2 清单陈旧（{len(stale)}，oracle-only 已复现/路径不存在）：{stale}")
+    return not (off or stale), msgs
+
+
+def _require_failures(v: dict[str, list[str]]) -> tuple[bool, list[str]]:
+    """A3：返回 (是否合格, 违例消息)。"""
+    missing = _a3_missing(v)
+    msgs = [f"A3 T' 缺失必备文件（{len(missing)}）：{missing}"] if missing else []
+    return not missing, msgs
+
+
+def _collect_failures(
+    tree1: str,
+    tree2: str,
+    v: dict[str, list[str]],
+    secrets_ok: bool,
+    secrets_detail: str,
+) -> tuple[list[str], dict[str, bool]]:
+    """跑 A1/A2/A3/A5/A6，返回 (违例列表, 供打印的判定结果)。"""
+    a5_ok = tree1 == tree2
+    a1_ok, a1_msg = _diff_failures(v)
+    a2_ok, a2_msg = _only_failures(v)
+    a3_ok, a3_msg = _require_failures(v)
+
+    failures: list[str] = []
+    if not a5_ok:
+        failures.append(f"A5 幂等违例：两次构建 tree 不同（{tree1[:12]} ≠ {tree2[:12]}）")
+    failures += a1_msg + a2_msg + a3_msg
+    if not secrets_ok:
+        failures.append(f"A6 交付树密钥基线不自洽（staging 上 --check 未通过）：{secrets_detail}")
+
+    verdicts = {"a1": a1_ok, "a2": a2_ok, "a3": a3_ok, "a5": a5_ok, "a6": secrets_ok}
+    return failures, verdicts
+
+
+def _mark(ok: bool) -> str:
+    """合格打 ✓，不合格打 ✗。"""
+    return "✓" if ok else "✗"
+
+
+def _print_report(
+    source: str, tree1: str, v: dict[str, list[str]], verdicts: dict[str, bool]
+) -> None:
+    """逐条打印断言结果。"""
+    print(f"source: {source}  tree: {tree1}  files: (见构建报告)")
+    print(
+        f"vs oracle: equal {len(v['equal'])} / diff {len(v['diff'])} / "
+        f"T'-only {len(v['t_only'])} / oracle-only {len(v['o_only'])}"
+    )
+    print(f"A1 diff == INTENTIONAL_DIFF({len(P.INTENTIONAL_DIFF)})：{_mark(verdicts['a1'])}")
+    print(
+        f"A2 o_only == ORACLE_ONLY_ALLOWED({len(P.ORACLE_ONLY_ALLOWED)}) "
+        f"∪ MAINLINE_DELETED({len(P.MAINLINE_DELETED)})：{_mark(verdicts['a2'])}"
+    )
+    print(f"A3 MUST_INCLUDE ∪ REINSTATE ⊆ T'：{_mark(verdicts['a3'])}")
+    # A4 的判定发生在 run_build 里（构建器 fail-closed 且要求 exit 0），能走到这里就是过
+    print("A4 残扫（构建器 fail-closed exit 0）：✓")
+    print(f"A5 幂等：{_mark(verdicts['a5'])}")
+    print(f"A6 交付树密钥基线自洽（staging 上 --check）：{_mark(verdicts['a6'])}")
 
 
 def main() -> int:
@@ -106,47 +239,8 @@ def main() -> int:
         v = load_verify(r1)
         secrets_ok, secrets_detail = check_delivery_secrets(staging)
 
-    failures: list[str] = []
-    if tree1 != tree2:
-        failures.append(f"A5 幂等违例：两次构建 tree 不同（{tree1[:12]} ≠ {tree2[:12]}）")
-
-    built = set(v["equal"]) | set(v["diff"]) | set(v["t_only"])
-    off_diff = sorted(set(v["diff"]) - P.INTENTIONAL_DIFF)
-    stale_diff = sorted(P.INTENTIONAL_DIFF - set(v["diff"]))
-    if off_diff:
-        failures.append(f"A1 清单外 blob 不等（{len(off_diff)}）：{off_diff}")
-    if stale_diff:
-        failures.append(f"A1 清单陈旧（{len(stale_diff)}，条目已回等/消失，应清理）：{stale_diff}")
-    allow_o = P.ORACLE_ONLY_ALLOWED | P.MAINLINE_DELETED
-    off_o = sorted(set(v["o_only"]) - allow_o)
-    stale_o = sorted(allow_o - set(v["o_only"]))
-    if off_o:
-        failures.append(f"A2 意外缺失（{len(off_o)}）：{off_o}")
-    if stale_o:
-        failures.append(f"A2 清单陈旧（{len(stale_o)}，oracle-only 已复现/路径不存在）：{stale_o}")
-    missing = sorted((P.MUST_INCLUDE | P.REINSTATE_FILES) - built)
-    if missing:
-        failures.append(f"A3 T' 缺失必备文件（{len(missing)}）：{missing}")
-    if not secrets_ok:
-        failures.append(f"A6 交付树密钥基线不自洽（staging 上 --check 未通过）：{secrets_detail}")
-
-    print(f"source: {args.source}  tree: {tree1}  files: (见构建报告)")
-    print(
-        f"vs oracle: equal {len(v['equal'])} / diff {len(v['diff'])} / "
-        f"T'-only {len(v['t_only'])} / oracle-only {len(v['o_only'])}"
-    )
-    print(
-        f"A1 diff == INTENTIONAL_DIFF({len(P.INTENTIONAL_DIFF)})："
-        f"{'✓' if not (off_diff or stale_diff) else '✗'}"
-    )
-    print(
-        f"A2 o_only == ORACLE_ONLY_ALLOWED({len(P.ORACLE_ONLY_ALLOWED)}) "
-        f"∪ MAINLINE_DELETED({len(P.MAINLINE_DELETED)})：{'✓' if not (off_o or stale_o) else '✗'}"
-    )
-    print(f"A3 MUST_INCLUDE ∪ REINSTATE ⊆ T'：{'✓' if not missing else '✗'}")
-    print("A4 残扫（构建器 fail-closed exit 0）：✓")
-    print(f"A5 幂等：{'✓' if tree1 == tree2 else '✗'}")
-    print(f"A6 交付树密钥基线自洽（staging 上 --check）：{'✓' if secrets_ok else '✗'}")
+    failures, verdicts = _collect_failures(tree1, tree2, v, secrets_ok, secrets_detail)
+    _print_report(args.source, tree1, v, verdicts)
 
     if failures:
         for f in failures:

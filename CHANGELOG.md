@@ -4,6 +4,60 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.51] - 2026-10-25
+
+### Changed — `scripts/` 技术债清理（批次 43）：两个脚本 CCN 归零
+
+| 文件 | 原超标函数 | 超额 | 拆分方式 |
+|------|-----------|------|----------|
+| `verify_delivery.py` | 2（`check_delivery_secrets` **13**、`main` 10） | 13 | `check_delivery_secrets` 拆 `_secrets_env`/`_run_secrets_check`/`_check_pass`/`_check_fail`/`_pinned_findings`/`_first_line`；`main` 拆 `_a1_diff`/`_a2_only`/`_a3_missing`/`_diff_failures`/`_only_failures`/`_require_failures`/`_collect_failures`/`_print_report`/`_mark` |
+| `check_secret_tool_consistency.py` | 1（`main` **15**） | 10 | `_missing_problems`/`_mismatch_problems`/`_pair_problem`/`_report_header`/`_report_ok`/`_report_fail` |
+
+### 行为等价性证据
+
+- **`verify_delivery.py`（122 行逐位一致）**：`check_delivery_secrets` 11 种分支——
+  脚本缺失、`--check` 返回非 0 且有 stderr、返回非 0 但只有 stdout、返回非 0 且两者皆空、
+  `returncode==0` 但报 0 处扫描而基线有 finding（**空扫描假绿**，必须判红）、
+  报 0 处扫描但基线无 finding（合法）、有 finding 且有扫描行、有 finding 但输出无扫描行
+  （同样判红）、输出为空且无 finding、输出为空且有 finding；
+  `main` 10 种 A1–A6 判定组合（全绿 / tree 不同 / A1 清单外 / A1 陈旧 / A2 意外缺失 /
+  A2 陈旧 / A3 缺失 / A6 失败 / 全空 / 全部失败）。
+- **`check_secret_tool_consistency.py`（711 行逐位一致）**：真实仓库元数据跑两次
+  （正常 + `--quiet`），再枚举 `pin × installed × baseline` 各取
+  `{None, 1.5.0, 1.5.47, 1.5.0}` 的**全部 64 种组合**，加 exe 缺失、全绿 + `--quiet`。
+
+### ⚠️ 一个需要记下来的既有事实：`verify_delivery.py` 在本仓当前状态下就是红的
+
+跑基线时发现真实执行 `python scripts/verify_delivery.py` 直接失败：
+
+```
+ERROR: 未知真实单号 11948713（CHANGELOG.md）——请补充 TICKET_MAP 或确认合成号
+… 共 45 条错误
+构建/自检失败（exit 2）
+```
+
+失败发生在 `build_delivery_tree.py` 的自检环节，**与本次重构无关**（改动前 HEAD
+版本跑同样的结果）。原因是交付树里出现了未登记在 `TICKET_MAP` 的真实单号
+（`CHANGELOG.md` 与 `data/standards/online-source/docs/106581.md`）。
+
+⇒ 所以这个脚本的等价性**不能拿"真实运行成功"当基线**——它本来就不成功。
+改为把 `run_build` / `load_verify` / `check_delivery_secrets` / `subprocess.run`
+全部打桩，直接驱动 A1–A6 判定逻辑。
+
+**这条登记为技术债**：`TICKET_MAP` 需要补齐这 45 条，或 `build_delivery_tree`
+的脱敏正则漏了这两类文件。留待后续处理（不在本批范围内，且涉及交付策略口径）。
+
+### 踩坑记录
+
+**`lambda` 当判定文案函数会被 ruff E731 拦下，而且在函数里定义闭包本身也是一分 CCN。**
+我第一版写 `mark = lambda ok: "✓" if ok else "✗"` 放在 `_print_report` 里，
+既违反 E731，又给函数加了判断点。改成模块级 `_mark(ok: bool) -> str`。
+
+**`A4` 的 ✓ 是硬编码的，但那是对的。** 原实现里 `print("A4 残扫（构建器 fail-closed exit 0）：✓")`
+是常量——因为 A4 的判定发生在 `run_build()` 里（构建器失败就 `SystemExit(2)`，
+根本走不到打印）。我在 `_print_report` 里保留了这条常量并加了注释说明原因，
+避免下一个人把它误当成"忘了实现"。
+
 ## [0.10.50] - 2026-10-25
 
 ### Changed — `scripts/` 技术债清理（批次 41–42）：三个脚本 CCN 归零
