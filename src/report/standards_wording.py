@@ -9,6 +9,10 @@
 
 ⚠️ 新增 `match_mode` 取值时必须同步这张表：`tests/report/test_single_report_quality.py`
 用文本锁枚举 `standards_matcher` 里出现的模式字面量，漏登记会红。
+
+⚠️ 模式的语义是**"这次实际发生了什么"**，不是"配置里有什么"（issue #75）。
+"配了 embedding 但向量召回失败"与"向量召回成功"必须给出不同模式：
+前者是 `similarity_degraded_no_embed`，只有后者才是 `similarity_only`。
 """
 
 from __future__ import annotations
@@ -21,6 +25,11 @@ MATCH_MODE_NOTES: dict[str, str] = {
     "llm_rerank": "",
     "similarity_only": (
         "本次仅有向量相似度召回、未经 LLM 精排：以下条款按相关度排序得出，属提示而非违规判定。"
+    ),
+    "similarity_degraded_no_embed": (
+        "⚠️ 本次**配了向量通道但向量召回失败**，实际由关键词字面重合得出（issue #75）："
+        "这些条款的相关度分数来自字面重合，不是向量相似度，"
+        "与「与某规范相关」没有对应关系，请人工核对后再采信。"
     ),
     "keyword_only": (
         "本次未走向量通道，条款由关键词字面重合得出；该分数与"
@@ -48,6 +57,10 @@ _EMPTY_AFTER_RECALL: dict[str, str] = {
     "llm_rerank": "本次召回的候选经精排后均判定为与该结论无关，故本节无条款——这是判定结果，不是没能力判定。",
     "similarity_only": (
         "本次召回的候选没有达到相似度阈值（0.55），故本节无条款——这是判定结果，不是没能力判定。"
+    ),
+    "similarity_degraded_no_embed": (
+        "向量召回失败后回落到关键词通道，该通道的候选没有达到阈值，"
+        "故本节无条款——这**不是**「无相关规范」的判定结果。"
     ),
     "keyword_only": "关键词通道跑过但没有条款达到阈值，故本节无条款。",
 }

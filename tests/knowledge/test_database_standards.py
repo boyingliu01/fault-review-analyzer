@@ -110,7 +110,7 @@ class TestLoaderAndMatcher:
         from src.analysis.standards_matcher import StandardsMatcher
 
         matcher = StandardsMatcher(standards_manager=manager)
-        candidates = asyncio.run(
+        candidates, _recall_mode = asyncio.run(
             matcher._retrieve_candidates("数据库字段类型变更 收窄 默认值 回填")
         )
         assert candidates, "召回候选集为空"
