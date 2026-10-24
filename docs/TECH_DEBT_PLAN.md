@@ -9,21 +9,19 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **109** |
-| 涉及文件 | **44** |
-| `src/` | **36 个函数 / 15 个文件** |
+| 超标函数（CCN > 5） | **107** |
+| 涉及文件 | **42** |
+| `src/` | **34 个函数 / 13 个文件** |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 12 / 44 |
+| 有测试保护的文件 | 10 / 42 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **69 个文件**（61 个源文件 + 1 个测试文件，
-> 共 222 个函数归零）。
+> 起点是 331 个函数 / 112 个文件。已清零 **71 个文件**（63 个源文件 + 1 个测试文件，
+> 共 224 个函数归零）。
 
 ### 下一步目标（按超标量降序，`src/` 优先）
 
 | 文件 | 函数数 | 最大 CCN |
 |---|---|---|
-| `src/analyzer/requirement_context.py` | 1 | 27 |
-| `src/preprocessor/processor.py` | 1 | 24 |
 | `src/api/routes/reviews.py` | 4 | 22 |
 | `src/api/server.py` | 3 | 20 |
 | `src/cli/review_check.py` | 2 | 20 |
@@ -37,6 +35,10 @@
 | `src/api/middleware.py` | 2 | 12 |
 | `src/cli/commands/recurrence.py` | 1 | 9 |
 | `src/api/routes/reports.py` | 1 | 7 |
+
+> ✅ 2026-10-25：`src/analyzer/requirement_context.py`（1 → 0，CCN 27）与
+> `src/preprocessor/processor.py`（1 → 0，CCN 24 / 143 行）已清零。对跑抓到一个真 bug：
+> `_as_int_id` 少做一次 `int()`，`bool` 内部 ID 会从 `1` 变成 `True`。
 
 > ✅ 2026-10-25：`src/embedding/generator.py` 已清零（4 → 0，最重 `embed_batch` CCN 28）。
 > 合并了 3 处逐字重复的实现（`embed_batch` 的有/无缓存双分支、`_local_embed_*` 里两份
@@ -215,6 +217,41 @@
 | 2026-10-24 | P2-a(23) | `src/analysis/code_change_analyzer.py` 4 函数（13/10/6/6）+ `src/cli/review_entry.py` 4 函数（13/10/7/6）→ 0；71 条对跑逐字节一致（CLI 端比退出码+控制台全文）；覆盖率 92.26% → **92.29%** |
 | 2026-10-25 | P2-a(24) | `src/ui/streamlit_app.py` 13 函数（**69**/19/13/12/9/8/8/7/7/7/7/6/6）→ 0；70 场景 519 行 `st.*` 调用序列完全一致；**`src/ui/` 全部达标**；覆盖率 92.29% 持平 |
 | 2026-10-25 | P2-a(25) | `src/embedding/generator.py` 4 函数（28/14/7/6）→ 0；391 行对跑完全一致（比真值+缓存键+熔断/限流计数+异常上下文+发出请求）；合并 3 处逐字重复实现；覆盖率 92.29% → **92.42%** |
+| 2026-10-25 | P2-a(26) | `src/analyzer/requirement_context.py`（27）+ `src/preprocessor/processor.py`（24/143 行）→ 0；319 + 179 行对跑一致；**对跑抓到 `bool` 内部 ID 从 `1` 变 `True` 的真 bug**；覆盖率 92.42% 持平 |
+
+### 经验：`isinstance(x, int)` 通过后仍要真的 `int()` 一次
+
+抽 `_as_int_id` 时写成 `if isinstance(value, int): return value`。`bool` 是 `int` 的子类，
+`isinstance(True, int)` 为真 ⇒ 旧版走的是 `int(internal_id)`，`True` 会变成 `1`；
+新版原样返回 `True`。对跑立刻打出 `test_cases(True)` vs `test_cases(1)`。
+
+这类"类型守卫通过后仍需转换"的坑，靠读代码几乎看不出来——`bool`/`IntEnum`/`numpy.int64`
+都有相同性质。**判据**：把 `isinstance` 分支抽成函数时，逐字抄原分支里做的**全部操作**，
+包括看起来多余的 `int()` / `str()`。
+
+### 经验：表驱动改写必须保住**顺序**，因为顺序常常是外显的
+
+`_extract_production_segments` 第一版把"现象"和"解决方案"并成
+`(type, value, prefix)` 三元组循环，结果 `resolution` 排到了 `logs` / `stack_traces`
+**前面**。片段顺序会进 `combined_text`、进而进向量、进而影响聚类结果 —— 这是可观测
+行为，不是内部细节。
+
+凡是要表驱动的地方，先问一句"**这个集合是有序语义还是集合语义**"：
+- 集合语义（如"是否至少有一个"）→ 随便重排
+- 有序语义（如"拼进字符串"）→ 顺序必须写死，表驱动只能用于**同位置**的字段
+
+这次最终做法：标量段各调一次 `_append_labelled`（顺序由调用行决定），列表段调
+`_append_indexed`，顺序一目了然，并在 docstring 里写明"这里不许表驱动"。
+
+### 经验：对跑桩的"默认值"会把要测的分支吃掉
+
+`run_case(client=None)` 里写了 `c = client if client is not None else FakeClient(...)`，
+于是"测 `api_client is None`"这条分支永远测不到 —— 参数被悄悄换成了桩。自检第一版
+没抓到，因为输出行数够多。
+
+**判据**：对跑脚本里任何"可选参数 + 默认构造"的写法，都要用哨兵值
+（`client="__default__"`）区分"没传"与"显式传 None"，并在自检里断言
+该分支的**可观测副作用**（这里是 `calls == []`、`source == ""`）。
 
 ### 经验：两个 `except` 块长得一样，不代表它们做的打点一样
 
