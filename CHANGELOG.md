@@ -4,6 +4,64 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.23] - 2026-10-24
+
+### refactor: `src/api/client.py` 12 个超标函数全部降到 CCN ≤ 5
+
+本批是 `src/` 技术债清理里"文件大小降序"的下一个目标：`client.py` 原有 **12 个**
+超 Gate 3（CCN ≤ 5）的函数，最重的两个是 `get_commits`（CCN 27 / 87 NLOC）与
+`_request`（CCN 22 / 62 NLOC）。现在整文件 **0 个超标函数**。
+
+拆分不是"为了降数字切步骤"，每一处都对应一个真实的语义单元：
+
+| 原函数 | 原 CCN | 拆分后的职责划分 |
+|---|---|---|
+| `get_commits` | 27 | `_build_branch_commit`（响应→列表）/ `_iter_code_changes` / `_build_code_change`（单项→CodeChange）/ `_unreliable_reason`（#52 AC2 判据）/ `_commit_info_from_parts` / `_diff_scope` / `_commit_message` / `_warn_unreliable` |
+| `_request` | 22 | `_prepare_request`（三道闸）/ `_run_with_retries`（重试主循环）/ `_raise_for_status`（状态码分派）/ `_accept_success` / `_fail_after_retries` / `_sleep_before_retry` |
+| `_parse_task` | 11 | `_task_payload`（三层归一）/ `_to_task_id` / `_to_text` |
+| `_parse_datetime` | 9 | `_parse_timestamp` / `_parse_by_formats` / `_parse_by_isoformat` / `_parse_datetime_text`，格式表提为 `_DATETIME_FORMATS` |
+| `_classify_business_failure` | 8 | `_keyword_hits`（ASCII 走词边界 / CJK 走子串，两套规则分开） |
+| `_unwrap_envelope` | 8 | `_envelope_message`（msg/message/finalMessage 取首个非空串） |
+| `verify_token` | 8 | `_require_token` / `_probe_detail` / `_verdict_for_probe` |
+| `get_full_task` | 8 | `_attach_development` / `_attach_production` / `_attach_fault_analysis` |
+| `get_change_files` | 7 | `_change_file_entry` |
+| `get_task_sql` | 7 | `_data_list` |
+| `_parse_is_commit_code` | 7 | 真值三条分支合并（`None`/`bool`/`int|float` 都按真值判），字面量白名单提为 `_TRUTHY_LITERALS` |
+| `get_main_trunk_tasks` | 6 | `_data_list` |
+
+顺带消除的重复：`response.get("data") if isinstance(response, dict) else None` 这个
+信封取数形状原先在本文件出现 **5 次**，现统一到 `_envelope_data` / `_data_list`。
+
+### 本批刻意**没有**改动的三处（写进代码注释防后人"顺手统一"）
+
+1. **`_branch_meta` 保留"`data` 为真值即假定是 dict"** ——非 dict 的非空 `data`
+   仍会抛 `AttributeError`。这是个既有缺陷，但不属于重构范围，不在等价改造里顺带改掉。
+2. **`operType` 用 `_text_field(...) or "modified"` 而非 `default="modified"`** ——
+   原语义是**空串也落回 `"modified"`**，与"仅缺失才兜底"不同。
+3. **`_attach_development` 用调用方给的 `task_id`**，不是 `task.task_id` ——
+   `get_task` 在响应回显的 id 与入参不符时会重建 `TaskInfo`，两者并不保证相等。
+
+### 等价性举证
+
+`pytest tests/api` 436 passed 只是门槛，另做了**新旧两版对跑**的逐值比对：
+
+- 主脚本 **265 条**判定：`_classify_business_failure`（8 code × 14 msg = 112 条）、
+  `_unwrap_envelope`（18 种信封 + 5 种非对象载荷）、`_parse_is_commit_code`（23 输入）、
+  `_parse_datetime`（14 字符串 + 5 时间戳）、`_parse_task`（17 种嵌套形状）、
+  `get_commits`（6 种响应 × with_content 两态）、`get_change_files`/`get_task_sql`/
+  `get_main_trunk_tasks`/`get_related_test_case_ids`、以及 `_request` 的
+  **16 种状态码/异常组合 × 熔断器与限速器事件序列**。
+- 副脚本 **12 条**：`get_full_task` 的各降级路径（NotFound/连接/服务端/认证/限流/
+  裸 APIError/"未关联代码分支"/生产信息 404/复盘异常）。
+- 结果：`Compare-Object` **IDENTICAL**（265 行 + 12 行，逐字节一致）。
+
+### 备注
+
+`_request` 的重试记账语义（只有 `ConnectError`/`TimeoutException`/`ServerError` 重试；
+认证/404/限流立刻抛出；熔断器与限速器**只在重试耗尽后记一次失败**）原样保留，
+并新增 `_as_retryable` 明确记录"三种可重试异常的归一结果不同"——
+`ServerError` **原样保留**，不能折成 `APIConnectionError`。
+
 ## [0.10.22] - 2026-10-23
 
 ### docs: 记录"门禁跑的是系统 Python 而非项目 venv"这一本机环境缺陷

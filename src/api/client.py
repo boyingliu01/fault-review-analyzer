@@ -1,8 +1,10 @@
 import asyncio
+import contextlib
 import os
 import re
+from collections.abc import Iterator
 from datetime import datetime
-from typing import Any
+from typing import Any, NoReturn
 
 import httpx
 from loguru import logger
@@ -115,8 +117,24 @@ def _looks_like_envelope(payload: dict[str, Any]) -> bool:
     return isinstance(code, str) and bool(code.strip())
 
 
-def _classify_business_failure(code: str, message: str) -> type[APIError]:
-    """按 code/msg 语义把业务失败归到既有异常类型上；未命中回落到 `APIError`。
+#: 业务失败信封里可用的文案字段，按优先级尝试。
+_ENVELOPE_MESSAGE_KEYS = ("msg", "message", "finalMessage")
+
+
+def _envelope_message(result: dict[str, Any], code: str) -> str:
+    """取业务失败的人类可读文案：按 `_ENVELOPE_MESSAGE_KEYS` 顺序，取第一个非空字符串。
+
+    都取不到时退回带 code 的通用措辞（code 是排查的抓手，不能丢）。
+    """
+    for key in _ENVELOPE_MESSAGE_KEYS:
+        value = result.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return f"Business failure from API (code={code})"
+
+
+def _keyword_hits(keyword: str, haystack: str) -> bool:
+    """关键词是否命中。
 
     **ASCII 关键词走词边界，CJK 关键词走子串**（Delphi 评审 A2/F2 实测）：
     `str.lower()` 上的裸子串匹配会把无关失败判成 `AuthenticationError`
@@ -124,13 +142,17 @@ def _classify_business_failure(code: str, message: str) -> type[APIError]:
     `tokenizer failed to init`（含 `token`）都会命中，进而触发**错误的**
     重试/换令牌逻辑。CJK 无词边界，只能按子串匹配，故两套规则分开。
     """
+    if keyword.isascii():
+        return bool(re.search(rf"(?<![a-z0-9]){re.escape(keyword)}(?![a-z0-9])", haystack))
+    return keyword in haystack
+
+
+def _classify_business_failure(code: str, message: str) -> type[APIError]:
+    """按 code/msg 语义把业务失败归到既有异常类型上；未命中回落到 `APIError`。"""
     haystack = f"{code} {message}".lower()
     for keywords, kind in _BUSINESS_FAILURE_CLASSIFIERS:
         for keyword in keywords:
-            if keyword.isascii():
-                if re.search(rf"(?<![a-z0-9]){re.escape(keyword)}(?![a-z0-9])", haystack):
-                    return NotFoundError if kind == "not_found" else AuthenticationError
-            elif keyword in haystack:
+            if _keyword_hits(keyword, haystack):
                 return NotFoundError if kind == "not_found" else AuthenticationError
     return APIError
 
@@ -164,6 +186,247 @@ def _is_no_linked_code_branch(exc: APIError) -> bool:
     if _NO_LINKED_CODE_BRANCH_RE.search(text.upper()):
         return True
     return _NO_LINKED_CODE_BRANCH_MSG in text
+
+
+#: operType → 内部 change_type 的映射（服务端口径 → 本仓口径）。
+_CHANGE_TYPE_MAP = {"added": "add", "modified": "modify", "removed": "delete"}
+
+
+def _unreliable_reason(
+    *, with_content: bool, change_type: str, latest_content: str, diff_content: str, file_path: str
+) -> str:
+    """该文件的 diff 是否"不可信"；是则返回原因文案，否则空串。
+
+    #52 AC2：operType=modify 而 latestContent 为空 ⇒ diffContent 已是"整文件删除"
+    （实测 11802887：真实修复 3 插入 1 删除，链路拿到 -1573/+0）。服务端没给
+    修改后内容，是**证据缺失**，不是"这个文件被删光了"。不得静默入库。
+    """
+    if not (with_content and change_type == "modify" and not latest_content and diff_content):
+        return ""
+    return (
+        f"operType=modify 但 latestContent 为空（{file_path}）："
+        "服务端未返回修改后内容，diffContent 呈现为'整文件删除'，"
+        "该文件 diff 不可信"
+    )
+
+
+def _text_field(container: dict[str, Any], key: str, default: str = "") -> str:
+    """取字符串字段（None/缺失 → default）。"""
+    value = container.get(key)
+    return default if value is None else str(value)
+
+
+def _content_field(container: dict[str, Any], key: str, *, wanted: bool) -> str:
+    """取文件内容字段；`wanted=False` 时一律返回空串（轻量模式不搬运内容）。"""
+    return _text_field(container, key) if wanted else ""
+
+
+def _build_code_change(fd: dict[str, Any], *, with_content: bool) -> tuple[CodeChange, str]:
+    """单个 `changeFileDetailList` 项 → (CodeChange, 该文件的 diff 原文或空串)。
+
+    `with_content=False` 时不取新旧内容（响应更轻量，见 `get_commits` 文档）。
+    返回的 diff 原文只在 `with_content` 且非空时才有值，由调用方拼接成合并 diff。
+    """
+    file_path = _text_field(fd, "filePath")
+    diff_content = _text_field(fd, "diffContent")
+    latest_content = _content_field(fd, "latestContent", wanted=with_content)
+    # ⚠️ operType 的语义是 `get(...) or "modified"` —— **空串也落回 "modified"**，
+    # 与 `_text_field(default=...)` 的"仅缺失才兜底"不同，故这里单独处理。
+    change_type = _CHANGE_TYPE_MAP.get(_text_field(fd, "operType") or "modified", "modify")
+    reason = _unreliable_reason(
+        with_content=with_content,
+        change_type=change_type,
+        latest_content=latest_content,
+        diff_content=diff_content,
+        file_path=file_path,
+    )
+    change = CodeChange(
+        file_path=file_path,
+        old_content=_content_field(fd, "headContent", wanted=with_content),
+        new_content=latest_content,
+        change_type=change_type,
+        head_commit_id=_text_field(fd, "headCommitId"),
+        latest_commit_id=_text_field(fd, "latestCommitId"),
+        diff_unreliable=bool(reason),
+        diff_unreliable_reason=reason,
+    )
+    return change, _collect_diff(diff_content, wanted=with_content)
+
+
+def _collect_diff(diff_content: str, *, wanted: bool) -> str:
+    """该文件的 diff 是否计入合并 diff：仅在轻量模式关闭且原文非空时计入。"""
+    if wanted and diff_content:
+        return diff_content
+    return ""
+
+
+def _iter_code_changes(
+    file_details: list[Any], *, with_content: bool
+) -> Iterator[tuple[CodeChange, str]]:
+    """逐个产出 (CodeChange, diff 原文)；非 dict 项跳过（形状容错，见 #50）。"""
+    for fd in file_details:
+        if isinstance(fd, dict):
+            yield _build_code_change(fd, with_content=with_content)
+
+
+def _commit_message(branch_name: str, head_commit_id: str, last_commit_id: str) -> str:
+    """提交信息：有 lastCommitId 时写成 `[分支] head8..last8`，否则只写分支名。"""
+    if not last_commit_id:
+        return branch_name
+    return f"[{branch_name}] {head_commit_id[:8]}..{last_commit_id[:8]}"
+
+
+def _diff_scope(head_commit_id: str, last_commit_id: str) -> str:
+    """#52 AC3：口径是**常态标注**，不是只在出错时才出现——产物必须能区分
+    "分支聚合 diff" 与 "单提交 diff"，拿不到 commit id 时显式写 unknown
+    也不留空（空串会让人默认当成单提交口径）。
+    """
+    head = (head_commit_id or "unknown")[:8]
+    last = (last_commit_id or "unknown")[:8]
+    return f"branch-aggregate {head}..{last}"
+
+
+def _flatten_code_changes(commits: list[CommitInfo]) -> list[CodeChange]:
+    """把多个 commit 的 `code_changes` 按顺序摊平成一个列表。"""
+    flattened: list[CodeChange] = []
+    for commit in commits:
+        flattened.extend(commit.code_changes)
+    return flattened
+
+
+def _commit_id(head_commit_id: str, last_commit_id: str) -> str:
+    """提交号：优先分支最新点，其次创建点，两者都无则显式写 unknown。"""
+    for candidate in (last_commit_id, head_commit_id):
+        if candidate:
+            return candidate
+    return "unknown"
+
+
+def _join_diffs(pairs: list[tuple[CodeChange, str]]) -> str:
+    """把各文件的 diff 原文按出现顺序用换行拼接（空串不参与）。"""
+    return "\n".join(d for _, d in pairs if d)
+
+
+def _commit_info_from_parts(
+    branch_info: dict[str, Any],
+    pairs: list[tuple[CodeChange, str]],
+    unreliable_files: list[str],
+) -> CommitInfo:
+    """把分支级信息 + 已解析的文件级变更装配成单条 `CommitInfo`（分支聚合口径）。"""
+    head_commit_id = branch_info.get("headCommitId", "")
+    last_commit_id = branch_info.get("lastCommitId", "")
+    branch_name = branch_info.get("branchName", "")
+    code_changes = [c for c, _ in pairs]
+    return CommitInfo(
+        commit_id=_commit_id(head_commit_id, last_commit_id),
+        message=_commit_message(branch_name, head_commit_id, last_commit_id),
+        author="",
+        time=datetime.now(),
+        changes=[c.file_path for c in code_changes],
+        diff=_join_diffs(pairs),
+        branch=branch_name,
+        repository=branch_info.get("repoName", ""),
+        repo_url=branch_info.get("repoUrl", ""),
+        base_branch=branch_info.get("baseBranchName", ""),
+        head_commit_id=head_commit_id,
+        code_changes=code_changes,
+        diff_scope=_diff_scope(head_commit_id, last_commit_id),
+        diff_unreliable=bool(unreliable_files),
+    )
+
+
+def _warn_unreliable(task_id: int, unreliable_files: list[str]) -> None:
+    """有不可信 diff 时打一条警告（上限 5 个文件名，避免刷屏）。"""
+    if not unreliable_files:
+        return
+    logger.warning(
+        "diff 证据不可信（{} 个文件，operType=modify 但 latestContent 为空，"
+        "diff 呈现为整文件删除）: task={} files={}",
+        len(unreliable_files),
+        task_id,
+        ", ".join(unreliable_files[:5]),
+    )
+
+
+def _branch_meta(data: Any) -> tuple[dict[str, Any], list[Any]]:
+    """从信封 `data` 取出 (branchInfo, changeFileDetailList)；两者缺失时给空值。
+
+    ⚠️ 这里**保留**了原实现"`data` 为真值即假定是 dict"的语义（非 dict 会抛
+    `AttributeError`）——那是个既有缺陷，但不属于本轮重构范围，不在等价改造里顺手改掉。
+    """
+    if not data:
+        return {}, []
+    return data.get("branchInfo") or {}, data.get("changeFileDetailList") or []
+
+
+def _build_branch_commit(response: Any, *, task_id: int, with_content: bool) -> list[CommitInfo]:
+    """`changes/content` 响应 → 单元素 `CommitInfo` 列表（无数据时为空列表）。
+
+    ⚠️ 口径（#52 AC3）：该接口返回的是**特性分支创建点 → 分支最新点的聚合 diff**，
+    不是修复提交的单次 diff；口径由 `CommitInfo.diff_scope` 显式标注。
+
+    "没有可用数据"有两个判据：信封 `data` 为空；或既无文件明细、`branchInfo` 里
+    也没有 `branchName`（实测部分单号接口返回 `data` 但两样都缺）。
+    """
+    branch_info, file_details = _branch_meta(_envelope_data(response))
+    if not file_details and not branch_info.get("branchName"):
+        return []
+
+    pairs = list(_iter_code_changes(file_details, with_content=with_content))
+    unreliable_files = [c.file_path for c, _ in pairs if c.diff_unreliable]
+    _warn_unreliable(task_id, unreliable_files)
+    return [_commit_info_from_parts(branch_info, pairs, unreliable_files)]
+
+
+#: 无需记账、无需重试、直接抛的状态码 → 异常类型（纯读，无任何副作用）。
+#: 类型标注收窄到"带默认 message 的两个子类"，这样 `plain()` 无需传参也满足 mypy。
+_NO_RETRY_ERRORS: dict[int, type[AuthenticationError] | type[NotFoundError]] = {
+    401: AuthenticationError,
+    404: NotFoundError,
+}
+
+
+def _envelope_data(response: Any) -> Any:
+    """取响应信封的 `data` 字段；非 dict 响应一律得到 None。
+
+    这个形状在本文件出现 5 次以上，统一到一处，避免各处写法漂移。
+    """
+    if isinstance(response, dict):
+        return response.get("data")
+    return None
+
+
+def _data_list(response: Any) -> list[Any]:
+    """取信封 `data` 并保证是 list；为空/None/非 list 一律给空列表。"""
+    data = _envelope_data(response)
+    if not isinstance(data, list):
+        return []
+    return data
+
+
+def _change_file_entry(repo_info: dict[str, Any], file_dto: dict[str, Any]) -> dict[str, str]:
+    """单个变动文件 → 扁平字典（含所属仓库名）。"""
+    return {
+        "filePath": file_dto.get("filePath", ""),
+        "operType": file_dto.get("operType", "modified"),
+        "repoName": repo_info.get("repoName", ""),
+    }
+
+
+def _as_retryable(exc: Exception) -> Exception:
+    """把可重试异常归一成要记进 `last_error` 的那个对象。
+
+    ⚠️ 三种来源**结果不同**，不能合并成 `APIConnectionError(str(e))`：
+    - `ConnectError` → `APIConnectionError(str(e))`（原始文本）
+    - `TimeoutException` → `APIConnectionError(f"Timeout: {e}")`（**加前缀**）
+    - `ServerError` → **原样保留**（它本身就是服务端错误，不是连接错误，
+      改成 APIConnectionError 会污染最终抛出的异常类型与归因）
+    """
+    if isinstance(exc, httpx.ConnectError):
+        return APIConnectionError(str(exc))
+    if isinstance(exc, httpx.TimeoutException):
+        return APIConnectionError(f"Timeout: {exc}")
+    return exc
 
 
 class APIClient:
@@ -251,19 +514,55 @@ class APIClient:
                 headers["Authorization"] = f"Bearer {self.token}"
         return headers
 
-    async def _request(
-        self,
-        method: str,
-        endpoint: str,
-        **kwargs: Any,
-    ) -> dict[str, Any]:
+    def _raise_for_status(self, response: httpx.Response) -> dict[str, Any]:
+        """按状态码判定：200 走信封校验并返回；其余按类别抛对应异常。
+
+        分支语义（不可合并，各有不同副作用）：
+        - 200：记**成功**（熔断器 + 限速器），再走 `_unwrap_envelope`（业务码可能仍判失败）
+        - 401/404：**不记失败**（不是服务故障），也不重试
+        - 429：记**失败**（熔断器 + 限速器）后抛，不重试
+        - >=500：抛 `ServerError`，**不在这里记账**（由重试耗尽后统一记一次）
+        - 其余 4xx：抛 `APIError`，不重试、不记账
+        """
+        status = response.status_code
+        if status == 200:
+            return self._accept_success(response)
+        # 401/404 都是"**不记失败**、不重试、无副作用"的纯抛——合表处理，语义不变。
+        plain = _NO_RETRY_ERRORS.get(status)
+        if plain is not None:
+            raise plain()
+        if status == 429:
+            self._circuit_breaker.record_failure(RateLimitError())
+            self._record_rate_limit_failure()
+            raise RateLimitError()
+        if status >= 500:
+            raise ServerError(f"Server error: {status}")
+        raise APIError(f"API error: {status}", status_code=status)
+
+    def _accept_success(self, response: httpx.Response) -> dict[str, Any]:
+        """200 分支：记成功后做信封校验（业务码失败仍会抛）。"""
+        result = response.json()
+        self._circuit_breaker.record_success()
+        self._record_rate_limit_success()
+        return self._unwrap_envelope(result)
+
+    def _record_rate_limit_success(self) -> None:
+        """限速器记成功（未启用限速时无操作）。"""
+        if self._rate_limiter is not None:
+            self._rate_limiter.record_success()
+
+    def _record_rate_limit_failure(self) -> None:
+        """限速器记失败（未启用限速时无操作）。"""
+        if self._rate_limiter is not None:
+            self._rate_limiter.record_failure()
+
+    async def _prepare_request(self) -> None:
+        """发请求前的三道闸：确保客户端存在 → 限速等待 → 熔断器放行。"""
         if self._client is None:
             self.ensure_client()
-
         # G17: 速率限制（可选）
         if self._rate_limiter is not None:
             await self._rate_limiter.acquire()
-
         # Check circuit breaker before making request
         if not self._circuit_breaker.can_execute():
             raise CircuitBreakerError(
@@ -271,62 +570,51 @@ class APIClient:
                 self._circuit_breaker.reset_timeout,
             )
 
-        last_error: Exception | None = None
+    async def _run_with_retries(self, method: str, endpoint: str, **kwargs: Any) -> dict[str, Any]:
+        """带指数退避的重试主循环；返回最后一次成功的结果，或抛出最后一次的错误。
 
+        ⚠️ 只有 `ConnectError` / `TimeoutException` / `ServerError` 会**重试**；
+        `AuthenticationError` / `NotFoundError` / `RateLimitError` 立刻原样抛出。
+        记账（熔断器/限速器记失败）**只在重试全部耗尽后发生一次**，
+        中间每次失败不记账——这是"一次逻辑请求记一次失败"的既有契约。
+        """
+        last_error: Exception | None = None
         for attempt in range(self.retry):
             try:
-                assert self._client is not None  # nosec B101 - Internal validation after ensure_client()
+                assert self._client is not None  # nosec B101
                 response = await self._client.request(method, endpoint, **kwargs)
-
-                if response.status_code == 200:
-                    result = response.json()
-                    self._circuit_breaker.record_success()
-                    if self._rate_limiter is not None:
-                        self._rate_limiter.record_success()
-                    return self._unwrap_envelope(result)
-                elif response.status_code == 401:
-                    # Auth errors don't indicate service failure
-                    raise AuthenticationError()
-                elif response.status_code == 404:
-                    # Not found errors don't indicate service failure
-                    raise NotFoundError()
-                elif response.status_code == 429:
-                    # Rate limit - record as failure but don't retry
-                    self._circuit_breaker.record_failure(RateLimitError())
-                    if self._rate_limiter is not None:
-                        self._rate_limiter.record_failure()
-                    raise RateLimitError()
-                elif response.status_code >= 500:
-                    # Server errors indicate service failure
-                    error = ServerError(f"Server error: {response.status_code}")
-                    raise error
-                else:
-                    raise APIError(
-                        f"API error: {response.status_code}",
-                        status_code=response.status_code,
-                    )
-
-            except httpx.ConnectError as e:
-                last_error = APIConnectionError(str(e))
-                if attempt < self.retry - 1:
-                    await asyncio.sleep(2**attempt)
-            except httpx.TimeoutException as e:
-                last_error = APIConnectionError(f"Timeout: {e}")
-                if attempt < self.retry - 1:
-                    await asyncio.sleep(2**attempt)
-            except ServerError as e:
-                last_error = e
-                if attempt < self.retry - 1:
-                    await asyncio.sleep(2**attempt)
+                return self._raise_for_status(response)
+            except (
+                httpx.ConnectError,
+                httpx.TimeoutException,
+                ServerError,
+            ) as e:
+                last_error = _as_retryable(e)
+                await self._sleep_before_retry(attempt)
             except (AuthenticationError, NotFoundError, RateLimitError):
                 raise
+        return self._fail_after_retries(last_error)
 
-        # All retries failed - record the logical request once
+    def _fail_after_retries(self, last_error: Exception | None) -> NoReturn:
+        """重试耗尽：记一次失败，然后抛出（无 last_error 时抛兜底连接错误）。"""
         if last_error:
             self._circuit_breaker.record_failure(last_error)
-            if self._rate_limiter is not None:
-                self._rate_limiter.record_failure()
+            self._record_rate_limit_failure()
         raise last_error or APIConnectionError("Unknown error")
+
+    async def _request(
+        self,
+        method: str,
+        endpoint: str,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        await self._prepare_request()
+        return await self._run_with_retries(method, endpoint, **kwargs)
+
+    async def _sleep_before_retry(self, attempt: int) -> None:
+        """指数退避；**最后一次尝试后不再睡**（`attempt < retry - 1`）。"""
+        if attempt < self.retry - 1:
+            await asyncio.sleep(2**attempt)
 
     @staticmethod
     def _unwrap_envelope(result: Any) -> dict[str, Any]:
@@ -376,15 +664,7 @@ class APIClient:
         # `AttributeError` —— 正是本 sprint 要消灭的"失败与成功外观一致"。
         # 本文件原有测试 `test_dateless_success_envelope_still_returns` 的注释也已写明：
         # **失败信号是 code**，`data` 的有无不是。
-        message = ""
-        for key in ("msg", "message", "finalMessage"):
-            value = result.get(key)
-            if isinstance(value, str) and value:
-                message = value
-                break
-        if not message:
-            message = f"Business failure from API (code={code})"
-
+        message = _envelope_message(result, code)
         error_type = _classify_business_failure(code, message)
         logger.warning(f"API 业务失败信封: code={code} msg={message}")
         raise error_type(message)
@@ -403,19 +683,32 @@ class APIClient:
             APIConnectionError: If the API server is unreachable.
             ServerError: If the server returns a 5xx error.
         """
+        self._require_token()
+        if self._client is None:
+            self.ensure_client()
+        assert self._client is not None  # nosec B101
+        response = await self._probe_detail()
+        return self._verdict_for_probe(response)
+
+    def _require_token(self) -> None:
+        """令牌为空时立刻抛（附可执行的设置指引）。"""
         if not self.token:
             raise AuthenticationError(
                 "No API token configured. Set DEVCLOUD_TOKEN environment "
                 "variable or pass token to APIClient()."
             )
 
+    async def _probe_detail(self) -> httpx.Response:
+        """发一次极轻量请求用于验证令牌；连接类失败转成 `APIConnectionError`。
+
+        ⚠️ 两种连接异常的**消息文案不同**（不是同一个模板），且都必须 `from e`
+        保留原始异常链——排查时要能看到底层 httpx 的报错。
+        """
         if self._client is None:
             self.ensure_client()
-
         assert self._client is not None  # nosec B101
-
         try:
-            response = await self._client.request(
+            return await self._client.request(
                 "POST",
                 f"{self.api_path_prefix}/1/detail",
                 json=self._get_default_detail_body(),
@@ -425,17 +718,20 @@ class APIClient:
         except httpx.TimeoutException as e:
             raise APIConnectionError(f"API server timeout: {e}") from e
 
-        if response.status_code == 200:
-            return True
-        elif response.status_code == 401:
+    @staticmethod
+    def _verdict_for_probe(response: httpx.Response) -> bool:
+        """把探测响应的状态码翻译成"令牌可用/不可用"。
+
+        401 才算令牌失效；>=500 是服务端故障；**其余（404 等）视为令牌被接受**——
+        探测用的是 `1/detail`，404 只说明这个单号不存在，不代表认证失败。
+        """
+        if response.status_code == 401:
             raise AuthenticationError(
                 "API token is expired or invalid. Please refresh your DEVCLOUD_TOKEN and try again."
             )
-        elif response.status_code >= 500:
+        if response.status_code >= 500:
             raise ServerError(f"Server error during token verification: {response.status_code}")
-        else:
-            # Any other response (404, etc.) means the server accepted our token
-            return True
+        return True
 
     async def get_task(self, task_id: int) -> TaskInfo:
         response = await self._request(
@@ -505,112 +801,7 @@ class APIClient:
         """
         endpoint = f"{self.code_api_prefix}/task-branch/{task_id}/changes/content"
         response = await self._request("POST", endpoint, json={"withContent": with_content})
-
-        data = response.get("data") if isinstance(response, dict) else None
-        if not data:
-            return []
-
-        branch_info = data.get("branchInfo") or {}
-        file_details = data.get("changeFileDetailList") or []
-
-        if not file_details and not branch_info.get("branchName"):
-            return []
-
-        # --- 提取分支级信息 ---
-        branch_name = branch_info.get("branchName", "")
-        repo_name = branch_info.get("repoName", "")
-        repo_url = branch_info.get("repoUrl", "")
-        base_branch = branch_info.get("baseBranchName", "")
-        head_commit_id = branch_info.get("headCommitId", "")
-        last_commit_id = branch_info.get("lastCommitId", "")
-
-        # --- 提取文件级变更 ---
-        all_diffs: list[str] = []
-        file_paths: list[str] = []
-        code_changes: list[CodeChange] = []
-        unreliable_files: list[str] = []
-
-        for fd in file_details:
-            file_path = fd.get("filePath", "") or ""
-            oper_type = fd.get("operType", "modified") or "modified"
-            diff_content = fd.get("diffContent") or ""
-            head_content = (fd.get("headContent") or "") if with_content else ""
-            latest_content = (fd.get("latestContent") or "") if with_content else ""
-            fd_head_commit = fd.get("headCommitId") or ""
-            fd_latest_commit = fd.get("latestCommitId") or ""
-
-            file_paths.append(file_path)
-            if with_content and diff_content:
-                all_diffs.append(diff_content)
-
-            change_type_map = {"added": "add", "modified": "modify", "removed": "delete"}
-            change_type = change_type_map.get(oper_type, "modify")
-
-            # #52 AC2：operType=modify 而 latestContent 为空 ⇒ diffContent 已是"整文件删除"
-            # （实测 11802887：真实修复 3 插入 1 删除，链路拿到 -1573/+0）。服务端没给
-            # 修改后内容，是**证据缺失**，不是"这个文件被删光了"。不得静默入库。
-            unreliable_reason = ""
-            if with_content and change_type == "modify" and not latest_content and diff_content:
-                unreliable_reason = (
-                    f"operType=modify 但 latestContent 为空（{file_path}）："
-                    "服务端未返回修改后内容，diffContent 呈现为'整文件删除'，"
-                    "该文件 diff 不可信"
-                )
-                unreliable_files.append(file_path)
-
-            code_changes.append(
-                CodeChange(
-                    file_path=file_path,
-                    old_content=head_content,
-                    new_content=latest_content,
-                    change_type=change_type,
-                    head_commit_id=fd_head_commit,
-                    latest_commit_id=fd_latest_commit,
-                    diff_unreliable=bool(unreliable_reason),
-                    diff_unreliable_reason=unreliable_reason,
-                )
-            )
-
-        if unreliable_files:
-            logger.warning(
-                "diff 证据不可信（{} 个文件，operType=modify 但 latestContent 为空，"
-                "diff 呈现为整文件删除）: task={} files={}",
-                len(unreliable_files),
-                task_id,
-                ", ".join(unreliable_files[:5]),
-            )
-
-        combined_diff = "\n".join(all_diffs)
-        commit_message = (
-            f"[{branch_name}] {head_commit_id[:8]}..{last_commit_id[:8]}"
-            if last_commit_id
-            else branch_name
-        )
-
-        commit = CommitInfo(
-            commit_id=last_commit_id or head_commit_id or "unknown",
-            message=commit_message,
-            author="",
-            time=datetime.now(),
-            changes=file_paths,
-            diff=combined_diff,
-            branch=branch_name,
-            repository=repo_name,
-            repo_url=repo_url,
-            base_branch=base_branch,
-            head_commit_id=head_commit_id,
-            code_changes=code_changes,
-            # #52 AC3：口径是**常态标注**，不是只在出错时才出现——产物必须能区分
-            # "分支聚合 diff" 与 "单提交 diff"，拿不到 commit id 时显式写 unknown
-            # 也不留空（空串会让人默认当成单提交口径）。
-            diff_scope=(
-                "branch-aggregate "
-                f"{(head_commit_id or 'unknown')[:8]}..{(last_commit_id or 'unknown')[:8]}"
-            ),
-            diff_unreliable=bool(unreliable_files),
-        )
-
-        return [commit]
+        return _build_branch_commit(response, task_id=task_id, with_content=with_content)
 
     async def get_change_files(self, task_id: int) -> list[dict[str, str]]:
         """轻量级获取任务单的代码变动文件列表（不含 diff 和文件内容）。
@@ -629,22 +820,15 @@ class APIClient:
         endpoint = f"{self.code_api_prefix}/task/{task_id}/change-file"
         response = await self._request("GET", endpoint)
 
-        data = response.get("data") if isinstance(response, dict) else None
-        if not data or not isinstance(data, list):
+        data = _envelope_data(response)
+        if not isinstance(data, list):
             return []
 
-        result: list[dict[str, str]] = []
-        for repo_info in data:
-            repo_name = repo_info.get("repoName", "")
-            for fileDto in repo_info.get("changeFileDtoList") or []:
-                result.append(
-                    {
-                        "filePath": fileDto.get("filePath", ""),
-                        "operType": fileDto.get("operType", "modified"),
-                        "repoName": repo_name,
-                    }
-                )
-        return result
+        return [
+            _change_file_entry(repo_info, fileDto)
+            for repo_info in data
+            for fileDto in (repo_info.get("changeFileDtoList") or [])
+        ]
 
     async def get_task_sql(self, task_no: str | int) -> list[SqlScript]:
         """获取任务单的数据库模型变更脚本（#51，契约锚定）。
@@ -670,14 +854,11 @@ class APIClient:
             kwargs["headers"] = {"X-Operate-User-Code": operate_user_code}
         response = await self._request("GET", endpoint, **kwargs)
 
-        data = response.get("data") if isinstance(response, dict) else None
-        if not data or not isinstance(data, list):
-            return []
-        scripts: list[SqlScript] = []
-        for item in data:
-            if isinstance(item, dict):
-                scripts.append(SqlScript.model_validate(item))
-        return scripts
+        return [
+            SqlScript.model_validate(item)
+            for item in _data_list(response)
+            if isinstance(item, dict)
+        ]
 
     async def get_main_trunk_tasks(self, task_no: str | int) -> list[dict[str, Any]]:
         """查询任务单的主从单关系（#51 sql_evidence 回退链第③级，契约锚定）。
@@ -691,10 +872,7 @@ class APIClient:
         """
         endpoint = f"{self.code_api_prefix}/task/main-trunk-list"
         response = await self._request("POST", endpoint, json={"taskNoList": [str(task_no)]})
-        data = response.get("data") if isinstance(response, dict) else None
-        if not data or not isinstance(data, list):
-            return []
-        return [item for item in data if isinstance(item, dict)]
+        return [item for item in _data_list(response) if isinstance(item, dict)]
 
     async def get_commit_diff(self, task_id: int, commit_id: str) -> str:  # noqa: ARG002
         """获取单个 commit 的 diff —— **能力缺口，不是"待实现"**。
@@ -745,21 +923,22 @@ class APIClient:
     async def get_full_task(self, task_id: int) -> TaskInfo:
         """获取完整任务信息（含开发代码变更、生产信息、复盘结论）。"""
         task = await self.get_task(task_id)
+        await self._attach_development(task, task_id)
+        await self._attach_production(task, task_id)
+        await self._attach_fault_analysis(task, task_id)
+        return task
 
+    async def _attach_development(self, task: TaskInfo, task_id: int) -> None:
+        """补开发代码变更；不可用时按"无代码变更"降级（见下方例外说明）。
+
+        ⚠️ 必须用**调用方给的** `task_id` 取代码变更，不能用 `task.task_id`：
+        `get_task` 在响应回显的 id 与入参不符时会重建 TaskInfo，两者并不可靠相等。
+        """
         try:
             commits = await self.get_commits(task_id)
-            if commits:
-                # 直接从 commit.code_changes 汇总，无需额外 hack
-                all_code_changes: list[CodeChange] = []
-                for c in commits:
-                    all_code_changes.extend(c.code_changes)
-                task.development = DevelopmentInfo(
-                    commits=commits,
-                    code_changes=all_code_changes,
-                )
         except (NotFoundError, APIConnectionError, ServerError):
             # 代码变更不可用时优雅降级（视为无代码变更）
-            pass
+            return
         except APIError as e:
             # ⚠️ 这里**不能**无差别降级：`APIError` 是本模块异常体系的**基类**
             # （NotFound/Authentication/RateLimit/Server/Connection 全都继承它，实测），
@@ -771,20 +950,23 @@ class APIClient:
             # 任务主体数据此刻已经取到了（实测 get_task(11748712) 单独成功、仅 get_commits 抛），
             # 而代码变更对本工具是"有则更好"的输入而非前置条件 ⇒ 按无代码变更继续。
             logger.info(f"任务 {task_id} 未关联代码分支（{e}），按无代码变更继续")
+            return
+        if commits:
+            task.development = DevelopmentInfo(
+                commits=commits, code_changes=_flatten_code_changes(commits)
+            )
 
-        try:
-            production = await self.get_production_info(task_id)
-            task.production = production
-        except NotFoundError:
-            pass
+    async def _attach_production(self, task: TaskInfo, task_id: int) -> None:
+        """补生产信息；该单没有生产信息（404）时静默跳过。"""
+        with contextlib.suppress(NotFoundError):
+            task.production = await self.get_production_info(task_id)
 
-        # G8: 将故障复盘结论纳入标准 fetch 流程（API 不可用时降级为 None）
+    async def _attach_fault_analysis(self, task: TaskInfo, task_id: int) -> None:
+        """G8: 将故障复盘结论纳入标准 fetch 流程（API 不可用时降级为 None）。"""
         try:
             task.fault_analysis = await self.get_fault_analysis(str(task_id))
         except Exception:
             task.fault_analysis = None
-
-        return task
 
     async def get_fault_analysis(self, task_no: str) -> dict[str, Any]:
         """
@@ -845,6 +1027,36 @@ class APIClient:
         data = response.get("data")
         return data if isinstance(data, list) else []
 
+    @staticmethod
+    def _task_payload(data: dict[str, Any]) -> dict[str, Any]:
+        """逐层归一，取出真正承载任务字段的那一层 dict。
+
+        优先级：`data.data.apiTask` → `data.data` → 整个 payload。
+        ⚠️ 不能回落到整份信封当首选：信封顶层的 `taskId` 是单号回显，取它会把
+        "响应没带任务体"伪装成"任务解析成功"。
+        """
+        payload: dict[str, Any] = data if isinstance(data, dict) else {}
+        envelope_data = payload.get("data")
+        nested: dict[str, Any] = envelope_data if isinstance(envelope_data, dict) else {}
+        api_task = nested.get("apiTask")
+        if isinstance(api_task, dict):
+            return api_task
+        if nested:
+            return nested
+        return payload
+
+    @staticmethod
+    def _to_task_id(raw: Any) -> int:
+        """任务号归一：int/非空 str 可转则转，其余（含 None/空串/其它类型）记 0。"""
+        if isinstance(raw, (int, str)) and raw != "":
+            return int(raw)
+        return 0
+
+    @staticmethod
+    def _to_text(raw: Any) -> str:
+        """文本归一：None → 空串，其余 `str()`。"""
+        return "" if raw is None else str(raw)
+
     def _parse_task(self, data: dict[str, Any]) -> TaskInfo:
         """从详情响应解析 `TaskInfo`（形状容错，见 #50）。
 
@@ -859,41 +1071,23 @@ class APIClient:
         **注意这只是第二层防线**——真正的判据在 `_unwrap_envelope`：形状容错
         不能把"单号不存在"变成一份 `task_id=0 / title=""` 的空 TaskInfo 继续流向产物。
         """
-        payload: dict[str, Any] = data if isinstance(data, dict) else {}
-        envelope_data = payload.get("data")
-        nested: dict[str, Any] = envelope_data if isinstance(envelope_data, dict) else {}
-        api_task = nested.get("apiTask")
-        task_data: dict[str, Any]
-        if isinstance(api_task, dict):
-            task_data = api_task
-        elif nested:
-            task_data = nested
-        else:
-            task_data = payload
+        task_data = self._task_payload(data)
         create_time = self._parse_datetime(
             task_data.get("createdDate", task_data.get("create_time", ""))
         )
         resolve_time = self._parse_datetime(
             task_data.get("finishDate", task_data.get("resolveTime"))
         )
-        from datetime import datetime as dt
-
-        now = dt.now()
         # 归一成声明类型：信封里这些键可能是 null，`Any | None` 不能直接喂给
         # TaskInfo 的非 Optional 字段（mypy arg-type）。缺失/null 都退回默认值，
         # 与"字段没有给出"同义。
-        raw_task_id = task_data.get("taskId", task_data.get("task_id", 0))
-        raw_title = task_data.get("taskTitle", task_data.get("title", ""))
-        raw_description = task_data.get("comments", task_data.get("description", ""))
         return TaskInfo(
-            task_id=int(raw_task_id)
-            if isinstance(raw_task_id, (int, str)) and raw_task_id != ""
-            else 0,
-            title="" if raw_title is None else str(raw_title),
-            description="" if raw_description is None else str(raw_description),
+            task_id=self._to_task_id(task_data.get("taskId", task_data.get("task_id", 0))),
+            title=self._to_text(task_data.get("taskTitle", task_data.get("title", ""))),
+            description=self._to_text(task_data.get("comments", task_data.get("description", ""))),
             status="closed" if task_data.get("finishFlag") == 1 else "open",
             priority=self._map_priority(task_data.get("taskPriId")),
-            create_time=create_time or now,
+            create_time=create_time or datetime.now(),
             resolve_time=resolve_time,
             is_commit_code=self._parse_is_commit_code(
                 task_data.get("isCommitCode", task_data.get("is_commit_code"))
@@ -901,20 +1095,21 @@ class APIClient:
             introduce_task_no=self._parse_introduce_task_no(task_data),
         )
 
-    @staticmethod
-    def _parse_is_commit_code(value: Any) -> str:
+    #: 归一后视为"是"的字面量（`str(value).strip().lower()` 之后再比）。
+    _TRUTHY_LITERALS = frozenset({"y", "yes", "true", "1"})
+
+    @classmethod
+    def _parse_is_commit_code(cls, value: Any) -> str:
         """将 API 返回的 isCommitCode 归一化为 'Y' / 'N'。
 
         API 可能返回布尔、字符串 'Y'/'N'、'true'/'false' 或 1/0。
+
+        ⚠️ `None` / `bool` / `int|float` 三类都按**真值**判（`None` 恒为假 ⇒ "N"），
+        所以能合并成一个 `if`；只有"其它类型"才需要走字面量白名单。
         """
-        if value is None:
-            return "N"
-        if isinstance(value, bool):
+        if value is None or isinstance(value, (bool, int, float)):
             return "Y" if value else "N"
-        if isinstance(value, (int, float)):
-            return "Y" if value else "N"
-        normalized = str(value).strip().lower()
-        return "Y" if normalized in {"y", "yes", "true", "1"} else "N"
+        return "Y" if str(value).strip().lower() in cls._TRUTHY_LITERALS else "N"
 
     @staticmethod
     def _parse_introduce_task_no(task_data: dict[str, Any]) -> str | None:
@@ -964,45 +1159,65 @@ class APIClient:
             resolution=data.get("resolution", ""),
         )
 
-    def _parse_datetime(self, value: str | None) -> datetime | None:
-        if not value:
-            return None
+    #: 研发云实测出现过的日期字面量形态（顺序即尝试顺序）。
+    _DATETIME_FORMATS = (
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S.%f",
+        "%Y-%m-%d",
+        "%Y/%m/%d %H:%M:%S",
+        "%Y/%m/%d",
+    )
 
-        if isinstance(value, datetime):
-            return value
-
-        # 处理数值类型的时间戳
-        if isinstance(value, (int, float)):
-            try:
-                return datetime.fromtimestamp(value)
-            except (ValueError, OSError):
-                pass
-
-        value_str = str(value).strip()
-        if not value_str:
-            return None
-
-        formats = [
-            "%Y-%m-%d %H:%M:%S",
-            "%Y-%m-%dT%H:%M:%S",
-            "%Y-%m-%dT%H:%M:%S.%f",
-            "%Y-%m-%d",
-            "%Y/%m/%d %H:%M:%S",
-            "%Y/%m/%d",
-        ]
-
-        for fmt in formats:
+    @classmethod
+    def _parse_by_formats(cls, value_str: str) -> datetime | None:
+        """按 `_DATETIME_FORMATS` 逐个尝试；全不匹配**回落到 ISO**，仍失败返回 None。"""
+        for fmt in cls._DATETIME_FORMATS:
             try:
                 return datetime.strptime(value_str, fmt)
             except ValueError:
                 continue
+        return cls._parse_by_isoformat(value_str)
 
-        # 尝试解析 ISO 格式（带时区）
+    @staticmethod
+    def _parse_by_isoformat(value_str: str) -> datetime | None:
+        """尝试 ISO 8601（带时区）；`Z` 后缀归一成 `+00:00`。不匹配返回 None。"""
         try:
             return datetime.fromisoformat(value_str.replace("Z", "+00:00"))
         except ValueError:
-            pass
+            return None
 
-        # 作为最后手段，不抛出异常，返回 None
+    @staticmethod
+    def _parse_timestamp(value: int | float) -> datetime | None:
+        """数值当 unix 时间戳解析；越界/非法返回 None（保留原生 fromtimestamp 语义）。"""
+        try:
+            return datetime.fromtimestamp(value)
+        except (ValueError, OSError):
+            return None
+
+    def _parse_datetime(self, value: str | None) -> datetime | None:
+        """宽松解析日期：`datetime` 直接返回，数值当时间戳，字符串按多种格式尝试。
+
+        全部失败时**不抛**（返回 None 并告警）——日期缺失不该让整单失败。
+
+        ⚠️ 数值时间戳**解析失败后仍继续按字符串尝试**（`str(1e30)` 之类既不是合法
+        时间戳也不是合法日期，但代码路径必须与旧实现一致：先试时间戳，再试字符串）。
+        """
+        if not value:
+            return None
+        if isinstance(value, datetime):
+            return value
+        if isinstance(value, (int, float)):
+            return self._parse_timestamp(value) or self._parse_datetime_text(value)
+        return self._parse_datetime_text(value)
+
+    def _parse_datetime_text(self, value: Any) -> datetime | None:
+        """字符串路径：空串直接 None；否则按格式表 + ISO 依次尝试，全失败告警并返回 None。"""
+        value_str = str(value).strip()
+        if not value_str:
+            return None
+        parsed = self._parse_by_formats(value_str)
+        if parsed is not None:
+            return parsed
         logger.warning(f"Cannot parse datetime: {value}")
         return None
