@@ -47,6 +47,89 @@ def _validate_threshold(value: float) -> float:
     return value
 
 
+def _load_tasks(cache_path: Path) -> list[dict[str, Any]]:
+    """读缓存里的全部任务；为空则 exit(EXIT_ERROR)。"""
+    with CacheManager(db_path=cache_path) as cache_manager:
+        tasks: list[dict[str, Any]] = cache_manager.get_all_tasks()
+    if not tasks:
+        console.print("[yellow]缓存中没有任务数据，先执行 fetch[/yellow]")
+        raise typer.Exit(EXIT_ERROR) from None
+    return tasks
+
+
+def _write_patterns(
+    output: Path,
+    patterns: list[Any],
+    *,
+    threshold: float,
+    scanned: int,
+    detected_at: datetime,
+) -> Path:
+    """把复发模式落盘，返回产物路径。"""
+    # 落盘（output 目录惯例：复用分析产物所在地，报告 list 的通配不认这个文件名）
+    output.mkdir(parents=True, exist_ok=True)
+    out_path = output / f"recurrence_patterns_{detected_at.strftime('%Y%m%d_%H%M%S')}.json"
+    out_path.write_text(
+        json.dumps(
+            {
+                "detected_at": detected_at.isoformat(),
+                "threshold": threshold,
+                "scanned_tasks": scanned,
+                "total": len(patterns),
+                "patterns": [p.model_dump(mode="json") for p in patterns],
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return out_path
+
+
+def _print_patterns(patterns: list[Any], *, threshold: float, scanned: int) -> None:
+    """打印复发模式表格；无模式时打印绿色"未发现"。"""
+    if not patterns:
+        console.print("[green]未发现复发模式（无 ≥2 次的相似簇）[/green]")
+        return
+    table = Table(title=f"复发模式（阈值 {threshold}，扫描 {scanned} 单）")
+    table.add_column("模式", style="cyan")
+    table.add_column("次数", justify="right")
+    table.add_column("关联故障单")
+    table.add_column("关键词")
+    for p in patterns:
+        table.add_row(
+            p.name,
+            str(p.occurrence_count),
+            ",".join(p.task_ids[:8]),
+            ",".join(p.keywords[:6]),
+        )
+    console.print(table)
+
+
+def _notify(
+    patterns: list[Any],
+    output: Path,
+    webhook_url: str | None,
+    debounce_minutes: float,
+) -> None:
+    """通知：日志恒发；webhook 解析顺序 显式参数 > 环境变量。
+
+    防抖状态放 output 目录（`.recurrence_webhook_state.json`，同一次部署的
+    反复运行共享窗口），gitignore 由 output/ 整树规则覆盖。
+    """
+    effective_webhook = webhook_url or os.environ.get(_WEBHOOK_ENV)
+    if not effective_webhook:
+        notify_recurrences(patterns)
+        return
+    console.print(f"[cyan]推送 webhook: {effective_webhook}[/cyan]")
+    notify_recurrences(
+        patterns,
+        effective_webhook,
+        debounce_state_file=output / ".recurrence_webhook_state.json",
+        debounce_minutes=debounce_minutes,
+    )
+
+
 @app.command()
 def detect(
     threshold: float = typer.Option(
@@ -78,70 +161,22 @@ def detect(
 ) -> None:
     """检测缓存内任务的复发模式并告警（日志恒发 + 可选 webhook）。"""
     config = load_config_or_exit(config_path, validate=False, console=console).get_config()
-    cache_path = Path(config.cache.db_path)
+    tasks = _load_tasks(Path(config.cache.db_path))
 
-    with CacheManager(db_path=cache_path) as cache_manager:
-        tasks: list[dict[str, Any]] = cache_manager.get_all_tasks()
-    if not tasks:
-        console.print("[yellow]缓存中没有任务数据，先执行 fetch[/yellow]")
-        raise typer.Exit(EXIT_ERROR) from None
+    patterns = RecurrenceDetector(similarity_threshold=threshold).detect(tasks)
 
-    detector = RecurrenceDetector(similarity_threshold=threshold)
-    patterns = detector.detect(tasks)
-
-    # 落盘（output 目录惯例：复用分析产物所在地，报告 list 的通配不认这个文件名）
     detected_at = datetime.now(timezone.utc)
-    output.mkdir(parents=True, exist_ok=True)
-    stamp = detected_at.strftime("%Y%m%d_%H%M%S")
-    out_path = output / f"recurrence_patterns_{stamp}.json"
-    out_path.write_text(
-        json.dumps(
-            {
-                "detected_at": detected_at.isoformat(),
-                "threshold": threshold,
-                "scanned_tasks": len(tasks),
-                "total": len(patterns),
-                "patterns": [p.model_dump(mode="json") for p in patterns],
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
+    out_path = _write_patterns(
+        output,
+        patterns,
+        threshold=threshold,
+        scanned=len(tasks),
+        detected_at=detected_at,
     )
-
-    # 展示
-    table = Table(title=f"复发模式（阈值 {threshold}，扫描 {len(tasks)} 单）")
-    table.add_column("模式", style="cyan")
-    table.add_column("次数", justify="right")
-    table.add_column("关联故障单")
-    table.add_column("关键词")
-    for p in patterns:
-        table.add_row(
-            p.name,
-            str(p.occurrence_count),
-            ",".join(p.task_ids[:8]),
-            ",".join(p.keywords[:6]),
-        )
-    if patterns:
-        console.print(table)
-    else:
-        console.print("[green]未发现复发模式（无 ≥2 次的相似簇）[/green]")
+    _print_patterns(patterns, threshold=threshold, scanned=len(tasks))
     console.print(f"[green]结果已落盘: {out_path}[/green]")
 
-    # 通知：日志恒发；webhook 解析顺序 显式参数 > 环境变量。
-    # 防抖状态放 output 目录（.recurrence_webhook_state.json，同一次部署的
-    # 反复运行共享窗口），gitignore 由 output/ 整树规则覆盖。
-    effective_webhook = webhook_url or os.environ.get(_WEBHOOK_ENV)
-    if effective_webhook:
-        console.print(f"[cyan]推送 webhook: {effective_webhook}[/cyan]")
-        notify_recurrences(
-            patterns,
-            effective_webhook,
-            debounce_state_file=output / ".recurrence_webhook_state.json",
-            debounce_minutes=debounce_minutes,
-        )
-    else:
-        notify_recurrences(patterns)
+    _notify(patterns, output, webhook_url, debounce_minutes)
 
     # 退出码语义见模块 docstring：0=检出 / 2=未检出（非错误，--exit-zero-on-no-patterns
     # 时也退 0，照顾把非零当失败的 CI 默认行为）

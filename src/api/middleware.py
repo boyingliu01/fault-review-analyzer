@@ -16,6 +16,8 @@ _CLEANUP_BATCH_SIZE: Final = 64
 # 阈值 = requests_per_minute × 5 ≈ 60 POST/min；remaining 头按 ÷5 取整返回等效 POST 数）
 _WEIGHT_UNIT: Final = 5
 _GET_WEIGHT: Final = 1
+#: 免认证路径（健康检查与根路径）：探活与文档入口不该被 token 拦下。
+_AUTH_EXEMPT_PATHS: Final = frozenset({"/health", "/"})
 #: 回写给调用方的关联 id 头。常量而非字面量：调用方（与测试）要引用同一个名字，
 #: 否则"响应里那个 id 和日志里那个 id 是不是同一个"就得靠两处字符串碰巧相等。
 CORRELATION_ID_HEADER: Final = "X-Correlation-ID"
@@ -40,6 +42,44 @@ class RateLimiter:
         self._cleanup_remaining = 0
         self._next_cleanup_at = time.time() + 60
 
+    def _cleanup_expired(self, one_minute_ago: float, now: float) -> None:
+        """按 `_CLEANUP_BATCH_SIZE` 分批清理过期标识符（每 60 秒一轮）。"""
+        if now >= self._next_cleanup_at:
+            self._cleanup_remaining = len(self._cleanup_queue)
+            self._next_cleanup_at = now + 60
+
+        identifiers_to_check = min(_CLEANUP_BATCH_SIZE, self._cleanup_remaining)
+        for _ in range(identifiers_to_check):
+            stored_identifier = self._cleanup_queue.popleft()
+            self._queued_identifiers.remove(stored_identifier)
+            self._cleanup_remaining -= 1
+            entries = self.requests.get(stored_identifier)
+            if entries is not None:
+                self._requeue_if_active(stored_identifier, entries, one_minute_ago)
+
+    def _requeue_if_active(
+        self, identifier: str, entries: list[tuple[float, int]], one_minute_ago: float
+    ) -> None:
+        """清理后仍有活跃记录则重新入队，否则删掉该标识符。"""
+        active_entries = [
+            (timestamp, entry_weight)
+            for timestamp, entry_weight in entries
+            if timestamp > one_minute_ago
+        ]
+        if not active_entries:
+            del self.requests[identifier]
+            return
+        self.requests[identifier] = active_entries
+        self._cleanup_queue.append(identifier)
+        self._queued_identifiers.add(identifier)
+
+    def _enqueue(self, identifier: str) -> None:
+        """把标识符加入清理队列（已在队列里则不重复加）。"""
+        if identifier in self._queued_identifiers:
+            return
+        self._cleanup_queue.append(identifier)
+        self._queued_identifiers.add(identifier)
+
     def is_allowed(self, identifier: str, weight: int = _WEIGHT_UNIT) -> tuple[bool, int]:
         """
         检查请求是否允许
@@ -53,29 +93,7 @@ class RateLimiter:
         """
         now = time.time()
         one_minute_ago = now - 60
-
-        if now >= self._next_cleanup_at:
-            self._cleanup_remaining = len(self._cleanup_queue)
-            self._next_cleanup_at = now + 60
-
-        identifiers_to_check = min(_CLEANUP_BATCH_SIZE, self._cleanup_remaining)
-        for _ in range(identifiers_to_check):
-            stored_identifier = self._cleanup_queue.popleft()
-            self._queued_identifiers.remove(stored_identifier)
-            self._cleanup_remaining -= 1
-            entries = self.requests.get(stored_identifier)
-            if entries is not None:
-                active_entries = [
-                    (timestamp, entry_weight)
-                    for timestamp, entry_weight in entries
-                    if timestamp > one_minute_ago
-                ]
-                if active_entries:
-                    self.requests[stored_identifier] = active_entries
-                    self._cleanup_queue.append(stored_identifier)
-                    self._queued_identifiers.add(stored_identifier)
-                else:
-                    del self.requests[stored_identifier]
+        self._cleanup_expired(one_minute_ago, now)
 
         # 清理一分钟前的记录
         entries = [
@@ -93,9 +111,7 @@ class RateLimiter:
         # 记录当前请求
         entries.append((now, weight))
         self.requests[identifier] = entries
-        if identifier not in self._queued_identifiers:
-            self._cleanup_queue.append(identifier)
-            self._queued_identifiers.add(identifier)
+        self._enqueue(identifier)
         remaining = max(0, self._threshold - current_weight - weight) // _WEIGHT_UNIT
         return True, remaining
 
@@ -137,56 +153,65 @@ def setup_middleware(
     if rate_limiter is None:
         rate_limiter = RateLimiter()
 
+    def _error_response(
+        status_code: int, error: str, message: str, detail: dict[str, Any] | None = None
+    ) -> JSONResponse:
+        """统一的错误响应体（error/message/detail/timestamp 四字段）。"""
+        return JSONResponse(
+            status_code=status_code,
+            content={
+                "error": error,
+                "message": message,
+                "detail": detail if detail is not None else {},
+                "timestamp": time.time(),
+            },
+        )
+
+    def _auth_rejection(token: str | None, path: str) -> JSONResponse | None:
+        """认证驳回响应；通过时返回 None。
+
+        缺 token 与 token 无效是两条不同口径（401 / 403），且
+        `allow_unauthenticated` 只放行"缺 token"那一种。
+        """
+        if not token and not allow_unauthenticated:
+            logger.warning(f"Missing API token for request: {path}")
+            return _error_response(
+                status.HTTP_401_UNAUTHORIZED, "Unauthorized", "Missing API token"
+            )
+        if token and not token_validator.is_valid(token):
+            logger.warning(f"Invalid API token for request: {path}")
+            return _error_response(status.HTTP_403_FORBIDDEN, "Forbidden", "Invalid API token")
+        return None
+
+    def _request_identifier(request: Request, token: str | None) -> str:
+        """记账标识符：优先 token，其次客户端 IP，都没有时 "unknown"。"""
+        return token or request.client.host if request.client else "unknown"
+
     @app.middleware("http")
     async def auth_middleware(request: Request, call_next: Callable) -> Any:
         """认证中间件"""
         # 跳过健康检查和根路径的认证
-        if request.url.path == "/health" or request.url.path == "/":
+        if request.url.path in _AUTH_EXEMPT_PATHS:
             return await call_next(request)
 
         # 从 Header 获取 Token
         token = request.headers.get("X-API-Token")
-
-        if not token and not allow_unauthenticated:
-            logger.warning(f"Missing API token for request: {request.url.path}")
-            return JSONResponse(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                content={
-                    "error": "Unauthorized",
-                    "message": "Missing API token",
-                    "detail": {},
-                    "timestamp": time.time(),
-                },
-            )
-
-        # 验证 Token
-        if token and not token_validator.is_valid(token):
-            logger.warning(f"Invalid API token for request: {request.url.path}")
-            return JSONResponse(
-                status_code=status.HTTP_403_FORBIDDEN,
-                content={
-                    "error": "Forbidden",
-                    "message": "Invalid API token",
-                    "detail": {},
-                    "timestamp": time.time(),
-                },
-            )
+        rejection = _auth_rejection(token, request.url.path)
+        if rejection is not None:
+            return rejection
 
         # 速率限制（design §4.6: GET 记账 +1，POST/UPLOAD 记账 +5）
-        identifier = token or request.client.host if request.client else "unknown"
         weight = _GET_WEIGHT if request.method == "GET" else _WEIGHT_UNIT
-        allowed, remaining = rate_limiter.is_allowed(identifier, weight=weight)
-
+        allowed, remaining = rate_limiter.is_allowed(
+            _request_identifier(request, token), weight=weight
+        )
         if not allowed:
             logger.warning(f"Rate limit exceeded for request: {request.url.path}")
-            return JSONResponse(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                content={
-                    "error": "Too Many Requests",
-                    "message": "Rate limit exceeded",
-                    "detail": {"retry_after": 60},
-                    "timestamp": time.time(),
-                },
+            return _error_response(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                "Too Many Requests",
+                "Rate limit exceeded",
+                {"retry_after": 60},
             )
 
         # 继续处理请求
