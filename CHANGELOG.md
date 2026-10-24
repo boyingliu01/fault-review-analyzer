@@ -4,6 +4,44 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.49] - 2026-10-25
+
+### Changed — `scripts/` 技术债清理（批次 40）：两个脚本 CCN 归零
+
+| 文件 | 原超标函数 | 超额 | 拆分方式 |
+|------|-----------|------|----------|
+| `run_single_verify.py` | 1（`run_single` **18** / 65 行） | 13 | 按输出段拆 `_print_header`/`_print_body`（+`_print_task_data`/`_print_labels`/`_print_root_causes`/`_print_violations`/`_print_code_change`/`_print_improvements`/`_print_report`）+ `_pipeline_config` |
+| `run_delphi_review.py` | 2（`run` **16**、`compute_violations` 8） | 14 | `compute_violations` 拆 `_rule_violations`/`_diff_content`/`_detector_input`/`_detected_violations`；`run` 拆 `_process_target`/`_review_one`/`_load_progress`/`_no_hits_record`/`_apply_manual_verdicts`/`_print_verdicts`/`_review_payload`/`_print_candidates`/`_print_summary` |
+
+### 行为等价性证据
+
+**`run_single_verify.py`（全假件；173 行逐位一致）**：15 种 `PipelineResult` 组合——
+`error` 单独出现、`error` 同时带数据、全空、全字段齐（含第 4 个 commit / 第 6 个标签
+被截断）、`development` 为 None、`commits` 为空、`task_data` 为空 dict，以及 8 个数据段
+各自单独出现、`report` 为空串、所有列表都为空。
+
+**`run_delphi_review.py`（全假件；118 行逐位一致）**：`compute_violations` 7 种分支
+（无命中无 diff / 有命中无 diff / 空 commits / commits 无 diff / diff 命中且规则+检测器
+都有 / diff 但检测器未命中 / 检测器命中但 details 为空）+ `run` 10 种场景
+（progress 全缺失→rc=1 / 缓存无数据 / 零候选 / 全保留 / 部分撤销 / `diverged`+人工终裁
+改判 / `diverged` 无人工结论 / progress 坏 JSON / 混合成功失败→rc=0 / `tasks=None` 走
+模块 `TASKS`）。落盘 progress 的完整 JSON（含 `delphi_review` 结构与
+`delphi_reviewed_at`）逐字段比对。
+
+### 踩坑记录
+
+1. **`if error: return` 的位置被我挪到了所有打印之后。** `run_single_verify` 原实现是
+   「打印表头 → `if result.error: logger.error(...); return`」，即**出错时只打表头、
+   一个数据段都不打**。我第一次抽成 `_print_result` 时把它写成"打完所有段再判断 error"，
+   输出会多出 7 个空段。改成 `_print_header` + `if error: log; return` + `_print_body`
+   三段式才对齐。这个分支在真实数据里几乎走不到（`error` 不常见），最容易漏。
+2. **`result` 的类型是 `PipelineResult`，不是 `object`。** 我起初标 `object` 省事，
+   mypy 直接报 8 个 `attr-defined`。改成从 `src.analyzer` 导入 `PipelineResult` 后
+   还有 `list[dict] | None` 的告警——这恰好证实了原实现 `if result.labels:` 的必要性：
+   这些字段**真的可能为 None**，不是防御性代码。
+3. **`compute_violations` 会真实例化 `StandardsManager()`**，对跑时打出一串带时间戳的
+   「加载规范类别」INFO 行，产生 42 行伪差异。加 `logger.remove()` 关掉 sink 即可。
+
 ## [0.10.48] - 2026-10-25
 
 ### Changed — `scripts/` 技术债清理（批次 39）：两个脚本 CCN 归零
