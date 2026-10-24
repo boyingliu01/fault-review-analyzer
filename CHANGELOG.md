@@ -4,6 +4,104 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.39] - 2026-10-25
+
+### Changed — 技术债清理：`analyzer/handlers/analyze.py` 与 `analysis/sql_change_analyzer.py`
+
+`src/analyzer/handlers/analyze.py` 2 → **0**（`analyze_root_cause_deep` CCN 18、
+`analyze_root_cause` CCN 7）。
+`src/analysis/sql_change_analyzer.py` 3 → **0**（`_strip_comments_and_mask_literals`
+CCN 17、`build_sql_evidence_text` CCN 10、`parse_sql_scripts` CCN 8）。
+技术债基线 94 函数 / 38 文件 → **89 函数 / 36 文件**，`src/` 21 → **16**。
+覆盖率 92.55% → **92.58%**。
+
+`analyze_root_cause_deep`（CCN 18 / 73 行）拆成三个"取一件证据、失败就降级登记"
+的方法 + 一个纯组装函数：
+
+| 新函数 | 职责 |
+|---|---|
+| `_collect_existing_analysis` | 取既有复盘结论；接口或结构异常 → 空结论 + 登记 gap |
+| `_inject_image_evidence` | 截图证据并入描述；提取失败 → 原描述 + 登记 gap |
+| `_collect_requirement_context` | 需求-测试传导链；失败 → gap 声明 + 并入 degradations |
+| `_build_fault_input` | 把 task_data + 三件套组装成 `FaultAnalysisInput` |
+
+`_strip_comments_and_mask_literals`（CCN 17）是一个逐字符状态机，拆成
+`_advance_one`（单步形态分派）+ `_consume_quoted` / `_consume_line_comment` /
+`_consume_block_comment`，主循环只剩 `while i < len(sql): i, quote = _advance_one(...)`。
+
+### 等价性对跑
+
+**208 行**完全一致。
+
+**`sql_change_analyzer.py`**（纯函数，逐字节比）：
+- `_strip_comments_and_mask_literals` **28 个**边界用例：行/块注释、未闭合块注释、
+  单双引号、反斜杠转义引号（`'it\'s a DROP TABLE x'`）、末尾反斜杠、双反斜杠、
+  未闭合引号、引号内含 `--`/`/*`、反引号不处理、CRLF、嵌套块注释（不嵌套）、
+  紧邻空引号
+- `_split_statements` 9 个（含 `begin_date` 不被误认成 `BEGIN`）
+- `_classify` 22 种语句（11 个 DDL 类别 + DML + PL/SQL 块 + 空串 + 大小写 + 多余空白）
+- `parse_sql_scripts` 19 组：空列表 / 空脚本 / 纯空白 / `None` 内容 / 多语句 /
+  **11 种 isRollBack 取值**（`Y`/`y`/`true`/`TRUE`/`N`/`n`/`false`/空/`1`/`yes`/
+  带空格 `Y`）/ 回滚与空混合 / 表名去重 / 大小写 / 注释里的 DDL / 字面量里的 DDL /
+  PL/SQL 块 / `db_type=None`
+- `build_sql_evidence_text` 9 组，含脚本原文 **1900 / 1901 字符**的截断边界
+
+**`analyze.py`**（打桩比对外契约）：
+- `analyze_root_cause`：返回列表 + **传给 `RootCauseAnalyzer.analyze` 的 segments**，
+  覆盖 analyzer 不可用 / 无 segments / 无根因 / 多根因；`introduce_task_diff`
+  有无 × `incident_context` 三态（None / 空 dict / 有内容）的 6 组注入组合
+- `analyze_root_cause_deep`：返回 dict + **传给 `DeepRootCauseAnalyzer.analyze` 的
+  `FaultAnalysisInput` 全字段**（12 个字段逐一打印）+ `degradations` 三元组
+  （step/reason/impact）。7 种 task_data 形态覆盖三个单号键（`task_no` / `taskId` /
+  `task_id`）、无单号、空串单号、全字段、snake_case 字段
+- 5 条降级路径：`get_fault_analysis` 抛异常 / 图片证据抛异常 / 图片证据有内容 /
+  `api_client=None` / 三者都正常
+- `degradations=None` 时不崩
+- **`analyzer.analyze()` 抛异常必须照常抛出**（不被降级吞掉）——这是 docstring
+  明确承诺的语义，单独用一条用例锁住
+
+### ⚠️ 一处差点写错：`try` 的范围包含了转换函数
+
+第一版 `_collect_existing_analysis` 写成了：
+
+```python
+try:
+    existing_api_data = await api_client.get_fault_analysis(task_no)
+except Exception:
+    ...降级...
+    return ExistingFaultAnalysis()
+return self._convert_api_to_existing_analysis(existing_api_data)
+```
+
+但旧代码的 `try` 里**同时包含** `_convert_api_to_existing_analysis(...)`：
+
+```python
+try:
+    existing_api_data = await api_client.get_fault_analysis(task_no)
+    existing_analysis = self._convert_api_to_existing_analysis(existing_api_data)
+except Exception:
+    ...降级...
+```
+
+也就是说**接口返回结构异常**（`get_fault_analysis` 返回了预期外的形状，转换时
+`KeyError`/`ValidationError`）在旧版里也会被降级成空结论，新版则会直接炸掉整单。
+把 `return self._convert_api_to_existing_analysis(...)` 移回 `try` 内即可。
+
+**教训**：抽 `except` 块时，`try` 的**边界**和它的**内容**一样要逐字核对。
+"把 await 单独拎出来"看起来更整齐，但顺手把转换挪到了保护域之外——这正是注释里
+写着的"接口返回结构不可控"那个场景。
+
+### 记录的其他坑
+
+- **`SqlScript` 的定义在 `src/api/models.py`**，`sql_change_analyzer` 里只在
+  `TYPE_CHECKING` 下导入它。对跑脚本 `sca.SqlScript` 直接 `AttributeError`。
+  再次印证上一条经验：**先看 `TYPE_CHECKING` 块再写调用**。
+- **`_ParsedScript` 里加了 `is_empty` 属性但没人用** —— 自造的死代码。删掉。
+  重构时"顺手加个便利属性"要克制：没有调用方就不写。
+- 表驱动 `_advance_one`（`(probe, handler)` 元组表 + `None` 哨兵）比三函数直写
+  更绕且更容易错，试了一版就退回。**表驱动只有在"分支形状完全同构"时才划算**；
+  这里开引号要返回 `quote`、注释不返回，形状不同构。
+
 ## [0.10.38] - 2026-10-25
 
 ### Changed — 技术债清理：`cli/review_check.py` 与 `rules/engine.py` 全部降到 CCN ≤ 5
