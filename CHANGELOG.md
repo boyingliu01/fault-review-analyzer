@@ -4,6 +4,58 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.33] - 2026-10-25
+
+### Changed — 技术债清理：`streamlit_app.py` 的 13 个超标函数全部降到 CCN ≤ 5
+
+`src/ui/streamlit_app.py` 13 → **0**（该文件是 `src/` 里最后一个待清理文件）。
+技术债基线 126 函数 / 46 文件 → **113 函数 / 45 文件**，`src/` 53 → **40**。
+最大的一处 `_render_single_detail` 原为 **CCN 69 / 187 行**，是 `src/` 里最大的超标函数。
+
+| 超标函数 | 原 CCN | 拆分去向 |
+|---|---|---|
+| `_render_single_detail` | 69 | `_render_root_causes` / `_render_violations` / `_render_violation_review` / `_render_delphi_review` / `_render_conclusion_review` / `_render_improvements` / `_render_deep_root_causes` / `_render_image_evidence`（各自再拆条目级渲染器；裁决文案与优先级文案移到模块级常量表） |
+| `_render_detail_table` | 19 | `_LinkedFilters` + `_FilterPicks` 数据类 / `_echo_link_captions` / `_render_filter_controls` / `_render_search_box` / `_build_mask` / `_echo_empty_result` / `_render_detail_dataframe` |
+| `_render_sidebar` | 13 | `_render_scope_selector` / `_render_annotation_panel` / `_render_batch_stats` / `_unique_urid_total` / `_scope_options` |
+| `_scatter_selected_urid` | 12 | `_event_first_point` / `_scatter_urid_from_groups` / `_scatter_urid_from_hover` |
+| `_render_report_section` | 9 | `_cache_db_path` / `_load_report_content` / `_render_report_preview` / `_render_report_download` |
+| `_render_review` | 8 | `_render_review_body` / `_render_charts`（`_ChartEvents` 数据类）/ `_scope_label` / `_render_metric_row` |
+| `_render_cluster_scatter` | 8 | `_build_scatter_figure` / `_register_scatter_groups` / `_groups_by_label` |
+| `_filter_records_by_batch` | 7 | `_batch_urids` / `_find_batch`（`_batch_name` / `_batch_count` 一并复用 `_find_batch`） |
+| `_pareto_selected_cause` / `_improvement_selected_measure` | 7 / 7 | 两者原本是**逐字重复**的两份实现，合并到 `_event_first_bar_x` |
+| `_violation_selected_rule` | 7 | `_event_first_row_index` / `_event_selection` |
+| `_render_recurrence_panel` | 6 | `_recurrence_panel_df` |
+| `_get_selected_urid` | 6 | `_event_first_row_index` |
+
+### 等价性对跑
+
+70 个场景 / **519 行** `st.*` 调用序列，新旧版本 `Compare-Object` **完全一致**。
+判据是"对 `st` 的可观测副作用序列"（含 `sidebar.*` 与 `expander` / `columns` 的上下文归属），
+不比较内部辅助函数。
+
+### 🔴 记录：`_event_first_row_index` 差点"顺手变得更稳健"
+
+抽 `_event_first_row_index` 时把 `int(rows[0])` 的转换一起挪了进去，并在里面
+`try/except (TypeError, ValueError)` 兜底。对跑当场发现差异：
+
+- 旧版：`selection={"rows": ["x"]}` → `filtered.iloc["x"]` 抛
+  `TypeError: Cannot index by location index with a non-integer key`，未捕获，直接冒泡。
+- 新版（当时）：返回 `None`，页面继续往下渲染。
+
+**"更稳健"= 行为变更**，不属于重构范围。已退回原语义（`_event_first_row_index`
+原样返回 `rows[0]`，让调用方的 try 决定兜底），并把这个理由写进它的 docstring。
+这是"抽函数时把防御性检查一起挪位"的第 2 次踩坑。
+
+### 记录的其他坑
+
+- `_build_mask` 的第一版把七个条件拆成 `_dropdown_conditions` + `_checkbox_conditions`，
+  但搜索掩码和散点联动的**叠加顺序**（search 最先、urid 最后）是旧版显式写死的。
+  改成 `list.insert(0, ...)` / `list.append(...)` 保住顺序，对跑把 9 组筛选组合
+  逐一比对行数确认。
+- `_render_report_section` 第一次拆完后 CCN 反而**升到 9**（多于原来的 5）。
+  原因是只把 `try` 块挪走、判定逻辑还留在原地，等于把一段直线代码换成了"主函数判 4 次
+  + 辅助函数再判 4 次"。拆完必须重新量一遍，`lizard` 不会告诉你"拆失败了"。
+
 ## [0.10.32] - 2026-10-24
 
 ### Changed — 技术债清理：`code_change_analyzer.py` + `review_entry.py` 的 8 个超标函数降到 CCN ≤ 5

@@ -9,21 +9,38 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **126** |
-| 涉及文件 | **46** |
-| `src/` | **53 个函数 / 17 个文件** |
+| 超标函数（CCN > 5） | **113** |
+| 涉及文件 | **45** |
+| `src/` | **40 个函数 / 16 个文件** |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 14 / 46 |
+| 有测试保护的文件 | 13 / 45 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **67 个文件**（59 个源文件 + 1 个测试文件，
-> 共 205 个函数归零）。
+> 起点是 331 个函数 / 112 个文件。已清零 **68 个文件**（60 个源文件 + 1 个测试文件，
+> 共 218 个函数归零）。
 
 ### 下一步目标（按超标量降序，`src/` 优先）
 
 | 文件 | 函数数 | 最大 CCN |
 |---|---|---|
-| `src/ui/streamlit_app.py` | 13 | 69（`_render_single_detail`） |
+| `src/embedding/generator.py` | 4 | 28 |
+| `src/analyzer/requirement_context.py` | 1 | 27 |
+| `src/preprocessor/processor.py` | 1 | 24 |
+| `src/api/routes/reviews.py` | 4 | 22 |
+| `src/api/server.py` | 3 | 20 |
+| `src/cli/review_check.py` | 2 | 20 |
+| `src/rules/engine.py` | 4 | 20 |
+| `src/analyzer/handlers/analyze.py` | 2 | 18 |
+| `src/analysis/sql_change_analyzer.py` | 3 | 17 |
+| `src/analyzer/duplicate/detector.py` | 4 | 16 |
+| `src/cli/commands/report.py` | 2 | 16 |
+| `src/analyzer/handlers/code_analysis.py` | 3 | 15 |
+| `src/analyzer/handlers/cluster.py` | 3 | 13 |
+| `src/api/middleware.py` | 2 | 12 |
+| `src/cli/commands/recurrence.py` | 1 | 9 |
+| `src/api/routes/reports.py` | 1 | 7 |
 
+> ✅ 2026-10-25：`src/ui/streamlit_app.py` 已清零（13 → 0，最重 `_render_single_detail`
+> **CCN 69 / 187 行**，是 `src/` 里最大的超标函数）。**`src/ui/` 至此全部达标。**
 > ✅ 2026-10-24：`src/analyzer/image_evidence.py` 已清零（4 → 0，最重 `get_image_evidence` CCN 11）。
 > ✅ 2026-10-24：`src/analyzer/review/base.py` 已清零（4 → 0，最重 `_review_candidate` CCN 11）。
 
@@ -194,6 +211,31 @@
 | 2026-10-24 | P2-a(21) | `src/cli/commands/analyze.py` 5 函数（17/15/9/6/6）→ 0；60 条对跑比**退出码+控制台全文+落盘内容**一致；覆盖率 92.18% 持平 |
 | 2026-10-24 | P2-a(22) | `src/analyzer/image_evidence.py` 4 函数（11/9/9/6）+ `src/analyzer/review/base.py` 4 函数（11/10/8/8）→ 0；94 条对跑逐字节一致；覆盖率 92.18% → **92.26%** |
 | 2026-10-24 | P2-a(23) | `src/analysis/code_change_analyzer.py` 4 函数（13/10/6/6）+ `src/cli/review_entry.py` 4 函数（13/10/7/6）→ 0；71 条对跑逐字节一致（CLI 端比退出码+控制台全文）；覆盖率 92.26% → **92.29%** |
+| 2026-10-25 | P2-a(24) | `src/ui/streamlit_app.py` 13 函数（**69**/19/13/12/9/8/8/7/7/7/7/6/6）→ 0；70 场景 519 行 `st.*` 调用序列完全一致；**`src/ui/` 全部达标**；覆盖率 92.29% 持平 |
+
+### 经验：抽函数时把"防御性检查"一起挪位 = 行为变更（第 2 次）
+
+`streamlit_app.py` 里把 `int(rows[0])` 的转换挪进新抽的 `_event_first_row_index`，
+并顺手在里面 `try/except (TypeError, ValueError)` 兜底。对跑当场抓到差异：
+
+- 旧版：`selection={"rows": ["x"]}` → `filtered.iloc["x"]` 抛
+  `TypeError: Cannot index by location index with a non-integer key`，**未捕获、直接冒泡**。
+- 新版（当时）：返回 `None`，页面继续渲染。
+
+看起来"更稳健"，但那是对外可观测的行为改变，不属于重构范围。已退回原语义：
+`_event_first_row_index` 原样返回 `rows[0]`，让调用方的 try 决定兜底。
+**规则**：抽函数只搬"代码在哪"，不搬"错误在哪一层被吃掉"；错误处理的层次是接口契约的一部分。
+
+### 经验：`lizard` 不会告诉你"拆失败了"——拆完必须重量一遍
+
+`_render_report_section` 原本 CCN 是 5（未超标），我为了下沉 `try` 块动了它，
+拆完 CCN 反而**升到 9**：把"取配置 / 取内容 / 预览 / 下载"四段直线代码挪进辅助函数后，
+主函数只剩四次"辅助函数返回 None 就 return"的判断，**判定次数没减少只是搬了个位置**，
+而辅助函数自己又各带 1~2 个判断。
+
+结论：**"抽函数"本身不降 CCN**。降 CCN 的唯一方式是**真正消掉一个决策**——
+合并重复形状、用数据表替代 if/elif 链、把"可预期的失败"变成返回值语义。
+每拆一个函数都要重新跑 `ccn_debt_report.py --file`，别一次改完再看总数。
 
 ### 经验：用 `edit` 做块替换后，**立刻**跑 `ruff check` + `mypy`，不要攒着
 
