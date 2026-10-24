@@ -40,33 +40,54 @@ ALL_URIDS_FILE = ROOT / "data" / "all_urids.json"
 MAX_CONCURRENCY = 5  # 官方 g-deepseek-v4-flash 并发 5 稳定
 
 
+def _is_done(rec: dict) -> bool:
+    """该记录是否算「已成功完成」：无 error 且有 root_causes。"""
+    return not rec.get("error") and bool(rec.get("root_causes"))
+
+
+def _read_json_file(f: Path, warn_tpl: str) -> object | None:
+    """读 JSON；损坏时按 `warn_tpl` 记一条 warning 并返回 None。
+
+    `warn_tpl` 里用 `{f}` / `{e}` 占位，两种文件的原警告文案靠它区分。
+    """
+    try:
+        with f.open(encoding="utf-8") as fh:
+            data: object = json.load(fh)
+    except json.JSONDecodeError as e:
+        logger.warning(warn_tpl.format(f=f, e=e))
+        return None
+    return data
+
+
+def _merge_progress(merged: dict[int, dict]) -> None:
+    """并入 progress_*.json（每文件一条记录）。"""
+    for f in OUT_DIR.glob("progress_*.json"):
+        rec = _read_json_file(f, "进度文件损坏，已跳过（请检查/删除后重跑）: {f} ({e})")
+        if isinstance(rec, dict) and _is_done(rec):
+            merged[rec["urId"]] = rec
+
+
+def _merge_batches(merged: dict[int, dict]) -> None:
+    """并入 all_analysis_*.json（每文件一个 results 列表）。"""
+    for f in OUT_DIR.glob("all_analysis_*.json"):
+        data = _read_json_file(f, "批量输出文件损坏，已跳过: {f} ({e})")
+        if not isinstance(data, dict):
+            continue
+        for rec in data.get("results", []):
+            if _is_done(rec):
+                merged[rec["urId"]] = rec
+
+
 def _load_existing() -> dict[int, dict]:
     """读取已有进度（增量文件 + 批量输出），返回 urId -> 记录。
 
     损坏文件（半截 JSON）不再被裸 ``except`` 静默吞掉当作「未完成」——显式捕获
     ``json.JSONDecodeError`` 并记录文件路径，避免损坏样本被无备份地重新入队覆盖
-    （rank 2：持久化通道）。
+    （rank 2：持久化通道）。两类文件的**警告文案不同**，是既有输出的一部分。
     """
     merged: dict[int, dict] = {}
-    for f in OUT_DIR.glob("progress_*.json"):
-        try:
-            with f.open(encoding="utf-8") as fh:
-                rec = json.load(fh)
-        except json.JSONDecodeError as e:
-            logger.warning(f"进度文件损坏，已跳过（请检查/删除后重跑）: {f} ({e})")
-            continue
-        if not rec.get("error") and rec.get("root_causes"):
-            merged[rec["urId"]] = rec
-    for f in OUT_DIR.glob("all_analysis_*.json"):
-        try:
-            with f.open(encoding="utf-8") as fh:
-                data = json.load(fh)
-        except json.JSONDecodeError as e:
-            logger.warning(f"批量输出文件损坏，已跳过: {f} ({e})")
-            continue
-        for rec in data.get("results", []):
-            if not rec.get("error") and rec.get("root_causes"):
-                merged[rec["urId"]] = rec
+    _merge_progress(merged)
+    _merge_batches(merged)
     return merged
 
 
@@ -75,8 +96,23 @@ def _save_progress(rec: dict) -> None:
     atomic_write_json(OUT_DIR / f"progress_{rec['urId']}.json", rec)
 
 
+def _has_code_change(task_data: dict) -> bool:
+    """是否有代码变更：development 存在且 commits 非空。"""
+    development = task_data.get("development") or {}
+    return bool(development.get("commits"))
+
+
+def _or_default(value: Any, default: Any) -> Any:
+    """取 `value or default`；把散落在各字段上的 `or` 收敛成一处。"""
+    return value or default
+
+
 def _to_record(result: PipelineResult) -> dict:
-    """把 PipelineResult 转为可序列化记录。"""
+    """把 PipelineResult 转为可序列化记录。
+
+    各字段的空值兜底（`or []` / `or {}` / `or ""`）统一走 `_or_default`——
+    语义完全相同，只是不再在 6 个字段上各写一个 `or`。
+    """
     task_data = result.task_data or {}
     return {
         "urId": result.task_id,
@@ -84,16 +120,14 @@ def _to_record(result: PipelineResult) -> dict:
         "processing_time": result.processing_time,
         "title": task_data.get("title", ""),
         "description": task_data.get("description", ""),
-        "has_code_change": bool(
-            task_data.get("development") and task_data.get("development", {}).get("commits")
-        ),
-        "labels": result.labels or [],
-        "root_causes": result.root_causes or [],
-        "violations": result.violations or [],
-        "code_change_analysis": result.code_change_analysis or {},
-        "improvements": result.improvements or [],
-        "standard_matches": result.standard_matches or [],
-        "image_evidence": result.image_evidence or "",
+        "has_code_change": _has_code_change(task_data),
+        "labels": _or_default(result.labels, []),
+        "root_causes": _or_default(result.root_causes, []),
+        "violations": _or_default(result.violations, []),
+        "code_change_analysis": _or_default(result.code_change_analysis, {}),
+        "improvements": _or_default(result.improvements, []),
+        "standard_matches": _or_default(result.standard_matches, []),
+        "image_evidence": _or_default(result.image_evidence, ""),
         "delphi_review": result.delphi_review,
         # conclusion_review 是已付费的 LLM 结论复审，无法从其他字段重建，必须落盘，
         # 否则 --force 重跑或续跑合并时永久丢失（rank 2：持久化通道）
@@ -153,12 +187,25 @@ def _save_batch(records: list[dict], elapsed: float) -> Path:
     return out_file
 
 
+def _read_batches() -> list[dict]:
+    """读现有 batches.json；文件缺失/损坏都当空列表（原实现相同）。"""
+    batches_file = OUT_DIR / "batches.json"
+    if not batches_file.exists():
+        return []
+    try:
+        data: dict = json.loads(batches_file.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    batches: list[dict] = data.get("batches", [])
+    return batches
+
+
 def _append_batch_index(records: list[dict], source_file: Path, ts: str) -> None:
     """把本次运行追加到 output/batches.json（原子写 + 按 batch_id 去重）。
 
     批次记录含：batch_id、name、created_at、source、urids、count。
     """
-    urids = [r["urId"] for r in records if not r.get("error") and r.get("root_causes")]
+    urids = [r["urId"] for r in records if _is_done(r)]
     if not urids:
         return
     created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -170,19 +217,9 @@ def _append_batch_index(records: list[dict], source_file: Path, ts: str) -> None
         "urids": urids,
         "count": len(urids),
     }
-    # 读现有 batches.json（损坏则忽略，重新建）
-    batches_file = OUT_DIR / "batches.json"
-    batches: list[dict] = []
-    if batches_file.exists():
-        try:
-            batches = json.loads(batches_file.read_text(encoding="utf-8")).get("batches", [])
-        except Exception:
-            batches = []
-    # 按 batch_id 去重（保留最新）
-    dedup: dict[str, dict] = {b["batch_id"]: b for b in batches}
+    dedup: dict[str, dict] = {b["batch_id"]: b for b in _read_batches()}
     dedup[batch["batch_id"]] = batch
-    # 原子写
-    atomic_write_json(batches_file, {"batches": list(dedup.values())})
+    atomic_write_json(OUT_DIR / "batches.json", {"batches": list(dedup.values())})
 
 
 def _backup_existing_progress() -> Path | None:
@@ -248,62 +285,121 @@ def _load_all_urids(data_file: Path) -> list[int]:
     return urids
 
 
-def main() -> int:
-    """CLI 入口：解析续跑/强制/指定单模式，跑批并按结果返回退出码（rank 4）。"""
-    argv = sys.argv[1:]
+def _is_explicit_list(args: list[str]) -> bool:
+    """命令行是否给了具体 urId（而非 "all" 或空）。
+
+    判据是"非空 且 第一个不是 all"——`[1,2] all` 这种畸形输入仍按指定单处理，
+    与原地实现一致。
+    """
+    return bool(args) and args[0] != "all"
+
+
+def _plan_specified(args: list[str]) -> tuple[list[int], dict[int, dict]]:
+    """指定单模式：只跑命令行给出的 urId，不读既有进度。"""
+    return [int(x) for x in args], {}
+
+
+def _plan_force(
+    assume_yes: bool,
+) -> tuple[list[int], dict[int, dict], int | None]:
+    """强制重跑模式：忽略既有进度。
+
+    返回 `(urids, existing, early_exit)`；`early_exit` 非 None 表示调用方应立即返回它
+    （用户没确认取消时返回 0，属正常退出，不是错误）。
+    """
+    urids = _load_all_urids(ALL_URIDS_FILE)
+    # 覆盖前备份 + 确认（rank 2）：既有 progress 含无法重建的已付费 LLM 结论
+    n_existing = len(list(OUT_DIR.glob("progress_*.json")))
+    if n_existing and not _confirm_force(n_existing, assume_yes):
+        print("已取消强制重跑（未确认）。既有进度未改动。")
+        return urids, {}, 0
+    backup_dir = _backup_existing_progress()
+    if backup_dir:
+        print(f"既有进度已备份: {backup_dir}")
+    print(f"强制重跑模式: 全部 {len(urids)} 起重新分析")
+    return urids, {}, None
+
+
+def _plan_resume() -> tuple[list[int], dict[int, dict], int | None]:
+    """续跑模式（默认）：跳过已完成。
+
+    `early_exit` 非 None 表示"没有要跑的"，调用方直接返回。
+    """
+    all_urids = _load_all_urids(ALL_URIDS_FILE)
+    existing = _load_existing()
+    urids = [u for u in all_urids if u not in existing]
+    if not urids:
+        print("全部样本均已分析完成，无需续跑。")
+        return urids, existing, 0
+    print(f"已完成: {len(existing)} 起，本次续跑: {len(urids)} 起")
+    return urids, existing, None
+
+
+def _parse_mode(
+    argv: list[str],
+) -> tuple[list[int], dict[int, dict], int | None]:
+    """决定跑哪些 urId：指定单 / 强制重跑 / 续跑，三选一。
+
+    优先级即原实现的 if/elif 顺序，**不能调换**：`all --force` 里的 "all" 是
+    位置参数，若先判"指定单"就会把 "all" 当 urId 去 int() 抛错。
+    """
     force_mode = "--force" in argv
     assume_yes = "--yes" in argv
     args = [a for a in argv if a not in ("--force", "--yes")]
-    if args and args[0] != "all":
-        urids = [int(x) for x in args]
-        existing: dict[int, dict] = {}
-    elif force_mode:
-        # 强制重跑：忽略既有进度，全量重新分析（用于 prompt/模型变更后更新全部结论）
-        urids = _load_all_urids(ALL_URIDS_FILE)
-        # 覆盖前备份 + 确认（rank 2）：既有 progress 含无法重建的已付费 LLM 结论
-        n_existing = len(list(OUT_DIR.glob("progress_*.json")))
-        if n_existing and not _confirm_force(n_existing, assume_yes):
-            print("已取消强制重跑（未确认）。既有进度未改动。")
-            return 0
-        backup_dir = _backup_existing_progress()
-        if backup_dir:
-            print(f"既有进度已备份: {backup_dir}")
-        existing = {}
-        print(f"强制重跑模式: 全部 {len(urids)} 起重新分析")
-    else:
-        all_urids = _load_all_urids(ALL_URIDS_FILE)
-        existing = _load_existing()
-        urids = [u for u in all_urids if u not in existing]
-        if not urids:
-            print("全部样本均已分析完成，无需续跑。")
-            return 0
-        print(f"已完成: {len(existing)} 起，本次续跑: {len(urids)} 起")
+    if _is_explicit_list(args):
+        urids, existing = _plan_specified(args)
+        return urids, existing, None
+    if force_mode:
+        return _plan_force(assume_yes)
+    return _plan_resume()
+
+
+def _failed_urids(records: list[dict]) -> list[int]:
+    """失败单子的 urId 列表。"""
+    return [r["urId"] for r in records if r.get("error")]
+
+
+def _no_root_cause_urids(records: list[dict]) -> list[int]:
+    """成功但没产出根因的单子（需关注）。"""
+    return [r["urId"] for r in records if not r.get("error") and not r.get("root_causes")]
+
+
+def _print_optional(label: str, urids: list[int]) -> None:
+    """有内容才打印的提示行。"""
+    if urids:
+        print(f"{label}: {urids}")
+
+
+def _report(records: list[dict], elapsed: float, out_file: Path) -> int:
+    """打印本次结果并算出退出码（有失败单子则 1）。"""
+    failed = _failed_urids(records)
+    ok = len(records) - len(failed)
+    print(f"\n本次完成 {len(records)} 起（成功 {ok}，失败 {len(failed)}），耗时 {elapsed:.0f} 秒")
+    _print_optional("无根因(需关注)", _no_root_cause_urids(records))
+    _print_optional("失败单子", failed)
+    print(f"结果已保存: {out_file}")
+    # 退出码（rank 4）：failed>0 → 非零，避免 CI/agent 把部分失败读作成功。
+    if not failed:
+        return 0
+    print(
+        f"[错误] {len(failed)} 起分析失败（详见上方失败单子），退出码非零以显式暴露。",
+        file=sys.stderr,
+    )
+    return 1
+
+
+def main() -> int:
+    """CLI 入口：解析续跑/强制/指定单模式，跑批并按结果返回退出码（rank 4）。"""
+    urids, _existing, early_exit = _parse_mode(sys.argv[1:])
+    if early_exit is not None:
+        return early_exit
 
     logger.info(f"开始并行分析 {len(urids)} 起，并发 {MAX_CONCURRENCY}")
     start = time.time()
     records = asyncio.run(run_all(urids))
     elapsed = time.time() - start
 
-    out_file = _save_batch(records, elapsed)
-
-    ok = sum(1 for r in records if not r.get("error"))
-    failed = [r["urId"] for r in records if r.get("error")]
-    no_rc = [r["urId"] for r in records if not r.get("error") and not r.get("root_causes")]
-    print(f"\n本次完成 {len(records)} 起（成功 {ok}，失败 {len(failed)}），耗时 {elapsed:.0f} 秒")
-    if no_rc:
-        print(f"无根因(需关注): {no_rc}")
-    if failed:
-        print(f"失败单子: {failed}")
-    print(f"结果已保存: {out_file}")
-
-    # 退出码（rank 4）：failed>0 → 非零，避免 CI/agent 把部分失败读作成功。
-    if failed:
-        print(
-            f"[错误] {len(failed)} 起分析失败（详见上方失败单子），退出码非零以显式暴露。",
-            file=sys.stderr,
-        )
-        return 1
-    return 0
+    return _report(records, elapsed, _save_batch(records, elapsed))
 
 
 if __name__ == "__main__":

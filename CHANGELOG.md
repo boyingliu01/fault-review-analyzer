@@ -4,6 +4,42 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.45] - 2026-10-25
+
+### Changed — `scripts/` 技术债清理（批次 36）：两个脚本 CCN 归零
+
+| 文件 | 原超标函数 | 超额 | 拆分方式 |
+|------|-----------|------|----------|
+| `rerun_stats_and_sample.py` | 5（`build_sample_md` **17**、`build_breakdown_md` 15、`main` 12、`verify_backup` 11、`pick_sample` 7） | 37 | 报告按章节拆 `_breakdown_head/_primary/_multi/_samples/_reasoning/_categories/_tail` + `_breakdown_counters`；UAT 材料拆 `_sample_head/_sample_block/_verdict_table/_revoked_block/_kept_block/_evidence_lines/_confirmed_reasons`；`main` 拆 `collect_stats`（+`_merge_record`/`_bucket_of`/`_revocation_entry`）+ `_print_counts` + `_print_groups` + `write_reports`；`verify_backup` 拆 `_backup_mismatch`/`_verify_text`/`_backup_file`/`_revoked_of`/`_backup_descriptions`；`pick_sample` 的排序键抽成 `_by_revoked_count`/`_by_item_count` |
+| `run_all_parallel.py` | 4（`main` **23**、`_load_existing` 10、`_to_record` 10、`_append_batch_index` 8） | 31 | `main` 拆 `_parse_mode`（+`_is_explicit_list`/`_plan_specified`/`_plan_force`/`_plan_resume`）+ `_report`（+`_failed_urids`/`_no_root_cause_urids`/`_print_optional`）；`_load_existing` 拆 `_merge_progress`/`_merge_batches`/`_read_json_file`/`_is_done`；`_to_record` 的 6 个 `or` 兜底收敛到 `_or_default`；`_append_batch_index` 抽出 `_read_batches` |
+
+### 行为等价性证据
+
+**`rerun_stats_and_sample.py`（真实数据全链路）**：181 份 `progress_*.json` 跑一遍，
+控制台 11 行逐字节相同；两份落盘产物 `uat_sample_<date>.md`（6158 字符）与
+`revoke_reason_breakdown_<date>.md`（3233 字符）在归一化掉 `生成时间` 之后**完全一致**。
+
+**`run_all_parallel.py`（函数级合成输入）**：这个脚本会真调 LLM 且消耗真金白银，
+不适合端到端对跑，改为对纯函数喂合成输入，新旧两版各跑 44 行输出、归一化临时路径后
+逐字节一致。覆盖：
+
+- `_load_existing`：正常 / 空 `root_causes` / 带 `error` / 半截 JSON / 缺 `root_causes`
+  键 / 批量文件覆盖增量文件 / 批量文件无 `results` / 空目录；
+- `_to_record`：五个字段全 `None`、`task_data=None`、`development` 为 `None`/`{}`/
+  `{"commits": []}`/`{"commits": [{}]}`、`root_causes` 为 `{}`（非 list）；
+- `_append_batch_index`：无有效 urId 早退不写盘、正常写、同 `batch_id` 覆盖、
+  `batches.json` 已损坏；
+- `main` 的模式分支：指定单 / `all --force --yes` / `all` 续跑且全完成早退 /
+  `all` 续跑有待跑 / 裸 `--force` / 畸形 `1 2 all`（**两版都抛同一个
+  `ValueError: invalid literal for int() with base 10: 'all'`**——故意保持，不"顺手修"）。
+
+### 一句话教训
+
+`_to_record` 从 CCN 10 降到 9 的时候我一度以为"抽个 `_has_code_change` 就完事"，
+结果只降了 1——因为它那句只贡献 1 个决策点，剩下 6 个全在 `result.xxx or []` 上。
+**`or` 就是一个决策点，`or []` 也算。** 后来把兜底收敛成 `_or_default(value, default)`
+一处实现，调用点变成 `_or_default(result.labels, [])`，才真正降到 5 以下。
+
 ## [0.10.44] - 2026-10-25
 
 ### Changed — `scripts/` 技术债清理（批次 35）：`compare_ai_vs_manual_review.py` CCN 归零
