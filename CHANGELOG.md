@@ -4,6 +4,48 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.47] - 2026-10-25
+
+### Changed — `scripts/` 技术债清理（批次 38）：两个脚本 CCN 归零
+
+| 文件 | 原超标函数 | 超额 | 拆分方式 |
+|------|-----------|------|----------|
+| `recover_cache_db.py` | 3（`extract_records` **15**、`parse_record` 12、`collect_tasks` 9） | 21 | `parse_record` 拆 `_read_header_types`/`_decode_serial`（+`_decode_int`/`_const_value`/`_blob_or_text`/`_is_text_type`）；`extract_records` 拆 `_page_geometry`/`_leaf_cells`/`_cell_offsets`/`_in_page`/`_one_cell`/`_cell_payload`（+`_chain_overflow`）；`collect_tasks` 拆 `_task_text`/`_task_obj`/`_is_task_obj` |
+| `parse_online_standards.py` | 2（`parse_doc` **23** / 74 行、`main` 6） | 19 | `parse_doc` 拆 `_rule_from_heading`/`_rule_level`（+`_explicit_level`/`_numbered_level`）/`_rule_dict`/`_content_lines`（+`_body_line`/`_is_skippable`）/`_subcategory`/`_push_section`；`main` 拆 `_ingest_docs`/`_write_families`/`_family_doc` |
+
+### 行为等价性证据
+
+**`recover_cache_db.py`（真实 60 MB 库 + 7 个合成损坏库）**：这个脚本是把 SQLite
+页级结构手工解析出来的，单看控制台（只打 5 条样例）根本不够，所以改成比**全量指纹**：
+
+- 真实库 14771 页 → `extract_records` 得 **156 条 record**，rowid 序列摘要
+  `9bb047ffe4fd7db8`、values 序列摘要 `a72ebed03b118fd6` **两版相同**；
+- `collect_tasks` 得 **106 条 task**，key 集合摘要 `5f9a4259e4fd4859`、
+  全部 JSON 文本摘要 `a2c05683c9713de5` **两版相同**；`[提示]` 行的
+  malformed 计数（25 条）也相同；
+- `parse_record` 15 种输入（NULL / 1·2 字节整数 / 常量 8·9 / float / TEXT / BLOB /
+  混合 / 空 header / header 越界 / header 为 0）+ `serial_size(0..19)` 全表 +
+  4 种 `read_varint`（含 9 字节形态）；
+- 7 个合成库：只有索引页 / 全零页 / cell 指针越过页尾 / 指针落在 header 区内 /
+  自指溢出链（验证 `seen` 防环）/ 非 task 对象 / 坏 JSON。
+  **44 行输出逐位一致。**
+
+**`parse_online_standards.py`（真实 59 篇 markdown）**：控制台 29 行逐字节相同；
+**11 个产出 JSON 的 sha256 全部相同**（合计 841 条规则）。
+
+### 踩坑记录
+
+**`code_seq` 差点被我吃掉。** 拆 `parse_doc` 时把「标题 → 规则参数」抽成
+`_rule_from_heading`，返回 4 元组 `(title, content, level, subcat)`——原实现里
+还有第 5 个值 `code_seq`（原文规则号如 `J000000`、`规则2-1`，写进 `code_seq` 字段）。
+抽函数时一顺手就只带了"看起来有用"的 4 个，`code_seq` 变成传空串 ⇒ 841 条规则里
+所有编号型规则的 `code_seq` 会从 `J000000` 退化成 `JAVA-0001`（`code_seq or rid` 的
+兜底），而**这个字段不参与 id/code 契约、没有测试盯着**，测试全绿也发现不了。
+
+是靠"真实产物 sha256 必须相同"这条硬判据抓回来的（第一次跑就 11 个文件全 DIFF）。
+教训：**抽函数前先把原函数的每个输出点列一遍，尤其是那些"只供人工追溯"的字段——
+它们没有契约保护，最容易在重构中被静默降级。**
+
 ## [0.10.46] - 2026-10-25
 
 ### Changed — `scripts/` 技术债清理（批次 37）：两个脚本 CCN 归零
