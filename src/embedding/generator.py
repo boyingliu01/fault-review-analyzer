@@ -16,6 +16,8 @@ from src.utils.circuit_breaker import CircuitBreaker, CircuitBreakerError
 from src.utils.rate_limiter import AdaptiveRateLimiter
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from sentence_transformers import SentenceTransformer
 
 
@@ -58,6 +60,135 @@ class LRUEmbeddingCache:
 
     def __len__(self) -> int:
         return len(self._cache)
+
+
+# 会走 AsyncOpenAI 客户端的 provider 白名单（`local` 不在内：它压根不建 client）
+_OPENAI_COMPATIBLE_PROVIDERS = frozenset(
+    {
+        "openai",
+        "zhipu",
+        "volcengine",
+        "whalecloud",
+        "azure",
+        "ollama",
+        "vllm",
+        "localai",
+        "lmstudio",
+        "custom-openai",
+        "sentence-transformers",
+    }
+)
+
+# zhipu 的 base_url 写死（不接受配置覆盖），其余 provider 用配置值
+_ZHIPU_BASE_URL = "https://open.bigmodel.cn/api/paas/v4/"
+
+# 完全本地、不需要 HTTP 的 provider
+_LOCAL_PROVIDERS = frozenset({"local", "sentence-transformers"})
+
+
+def _hash_vector(text: str, dim: int = 1024) -> list[float]:
+    """`local` provider 的确定性向量：SHA256 摘要按位铺开 + L2 归一化。
+
+    单条与批量两条路径共用这一份实现（原先两处是逐字重复的同一段代码）。
+    """
+    hash_bytes = hashlib.sha256(text.encode()).digest()
+    vector = [
+        (hash_bytes[i % len(hash_bytes)] + hash_bytes[(i + 1) % len(hash_bytes)] * 0.01) / 255.0
+        for i in range(dim)
+    ]
+    norm = sum(v * v for v in vector) ** 0.5
+    if norm > 0:
+        vector = [v / norm for v in vector]
+    return vector
+
+
+def _is_volcengine_vision(provider: str, model: str) -> bool:
+    """火山视觉 embedding 模型（只能单条走多模态通道）。"""
+    return provider == "volcengine" and "vision" in model.lower()
+
+
+def _ensure_circuit_closed(breaker: CircuitBreaker) -> None:
+    """熔断器打开时直接抛出（调用前的守门，不记失败）。"""
+    if not breaker.can_execute():
+        raise CircuitBreakerError(breaker.name, breaker.reset_timeout)
+
+
+def _embedding_error(
+    prefix: str, exc: Exception, provider: str, model: str, **extra: object
+) -> EmbeddingError:
+    """把任意异常抹成类型化 `EmbeddingError`（原异常由调用方挂在 `__cause__`）。
+
+    #30：让监控能按 error_code 聚合"向量通道挂了"；#31 已确立"对内不掩蔽"的口径，
+    所以只抹类型名，不抹上下文。
+    """
+    return EmbeddingError(
+        f"{prefix}: {type(exc).__name__}",
+        context={
+            "provider": provider,
+            "model": model,
+            "exception_type": type(exc).__name__,
+            **extra,
+        },
+    )
+
+
+def _raise_translated(
+    prefix: str,
+    exc: Exception,
+    breaker: CircuitBreaker,
+    limiter: AdaptiveRateLimiter,
+    provider: str,
+    model: str,
+    **extra: object,
+) -> None:
+    """失败打点后抛出；`ValueError` 原样重抛（"客户端没初始化"不算通道故障）。
+
+    刻意用裸 `raise` 重抛 `ValueError` 本身，而不是 `raise exc from exc`：
+    后者会把同一个对象设成自己的 `__cause__`，与改动前的可见异常链不同。
+    本函数对调用方恒不返回（标注 None，调用处后面不再接代码）。
+    """
+    if isinstance(exc, ValueError):
+        # Client initialization error - don't record as circuit failure
+        raise exc
+    breaker.record_failure(exc)
+    limiter.record_failure()
+    raise _embedding_error(prefix, exc, provider, model, **extra) from exc
+
+
+def _compact(results: list[list[float] | None]) -> list[list[float]]:
+    """去掉占位的 None（正常路径上应全被填满）。"""
+    return [r for r in results if r is not None]
+
+
+def _fill(
+    results: list[list[float] | None],
+    indices: list[int],
+    texts: list[str],
+    vectors: list[list[float]],
+    store: Callable[[str, list[float]], None],
+) -> None:
+    """把生成好的向量按原下标落位，并逐条写缓存。"""
+    for idx, text, vector in zip(indices, texts, vectors, strict=True):
+        results[idx] = vector
+        store(text, vector)
+
+
+def _make_openai_client(provider: str, api_key: str, base_url: str | None) -> AsyncOpenAI | None:
+    """按 provider 造 AsyncOpenAI 客户端；不需要 HTTP client 的返回 None。
+
+    `sentence-transformers` 走本地模型（`_init_local_model`），不建连接池——
+    见 `_get_client` 里"两条分支各建各的"那段注释。
+
+    `base_url` 允许 None（配置未给时），与改动前直接透传给 `AsyncOpenAI` 的行为一致。
+    """
+    if provider == "sentence-transformers":
+        return None
+    url = _ZHIPU_BASE_URL if provider == "zhipu" else base_url
+    return AsyncOpenAI(
+        api_key=api_key,
+        base_url=url,
+        http_client=httpx.AsyncClient(trust_env=False, timeout=600.0),
+    )
 
 
 class EmbeddingGenerator:
@@ -122,48 +253,19 @@ class EmbeddingGenerator:
         return self._circuit_breaker
 
     def _get_client(self) -> AsyncOpenAI | None:
-        if self._client is None:
-            if self.provider in (
-                "openai",
-                "zhipu",
-                "volcengine",
-                "whalecloud",
-                "azure",
-                "ollama",
-                "vllm",
-                "localai",
-                "lmstudio",
-                "custom-openai",
-                "sentence-transformers",
-            ):
-                # 显式注入 trust_env=False 的 httpx client（与 LLMProvider 同因）：
-                # AsyncOpenAI 在未传 http_client= 时会自建一个 trust_env=True 的 client，
-                # 进而解析环境代理变量。畸形 NO_PROXY token（如 "[::1]"）会被
-                # httpx._utils.get_environment_proxies() 展开成非法 URL 模式，使构造期直接抛
-                # httpx.InvalidURL: Invalid port: ':1]'（实测：畸形 NO_PROXY 下裸
-                # AsyncOpenAI() 复现，注入本 client 后正常）。企业网络中亦避免系统代理
-                # 干扰内网域名（同 APIClient）。
-                #
-                # ⚠️ 两条分支**各建各的**，不要提到 if 之外共用：`sentence-transformers`
-                # 分支根本不用 HTTP client（见下），共用会让它凭空多出一个永不关闭的
-                # 连接池（`AsyncOpenAI.close()` 只管自己持有的那个）。
-                if self.provider == "zhipu":
-                    self._client = AsyncOpenAI(
-                        api_key=self.api_key,
-                        base_url="https://open.bigmodel.cn/api/paas/v4/",
-                        http_client=httpx.AsyncClient(trust_env=False, timeout=600.0),
-                    )
-                elif self.provider == "sentence-transformers":
-                    # 本地模型不需要 HTTP client，_init_local_model 初始化后直接调用
-                    pass
-                else:
-                    self._client = AsyncOpenAI(
-                        api_key=self.api_key,
-                        base_url=self.base_url,
-                        http_client=httpx.AsyncClient(trust_env=False, timeout=600.0),
-                    )
-            elif self.provider == "local":
-                pass
+        if self._client is None and self.provider in _OPENAI_COMPATIBLE_PROVIDERS:
+            # 显式注入 trust_env=False 的 httpx client（与 LLMProvider 同因）：
+            # AsyncOpenAI 在未传 http_client= 时会自建一个 trust_env=True 的 client，
+            # 进而解析环境代理变量。畸形 NO_PROXY token（如 "[::1]"）会被
+            # httpx._utils.get_environment_proxies() 展开成非法 URL 模式，使构造期直接抛
+            # httpx.InvalidURL: Invalid port: ':1]'（实测：畸形 NO_PROXY 下裸
+            # AsyncOpenAI() 复现，注入本 client 后正常）。企业网络中亦避免系统代理
+            # 干扰内网域名（同 APIClient）。
+            #
+            # ⚠️ 两条分支**各建各的**，不要提到 if 之外共用：`sentence-transformers`
+            # 分支根本不用 HTTP client（见下），共用会让它凭空多出一个永不关闭的
+            # 连接池（`AsyncOpenAI.close()` 只管自己持有的那个）。
+            self._client = _make_openai_client(self.provider, self.api_key, self.base_url)
         return self._client
 
     async def close(self) -> None:
@@ -172,70 +274,72 @@ class EmbeddingGenerator:
             await self._client.close()
             self._client = None
 
+    def _cached(self, text: str) -> list[float] | None:
+        """读缓存；未启用缓存或未命中都返回 None。"""
+        if self._cache is None:
+            return None
+        return self._cache.get(text)
+
+    def _store(self, text: str, vector: list[float]) -> None:
+        """写缓存（未启用缓存时是 no-op）。"""
+        if self._cache is not None:
+            self._cache.set(text, vector)
+
     async def embed_text(self, text: str) -> list[float]:
+        cached = self._cache_hit_or_validate(text)
+        if cached is not None:
+            return cached
+
+        if self.provider in _LOCAL_PROVIDERS:
+            return self._store_and_return(text, self._local_embed_single(text))
+
+        _ensure_circuit_closed(self._circuit_breaker)
+        try:
+            result = await self._guarded_single_call(text)
+        except Exception as e:
+            _raise_translated(
+                "向量化失败",
+                e,
+                self._circuit_breaker,
+                self._rate_limiter,
+                self.provider,
+                self.model,
+            )
+        return self._store_and_return(text, result)
+
+    def _cache_hit_or_validate(self, text: str) -> list[float] | None:
+        """空文本先抛 ValueError；否则返回缓存命中值或 None（未命中）。"""
         if not text or not text.strip():
             raise ValueError("Text cannot be empty for embedding")
+        return self._cached(text)
 
-        # 检查缓存
-        if self._cache is not None:
-            cached = self._cache.get(text)
-            if cached is not None:
-                return cached
+    def _store_and_return(self, text: str, vector: list[float]) -> list[float]:
+        """写缓存后返回向量（两条成功路径共用，避免各写一遍 `_store`）。"""
+        self._store(text, vector)
+        return vector
 
-        if self.provider in ("local", "sentence-transformers"):
-            result = self._local_embed_single(text)
-            if self._cache is not None:
-                self._cache.set(text, result)
-            return result
+    async def _guarded_single_call(self, text: str) -> list[float]:
+        """限流 + 并发信号量 + 成功计数打点包住一次单条远程调用。"""
+        await self._rate_limiter.acquire()
+        async with self._semaphore:
+            result = await self._single_remote_call(text)
+        self._circuit_breaker.record_success()
+        self._rate_limiter.record_success()
+        return result
 
-        # Check circuit breaker before making API call
-        if not self._circuit_breaker.can_execute():
-            raise CircuitBreakerError(
-                self._circuit_breaker.name,
-                self._circuit_breaker.reset_timeout,
-            )
-
-        try:
-            await self._rate_limiter.acquire()
-            async with self._semaphore:
-                if self.provider == "volcengine" and "vision" in self.model.lower():
-                    result = await self._embed_volcengine_vision(text)
-                else:
-                    client = self._get_client()
-                    if client is None:
-                        raise ValueError("Embedding client not initialized")
-
-                    response = await client.embeddings.create(
-                        model=self.model,
-                        input=text,
-                        timeout=self.timeout,
-                    )
-                    result = list(response.data[0].embedding)
-
-            self._circuit_breaker.record_success()
-            self._rate_limiter.record_success()
-
-            if self._cache is not None:
-                self._cache.set(text, result)
-
-            return result
-
-        except ValueError:
-            # Client initialization error - don't record as circuit failure
-            raise
-        except Exception as e:
-            self._circuit_breaker.record_failure(e)
-            self._rate_limiter.record_failure()
-            # #30：抹成类型化异常上抛，让监控能按 error_code 聚合"向量通道挂了"。
-            # 原异常留在 __cause__，排查信息不丢（#31 已确立"对内不掩蔽"的口径）。
-            raise EmbeddingError(
-                f"向量化失败: {type(e).__name__}",
-                context={
-                    "provider": self.provider,
-                    "model": self.model,
-                    "exception_type": type(e).__name__,
-                },
-            ) from e
+    async def _single_remote_call(self, text: str) -> list[float]:
+        """单条远程向量化的分派（火山视觉模型 vs 通用 OpenAI 兼容 /embeddings）。"""
+        if _is_volcengine_vision(self.provider, self.model):
+            return await self._embed_volcengine_vision(text)
+        client = self._get_client()
+        if client is None:
+            raise ValueError("Embedding client not initialized")
+        response = await client.embeddings.create(
+            model=self.model,
+            input=text,
+            timeout=self.timeout,
+        )
+        return list(response.data[0].embedding)
 
     async def _embed_volcengine_vision(self, text: str) -> list[float]:
         base_url = (self.base_url or "").rstrip("/")
@@ -270,68 +374,65 @@ class EmbeddingGenerator:
         if not texts:
             return []
 
-        results: list[list[float] | None] = [None] * len(texts)
-        uncached_indices: list[int] = []
-        uncached_texts: list[str] = []
-
-        # 首先检查缓存
-        if self._cache is not None:
-            for i, text in enumerate(texts):
-                if not text or not text.strip():
-                    results[i] = [0.0] * self.get_dimension()
-                else:
-                    cached = self._cache.get(text)
-                    if cached is not None:
-                        results[i] = cached
-                    else:
-                        uncached_indices.append(i)
-                        uncached_texts.append(text)
-        else:
-            for i, text in enumerate(texts):
-                if not text or not text.strip():
-                    results[i] = [0.0] * self.get_dimension()
-                else:
-                    uncached_indices.append(i)
-                    uncached_texts.append(text)
+        results, uncached_indices, uncached_texts = self._split_cached(texts)
 
         if not uncached_texts:
             # 所有都在缓存中
-            return [r for r in results if r is not None]
+            return _compact(results)
 
-        if self.provider in ("local", "sentence-transformers"):
-            local_results = self._local_embed_batch(uncached_texts)
-            for i, idx in enumerate(uncached_indices):
-                results[idx] = local_results[i]
-                if self._cache is not None:
-                    self._cache.set(uncached_texts[i], local_results[i])
-            return [r for r in results if r is not None]
+        await self._embed_uncached(results, uncached_indices, uncached_texts)
+        return _compact(results)
 
-        # 处理需要生成的文本
-        if self.provider == "volcengine" and "vision" in self.model.lower():
-            # 单个处理（火山视觉模型）
-            for idx, text in zip(uncached_indices, uncached_texts, strict=True):
-                emb = await self.embed_text(text)  # 使用单个方法（已包含缓存逻辑）
-                results[idx] = emb
-            return [r for r in results if r is not None]
+    def _split_cached(
+        self, texts: list[str]
+    ) -> tuple[list[list[float] | None], list[int], list[str]]:
+        """按"空文本 / 命中缓存 / 未命中"三分类。
 
-        # 其他provider使用批量并发处理
-        # Check circuit breaker before making API calls
-        if not self._circuit_breaker.can_execute():
-            raise CircuitBreakerError(
-                self._circuit_breaker.name,
-                self._circuit_breaker.reset_timeout,
-            )
+        空文本填零向量（与 `embed_text` 抛 ValueError 不同，这是批量路径的既有约定），
+        命中缓存的直接落位，其余返回给调用方去远程生成。
+        """
+        zero = [0.0] * self.get_dimension()
+        results: list[list[float] | None] = [None] * len(texts)
+        uncached_indices: list[int] = []
+        uncached_texts: list[str] = []
+        for i, text in enumerate(texts):
+            if not text or not text.strip():
+                results[i] = zero
+                continue
+            cached = self._cached(text)
+            if cached is not None:
+                results[i] = cached
+                continue
+            uncached_indices.append(i)
+            uncached_texts.append(text)
+        return results, uncached_indices, uncached_texts
 
-        # 分批并发处理
-        batch_results = await self._embed_batch_concurrent(uncached_texts)
+    async def _embed_uncached(
+        self,
+        results: list[list[float] | None],
+        uncached_indices: list[int],
+        uncached_texts: list[str],
+    ) -> None:
+        """把未命中的文本按 provider 通道生成，原地填进 results 并写缓存。"""
+        if self.provider in _LOCAL_PROVIDERS:
+            vectors = self._local_embed_batch(uncached_texts)
+        elif _is_volcengine_vision(self.provider, self.model):
+            # 火山视觉模型只能单条走（复用 embed_text，已含缓存逻辑）
+            return await self._fill_one_by_one(results, uncached_indices, uncached_texts)
+        else:
+            _ensure_circuit_closed(self._circuit_breaker)
+            vectors = await self._embed_batch_concurrent(uncached_texts)
+        _fill(results, uncached_indices, uncached_texts, vectors, self._store)
 
-        # 填充结果和缓存
-        for i, idx in enumerate(uncached_indices):
-            results[idx] = batch_results[i]
-            if self._cache is not None:
-                self._cache.set(uncached_texts[i], batch_results[i])
-
-        return [r for r in results if r is not None]
+    async def _fill_one_by_one(
+        self,
+        results: list[list[float] | None],
+        uncached_indices: list[int],
+        uncached_texts: list[str],
+    ) -> None:
+        """逐条调用 `embed_text`（火山视觉模型）/ 兜底路径。"""
+        for idx, text in zip(uncached_indices, uncached_texts, strict=True):
+            results[idx] = await self.embed_text(text)
 
     async def _embed_batch_concurrent(self, texts: list[str]) -> list[list[float]]:
         """并发批量处理embedding"""
@@ -361,46 +462,14 @@ class EmbeddingGenerator:
             model = self._init_local_model()
             emb = model.encode(text, normalize_embeddings=True)
             return [float(x) for x in emb.tolist()]
-
-        import hashlib
-
-        hash_obj = hashlib.sha256(text.encode())
-        hash_bytes = hash_obj.digest()
-        vector = []
-        dim = 1024
-        for i in range(dim):
-            byte_idx = i % len(hash_bytes)
-            next_byte_idx = (byte_idx + 1) % len(hash_bytes)
-            val = (hash_bytes[byte_idx] + hash_bytes[next_byte_idx] * 0.01) / 255.0
-            vector.append(val)
-        norm = sum(v * v for v in vector) ** 0.5
-        if norm > 0:
-            vector = [v / norm for v in vector]
-        return vector
+        return _hash_vector(text)
 
     def _local_embed_batch(self, texts: list[str]) -> list[list[float]]:
         if self.provider == "sentence-transformers":
             model = self._init_local_model()
             embs = model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
             return [e.tolist() for e in embs]
-
-        import hashlib
-
-        def text_to_vector(text: str, dim: int = 1024) -> list[float]:
-            hash_obj = hashlib.sha256(text.encode())
-            hash_bytes = hash_obj.digest()
-            vector = []
-            for i in range(dim):
-                byte_idx = i % len(hash_bytes)
-                next_byte_idx = (byte_idx + 1) % len(hash_bytes)
-                val = (hash_bytes[byte_idx] + hash_bytes[next_byte_idx] * 0.01) / 255.0
-                vector.append(val)
-            norm = sum(v * v for v in vector) ** 0.5
-            if norm > 0:
-                vector = [v / norm for v in vector]
-            return vector
-
-        return [text_to_vector(text) for text in texts]
+        return [_hash_vector(text) for text in texts]
 
     async def _embed_batch_internal(self, texts: list[str]) -> list[list[float]]:
         client = self._get_client()
@@ -426,14 +495,8 @@ class EmbeddingGenerator:
         except Exception as e:
             self._circuit_breaker.record_failure(e)
             # #30：与 embed_text 同一口径（类型化 + 保留 __cause__）。
-            raise EmbeddingError(
-                f"批量向量化失败: {type(e).__name__}",
-                context={
-                    "provider": self.provider,
-                    "model": self.model,
-                    "exception_type": type(e).__name__,
-                    "batch_size": len(texts),
-                },
+            raise _embedding_error(
+                "批量向量化失败", e, self.provider, self.model, batch_size=len(texts)
             ) from e
 
     async def embed_tasks(
