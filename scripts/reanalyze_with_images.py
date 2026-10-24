@@ -113,18 +113,26 @@ def _load_image_evidence(urid: int) -> str:
     return "\n".join(parts)
 
 
+def _strip_fence_lines(lines: list[str]) -> list[str]:
+    """去掉首尾的 markdown 代码块围栏行（各自独立判断，可能都不存在）。"""
+    if lines and lines[0].startswith("```"):
+        lines = lines[1:]
+    if lines and lines[-1].strip().startswith("```"):
+        lines = lines[:-1]
+    return lines
+
+
+def _strip_fence(text: str) -> str:
+    """容忍 markdown 代码块包裹：以 ``` 开头时剥掉首尾围栏行。"""
+    t = text.strip()
+    if not t.startswith("```"):
+        return t
+    return "\n".join(_strip_fence_lines(t.split("\n")))
+
+
 def _parse_llm_json(text: str) -> dict[str, Any]:
     """解析 LLM 返回的 JSON（容忍 markdown 代码块包裹）。"""
-    t = text.strip()
-    if t.startswith("```"):
-        # 去掉代码块围栏
-        lines = t.split("\n")
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip().startswith("```"):
-            lines = lines[:-1]
-        t = "\n".join(lines)
-    data = json.loads(t)
+    data = json.loads(_strip_fence(text))
     if not isinstance(data, dict):
         raise ValueError(f"LLM 返回的 JSON 不是对象: {type(data).__name__}")
     return data
@@ -142,8 +150,49 @@ def _merge_record(original: dict[str, Any], new: dict[str, Any]) -> dict[str, An
     return merged
 
 
-async def reanalyze_one(urid: int, provider: OpenAILLMProvider) -> dict[str, Any] | None:
-    """重分析单个单子，返回更新后的记录。"""
+def _build_prompt(rec: dict[str, Any], evidence: str) -> str:
+    """把原始描述 + 图片证据拼成重分析 prompt。"""
+    return REANALYSIS_PROMPT.format(
+        title=rec.get("title", ""),
+        description=rec.get("description", ""),
+        image_evidence=evidence,
+        has_code_change=rec.get("has_code_change", False),
+    )
+
+
+async def _ask_llm(urid: int, provider: OpenAILLMProvider, prompt: str) -> str | None:
+    """调 LLM 拿原始响应；调用异常或返回空时打日志并返回 None。"""
+    try:
+        response: str = await provider.generate(
+            system="你只输出合法 JSON，不输出其他内容。",
+            user=prompt,
+        )
+    except Exception as e:  # noqa: BLE001 LLM 故障按单跳过
+        print(f"[{urid}] LLM 调用失败: {e}")
+        return None
+    if not response.strip():
+        print(f"[{urid}] LLM 返回空")
+        return None
+    return response
+
+
+def _save_merged(urid: int, progress_file: Path, merged: dict[str, Any]) -> None:
+    """覆盖前备份当前记录，再写入合并结果。"""
+    # 覆盖前备份当前记录到 output/reanalysis_backup/，
+    # 保留重分析前的原始分析结果，低质量重分析可随时恢复
+    backup_dir = OUT_DIR / "reanalysis_backup"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    backup = backup_dir / (f"progress_{urid}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json")
+    shutil.copyfile(progress_file, backup)
+    atomic_write_json(progress_file, merged)
+
+
+def _load_inputs(urid: int) -> tuple[Path, dict[str, Any], str] | None:
+    """读 progress 与图片证据；任一环节不满足就打日志并返回 None。
+
+    合并了三处"读不出来就跳过"：文件不存在、无图片证据、JSON 损坏。
+    分开写会让 reanalyze_one 自己就吃掉 3 分。
+    """
     progress_file = OUT_DIR / f"progress_{urid}.json"
     if not progress_file.exists():
         print(f"[{urid}] progress 文件不存在，跳过")
@@ -155,50 +204,86 @@ async def reanalyze_one(urid: int, provider: OpenAILLMProvider) -> dict[str, Any
         return None
 
     try:
-        rec = json.loads(progress_file.read_text(encoding="utf-8"))
-    except Exception as e:
+        rec: dict[str, Any] = json.loads(progress_file.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001 损坏文件按单跳过
         print(f"[{urid}] 读取失败: {e}")
         return None
+    return progress_file, rec, evidence
 
-    prompt = REANALYSIS_PROMPT.format(
-        title=rec.get("title", ""),
-        description=rec.get("description", ""),
-        image_evidence=evidence,
-        has_code_change=rec.get("has_code_change", False),
-    )
 
-    try:
-        response = await provider.generate(
-            system="你只输出合法 JSON，不输出其他内容。",
-            user=prompt,
-        )
-    except Exception as e:
-        print(f"[{urid}] LLM 调用失败: {e}")
+async def reanalyze_one(urid: int, provider: OpenAILLMProvider) -> dict[str, Any] | None:
+    """重分析单个单子，返回更新后的记录。"""
+    inputs = _load_inputs(urid)
+    if inputs is None:
         return None
+    progress_file, rec, evidence = inputs
 
-    if not response.strip():
-        print(f"[{urid}] LLM 返回空")
+    prompt = _build_prompt(rec, evidence)
+    response = await _ask_llm(urid, provider, prompt)
+    if response is None:
         return None
 
     try:
         new = _parse_llm_json(response)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 解析失败按单跳过
         print(f"[{urid}] JSON 解析失败: {e}\n响应片段: {response[:200]}")
         return None
 
     merged = _merge_record(rec, new)
-    # 覆盖前备份当前记录到 output/reanalysis_backup/，
-    # 保留重分析前的原始分析结果，低质量重分析可随时恢复
-    backup_dir = OUT_DIR / "reanalysis_backup"
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    backup = backup_dir / (f"progress_{urid}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json")
-    shutil.copyfile(progress_file, backup)
-    atomic_write_json(progress_file, merged)
+    _save_merged(urid, progress_file, merged)
     print(
         f"[{urid}] ✓ 已更新: 根因{len(merged.get('root_causes', []))} "
         f"改进{len(merged.get('improvements', []))} 标签{len(merged.get('labels', []))}"
     )
     return merged
+
+
+def _urids_with_evidence() -> list[int]:
+    """扫全部 progress，挑出"有 urId 且有图片证据"的单子。"""
+    urids: list[int] = []
+    for fp in sorted(OUT_DIR.glob("progress_*.json")):
+        try:
+            rec = json.loads(fp.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 损坏文件跳过
+            continue
+        if rec.get("urId") and _load_image_evidence(rec["urId"]):
+            urids.append(rec["urId"])
+    return urids
+
+
+def _resolve_urids(args: list[str]) -> list[int]:
+    """`all` 走全扫，否则把参数逐个转 int。"""
+    if args == ["all"]:
+        return _urids_with_evidence()
+    return [int(x) for x in args]
+
+
+async def _run_all(urids: list[int], provider: OpenAILLMProvider) -> list[dict[str, Any]]:
+    """逐单重分析；无论中途是否异常都要关掉 provider。"""
+    updated: list[dict[str, Any]] = []
+    try:
+        for urid in urids:
+            rec = await reanalyze_one(urid, provider)
+            if rec:
+                updated.append(rec)
+    finally:
+        await provider.close()
+    return updated
+
+
+def _write_batch_summary(updated: list[dict[str, Any]], elapsed: float) -> Path:
+    """批量汇总落盘，返回文件路径。"""
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    out_file = OUT_DIR / f"reanalysis_{ts}.json"
+    out_file.write_text(
+        json.dumps(
+            {"results": updated, "elapsed_sec": elapsed},
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return out_file
 
 
 async def main() -> None:
@@ -214,42 +299,16 @@ async def main() -> None:
         print("LLM 未配置，退出")
         return
 
-    if args == ["all"]:
-        urids = []
-        for fp in sorted(OUT_DIR.glob("progress_*.json")):
-            try:
-                rec = json.loads(fp.read_text(encoding="utf-8"))
-            except Exception:
-                continue
-            if rec.get("urId") and _load_image_evidence(rec["urId"]):
-                urids.append(rec["urId"])
-    else:
-        urids = [int(x) for x in args]
-
+    urids = _resolve_urids(args)
     print(f"开始重分析 {len(urids)} 个单子...")
     start = time.time()
-    updated: list[dict[str, Any]] = []
-    try:
-        for urid in urids:
-            rec = await reanalyze_one(urid, provider)
-            if rec:
-                updated.append(rec)
-    finally:
-        await provider.close()
+    updated = await _run_all(urids, provider)
 
     # 批量汇总
     if updated:
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        out_file = OUT_DIR / f"reanalysis_{ts}.json"
-        out_file.write_text(
-            json.dumps(
-                {"results": updated, "elapsed_sec": time.time() - start},
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-        print(f"\n完成 {len(updated)} 起，耗时 {time.time() - start:.0f}s，汇总: {out_file}")
+        elapsed = time.time() - start
+        out_file = _write_batch_summary(updated, elapsed)
+        print(f"\n完成 {len(updated)} 起，耗时 {elapsed:.0f}s，汇总: {out_file}")
 
 
 if __name__ == "__main__":
