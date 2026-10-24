@@ -4,6 +4,46 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.50] - 2026-10-25
+
+### Changed — `scripts/` 技术债清理（批次 41–42）：三个脚本 CCN 归零
+
+| 文件 | 原超标函数 | 超额 | 拆分方式 |
+|------|-----------|------|----------|
+| `rerun_violations.py` | 3（`compute_violations` **15**、`main` 10、`load_task_from_cache` 6） | 16 | `compute_violations` 拆 `_rule_violations`/`_detector_violations`（+`_diff_content`/`_detector_input`/`_by_rule_details`/`_by_rule_labels`/`_label_parts`）；`main` 拆 `_Tally` 类 + `_rerun_one`/`_target_progress`/`_print_summary`；`load_task_from_cache` 拆 `_db_path`/`_query_data` |
+| `restore_revoked_for_rerun.py` | 1（`main` **15**） | 10 | `_scan`/`_classify`/`_read_urid`/`_urid_of`/`_snapshot_ok`/`_restore` |
+| `generate_report.py` | 3（`build_summary_md` **13**、`build_detail_df` 9、`build_group_df` 9） | 16 | `build_detail_df` 拆 `_detail_row`（+`_root_summary`/`_imp_summary`/`_deep_summary`）；`build_group_df` 拆 `_group_row`/`_group_rules`；`build_summary_md` 拆 `_head_lines`/`_viol_lines`/`_imp_lines`/`_imp_category_counts`/`_focus_lines`/`_deep_lines`/`_deep_distribution` |
+
+### 行为等价性证据
+
+- **`rerun_violations.py`（真实 181 个 progress + 真实 cache.db；43 行逐位一致）**：
+  真实 output/ 全量对跑（181 个文件，缓存全部缺失的路径）、再加 12 个"伪造缓存命中"
+  走通「重算 → 比对 → 落盘」主路径、`compute_violations` 8 种分支（含 `rule_details`
+  为空时回退 `violated_rules` 的分支，以及 `R3:rule-three` / `plainlabel` / `R4:`
+  三种标签拆解边界）、5 种跳过分支（无 urId / `error` 非空 / 缓存缺失 / `violations`
+  为 None / 正常）。落盘 JSON 去掉 `violations_recomputed_at` 后逐文件摘要比对，
+  备份目录文件数与文件 sha256 也比对。
+- **`restore_revoked_for_rerun.py`（合成 output/ + 合成备份目录；88 行逐位一致）**：
+  13 种 progress 形态 × 5 种快照形态，含损坏 JSON、`urId` 非数字、`reviewed_at` 为空串、
+  快照带复审痕迹、`root_causes` 为空、快照损坏；6 个场景——dry-run 不写回 / 真跑 /
+  再跑一次 / 备份目录不存在 `SystemExit(1)` / 空 output / 只有坏 JSON+全保留单。
+- **`generate_report.py`（真实 181 个 progress；**2780 行逐位一致**）**：三个 df 的全量
+  记录（JSON 摘要比对）+ 汇总 md 全文逐行 + **xlsx 端到端逐单元格比对**
+  （`rep.` 值、`font.bold`、`fill.fgColor.rgb`、`alignment.wrap_text`、列宽、
+  三个 sheet 的 `dimensions`）+ 空数据边界（0 记录时三个 sheet 的 `A1:A1` 形态）。
+
+### 踩坑记录
+
+**`_classify` 抽出来还是 6 分——因为 `is None` 判断有三处。**
+`restore_revoked_for_rerun.main` 原本 15 分，我第一次拆成
+`_classify(fp, ...)` 之后它自己还有 6 分：`rec is None` + `urid is None` +
+`not review.get("reviewed_at")` + `review.get("revoked")` + `or {}` = 5，
+再加函数本身的基线 1 = 6。把"读记录 + 取 urId"合并成
+`_read_urid() -> tuple[dict, int] | None` 一个单点判断，才降到 5。
+
+⇒ **拆分时不要只看"抽出去一个函数就减几分"，要把抽完之后剩下的判断数一下。**
+有时候抽两次才够。
+
 ## [0.10.49] - 2026-10-25
 
 ### Changed — `scripts/` 技术债清理（批次 40）：两个脚本 CCN 归零
