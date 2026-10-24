@@ -130,12 +130,21 @@ def _build_progress(spec: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _remove_db_and_sidecars(cache_db: Path) -> None:
-    """删除旧库及 WAL 边车（-wal/-shm），保证幂等重生成为单文件库。"""
-    for name in (cache_db.name, f"{cache_db.name}-wal", f"{cache_db.name}-shm"):
-        p = cache_db.parent / name
+def _sidecars(cache_db: Path) -> list[Path]:
+    """SQLite 的 -wal / -shm 边车文件路径。"""
+    return [cache_db.parent / f"{cache_db.name}-wal", cache_db.parent / f"{cache_db.name}-shm"]
+
+
+def _unlink_if_exists(paths: list[Path]) -> None:
+    """存在就删（不存在时静默跳过）。"""
+    for p in paths:
         if p.exists():
             p.unlink()
+
+
+def _remove_db_and_sidecars(cache_db: Path) -> None:
+    """删除旧库及 WAL 边车（-wal/-shm），保证幂等重生成为单文件库。"""
+    _unlink_if_exists([cache_db] + _sidecars(cache_db))
 
 
 def generate(out_root: Path, specs: list[dict[str, Any]]) -> dict[str, Any]:
@@ -155,10 +164,7 @@ def generate(out_root: Path, specs: list[dict[str, Any]]) -> dict[str, Any]:
         for spec in specs:
             cm.save_task(spec["urId"], _build_task(spec))
     # 关闭后一般已 checkpoint，仍显式清理边车，避免把 -wal/-shm 误入库
-    for name in (f"{cache_db.name}-wal", f"{cache_db.name}-shm"):
-        p = cache_db.parent / name
-        if p.exists():
-            p.unlink()
+    _unlink_if_exists(_sidecars(cache_db))
     # ⚠️ journal_mode 是**持久属性**：CacheManager 建库必为 WAL，不清掉的话，
     # 之后任何打开（包括 tests/test_review_entry.py 的 mode=ro 只读）都会再生
     # -shm/-wal 边车，把 sample_data 弄脏。样本库转回 DELETE 模式，回归单文件库。
