@@ -4,6 +4,69 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.41] - 2026-10-25
+
+### Changed — 技术债清理收口：`src/` 圈复杂度债务**全部清零**
+
+最后 5 个文件 / 10 个函数归零。技术债基线 83 函数 / 34 文件 → **73 函数 / 29 文件**，
+**`src/` 从起点约 200 个超标函数降到 0**，剩余债务全部在 `scripts/`
+（73 个函数 / 29 个文件，全部无测试，按用户裁决留到最后）。覆盖率 92.58% → **92.67%**。
+
+| 文件 | 函数数 | 最大 CCN |
+|---|---|---|
+| `src/analyzer/handlers/code_analysis.py` | 3 → 0 | 15 |
+| `src/analyzer/handlers/cluster.py` | 3 → 0 | 13 |
+| `src/api/middleware.py` | 2 → 0 | 12 |
+| `src/api/routes/reports.py` | 1 → 0 | 7 |
+| `src/cli/commands/recurrence.py` | 1 → 0 | 9 |
+
+### 等价性对跑
+
+主脚本 **114 行** + recurrence 脚本 **39 行**，均完全一致。
+
+- `diff_provenance` 10 种 commit 形态（含 `code_changes: None`、`None` change 项、
+  多原因去重保序）
+- `detect_violations` 6 条（无检测器 / 不违规 / `rule_details` 优先 / `rule_label`
+  有无冒号两种）
+- `llm_analyze_code_diff` 10 组 + **发出去的 system/user prompt 正文逐字比对**
+  （8 commit 只取前 5、超长 diff 截 3000、长结果截 500、无 provider、异常登记降级）
+- `build_cluster_texts` 8 组、`build_result` 7 组、`generate_cluster_labels` 6 条
+- `RateLimiter` 三档阈值 × 12 次调用序列 + 加权 + 多标识符 + 清理队列内部状态
+- `auth_middleware` 401 / 403 / 429 / 放行 四态响应体（timestamp 归一）
+- `get_report` 6 条，**`PipelineConfig` 九个字段逐一打印**
+- recurrence CLI 9 种场景的退出码 + stdout + 落盘 JSON + notify 参数
+  （含环境变量与显式参数优先级）
+
+### 新增测试补覆盖率
+
+抽出函数后 Coverage 从 92.58% 掉到 92.57%，新增
+`tests/analyzer/test_refactor_fallbacks.py`（21 个用例）补回降级与兜底分支，
+最终 **92.67%**（2880 passed）。
+
+### ⚠️ 一处保持原状的不对称
+
+`build_result` 的 `tasks` 路径与 `noise_tasks` 路径对「`processed_tasks` 下标越界」
+的处理**不同**：前者给空串，后者回落任务本身的标题。
+
+重构时没有统一，而是拆成 `_processed_title` / `_noise_title` 两个函数并加
+`test_noise_tasks_and_result_tasks_differ_on_missing_processed` 把它锁住。
+「顺手统一"看似更干净，但那是行为变更，不属于技术债清理范围。
+
+### 记录的坑
+
+- **对跑脚本只能引用两版都有的符号**。`_bad_format` / `_pipeline_config` 是新抽出来的，
+  旧版没有，脚本直接 `AttributeError`。改成通过 `get_report` 入口间接验证，
+  并把 `PipelineConfig` 的九个字段在 FakePipeline 里逐一记录后打印。
+- **`task_id: str` 参数配 `int(task_id)`**：`/reports/ok` 会抛 `ValueError` 走
+  400 InvalidTaskId 分支，不是 404。对跑里保留了这个真实行为。
+- **`@router.get(...)` 装饰器留在原处、函数被搬到文件后面** → ruff
+  `invalid-syntax: Expected class, function definition or async function definition
+  after decorator`。移动函数时必须连装饰器一起搬。
+- **`@staticmethod` 用在嵌套闭包上**：mypy 报 `"staticmethod" used with a non-method`。
+  `setup_middleware` 里定义的 `_error_response` / `_auth_rejection` /
+  `_request_identifier` 是**闭包**（要捕获 `token_validator` / `rate_limiter` /
+  `allow_unauthenticated`），加装饰器既无效又报错。
+
 ## [0.10.40] - 2026-10-25
 
 ### Changed — 技术债清理：`duplicate/detector.py` 与 `cli/commands/report.py`

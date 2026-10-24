@@ -9,25 +9,38 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **83** |
-| 涉及文件 | **34** |
-| `src/` | **10 个函数 / 5 个文件** |
+| 超标函数（CCN > 5） | **73** |
+| 涉及文件 | **29** |
+| `src/` | **0（已清零）** |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 3 / 34 |
+| 有测试保护的文件 | 0 / 29 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **79 个文件**（71 个源文件 + 1 个测试文件，
-> 共 248 个函数归零）。**`src/` 从 200 个降到 10 个，完成度 95%。**
+> 起点是 331 个函数 / 112 个文件。已清零 **84 个文件**（76 个源文件 + 1 个测试文件，
+> 共 258 个函数归零）。**`src/` 从约 200 个降到 0，完成度 100%。**
 
-### 下一步目标（按超标量降序，`src/` 优先）
+### 下一步目标（`scripts/`，按超额总量 Σ(CCN−5) 降序）
 
-| 文件 | 函数数 | 最大 CCN |
-|---|---|---|
-| `src/analyzer/handlers/code_analysis.py` | 3 | 15 |
-| `src/analyzer/handlers/cluster.py` | 3 | 13 |
-| `src/api/middleware.py` | 2 | 12 |
-| `src/cli/commands/recurrence.py` | 1 | 9 |
-| `src/api/routes/reports.py` | 1 | 7 |
+| 文件 | 函数数 | 最大 CCN | 超额 |
+|---|---|---|---|
+| `scripts/generate_client_report.py` | 6 | 51 | 95 |
+| `scripts/export_review_archive.py` | 7 | 42 | 88 |
+| `scripts/compare_ai_vs_manual_review.py` | 3 | 50 | 73 |
+| `scripts/rerun_stats_and_sample.py` | 5 | 17 | 37 |
+| `scripts/run_all_parallel.py` | 4 | 23 | 31 |
+| `scripts/desensitize_comparison_data.py` | 3 | 24 | 22 |
+| `scripts/analyze_faults_v2.py` | 3 | 16 | 22 |
+| `scripts/recover_cache_db.py` | 3 | 15 | 21 |
+| `scripts/parse_online_standards.py` | 2 | 23 | 19 |
+| `scripts/fetch_project_map.py` | 2 | 17 | 17 |
+| `scripts/extract_product_line_map.py` | 2 | 17 | 17 |
+| `scripts/rerun_violations.py` | 3 | 15 | 16 |
 
+> ✅ 2026-10-25：**`src/` 圈复杂度债务全部清零**。最后 5 个文件 / 10 个函数：
+> `code_analysis.py`（15、15、7）、`cluster.py`（13、12、8）、`middleware.py`（12、11）、
+> `routes/reports.py`（7）、`cli/recurrence.py`（9）。主脚本 114 行 + recurrence 39 行
+> 对跑一致；新增 `tests/analyzer/test_refactor_fallbacks.py` 21 个用例补覆盖率，
+> 92.58% → 92.67%。**发现一处保持原状的不对称**（`build_result` 的 tasks 与
+> noise_tasks 两条路径对越界下标口径不同），用测试锁住而非"顺手统一"。
 > ✅ 2026-10-25：`src/analyzer/duplicate/detector.py` 已清零（4 → 0，`candidate_from_task`
 > CCN 16、`find_all_pairs` CCN 16、`_match` CCN 12、`find_related` CCN 11）+
 > `src/cli/commands/report.py` 已清零（2 → 0，`generate` CCN 16 / 95 行）。
@@ -234,6 +247,58 @@
 | 2026-10-25 | P2-a(30) | `src/analyzer/handlers/analyze.py` 2 函数（**18**/73 行、7）→ 0 + `src/analysis/sql_change_analyzer.py` 3 函数（**17** 状态机、10、8）→ 0；208 行对跑一致（含 28 个 strip 边界 + 11 种 isRollBack 取值）；**对跑抓到 `try` 边界挪动**（转换函数异常不再被降级）；覆盖率 92.55% → **92.58%**；`src/` 完成度 92% |
 
 | 2026-10-25 | P2-a(31) | `src/analyzer/duplicate/detector.py` 4 函数（**16**、**16**、12、11）→ 0 + `src/cli/commands/report.py` 2 函数（**16**/95 行、6）→ 0；218 行对跑一致（含 19 种 task_data 形态 + 10 种 progress 形态 + 「禁止重复配对」+ 15 组 CLI 退出码/落盘）；**两次踩到「抽函数但判定条件留在调用方」** → CCN 不降反涨；覆盖率持平 **92.58%**；`src/` 完成度 **95%**（200 → 10） |
+| 2026-10-25 | P2-a(32) | `code_analysis.py` 3（**15**、**15**、7）+ `cluster.py` 3（**13**、12、8）+ `middleware.py` 2（12、11）+ `routes/reports.py` 1（7）+ `cli/recurrence.py` 1（9）→ **全 0**；主脚本 114 行 + recurrence 39 行对跑一致；新增 21 个用例补覆盖率 92.58% → **92.67%**；**`src/` 完成度 100%**（约 200 → 0） |
+
+### 经验：对跑脚本只能引用两版都有的符号
+
+抽出来的新函数（`_bad_format` / `_pipeline_config` / `_error_from_pipeline`）在旧版里
+**根本不存在**，对跑脚本里直接 `rr._bad_format("pdf")` 会 `AttributeError`。
+
+正确做法是只通过**两版都有的公共入口**去触发：这里改成 `get_report` 的 HTTP 调用，
+把 `PipelineConfig` 塞进 FakePipeline 后**逐字段记录并打印**——这样新抽出来的配置
+构造逻辑仍然被完整比对，但脚本本身不引用任何新符号。
+
+**判据**：写对跑脚本时，先 grep 一遍打算调用的每个符号在 `git show HEAD:<file>` 里
+是否存在。新函数只能通过"它的调用者的可观察输出"来验证。
+
+### 经验：移动函数时必须连装饰器一起搬
+
+把 `get_report` 搬到文件后半部分、却把 `@router.get("/reports/{task_id}", ...)`
+留在原处，ruff 立刻报：
+
+```
+invalid-syntax: Expected class, function definition or async function definition after decorator
+```
+
+装饰器是**函数的一部分**，不是"这段代码的位置"。同理，`@staticmethod` / `@property`
+跟着函数走，而 `@app.middleware("http")` 这类**注册型**装饰器跟函数一起搬会改变
+注册顺序——搬之前要看清楚装饰器是"修饰函数"还是"向某处注册函数"。
+
+### 经验：嵌套闭包上不能加 `@staticmethod`
+
+`setup_middleware` 里抽出来的 `_error_response` / `_auth_rejection` /
+`_request_identifier` 是**闭包**（要捕获 `token_validator` / `rate_limiter` /
+`allow_unauthenticated`），我顺手加了 `@staticmethod`，mypy 报：
+
+```
+error: "staticmethod" used with a non-method  [misc]
+```
+
+`staticmethod` 只对**类体里的定义**有意义。在函数体内嵌套的 `def` 上加它，
+既不起作用也通不过类型检查。判断依据：这个 `def` 的缩进是不是在 `class` 里。
+
+### 经验：抽出函数后覆盖率会掉，"补测试"是重构的一部分
+
+本轮拆出约 30 个新函数，覆盖率从 **92.58% 掉到 92.57%**（刚好在阈值边缘）。
+掉的是那些"原内联在长函数里、从来没被单独走到的兜底分支"：越界回落、`None` 输入、
+"既无 A 也无 B"、默认构造器。它们在旧版里同样没被覆盖，但旧版一个函数算一行，
+现在拆成多个函数，未覆盖行数占比变了。
+
+**做法**：新增 `tests/analyzer/test_refactor_fallbacks.py`，按"新函数 × 兜底分支"
+逐个补用例（21 个），覆盖率回升到 **92.67%**。
+
+**判据**：重构一个文件后必须重跑 `--cov` 并和基线比。覆盖率下降不代表重构有错，
+但**必须补到不低于基线**——否则"降复杂度"会被覆盖率下降抵消掉，还留下没验证的新分支。
 
 ### 经验：抽 `except` 块时，`try` 的**边界**和它的**内容**一样要逐字核对
 

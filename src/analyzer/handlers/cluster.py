@@ -60,6 +60,22 @@ class ClusterHandler:
             raise RuntimeError(msg)
         return factory()
 
+    @staticmethod
+    def _task_base_text(processed_tasks: list[ProcessedTask], index: int) -> str:
+        """该任务预处理后的合并文本；下标越界时为空串。"""
+        return processed_tasks[index].combined_text if index < len(processed_tasks) else ""
+
+    def _code_analysis_text(self, task: TaskInfo, code_analyzer: Any) -> str:
+        """该任务的代码变更分析文本；无 commit / 无 diff 时为空串。"""
+        if not (task.development and task.development.commits):
+            return ""
+        # 与代码变更分析共用同一提交视图（to_analysis_commits 是唯一映射）
+        commits_data = to_analysis_commits(task.development.commits)
+        # 只有当有diff数据时才生成代码分析文本
+        if not any(c.get("diff", "") for c in commits_data):
+            return ""
+        return str(code_analyzer.generate_analysis_text(commits_data))
+
     def build_cluster_texts(
         self,
         tasks_data: list[TaskInfo],
@@ -74,35 +90,74 @@ class ClusterHandler:
         code_analyzer = self._build(self._code_change_analyzer_factory, "CodeChangeAnalyzer")
         texts: list[str] = []
         has_code_data = False
-
         for i, task in enumerate(tasks_data):
-            base_text = processed_tasks[i].combined_text if i < len(processed_tasks) else ""
-
-            # 如果有代码变更数据，生成代码分析文本并合并
-            code_analysis_text = ""
-            if task.development and task.development.commits:
-                # 与代码变更分析共用同一提交视图（to_analysis_commits 是唯一映射）
-                commits_data = to_analysis_commits(task.development.commits)
-
-                # 只有当有diff数据时才生成代码分析文本
-                if any(c.get("diff", "") for c in commits_data):
-                    code_analysis_text = code_analyzer.generate_analysis_text(commits_data)
-                    has_code_data = True
-
-            if code_analysis_text:
-                # 代码变更分析权重更高，放在前面
-                combined = f"[代码变更分析] {code_analysis_text} [故障描述] {base_text}"
-            else:
-                combined = base_text
-
-            texts.append(combined)
-
+            code_analysis_text = self._code_analysis_text(task, code_analyzer)
+            has_code_data = has_code_data or bool(code_analysis_text)
+            texts.append(
+                self._merge_texts(code_analysis_text, self._task_base_text(processed_tasks, i))
+            )
         return texts, has_code_data
 
-    def assign_clusters(self, embeddings: list[list[float]]) -> Any:
-        """对向量做簇分配，返回 labels（可能来自 numpy 或 hdbscan）。"""
-        cluster_analyzer = self._build(self._cluster_analyzer_factory, "ClusterAnalyzer")
-        return cluster_analyzer.fit_predict(np.array(embeddings)).labels
+    @staticmethod
+    def _merge_texts(code_analysis_text: str, base_text: str) -> str:
+        """有代码分析时把权重更高的它放前面，否则用纯故障文本。"""
+        if not code_analysis_text:
+            return base_text
+        return f"[代码变更分析] {code_analysis_text} [故障描述] {base_text}"
+
+    @staticmethod
+    def _member_title(
+        processed_tasks: list[ProcessedTask], tasks_data: list[TaskInfo], index: int
+    ) -> str:
+        """簇成员的标题：优先取预处理产物里的，缺则回落任务本身的。"""
+        if index < len(processed_tasks):
+            return str(processed_tasks[index].metadata.get("title", ""))
+        return tasks_data[index].title or ""
+
+    def _task_members(
+        self,
+        tasks_data: list[TaskInfo],
+        processed_tasks: list[ProcessedTask],
+        labels_list: list[int],
+    ) -> dict[int, list[dict[str, Any]]]:
+        """按簇分组任务；噪声点（label == -1）与越界的下标都不进组。"""
+        cluster_members: dict[int, list[dict[str, Any]]] = {}
+        for i, label in enumerate(labels_list):
+            if label == -1 or i >= len(tasks_data):
+                continue
+            cluster_members.setdefault(int(label), []).append(
+                {
+                    "cluster_id": int(label),
+                    "title": self._member_title(processed_tasks, tasks_data, i),
+                    "description": tasks_data[i].description or "",
+                }
+            )
+        return cluster_members
+
+    @staticmethod
+    def _label_of(result: Any) -> str:
+        """从 LabelGenerator 结果里取簇名：优先 summary，其次首个标签名。"""
+        if result.summary:
+            return str(result.summary)
+        if result.labels:
+            return str(result.labels[0].name)
+        return ""
+
+    def _usable_label_generator(self) -> Any | None:
+        """返回可用的 LabelGenerator；未装配/不可用时返回 None。"""
+        if self._label_generator is None:
+            self._label_generator = self._build(self._label_generator_factory, "LabelGenerator")
+        return self._label_generator if self._label_generator.is_available else None
+
+    async def _label_one_cluster(
+        self, label_generator: Any, cluster_id: int, members: list[dict[str, Any]]
+    ) -> str:
+        """单簇命名；LLM 失败时记 warning 并返回空串（只丢该簇命名）。"""
+        try:
+            return self._label_of(await label_generator.generate_for_cluster(members))
+        except Exception as e:  # noqa: BLE001 单簇标签失败只丢该簇命名，其余簇与聚类结果本身仍可用
+            logger.warning(f"簇 {cluster_id} 标签生成失败: {e}")
+            return ""
 
     async def generate_cluster_labels(
         self,
@@ -117,44 +172,22 @@ class ClusterHandler:
         Returns:
             dict[cluster_id, cluster_label]
         """
-        if self._label_generator is None:
-            self._label_generator = self._build(self._label_generator_factory, "LabelGenerator")
-
-        if not self._label_generator.is_available:
+        label_generator = self._usable_label_generator()
+        if label_generator is None:
             return {}
-
-        # 按簇分组任务
-        cluster_members: dict[int, list[dict[str, Any]]] = {}
-        for i, label in enumerate(labels_list):
-            if label == -1:
-                continue  # 噪声点不生成簇标签
-            if i >= len(tasks_data):
-                continue
-            title = (
-                processed_tasks[i].metadata.get("title", "")
-                if i < len(processed_tasks)
-                else tasks_data[i].title or ""
-            )
-            cluster_members.setdefault(int(label), []).append(
-                {
-                    "cluster_id": int(label),
-                    "title": title,
-                    "description": tasks_data[i].description or "",
-                }
-            )
-
         cluster_labels: dict[int, str] = {}
-        for cluster_id, members in cluster_members.items():
-            try:
-                result = await self._label_generator.generate_for_cluster(members)
-                if result.summary:
-                    cluster_labels[cluster_id] = result.summary
-                elif result.labels:
-                    cluster_labels[cluster_id] = result.labels[0].name
-            except Exception as e:  # noqa: BLE001 单簇标签失败只丢该簇命名，其余簇与聚类结果本身仍可用
-                logger.warning(f"簇 {cluster_id} 标签生成失败: {e}")
-
+        for cluster_id, members in self._task_members(
+            tasks_data, processed_tasks, labels_list
+        ).items():
+            label = await self._label_one_cluster(label_generator, cluster_id, members)
+            if label:
+                cluster_labels[cluster_id] = label
         return cluster_labels
+
+    def assign_clusters(self, embeddings: list[list[float]]) -> Any:
+        """对向量做簇分配，返回 labels（可能来自 numpy 或 hdbscan）。"""
+        cluster_analyzer = self._build(self._cluster_analyzer_factory, "ClusterAnalyzer")
+        return cluster_analyzer.fit_predict(np.array(embeddings)).labels
 
     @staticmethod
     def has_code_analysis(tasks_data: list[TaskInfo], index: int) -> bool:
@@ -165,6 +198,63 @@ class ClusterHandler:
         if dev is None or not dev.commits:
             return False
         return any(c.diff for c in dev.commits)
+
+    @staticmethod
+    def _processed_title(processed_tasks: list[ProcessedTask], index: int) -> str:
+        """预处理产物里的标题；下标越界时为空串。
+
+        ⚠️ `build_result` 的 `tasks` 与 `noise_tasks` 两条路径对越界**口径不同**
+        （`tasks` 给空串，`noise_tasks` 回落任务本身的标题）——这里只固化
+        `tasks` 那一路，`noise_tasks` 走 `_noise_title`。
+        """
+        if index < len(processed_tasks):
+            return str(processed_tasks[index].metadata.get("title", ""))
+        return ""
+
+    @staticmethod
+    def _noise_title(
+        tasks_data: list[TaskInfo], processed_tasks: list[ProcessedTask], index: int
+    ) -> str:
+        """噪声点标题：优先预处理产物，越界时回落任务本身的标题。"""
+        if index < len(processed_tasks):
+            return str(processed_tasks[index].metadata.get("title", ""))
+        return tasks_data[index].title or ""
+
+    def _noise_tasks(
+        self,
+        tasks_data: list[TaskInfo],
+        processed_tasks: list[ProcessedTask],
+        labels_list: list[int],
+    ) -> list[dict[str, Any]]:
+        """G18 噪声点清单：cluster_id=-1 且下标未越界的任务。"""
+        return [
+            {
+                "task_id": tasks_data[i].task_id,
+                "title": self._noise_title(tasks_data, processed_tasks, i),
+                "reason": "噪声点：不归属于任何聚类簇，建议单独进行根因分析",
+            }
+            for i, label in enumerate(labels_list)
+            if label == -1 and i < len(tasks_data)
+        ]
+
+    def _result_tasks(
+        self,
+        tasks_data: list[TaskInfo],
+        processed_tasks: list[ProcessedTask],
+        texts: list[str],
+        labels_list: list[int],
+    ) -> list[dict[str, Any]]:
+        """逐单结果行（task_id / cluster_id / title / text 前 200 字 / 有无代码分析）。"""
+        return [
+            {
+                "task_id": t.task_id,
+                "cluster_id": int(labels_list[i]),
+                "title": self._processed_title(processed_tasks, i),
+                "text": texts[i][:200],
+                "has_code_analysis": self.has_code_analysis(tasks_data, i),
+            }
+            for i, t in enumerate(processed_tasks)
+        ]
 
     def build_result(
         self,
@@ -181,34 +271,11 @@ class ClusterHandler:
 
         G18: 噪声点（cluster_id=-1）单独列出，供下游逐单根因分析。
         """
-        noise_tasks = [
-            {
-                "task_id": tasks_data[i].task_id,
-                "title": processed_tasks[i].metadata.get("title", "")
-                if i < len(processed_tasks)
-                else tasks_data[i].title or "",
-                "reason": "噪声点：不归属于任何聚类簇，建议单独进行根因分析",
-            }
-            for i, label in enumerate(labels_list)
-            if label == -1 and i < len(tasks_data)
-        ]
-
         return {
-            "tasks": [
-                {
-                    "task_id": t.task_id,
-                    "cluster_id": int(labels_list[i]),
-                    "title": processed_tasks[i].metadata.get("title", "")
-                    if i < len(processed_tasks)
-                    else "",
-                    "text": texts[i][:200],
-                    "has_code_analysis": self.has_code_analysis(tasks_data, i),
-                }
-                for i, t in enumerate(processed_tasks)
-            ],
+            "tasks": self._result_tasks(tasks_data, processed_tasks, texts, labels_list),
             "cluster_count": len(set(labels_list)) - (1 if -1 in labels_list else 0),
             "noise_count": sum(1 for label in labels_list if label == -1),
-            "noise_tasks": noise_tasks,
+            "noise_tasks": self._noise_tasks(tasks_data, processed_tasks, labels_list),
             "cluster_labels": cluster_labels,
             "total_requested": len(task_ids),
             "total_found": len(tasks_data),
