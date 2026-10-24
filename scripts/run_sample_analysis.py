@@ -18,39 +18,62 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Any, TypeVar
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from loguru import logger
 
-from src.analyzer import AnalysisPipeline, PipelineConfig
+from src.analyzer import AnalysisPipeline, PipelineConfig, PipelineResult
 from src.config.manager import ConfigManager
 
 OUT_DIR = Path(__file__).parent.parent / "output"
 
 
+def _is_done(rec: dict) -> bool:
+    """这条记录算不算"已完成"：无 error 且有根因。"""
+    return not rec.get("error") and bool(rec.get("root_causes"))
+
+
+def _absorb(merged: dict[int, dict], rec: dict) -> None:
+    """把一条已完成的记录并进映射（同 urId 后者覆盖前者）。"""
+    if _is_done(rec):
+        merged[rec["urId"]] = rec
+
+
+def _read_json(f: str) -> Any:
+    """读一个 JSON 文件；解析失败返回 None（整文件跳过）。"""
+    try:
+        with open(f, encoding="utf-8") as fh:
+            loaded: Any = json.load(fh)
+            return loaded
+    except Exception:  # noqa: BLE001 损坏文件跳过
+        return None
+
+
+def _load_progress_files(merged: dict[int, dict]) -> None:
+    """读取增量进度文件（每个单子一个）。"""
+    for f in glob.glob(str(OUT_DIR / "progress_*.json")):
+        rec = _read_json(f)
+        if isinstance(rec, dict):
+            _absorb(merged, rec)
+
+
+def _load_batch_files(merged: dict[int, dict]) -> None:
+    """读取批量输出文件（后读，同 urId 覆盖增量文件里的那条）。"""
+    for f in glob.glob(str(OUT_DIR / "sample_analysis_*.json")):
+        data = _read_json(f)
+        if not isinstance(data, dict):
+            continue
+        for rec in data.get("results", []):
+            _absorb(merged, rec)
+
+
 def _load_existing_results() -> dict[int, dict]:
     """读取已有的输出文件，返回 urId -> 结果记录 的映射。"""
     merged: dict[int, dict] = {}
-    # 读取增量进度文件（每个单子一个）
-    for f in glob.glob(str(OUT_DIR / "progress_*.json")):
-        try:
-            with open(f, encoding="utf-8") as fh:
-                rec = json.load(fh)
-            if not rec.get("error") and rec.get("root_causes"):
-                merged[rec["urId"]] = rec
-        except Exception:
-            continue
-    # 读取批量输出文件
-    for f in glob.glob(str(OUT_DIR / "sample_analysis_*.json")):
-        try:
-            with open(f, encoding="utf-8") as fh:
-                data = json.load(fh)
-            for rec in data.get("results", []):
-                if not rec.get("error") and rec.get("root_causes"):
-                    merged[rec["urId"]] = rec
-        except Exception:
-            continue
+    _load_progress_files(merged)
+    _load_batch_files(merged)
     return merged
 
 
@@ -62,28 +85,63 @@ def _save_progress(rec: dict) -> None:
         json.dump(rec, fh, ensure_ascii=False, indent=2)
 
 
-async def run_one(pipeline: AnalysisPipeline, tid: int) -> dict:
-    """串行跑单个 urId。"""
-    logger.info(f"分析 urId={tid}")
-    result = await pipeline.run_single(tid)
-    task_data = result.task_data or {}
+def _has_code_change(task_data: dict) -> bool:
+    """有没有代码变更：development 真值且 commits 真值（空 dict / 空 list 都算没有）。"""
+    development = task_data.get("development")
+    return bool(development and development.get("commits"))
+
+
+_T = TypeVar("_T")
+
+
+def _or_default(value: _T | None, default: _T) -> _T:
+    """空值兜底（原实现里每个字段各写一次 `x or 默认值`，等价但占 7 分 CCN）。"""
+    return value or default
+
+
+def _record_lists(result: PipelineResult) -> dict:
+    """结果里"列表类"字段的首批（空则空列表）。"""
+    return {
+        "labels": _or_default(result.labels, []),
+        "root_causes": _or_default(result.root_causes, []),
+        "violations": _or_default(result.violations, []),
+    }
+
+
+def _record_tail(result: PipelineResult) -> dict:
+    """结果里"列表类"字段的末批（空则空列表）。"""
+    return {
+        "improvements": _or_default(result.improvements, []),
+        "standard_matches": _or_default(result.standard_matches, []),
+    }
+
+
+def _record(result: PipelineResult) -> dict:
+    """把 PipelineResult 压成落盘记录（各字段 `or 默认值` 的口径原样保留）。
+
+    键顺序即落盘 JSON 的字段顺序，必须与拆分前一致：
+    urId, error, processing_time, title, description, has_code_change, labels,
+    root_causes, violations, code_change_analysis, improvements, standard_matches
+    """
+    task_data = _or_default(result.task_data, {})
     return {
         "urId": result.task_id,
         "error": result.error,
         "processing_time": result.processing_time,
         "title": task_data.get("title", ""),
         "description": task_data.get("description", ""),
-        "has_code_change": bool(
-            task_data.get("development")
-            and task_data.get("development", {}).get("commits")
-        ),
-        "labels": result.labels or [],
-        "root_causes": result.root_causes or [],
-        "violations": result.violations or [],
-        "code_change_analysis": result.code_change_analysis or {},
-        "improvements": result.improvements or [],
-        "standard_matches": result.standard_matches or [],
+        "has_code_change": _has_code_change(task_data),
+        **_record_lists(result),
+        "code_change_analysis": _or_default(result.code_change_analysis, {}),
+        **_record_tail(result),
     }
+
+
+async def run_one(pipeline: AnalysisPipeline, tid: int) -> dict:
+    """串行跑单个 urId。"""
+    logger.info(f"分析 urId={tid}")
+    result = await pipeline.run_single(tid)
+    return _record(result)
 
 
 async def run_all(urids: list[int]) -> list[dict]:

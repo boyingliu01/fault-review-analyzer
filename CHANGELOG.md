@@ -4,6 +4,66 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.53] - 2026-10-25
+
+### Changed — `scripts/` 技术债清理（批次 45）：三个脚本 CCN 归零
+
+| 文件 | 原超标函数 | 超额 | 拆分方式 |
+|------|-----------|------|----------|
+| `resolve_cos_images.py` | 2（`download_images` **11**、`main` 10） | 11 | `download_images` 拆 `_load_progress`/`_cached_entry`/`_collect_refs`/`_collect_tasks`/`_download_one`/`_write_manifests`；`main` 拆 `_urids_with_refs`/`_parse_args`/`_count_ok` |
+| `run_sample_analysis.py` | 2（`_load_existing_results` 10、`run_one` 9） | 9 | 前者拆 `_is_done`/`_absorb`/`_read_json`/`_load_progress_files`/`_load_batch_files`；后者拆 `_has_code_change`/`_record`（+`_or_default`/`_record_lists`/`_record_tail`） |
+| `generate_image_evidence.py` | 2（`main` 10、`generate_one` 7） | 7 | `generate_one` 拆 `_read_progress`/`_has_cache`/`_extract`；`main` 拆 `_urids_with_refs`/`_parse_args`/`_run_batches` |
+
+### 行为等价性证据
+
+- **`resolve_cos_images.py`（128 行逐位一致）**：`download_images` 10 种场景（全部新下载 /
+  含 404 / 含网络异常 / progress 缺失 / progress 损坏 / 无占位符 / 全已缓存 / 部分缓存 /
+  零字节缓存 / 多单混合），每种都对比 results 字典 + 控制台 + 落盘目录（图片字节数 +
+  `manifest.json` 内容）；`main` 4 种场景。
+- **`run_sample_analysis.py`（28 行逐位一致）**：`_load_existing_results` 5 种目录形态
+  （空 / progress 混合成败 / 批量覆盖同 urId / 批量 `results` 为空+缺失+损坏+非 dict /
+  两个批量文件后读覆盖前读）；`run_one` 10 种 `PipelineResult` 形态，**并显式断言落盘
+  字典的键顺序**。
+- **`generate_image_evidence.py`（65 行逐位一致）**：`generate_one` 8 种场景（含
+  **"有缓存且无占位符时必须走缓存分支返回 True"** 这条顺序语义），并记录 extractor
+  调用次数；`main` 4 种场景（含 25 个单子触发分批），用 loguru sink 捕获全部日志验证
+  分批进度打点。
+
+### 踩坑记录
+
+**1. `**dict` 展开会改变 JSON 落盘字段顺序——这是一处真实的可观测差异。**
+`_record` 原本 12 个字段按固定顺序写入。我第一版把 `labels`/`root_causes`/`violations`/
+`improvements`/`standard_matches` 五个 `or []` 合成一个 `_record_lists` 并用 `**` 展开，
+结果 `code_change_analysis` 从中间跑到了末尾——**JSON 文件的键顺序变了**。
+
+改成两段：`_record_lists`（前 3 个）→ 字面量 `code_change_analysis` → `_record_tail`
+（后 2 个），才保住原顺序。并在文档字符串里把完整键序列写下来，供后人核对。
+
+⇒ **任何 `**` 展开都要核对插入位置**；"字段集合一样"不等于"落盘内容一样"。
+
+**2. 连写 7 次 `or 默认值` 就是 7 分 CCN。**
+`_record` 里每个字段都写 `result.x or []`，7 个字段直接吃掉 7 分。抽成一个泛型辅助
+`_or_default(value: _T | None, default: _T) -> _T` 之后，每个字段只剩一次调用（不占分）。
+
+这是"抽出去就减分"的正面例子。对比批次 41 的 `_classify`：那里的两个相邻 `if x is None`
+必须**合并成一个单点入口**才减分，单纯外移不减分——差别在于「判断」有没有跟着搬走。
+
+**3. 用 `functools.partial` 而不是 `lambda` 传额外参数。**
+`download_images` 里 `_download` 原本是内嵌闭包（直接读外层 `timeout`）。抽成模块级
+`_download_one(task, timeout)` 后，`pool.map` 需要绑定 `timeout`——`lambda` 会触发
+ruff `E731`，`functools.partial` 不会，且调用协议一致（同样只接收一个 task 参数）。
+
+**4. mypy 的 `object` 返回值会污染整条链。**
+`_or_default(value: object, default: object) -> object` 让 `task_data` 变成 `object`，
+下游 `.get()` 全部 `attr-defined` 报错。换成 `TypeVar` 才修好：
+
+```python
+_T = TypeVar("_T")
+
+def _or_default(value: _T | None, default: _T) -> _T:
+    return value or default
+```
+
 ## [0.10.52] - 2026-10-25
 
 ### Changed — `scripts/` 技术债清理（批次 44）：两个脚本 CCN 归零
