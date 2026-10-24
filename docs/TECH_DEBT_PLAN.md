@@ -9,20 +9,19 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **103** |
-| 涉及文件 | **41** |
-| `src/` | **30 个函数 / 12 个文件** |
+| 超标函数（CCN > 5） | **100** |
+| 涉及文件 | **40** |
+| `src/` | **27 个函数 / 11 个文件** |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 10 / 41 |
+| 有测试保护的文件 | 9 / 40 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **72 个文件**（64 个源文件 + 1 个测试文件，
-> 共 228 个函数归零）。
+> 起点是 331 个函数 / 112 个文件。已清零 **73 个文件**（65 个源文件 + 1 个测试文件，
+> 共 231 个函数归零）。**超标函数总数首次跌破 100。**
 
 ### 下一步目标（按超标量降序，`src/` 优先）
 
 | 文件 | 函数数 | 最大 CCN |
 |---|---|---|
-| `src/api/server.py` | 3 | 20 |
 | `src/cli/review_check.py` | 2 | 20 |
 | `src/rules/engine.py` | 4 | 20 |
 | `src/analyzer/handlers/analyze.py` | 2 | 18 |
@@ -35,6 +34,9 @@
 | `src/cli/commands/recurrence.py` | 1 | 9 |
 | `src/api/routes/reports.py` | 1 | 7 |
 
+> ✅ 2026-10-25：`src/api/server.py` 已清零（3 → 0，`lifespan` CCN 20、
+> `_recover_jobs` CCN 19、`create_app` CCN 15/112 行）。`_recover_jobs` 里**逐字重复
+> 三遍的分页循环**合并成 `_paginate_job_ids`，62 行 → 12 行。覆盖率 92.40% → 92.50%。
 > ✅ 2026-10-25：`src/api/routes/reviews.py` 已清零（4 → 0，最重 `upload_review_file`
 > CCN 22 / 177 行）。6 处内联 `raise HTTPException` 字典收敛成 3 个构造器。
 > ✅ 2026-10-25：`src/analyzer/requirement_context.py`（1 → 0，CCN 27）与
@@ -220,6 +222,51 @@
 | 2026-10-25 | P2-a(25) | `src/embedding/generator.py` 4 函数（28/14/7/6）→ 0；391 行对跑完全一致（比真值+缓存键+熔断/限流计数+异常上下文+发出请求）；合并 3 处逐字重复实现；覆盖率 92.29% → **92.42%** |
 | 2026-10-25 | P2-a(26) | `src/analyzer/requirement_context.py`（27）+ `src/preprocessor/processor.py`（24/143 行）→ 0；319 + 179 行对跑一致；**对跑抓到 `bool` 内部 ID 从 `1` 变 `True` 的真 bug**；覆盖率 92.42% 持平 |
 | 2026-10-25 | P2-a(27) | `src/api/routes/reviews.py` 4 函数（**22**/177 行、9、6、6）→ 0；390 行对跑一致（比 HTTP 状态码 + 响应体三字段）；6 处内联 HTTPException 字典收敛成 3 个构造器；**发现 `InvalidFilePath` 分支新旧均不可达**；覆盖率 92.40% |
+| 2026-10-25 | P2-a(28) | `src/api/server.py` 3 函数（20、**19**、15/112 行）→ 0；299 行对跑一致（比路由表+state+调用序列+双进程租约）；**逐字重复 3 遍的分页循环合并**，`_recover_jobs` 62→12 行；覆盖率 92.40% → **92.50%**；超标函数总数首次跌破 100 |
+
+### 经验：断言"某字符串出现过"时，先确认它真的被打印了
+
+`lifespan` 的 fail-closed 分支抛 `RuntimeError("拒绝启动：...")`。对跑里写了
+`log("  EXC", type(e).__name__)` 和 `log("  message-has-refuse", "拒绝启动" in msg)`，
+然后断言输出含 `拒绝启动` —— **这条永远失败**，因为那句话只出现在 `msg` 变量里，
+而我只打印了布尔值 `True`。补 `log("  message", msg)` 才通过。
+
+与之前"`EXC EmbeddingError` 断言写错"是同一类错误的另一种形态。
+**自检逻辑本身也要被验证**：断言失败时第一步是看输出，不是改被测代码。
+
+同类坑：`log()` 把长行截断到 700 字符，导致长异常消息尾部的关键词查不到。
+子串断言要确认关键词**在被截断的部分之前**。
+
+### 经验：重复三遍以上的循环，合并它比拆分支更值
+
+`_recover_jobs` 原本 CCN 19，但它的"高复杂度"里有一半不是真复杂度，而是**同一个
+分页循环写了三遍**（running 一遍、pending 一遍、每个终态状态又一遍）。抽成
+`_paginate_job_ids(store, status)` 后：
+
+- CCN 19 → 0，`_recover_jobs` 62 行 → 12 行
+- "先分页收齐再执行"这条 delphi R1-C 约束从 **三处** 收成 **一处**（以前改这条规则
+  要同时改三个地方，漏一个就漏页）
+
+**判据**：拆函数前先数"这段代码的相同形状出现了几次"。出现 ≥2 次时，先合并再有
+必要才拆——合并同时降 CCN 和降维护成本；单纯拆只降前者。
+
+### 经验：`inspect.isawaitable` 可以统一同步/异步清理函数
+
+`lifespan` 的关闭段有 4 段形状完全一样的 `try/except`，只有日志标签不同，其中
+`runner.shutdown` / `notifier.aclose` 是 async，`store.close` / `lease.release` 是同步。
+写成
+
+```python
+async def _shutdown_once(label, fn):
+    try:
+        result = fn()
+        if inspect.isawaitable(result):
+            await result
+    except Exception as error:
+        logger.bind(exception_type=type(error).__name__).error(f"{label} failed")
+```
+
+后 4 段合并成一次表驱动调用，且"逐项隔离失败"这条约束只在一处实现。
 
 ### 经验：对跑要比"对外契约"，不是比"内部调用序列"
 

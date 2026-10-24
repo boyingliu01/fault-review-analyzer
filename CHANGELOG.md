@@ -4,6 +4,71 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.37] - 2026-10-25
+
+### Changed — 技术债清理：`api/server.py` 的 3 个超标函数降到 CCN ≤ 5
+
+`src/api/server.py` 3 → **0**（`_recover_jobs` CCN 19、`lifespan` CCN 20、
+`create_app` CCN 15 / 112 行）。
+技术债基线 103 函数 / 41 文件 → **100 函数 / 40 文件**，`src/` 30 → **27**。
+覆盖率 92.40% → **92.50%**。
+
+| 超标函数 | 原 CCN | 拆分去向 |
+|---|---|---|
+| `lifespan` | 20 | `_validate_config_or_refuse_startup` / `_acquire_worker_lease` / `_start_job_worker` / `_shutdown_once` / `_shutdown_resources` |
+| `_recover_jobs` | 19 | `_paginate_job_ids` / `_callback_undelivered` / `_resume_running_jobs` / `_resubmit_pending_jobs` / `_redispatch_undelivered_callbacks` |
+| `create_app` | 15 | `_build_app`（+`_OPENAPI_TAGS` 常量）/ `_initial_state` / `_add_cors_middleware` / `_hide_disabled_docs` / `_setup_job_infrastructure` |
+
+真正的收益点：**同一个分页循环在 `_recover_jobs` 里被逐字写了三遍**（running 一
+遍、pending 一遍、每个终态状态又一遍）。抽成 `_paginate_job_ids(store, status)`
+后这三份合并成一份，`_recover_jobs` 从 62 行降到 12 行，而且"先分页收齐再执行"
+这条 delphi R1-C 约束从此只需要在一处保证。
+
+`_shutdown_once` 用 `inspect.isawaitable(result)` 同时承接同步
+（`store.close` / `lease.release`）与异步（`runner.shutdown` / `notifier.aclose`）
+两类清理函数——原来 4 段 `try/except` 只有日志标签不同，形状完全一样。
+
+### 等价性对跑
+
+**299 行**完全一致。判据：
+
+- `create_app(...)` 的产物：**路由表**（path + methods + 路由类名）、`app.state`
+  的 6 个关键字段、`app.openapi()` 的 tags 与 paths
+- docs 关闭/开启时 `/docs`、`/redoc`、`/openapi.json` 的状态码
+- job 基础设施 6 种参数组合下的 state 快照（store/notifier/runner 有无）
+- **双进程租约**：同一 lock 路径起两个 app，第二个必须 `worker_enabled=False`、
+  `job_runner` 被清空
+- `_recover_jobs` 的**调用序列**：`runner.submitted`、`notifier.dispatched`（含
+  payload）、`store.calls`（list/reset 的顺序与页码）。10 种场景覆盖全空 /
+  仅 running / 仅 pending / running 分三页 / running+pending / 各终态回调 /
+  已 delivered / 已 give_up / 无 callback_url / 四者混合
+- 分页边界：`total ∈ {0, 1, 50, 100, 201}` 与 `page_size=20` 交互下的
+  `submitted` 数量、`reset_unmatched` 次数、实际请求的页码序列
+- `parse_environment_list` 7 种输入 × 有无 default、
+  `parse_environment_bool` 7 种输入 × 有无 default（含 5 种抛 `ValueError` 的）
+
+### 记录：`拒绝启动` 这条断言的坑
+
+`lifespan` 的 fail-closed 分支会抛 `RuntimeError("拒绝启动：...")`。对跑里我先写
+`log("  EXC", type(e).__name__)`、`log("  message-has-refuse", "拒绝启动" in msg)`，
+然后断言输出里含 `拒绝启动`——**这条永远失败**，因为那句话只出现在
+`msg` 变量里，而我只打了布尔值。补一行 `log("  message", msg)` 才通过。
+
+**教训**：断言某个字符串出现过时，要确认它**真的被打印进了输出**，而不是只被
+`in` 检查过。这和之前"`EXC EmbeddingError` 断言写错"是同一类错误的另一种形态——
+自检逻辑本身也要被验证。
+
+### 记录的其他坑
+
+- **`config/config.yaml` 自带凭据**，所以 `validate_config=True` 的真实校验是**通过**的，
+  "拒绝启动"分支根本进不去。对跑必须 monkeypatch `ConfigManager.load` 抛
+  `ConfigValidationError` 才能覆盖那段文案与异常链。
+- **随机临时目录路径混进输出**：`job_output_root` 用了 `tmp_path/outx`，两次运行
+  目录名不同 ⇒ `Compare-Object` 每次都报差异。要把 `tmp[a-z0-9_]+` 归一化成 `<tmp>`。
+  这与"`job_id` 是 uuid"同性质：**凡是随机/临时路径都要在打印前归一**。
+- **子串断言会被自己的截断吃掉**：`log()` 原来把每行截到 700 字符，长异常消息被切断后
+  里边的关键词就查不到了。要么放宽截断，要么别把关键词放在长行的尾部。
+
 ## [0.10.36] - 2026-10-25
 
 ### Changed — 技术债清理：`api/routes/reviews.py` 的 4 个超标函数降到 CCN ≤ 5
