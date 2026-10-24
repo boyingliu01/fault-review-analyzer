@@ -4,6 +4,57 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.46] - 2026-10-25
+
+### Changed — `scripts/` 技术债清理（批次 37）：两个脚本 CCN 归零
+
+| 文件 | 原超标函数 | 超额 | 拆分方式 |
+|------|-----------|------|----------|
+| `desensitize_comparison_data.py` | 3（`main` **24** / 119 行、`_build_brand_map` 7、`_collect_texts.walk` 6） | 22 | `main` 拆 `_preflight`/`_apply_brand_rules`/`_apply_ticket_map`/`_apply_inc_map`/`_sanitize_source_path`/`_residual_check`（+`_residual_ticket_shapes`/`_residual_inc_shapes`/`_residual_brand_tokens`/`_residual_paths`）/`_write_mapping`/`_mapping_md`/`_print_summary`；`_build_brand_map` 拆 `_composite_rules`/`_standalone_rules`/`_compile_token` + 模块级 `_MODULE_NAMES`/`MODULE_PLACEHOLDERS`/`RESIDUAL_TOKENS`；嵌套闭包 `walk` 提成模块级 `_walk_texts` + `_container_values` |
+| `analyze_faults_v2.py` | 3（`generate_report` **16**、`analyze` 12、`fetch_task_from_api` 9） | 22 | `generate_report` 拆 `_overview_lines`/`_task_lines`/`_llm_lines`/`_llm_table`/`_info_block`/`_summary_section`/`_cluster_rows`/`_group_by_cluster`；`analyze` 拆 `_init_all`/`_one_task`/`_assign_clusters`/`_label_valid` + `_analysis_text`/`_llm_analysis_text`/`_fallback_analysis_text`；`fetch_task_from_api` 拆 `_task_to_info`/`_section_content` |
+
+### 行为等价性证据
+
+**`desensitize_comparison_data.py`（真实数据，三份产物 + 八条守卫路径）**：
+
+- 主路径：控制台 35 行逐字节相同；三份落盘产物 sha256 **完全相同**——
+  `参赛材料/批次明细数据_181单_脱敏版.json`（`0ABF1AFF…`）、
+  `.sprint-state/脱敏映射表/脱敏替换映射表.json`（`EA91C597…`）、
+  同目录 `.md`（`134D38D8…`）。
+- 守卫/残差路径（喂脏数据，比退出码 + stderr）：源文件不存在、映射表落在参赛目录内、
+  单号形态残差、INC 形态残差、品牌 token 残差、本机路径残差、`iwhalecloud` 域名残差、
+  正常路径——**8 个用例、43 行输出逐位一致**。
+
+> 📌 **改这个脚本时必须知道的一条**：`blob` 的拼接顺序是由 `_collect_texts` 的遍历序
+> 决定的，而 `CASE-0001` 指"blob 里最先出现的那个单号"⇒ **遍历顺序就是映射表的契约**。
+> 我第一版想用显式栈替换递归来降复杂度，一算就发现顺序会变成近似倒序、整张映射表错位，
+> 于是退回"递归前序 + 提成模块级函数"。同理 `_standalone_rules()` 的列表顺序也是契约
+> （拉丁 token 必须排在中文 `新电` 之前，否则 `新电SIC` → `运营商ASIC` 漏替）。
+
+**`analyze_faults_v2.py`（全假件，不联网）**：`generate_report` 用 5 组数据形态
+（空 results / 全 embedding 失败 / 混合多聚类 / `embedding=[]` / 标题 300 字符截断）；
+`fetch_task_from_api` 走 3 条路径（五段齐全 / 仅需求 / 无此单 / API 抛异常 / 无 client）；
+`analyze` 走 8 种组合（LLM 正常 / LLM 抛异常 / LLM 返非 JSON / 无 LLM key / embedding 单条失败 /
+embedding 全失败 / API 抛异常 / 空任务列表）；`analyze_with_llm` 4 种。
+**372 行输出逐位一致。**
+
+### 踩坑记录
+
+1. **`END` 锚点误匹配到函数体内部的分隔符**：拆 `_build_brand_map` 时用
+   `"\n\n# ----"` 当结束锚，结果它匹配到的是旧函数体**前面**那行分隔符，
+   导致旧函数整段残留、文件里出现两个同名 `_build_brand_map`（后者覆盖前者，
+   CCN 看起来"没降"）。教训：**按 `index()` 切片重构时，结束锚必须用"下一个
+   def/类定义"这种唯一标记，不要用装饰性分隔线。**
+2. **旧版内联代码里的 monkeypatch 会失效**：对跑 `residual-path` 用例时我 patch 了
+   `_sanitize_source_path`，但旧版这段是**内联在 main 里**的，patch 不见效 ⇒ 两版
+   行为不同、`Compare-Object` 报出一处 184 vs 205 字节差。这不是重构引入的差异，
+   是**测试脚手架对旧版无效**。改成"构造源数据直接带 `E:\work` 明文"后两版都能触发。
+   教训：**对跑脚本里每个 monkeypatch 都必须先验证它对两版都生效**。
+3. **`_init_all()` 会覆盖注入的假 LLM**：`analyze` 第一次对跑打出了 42 行 loguru 时间戳
+   差异——`init_llm_provider()` 把注入的 FakeLLM 换成了真的 `OpenAILLMProvider`，
+   于是脚本去打真实端点、带 1-3 秒重试睡眠。修法：连 `init_llm_provider` 一起换掉，
+   并 `logger.remove()` 关掉 sink。
+
 ## [0.10.45] - 2026-10-25
 
 ### Changed — `scripts/` 技术债清理（批次 36）：两个脚本 CCN 归零

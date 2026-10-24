@@ -44,6 +44,48 @@ ANALYSIS_PROMPT = """请分析以下故障的根本原因，独立给出分析�
 请只输出JSON，不要其他内容。"""
 
 
+def _section_content(section: Any) -> str:
+    """任务某一阶段（需求/设计/开发/测试/生产）的正文；该阶段缺失给空串。"""
+    return section.content if section else ""
+
+
+def _task_to_info(task: Any) -> dict:
+    """把 API 返回的 task 对象摊平成记录 dict（五个阶段正文各取 content）。"""
+    return {
+        "task_id": task.task_id,
+        "title": task.title,
+        "description": task.description,
+        "requirement": _section_content(task.requirement),
+        "design": _section_content(task.design),
+        "development": _section_content(task.development),
+        "testing": _section_content(task.testing),
+        "production": _section_content(task.production),
+    }
+
+
+def _llm_analysis_text(task_info: dict, llm_result: dict) -> str:
+    """有 LLM 结论时的分析文本：标题 + 根因分类 + 根因详情。"""
+    return (
+        f"{task_info['title']} {llm_result.get('root_cause_category', '')} "
+        f"{llm_result.get('root_cause_detail', '')}"
+    )
+
+
+def _fallback_analysis_text(task_info: dict) -> str:
+    """无 LLM 结论时的分析文本：标题 + 需求正文 + 开发正文。"""
+    return (
+        f"{task_info['title']} {task_info.get('requirement', '')} "
+        f"{task_info.get('development', '')}"
+    )
+
+
+def _analysis_text(task_info: dict, llm_result: dict | None) -> str:
+    """待嵌入的分析文本（有 LLM 结论优先用结论）。"""
+    if llm_result:
+        return _llm_analysis_text(task_info, llm_result)
+    return _fallback_analysis_text(task_info)
+
+
 class FaultAnalyzer:
     def __init__(self, config: Any):
         self.config = config
@@ -94,27 +136,16 @@ class FaultAnalyzer:
         return True
 
     async def fetch_task_from_api(self, task_id: int) -> dict | None:
-        """从API获取任务原始信息"""
+        """从API获取任务原始信息（任一步失败都返回 None，不抛）。"""
         if not self.api_client:
             return None
-
         try:
             async with self.api_client:
                 task = await self.api_client.get_task(task_id)
-                if task:
-                    return {
-                        "task_id": task.task_id,
-                        "title": task.title,
-                        "description": task.description,
-                        "requirement": task.requirement.content if task.requirement else "",
-                        "design": task.design.content if task.design else "",
-                        "development": task.development.content if task.development else "",
-                        "testing": task.testing.content if task.testing else "",
-                        "production": task.production.content if task.production else "",
-                    }
         except Exception as e:
             print(f"    [API错误] Task {task_id}: {e}")
-        return None
+            return None
+        return _task_to_info(task) if task else None
 
     async def analyze_with_llm(self, task_info: dict) -> dict | None:
         """使用LLM进行深度分析"""
@@ -152,10 +183,8 @@ class FaultAnalyzer:
             print(f"    [Embedding错误]: {e}")
             return None
 
-    async def analyze(self, task_ids: list[int]) -> list[dict]:
-        """完整分析流程"""
-        results = []
-
+    def _init_all(self) -> bool:
+        """[1/4] 初始化 API / LLM 两个客户端，返回 LLM 是否可用。"""
         print("\n[1/4] 初始化组件...")
         self.init_api_client(
             base_url=self.config.api.base_url,
@@ -166,146 +195,171 @@ class FaultAnalyzer:
         llm_available = self.init_llm_provider()
         print("    API客户端: 已初始化")
         print(f"    LLM服务: {'可用' if llm_available else '不可用'}")
+        return llm_available
 
-        print("\n[2/4] 获取故障原始信息...")
-        for task_id in task_ids:
-            print(f"    处理故障单: {task_id}")
+    async def _one_task(self, task_id: int, llm_available: bool) -> dict:
+        """[2/4] 单张故障单：取原始信息 → 可选 LLM 分析 → 生成 embedding。"""
+        print(f"    处理故障单: {task_id}")
+        task_info = await self.fetch_task_from_api(task_id)
+        if not task_info:
+            task_info = {
+                "task_id": task_id,
+                "title": f"故障单 {task_id}",
+                "error": "无法获取原始信息",
+            }
 
-            task_info = await self.fetch_task_from_api(task_id)
+        llm_result = None
+        if llm_available:  # 启用LLM分析
+            print("    -> LLM分析中...")
+            llm_result = await self.analyze_with_llm(task_info)
+        if llm_result:
+            task_info["llm_analysis"] = llm_result
 
-            if not task_info:
-                task_info = {
-                    "task_id": task_id,
-                    "title": f"故障单 {task_id}",
-                    "error": "无法获取原始信息",
-                }
+        analysis_text = _analysis_text(task_info, llm_result)
+        embedding = await self.generate_embedding(analysis_text)
+        task_info["analysis_text"] = analysis_text
+        task_info["embedding"] = embedding
 
-            llm_result = None
-            if llm_available:  # 启用LLM分析
-                print("    -> LLM分析中...")
-                llm_result = await self.analyze_with_llm(task_info)
+        if llm_result:
+            print(f"    -> 根因: {llm_result.get('root_cause_category', 'N/A')}")
+        print(f"    -> Embedding: {'OK' if embedding else '失败'}")
+        return task_info
 
-            if llm_result:
-                task_info["llm_analysis"] = llm_result
-                analysis_text = f"{task_info['title']} {llm_result.get('root_cause_category', '')} {llm_result.get('root_cause_detail', '')}"
-            else:
-                analysis_text = f"{task_info['title']} {task_info.get('requirement', '')} {task_info.get('development', '')}"
+    def _label_valid(self, valid_tasks: list[dict]) -> list[dict]:
+        """对有 embedding 的单子跑聚类并写回 cluster；空入参直接返回空。
 
-            embedding = await self.generate_embedding(analysis_text)
+        无有效单子时**不调 fit_predict**——这是原实现的早退语义，HDBSCAN 对空数组
+        会抛异常，所以这个分支不是"优化"而是必需。
+        """
+        if not valid_tasks:
+            return []
+        embeddings_array = np.array([t["embedding"] for t in valid_tasks])
+        cluster_result = self.cluster_analyzer.fit_predict(embeddings_array)
+        for i, task in enumerate(valid_tasks):
+            task["cluster"] = int(cluster_result.labels[i])
+        return valid_tasks
 
-            task_info["analysis_text"] = analysis_text
-            task_info["embedding"] = embedding
-            results.append(task_info)
-
-            if llm_result:
-                print(f"    -> 根因: {llm_result.get('root_cause_category', 'N/A')}")
-            print(f"    -> Embedding: {'OK' if embedding else '失败'}")
-
+    def _assign_clusters(self, results: list[dict]) -> None:
+        """[3/4] 对有 embedding 的单子做聚类，其余标 -1。"""
         print("\n[3/4] 执行聚类分析...")
         valid_tasks = [t for t in results if t.get("embedding") is not None]
-
-        if valid_tasks:
-            embeddings = [t["embedding"] for t in valid_tasks]
-            embeddings_array = np.array(embeddings)
-            cluster_result = self.cluster_analyzer.fit_predict(embeddings_array)
-
-            for i, task in enumerate(valid_tasks):
-                task["cluster"] = int(cluster_result.labels[i])
-        else:
+        labeled = self._label_valid(valid_tasks)
+        if not labeled:
             for task in results:
                 task["cluster"] = -1
+        print(f"    聚类数量: {len({t['cluster'] for t in labeled})}")
 
-        print(f"    聚类数量: {len(set(t['cluster'] for t in valid_tasks))}")
-
+    async def analyze(self, task_ids: list[int]) -> list[dict]:
+        """完整分析流程（[1/4]→[2/4]→[3/4]，报告由调用方另出）。"""
+        llm_available = self._init_all()
+        print("\n[2/4] 获取故障原始信息...")
+        results = [await self._one_task(tid, llm_available) for tid in task_ids]
+        self._assign_clusters(results)
         return results
 
 
-def generate_report(results: list[dict], output_path: Path):
-    """生成Markdown报告"""
-    report = []
-    report.append("# 故障聚类分析详细报告")
-    report.append("")
-    report.append("## 一、分析概览")
-    report.append("")
-    report.append(f"- 总故障数: {len(results)}")
+def _group_by_cluster(tasks: list[dict]) -> dict[int, list[dict]]:
+    """按 cluster 分组（保持首次出现顺序）。"""
+    clusters: dict[int, list[dict]] = {}
+    for task in tasks:
+        clusters.setdefault(task.get("cluster", -1), []).append(task)
+    return clusters
 
-    valid_tasks = [t for t in results if t.get("embedding")]
-    report.append(f"- 有效分析数: {len(valid_tasks)}")
 
+def _overview_lines(results: list[dict], valid_tasks: list[dict]) -> list[str]:
+    """一、分析概览。"""
+    lines = [
+        "# 故障聚类分析详细报告",
+        "",
+        "## 一、分析概览",
+        "",
+        f"- 总故障数: {len(results)}",
+        f"- 有效分析数: {len(valid_tasks)}",
+    ]
     if valid_tasks:
-        clusters = {}
-        for task in valid_tasks:
-            cid = task.get("cluster", -1)
-            if cid not in clusters:
-                clusters[cid] = []
-            clusters[cid].append(task)
-        report.append(f"- 聚类数量: {len(clusters)}")
+        lines.append(f"- 聚类数量: {len(_group_by_cluster(valid_tasks))}")
     else:
-        report.append("- 聚类数量: 0 (embedding失败)")
+        lines.append("- 聚类数量: 0 (embedding失败)")
+    lines += ["", "## 二、每个故障的详细分析", ""]
+    return lines
 
-    report.append("")
-    report.append("## 二、每个故障的详细分析")
-    report.append("")
 
-    valid_tasks = sorted(valid_tasks, key=lambda x: x.get("cluster", -1))
+def _llm_table(analysis: dict) -> list[str]:
+    """LLM 深度分析五维表格。"""
+    return [
+        "| 分析维度 | 内容 |",
+        "|---------|------|",
+        f"| 根因分类 | {analysis.get('root_cause_category', 'N/A')} |",
+        f"| 根因详情 | {analysis.get('root_cause_detail', 'N/A')} |",
+        f"| 受影响阶段 | {analysis.get('affected_stage', 'N/A')} |",
+        f"| 严重程度 | {analysis.get('severity', 'N/A')} |",
+        f"| 改进建议 | {analysis.get('suggestion', 'N/A')} |",
+    ]
 
-    for task in valid_tasks:
-        report.append(f"### 故障单 #{task.get('task_id')}")
-        report.append("")
-        report.append(f"**标题**: {task.get('title', 'N/A')[:200]}")
-        report.append("")
 
-        if task.get("llm_analysis"):
-            analysis = task["llm_analysis"]
-            report.append("**LLM深度分析**: 是")
-            report.append("")
-            report.append("| 分析维度 | 内容 |")
-            report.append("|---------|------|")
-            report.append(f"| 根因分类 | {analysis.get('root_cause_category', 'N/A')} |")
-            report.append(f"| 根因详情 | {analysis.get('root_cause_detail', 'N/A')} |")
-            report.append(f"| 受影响阶段 | {analysis.get('affected_stage', 'N/A')} |")
-            report.append(f"| 严重程度 | {analysis.get('severity', 'N/A')} |")
-            report.append(f"| 改进建议 | {analysis.get('suggestion', 'N/A')} |")
-        else:
-            report.append("**LLM深度分析**: 否 (API不可用或失败)")
+def _llm_lines(task: dict) -> list[str]:
+    """**LLM深度分析** 段：有结论出表格，无结论出一行说明。"""
+    if not task.get("llm_analysis"):
+        return ["**LLM深度分析**: 否 (API不可用或失败)"]
+    return ["**LLM深度分析**: 是", "", *_llm_table(task["llm_analysis"])]
 
-        if task.get("requirement"):
-            report.append("")
-            report.append(f"**需求信息**: {task.get('requirement', '')[:200]}...")
 
-        if task.get("development"):
-            report.append("")
-            report.append(f"**开发信息**: {task.get('development', '')[:200]}...")
+def _info_block(label: str, text: str) -> list[str]:
+    """一条前 200 字的信息块；无内容返回空列表（整段不输出）。"""
+    if not text:
+        return []
+    return ["", f"**{label}**: {text[:200]}..."]
 
-        report.append("")
-        report.append(f"**所属聚类**: {task.get('cluster', -1)}")
-        report.append("")
-        report.append("---")
-        report.append("")
 
-    report.append("## 三、聚类结果汇总")
-    report.append("")
-    report.append("| 聚类ID | 故障数量 | 根因分类 |")
-    report.append("|--------|----------|----------|")
+def _task_lines(task: dict) -> list[str]:
+    """单个故障的整段（标题 / LLM 分析 / 需求 / 开发 / 所属聚类 / 分隔线）。"""
+    lines = [
+        f"### 故障单 #{task.get('task_id')}",
+        "",
+        f"**标题**: {task.get('title', 'N/A')[:200]}",
+        "",
+    ]
+    lines += _llm_lines(task)
+    lines += _info_block("需求信息", task.get("requirement", ""))
+    lines += _info_block("开发信息", task.get("development", ""))
+    lines += ["", f"**所属聚类**: {task.get('cluster', -1)}", "", "---", ""]
+    return lines
 
+
+def _cluster_rows(clusters: dict[int, list[dict]]) -> list[str]:
+    """三、聚类结果汇总表的行。"""
+    rows: list[str] = []
+    for cid in sorted(clusters):
+        tasks = clusters[cid]
+        categories = {
+            t["llm_analysis"].get("root_cause_category", "N/A")
+            for t in tasks
+            if t.get("llm_analysis")
+        }
+        rows.append(f"| {cid} | {len(tasks)} | {', '.join(categories) if categories else '-'} |")
+    return rows
+
+
+def _summary_section(valid_tasks: list[dict]) -> list[str]:
+    """三、聚类结果汇总（无有效单子时只有表头）。"""
+    lines = [
+        "## 三、聚类结果汇总",
+        "",
+        "| 聚类ID | 故障数量 | 根因分类 |",
+        "|--------|----------|----------|",
+    ]
     if valid_tasks:
-        clusters = {}
-        for task in valid_tasks:
-            cid = task.get("cluster", -1)
-            if cid not in clusters:
-                clusters[cid] = []
-            clusters[cid].append(task)
+        lines += _cluster_rows(_group_by_cluster(valid_tasks))
+    return lines
 
-        for cid in sorted(clusters.keys()):
-            tasks = clusters[cid]
-            categories = set()
-            for t in tasks:
-                if t.get("llm_analysis"):
-                    categories.add(t["llm_analysis"].get("root_cause_category", "N/A"))
-            report.append(
-                f"| {cid} | {len(tasks)} | {', '.join(categories) if categories else '-'} |"
-            )
 
+def generate_report(results: list[dict], output_path: Path):
+    """生成Markdown报告。"""
+    valid_tasks = [t for t in results if t.get("embedding")]
+    report = _overview_lines(results, valid_tasks)
+    for task in sorted(valid_tasks, key=lambda x: x.get("cluster", -1)):
+        report += _task_lines(task)
+    report += _summary_section(valid_tasks)
     report_text = "\n".join(report)
     output_path.write_text(report_text, encoding="utf-8")
     return report_text
