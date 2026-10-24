@@ -9,22 +9,21 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **195** |
-| 涉及文件 | **57** |
-| 累计超标量 Σ(CCN−5) | **195**（CCN 总和 1014） |
-| `src/` | **122 个函数 / 28 个文件** |
+| 超标函数（CCN > 5） | **183** |
+| 涉及文件 | **56** |
+| 累计超标量 Σ(CCN−5) | **183**（CCN 总和约 966） |
+| `src/` | **110 个函数 / 27 个文件** |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 27 / 57；**30 个无测试**（其中 29 个在 `scripts/`） |
+| 有测试保护的文件 | 27 / 56 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **56 个文件**（48 个源文件 + 1 个测试文件，
-> 共 136 个函数归零）。
+> 起点是 331 个函数 / 112 个文件。已清零 **57 个文件**（49 个源文件 + 1 个测试文件，
+> 共 148 个函数归零）。
 
 ### 下一步目标（按超标量降序，`src/` 优先）
 
 | 文件 | 函数数 | 最大 CCN |
 |---|---|---|
 | `src/ui/streamlit_app.py` | 13 | 69（`_render_single_detail`） |
-| `src/analyzer/pipeline.py` | 12 | 17 |
 | `src/api/job_runner.py` | 9 | — |
 | `src/api/file_parsers.py` | 7 | 29 |
 | `src/report/generator.py` | 7 | 15 |
@@ -32,6 +31,7 @@
 | `src/feedback/recurrence_detector.py` | 6 | — |
 | `src/cli/commands/analyze.py` | 5 | — |
 
+> ✅ 2026-10-24：`src/analyzer/pipeline.py` 已清零（12 → 0，最重 `run_single` CCN 17、`close` 13）。
 > ✅ 2026-10-24：`src/api/client.py` 已清零（12 → 0，最重 `get_commits` CCN 27、`_request` CCN 22）。
 
 > `src/ui/streamlit_app.py` 的 `_render_single_detail`（CCN 69 / 187 NLOC）是全仓最大单点，
@@ -50,8 +50,9 @@
 > **7 个无测试文件**标成"有测试"。修正后无测试 29 → 36。**看板自身也是被测对象**，
 > 它的判据错了，整张优先级队就都错了。
 
-其他门禁当前状态：pytest **2859 passed / 3 skipped**、覆盖率 **91.71%**（阈值 82%）、
-ruff / mypy / gitleaks / detect-secrets 全绿。
+其他门禁当前状态：pytest **2858 passed + 1 xfailed（xp-gate #577 上游缺陷锁，
+`xfail(strict=True)`；上游修好后会 XPASS 判红以逼人移除标记） / 3 skipped**、
+覆盖率 **91.88%**（阈值 82%）、ruff / mypy / gitleaks / detect-secrets 全绿。
 
 ## 1. 为什么不能一次清完
 
@@ -182,6 +183,7 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-23 | P2-a(12) | `analysis/improvement_recommender.py` 8 函数（CCN 27/22/15/11/11/10/10/9）→ 0；155 行快照相同 |
 | 2026-10-23 | P2-a(13) | `tests/test_dependency_hygiene.py` 6 函数（11/10/7/6/6/6）→ 0；消掉 3 份重复判据；185 条成对判定 + 100 行与旧版一致 |
 | 2026-10-24 | P2-a(14) | `src/api/client.py` 12 函数（27/22/11/9/8/8/8/8/7/7/7/6）→ 0；265 + 12 条新旧对跑逐字节相同；覆盖率 91.71% → 91.88% |
+| 2026-10-24 | P2-a(15) | `src/analyzer/pipeline.py` 12 函数（17/13/12/11/11/9/7/7/7/6/6/6）→ 0；两域复审映射合并成一处；101 + 30 条新旧对跑逐字节相同；覆盖率 91.88% 持平 |
 
 ### 经验：降 CCN 的真正收益点是"消掉重复形状"，不是"切小函数"
 
@@ -202,6 +204,62 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 主脚本 265 条覆盖不到这一点，所以另写了 12 条的降级矩阵
 （NotFound/连接/服务端/认证/限流/裸 APIError/"未关联代码分支"/生产信息 404/复盘异常）。
 两条脚本结论都是 IDENTICAL。**改 try/except 结构时，这条单列比对是必需的。**
+
+### 经验：抽共同的 try/except 块，必须保住**同步 vs 异步的调用形状**
+
+`pipeline.close()` 关 4 个资源，旧写法是逐段展开的：
+
+```python
+await api.close(); await emb.close()
+for provider in providers: await provider.close()
+cache.close()            # ← 这个没有 await：CacheManager.close 是同步方法
+```
+
+我把四段收成 `_close_all` + `_close_quietly(closer)` 之后，`_close_quietly` 里
+无条件写了 `await closer()`，于是 `test_pipeline_run_single_still_works` 当场报
+`TypeError: object NoneType can't be used in 'await' expression`。
+
+修法是 `outcome = closer(); if isawaitable(outcome): await outcome`。教训：
+**抽象 try/except 块时，"被调的 four 个东西是不是同一种可等待形态"要显式确认**，
+不能只看到三处都写了 `await` 就假定第四处也该是。
+
+### 🔴 经验：结构锁测试会"落在空处"，比"变窄"更危险
+
+`tests/analyzer/test_pure_deletion_llm_gate.py` 的 `TestGateSplitIsStructural`
+原先用 `inspect.getsource(AnalysisPipeline._analyze_code_changes)` 扫两处门槛字符串
+（`has_raw_diff` / `if all_diff_content:`）。我把两处门槛各自抽成
+`_llm_diff_analysis` / `_merge_violations` 之后，被扫的函数体里再也没有这两个字符串了。
+
+**这类失败看着像"测试太严"，其实是测试的扫描面比它的意图窄。** 真正的危险在于：
+如果某个字符串恰好在别处仍能匹配上，锁就会**悄悄失效但仍然显示绿色**——
+这正是本仓反复踩的"门禁全绿但缺陷还在"的同族问题。
+
+处理方式：改为扫描**方法族**（`_GATE_METHODS` 显式清单，并注释"重组门槛时必须同步"），
+判据本身一条不放宽。同理，`test_broad_except_hygiene.py` 的
+`_EXPECTED_BLIND_EXCEPTS` 基线从 31 降到 28 时，必须在注释里写清
+"这是真实的减少（哪两处被合并了）"，否则下一个人看到基线下降只会以为有人放水。
+
+### 经验：测试里读一个"从来不存在的字段"，等于没有守卫
+
+`assert_score_absent_when_mostly_skipped` 原本写 `overall.get("effective_gates", 0)`，
+可 `effective_gates` 在 xp-gate 的 pre-push 报告里**从来没出现过**，所以它恒为 0
+⇒ 这个守卫一直在要求"score 必须是 null"。只是旧报告的 `score` 恰好为空，
+才没暴露出来。现已改用报告里真实存在的 `gates_total - gates_skipped`
+（详见 xp-gate issue #577）。
+
+### 🔴 经验：发现上游缺陷时，"故意让测试红"会阻塞所有提交，正确做法是 xfail(strict=True)
+
+覆盖率门禁带 `--exitfirst`，**任何一个失败都会让所有提交被拦**。所以"让锁保持判红
+以提醒上游"这条路走不通 —— 它会把整条交付流水线堵死。
+
+正确姿势是 `@pytest.mark.xfail(strict=True, reason=...)`：
+
+- 日常：记为 `xfailed`，提交照常通过；
+- 上游修好后：变 **XPASS 并判红**，逼着回来移除标记 —— 不存在"悄悄变成永久豁免"。
+
+而且这个 strict 语义**必须反证**（塞一份伪造的"已修好"数据，确认测试真的变红），
+否则 `strict` 写错或被测代码根本没走到断言时，标记就成了永久豁免。
+本轮实测：塞一份 `score=null` 的伪造报告后确实 XPASS 判红，反证通过。
 
 ### 🔴 本机环境缺陷：门禁跑的是**系统 Python**，不是项目 venv
 

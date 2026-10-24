@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from inspect import isawaitable
 from pathlib import Path
@@ -161,15 +161,26 @@ STAGE_DELPHI_REVIEW = "delphi_review"
 STAGE_STANDARDS_MATCH = "standards_match"
 
 
+def _all_no_material(statuses: list[str]) -> bool:
+    """非空且**每一项**都是 no_material。
+
+    空列表**不算**"均 no_material"——没有子阶段时该报 success，不是 no_material。
+    """
+    return bool(statuses) and all(s == STAGE_NO_MATERIAL for s in statuses)
+
+
 def aggregate_stage_status(statuses: list[str]) -> str:
     """聚合子阶段状态为 delphi_review 一键的取值（#26 REQ-3 定稿规则）。
 
     任一 failed → failed；均 no_material → no_material；任一 degraded → degraded；
     否则 success。
+
+    ⚠️ 判定顺序即优先级，不可重排：`failed` 最高，`no_material` 次之
+    （且要求**非空**列表），`degraded` 再次。
     """
     if STAGE_FAILED in statuses:
         return STAGE_FAILED
-    if statuses and all(s == STAGE_NO_MATERIAL for s in statuses):
+    if _all_no_material(statuses):
         return STAGE_NO_MATERIAL
     if STAGE_DEGRADED in statuses:
         return STAGE_DEGRADED
@@ -200,6 +211,43 @@ _ANALYSIS_PAYLOAD_RESULT_FIELDS = (
 )
 
 
+def _dump_model(value: BaseModel) -> dict[str, Any]:
+    """pydantic 模型 → JSON 安全 dict（`mode="json"`，datetime 等也能落 JSON）。"""
+    return value.model_dump(mode="json")
+
+
+def _dump_one(item: Any) -> Any:
+    """列表内单个元素：pydantic 就转，其余原样（非 pydantic 元素不许被拷贝成新对象）。"""
+    if isinstance(item, BaseModel):
+        return _dump_model(item)
+    return item
+
+
+def _jsonify_list(value: list[Any]) -> Any:
+    """列表分支：含 pydantic 元素才重建（逐元素转换），否则**原样返回同一对象**。
+
+    原样返回很重要：无谓拷贝会改变下游同一性判断。
+    """
+    if not any(isinstance(item, BaseModel) for item in value):
+        return value
+    return [_dump_one(item) for item in value]
+
+
+def _jsonify_value(value: Any) -> Any:
+    """把值转成 JSON 安全形态（#51）。
+
+    - `BaseModel` → `model_dump(mode="json")`
+    - 含 pydantic 元素的 list → 逐元素转换（**仅**在确有必要时才重建列表，
+      否则原样返回，避免无谓拷贝改变下游同一性）
+    - 其余原样返回
+    """
+    if isinstance(value, BaseModel):
+        return _dump_model(value)
+    if isinstance(value, list):
+        return _jsonify_list(value)
+    return value
+
+
 def analysis_payload(result: PipelineResult) -> dict[str, Any]:
     """PipelineResult → 分析产物 dict（#67 写侧落库的**唯一**映射）。
 
@@ -216,14 +264,102 @@ def analysis_payload(result: PipelineResult) -> dict[str, Any]:
         if value:
             # #51：pydantic 值在写侧统一落成 JSON 安全 dict（缓存层 json.dumps
             # 无自定义 encoder，pydantic 对象直塞会在落库处炸成降级）。
-            if isinstance(value, BaseModel):
-                value = value.model_dump(mode="json")
-            elif isinstance(value, list) and any(isinstance(v, BaseModel) for v in value):
-                value = [
-                    v.model_dump(mode="json") if isinstance(v, BaseModel) else v for v in value
-                ]
-            payload[key] = value
+            payload[key] = _jsonify_value(value)
     return payload
+
+
+#: sql_evidence 三级回退链的级名（顺序 = 探查顺序，审计依赖它）。
+_SQL_LEVELS = ("introduce", "relationship")
+
+
+class _SqlProber:
+    """sql_evidence 的单号级探查器（#51）：自带"已处理级"台账与留痕副作用。
+
+    存在的理由：`_collect_sql_evidence` 的内层闭包原先既做探查、又维护
+    `probed_levels` 台账、又负责补 `skipped` 留痕，三件事缠在一个函数里。
+    抽成对象后，主流程只剩"按顺序试三级、命中即止"。
+    """
+
+    def __init__(self, pipeline: "AnalysisPipeline", result: PipelineResult) -> None:
+        self._pipeline = pipeline
+        self._result = result
+        self._probed_levels: set[str] = set()
+
+    async def probe(self, level: str, task_no: str) -> bool:
+        """单号级探查。返回是否命中；空/异常分别留痕，异常另登记降级。"""
+        self._probed_levels.add(level)
+        try:
+            scripts = await self._pipeline._get_api_client().get_task_sql(task_no)
+        except Exception as error:  # noqa: BLE001 与顶层兜底同纪律：只记类别不透传消息
+            self._record_probe_error(level, task_no, error)
+            return False
+        if scripts:
+            self._record_hit(level, task_no, scripts)
+            return True
+        self._result.sql_probe_chain.append(
+            SqlProbeAttempt(level=level, request=task_no, outcome="empty")
+        )
+        return False
+
+    def _record_probe_error(self, level: str, task_no: str, error: Exception) -> None:
+        """取数异常：warning 日志 + probe_chain(error) + 登记降级。"""
+        logger.bind(
+            task_id=self._result.task_id,
+            stage="sql_evidence",
+            level=level,
+            exception_type=type(error).__name__,
+        ).warning("SQL 取数异常 | level={} | 单号见 probe_chain", level)
+        self._result.sql_probe_chain.append(
+            SqlProbeAttempt(
+                level=level,
+                request=task_no,
+                outcome="error",
+                detail=type(error).__name__,
+            )
+        )
+        self._result.degradations.append(
+            DegradationNote(
+                step=f"sql_evidence.{level}",
+                reason=(
+                    f"SQL 脚本取数通道异常（{level} 级，单号 {task_no}，"
+                    f"异常类别见 sql_probe_chain）"
+                ),
+                impact="数据库模型变更类证据缺失",
+            )
+        )
+
+    def _record_hit(self, level: str, task_no: str, scripts: list[Any]) -> None:
+        """命中：留痕 + 脚本并入 `result.sql_scripts`。"""
+        self._result.sql_probe_chain.append(
+            SqlProbeAttempt(
+                level=level,
+                request=task_no,
+                outcome="hit",
+                detail=f"{len(scripts)} 条脚本",
+            )
+        )
+        self._result.sql_scripts.extend(scripts)
+
+    async def try_introduce_level(self, introduce_no: str, fault_no: str) -> bool:
+        """第②级：有可用引入单号才探查；否则补 `skipped` 留痕并记账。"""
+        if introduce_no and introduce_no != fault_no:
+            return await self.probe("introduce", introduce_no)
+        self._result.sql_probe_chain.append(
+            SqlProbeAttempt(level="introduce", request="", outcome="skipped")
+        )
+        # 走查确认轮修复：skipped 也计入已处理级，防命中补痕循环重复追加
+        self._probed_levels.add("introduce")
+        return False
+
+    def fill_skipped_levels(self, hit: bool) -> None:
+        """命中即止：为跳过的后续级补 skipped 留痕（顺序 = 探查顺序，审计可辨）。"""
+        if not hit:
+            return
+        for level in _SQL_LEVELS:
+            if level not in self._probed_levels:
+                self._result.sql_probe_chain.append(
+                    SqlProbeAttempt(level=level, request="", outcome="skipped")
+                )
 
 
 class AnalysisPipeline:
@@ -277,6 +413,51 @@ class AnalysisPipeline:
     ) -> None:
         await self.close()
 
+    async def _close_quietly(self, closer: Any) -> BaseException | None:
+        """关一个资源；返回**首个**错误（后续错误不覆盖，与旧实现一致）。
+
+        非阻塞、不抛：任何 `BaseException` 都暂存下来交回调用方，
+        让 `close()` 能把每一类资源都关完再抛首个错误（见 `close` 的 docstring）。
+
+        ⚠️ **按调用的返回形态决定是否 await**：`APIClient.close` / `EmbeddingGenerator.close` /
+        `LLMProvider.close` 是 async，而 `CacheManager.close` 是**同步**方法。
+        旧实现正是逐段写才对上的——统一 `await` 会在 sync 资源上炸
+        `TypeError: object NoneType can't be used in 'await' expression`。
+        """
+        try:
+            outcome = closer()
+            if isawaitable(outcome):
+                await outcome
+        except BaseException as error:  # noqa: BLE001 暂存关闭失败，继续关其余资源
+            return error
+        return None
+
+    @staticmethod
+    def _closers_of(
+        api_client: Any, embedding_generator: Any, llm_providers: list[Any], cache_manager: Any
+    ) -> list[Any]:
+        """按**关闭顺序**收集所有非空资源的 close 可调用（None 的跳过）。
+
+        顺序固定为：API 客户端 → embedding → 各 LLM provider → 缓存。
+        ⚠️ 最后一个是**同步** close，前面几个是 async——由 `_close_quietly` 自行判别。
+        """
+        closers = [
+            resource.close for resource in (api_client, embedding_generator) if resource is not None
+        ]
+        closers.extend(provider.close for provider in llm_providers)
+        if cache_manager is not None:
+            closers.append(cache_manager.close)
+        return closers
+
+    async def _close_all(self, closers: list[Any]) -> BaseException | None:
+        """依次关闭，返回**首个**错误（后续不覆盖；关完才返回，不中途抛）。"""
+        first_error: BaseException | None = None
+        for closer in closers:
+            error = await self._close_quietly(closer)
+            if first_error is None:
+                first_error = error
+        return first_error
+
     async def close(self) -> None:
         """Close all owned resources.
 
@@ -285,36 +466,14 @@ class AnalysisPipeline:
         用 BaseException 而非 Exception 是为了让 `asyncio.CancelledError`（3.8+
         继承 BaseException）也走"关完再抛"，否则取消信号会让后面的资源永远关不上。
         """
+        # 先摘下来再关：即使关闭过程中抛错，字段也已置空，重复 close 不会二次关闭。
         api_client, self._api_client = self._api_client, None
         embedding_generator, self._embedding_generator = self._embedding_generator, None
         llm_providers, self._llm_providers = self._llm_providers, []
         cache_manager, self._cache_manager = self._cache_manager, None
-        first_error: BaseException | None = None
 
-        if api_client is not None:
-            try:
-                await api_client.close()
-            except BaseException as error:  # noqa: BLE001 暂存首个关闭失败，继续关其余资源（见 docstring）
-                first_error = error
-        if embedding_generator is not None:
-            try:
-                await embedding_generator.close()
-            except BaseException as error:  # noqa: BLE001 暂存首个关闭失败，继续关其余资源（见 docstring）
-                if first_error is None:
-                    first_error = error
-        for provider in llm_providers:
-            try:
-                await provider.close()
-            except BaseException as error:  # noqa: BLE001 暂存首个关闭失败，继续关其余资源（见 docstring）
-                if first_error is None:
-                    first_error = error
-        if cache_manager is not None:
-            try:
-                cache_manager.close()
-            except BaseException as error:  # noqa: BLE001 暂存首个关闭失败，继续关其余资源（见 docstring）
-                if first_error is None:
-                    first_error = error
-
+        closers = self._closers_of(api_client, embedding_generator, llm_providers, cache_manager)
+        first_error = await self._close_all(closers)
         if first_error is not None:
             raise first_error
 
@@ -493,102 +652,22 @@ class AnalysisPipeline:
         with use_correlation_id():
             try:
                 # ---- fetch（必需阶段）：失败走既有 exit 1/2 路径，不落盘产物 ----
-                task_data = await self._fetch_task_data(task_id)
-                if not task_data:
-                    result.error = f"Task {task_id} not found"
-                    result.stage_status[STAGE_FETCH] = STAGE_FAILED
+                task_data = await self._run_fetch_stage(result, task_id)
+                if task_data is None:
                     return result
-                result.stage_status[STAGE_FETCH] = STAGE_SUCCESS
 
-                # ---- preprocess（必需阶段）：异常不局部吞（下游全依赖它），
-                # 降级（如图片读图失败）经 degradations 通道在这里映射为 degraded ----
-                before = len(result.degradations)
-                preprocessed = await self._prepare_task_data(task_data, result)
-                result.stage_status[STAGE_PREPROCESS] = (
-                    STAGE_DEGRADED if len(result.degradations) > before else STAGE_SUCCESS
-                )
+                # ---- preprocess（必需阶段）----
+                preprocessed = await self._run_preprocess_stage(task_data, result)
 
-                # ---- 辅助阶段：异常在边界局部捕获只记 failed，不冒泡至顶层兜底
-                # （否则整个 run_single 变 error、产物不落盘——#26 REQ-3 验收断言）----
-                await self._run_aux_stage(
-                    result, STAGE_CODE_CHANGE, lambda: self._analyze_code_changes(task_data, result)
-                )
-                if result.stage_status[STAGE_CODE_CHANGE] != STAGE_FAILED and (
-                    result.code_change_analysis is None
-                ):
-                    result.stage_status[STAGE_CODE_CHANGE] = STAGE_NO_MATERIAL
-
-                # ---- sql_evidence（辅助阶段，#51）：三级回退取数 + 确定性解析。
-                # 编排在 code_change 之后、analysis 之前（设计 R-4）——analysis 的
-                # prompt 注入要吃 sql_change_summary / 脚本原文，必须先就绪。
-                await self._run_aux_stage(
-                    result,
-                    STAGE_SQL_EVIDENCE,
-                    lambda: self._collect_sql_evidence(task_data, result, sql_task_no),
-                )
-                if (
-                    result.stage_status[STAGE_SQL_EVIDENCE] == STAGE_SUCCESS
-                    and result.sql_change_summary is None
-                ):
-                    # R-3：三级全空（无异常）→ 产物空 ⇒ no_material；异常路径已
-                    # 落 degraded（degradations + probe_chain 留痕），保持不动。
-                    result.stage_status[STAGE_SQL_EVIDENCE] = STAGE_NO_MATERIAL
-                if result.sql_change_summary is None:
-                    # R-4 就绪信号（warning 级，走查 arch-R2-5 收紧条件）：
-                    # ①取到脚本但无解析产物——解析/装配缺陷；②链上无任何探查留痕——编排缺陷。
-                    if any(a.outcome == "hit" for a in result.sql_probe_chain):
-                        logger.bind(task_id=task_id).warning(
-                            "sql_evidence 命中脚本但解析产物缺失（解析/装配缺陷信号）"
-                        )
-                    elif not result.sql_probe_chain:
-                        logger.bind(task_id=task_id).warning(
-                            "sql_evidence 阶段既无解析产物也无探查留痕（编排异常信号）"
-                        )
+                # ---- 辅助阶段：code_change → sql_evidence（顺序有意义，见各自docstring）----
+                await self._run_code_change_stage(task_data, result)
+                await self._run_sql_evidence_stage(task_data, result, sql_task_no)
 
                 # ---- analysis（必需阶段）：失败冒泡走既有 exit 1 路径 ----
-                before = len(result.degradations)
-                try:
-                    await self._analyze_with_llm(
-                        task_data, preprocessed, result, incident_context=incident_context
-                    )
-                except Exception:  # noqa: BLE001 必需阶段仅标记 failed 后原样上抛，掩蔽与定位仍由顶层兜底负责
-                    result.stage_status[STAGE_ANALYSIS] = STAGE_FAILED
-                    raise
-                result.stage_status[STAGE_ANALYSIS] = (
-                    STAGE_DEGRADED if len(result.degradations) > before else STAGE_SUCCESS
-                )
+                await self._run_analysis_stage(task_data, preprocessed, result, incident_context)
 
-                # ---- delphi_review（可选降级）：结论域复审在前——被撤销的复盘
-                # 结论不再传导至规范匹配与改进建议（两者读 result.root_causes）；
-                # 违规域复审在后——它要吃规则初筛的候选。两域状态最后聚合。
-                conclusion_stage = await self._run_conclusion_review_stage(task_data, result)
-
-                # ---- standards_match（辅助阶段）----
-                if not self._pipeline_config.match_standards:
-                    result.stage_status[STAGE_STANDARDS_MATCH] = STAGE_NO_MATERIAL
-                else:
-                    await self._run_aux_stage(
-                        result,
-                        STAGE_STANDARDS_MATCH,
-                        lambda: self._match_standards(task_data, result),
-                    )
-
-                self._generate_improvements(result)
-
-                # ---- rules（辅助阶段）----
-                if not self._pipeline_config.check_rules:
-                    result.stage_status[STAGE_RULES] = STAGE_NO_MATERIAL
-                else:
-                    await self._run_aux_stage(
-                        result, STAGE_RULES, lambda: self._apply_rule_checks(task_data, result)
-                    )
-
-                # ---- 违规域复审：对全部初筛候选（规则引擎+违规检测器）做多专家共识裁决，
-                # 共识误报撤销、共识成立保留附依据、专家分歧保留并标记待人工 ----
-                violation_stage = await self._run_violation_review_stage(task_data, result)
-                result.stage_status[STAGE_DELPHI_REVIEW] = aggregate_stage_status(
-                    [conclusion_stage, violation_stage]
-                )
+                # ---- 结论域复审 → 规范匹配 → 改进建议 → 规则 → 违规域复审 ----
+                await self._run_review_and_rules_stages(task_data, result)
 
                 self._generate_result_report(task_data, preprocessed, result)
                 # #67 写侧落库：run_single 是 single/batch/reuse 的共同收尾点，
@@ -596,38 +675,171 @@ class AnalysisPipeline:
                 self._persist_analysis(result)
 
             except Exception as error:  # noqa: BLE001 编排兜底：任一步失败都要产出 result（对外契约是"永不抛异常"）
-                # #31（方案③ 摘要 + 关联 ID）：兜底此前只留 exception_type，代价是**对内也
-                # 掩蔽**——线上某单失败后只能拿到"RuntimeError + task_id"，不知炸在哪一步，
-                # 只能翻 traceback。这里补一份**结构化摘要**：异常**最内层**的
-                # 文件名:行号 + 抛异常的函数名 + 异常类型 + 本单执行到哪一步(operation)。
-                #
-                # 为什么这样不破坏既有不变式：摘要里**一个变量值都不带**——没有 str(error)、
-                # 没有源码行文本、没有异常 args。被测试钉住的契约是"日志不含异常消息体"
-                # （tests/analyzer/test_pipeline_refactored.py::test_run_single_redacts_unexpected_exception
-                # 用 sentinel 字符串同时锁 result 与 log 两侧），本摘要天然满足它：
-                # 文件名/行号/函数名/异常类型都不是异常消息。
-                #
-                # 定位复现命令：correlation_id 由外层 use_correlation_id 绑定（入口/批处理），
-                # 与该单其余日志行同 id，`grep <id>` 即得全链路。
-                summary = self._exception_summary(error)
-                logger.bind(
-                    task_id=task_id,
-                    exception_type=type(error).__name__,
-                    exception_site=summary,
-                ).error("Analysis pipeline failed | site={}", summary)
-                # 安全掩蔽：意外异常消息可能含敏感内容（URL/密钥/SQL），
-                # 不写入对外结果；排查通过日志中的 correlation_id + exception_type + task_id
-                # 关联（后两个绑在 extra 上，默认 console 格式不渲染，需 LOG_FORMAT=json；
-                # 而摘要走 message 本体，console 也能看到）。
-                # 注：这条不变式由测试同时锁在 result 与 log 两侧
-                # （tests/analyzer/test_pipeline_refactored.py::test_run_single_redacts_unexpected_exception），
-                # 因此这里仍不打 traceback、不打消息本体。
-                result.error = "Analysis failed due to an internal error"
+                self._record_unexpected_failure(result, task_id, error)
 
             finally:
                 result.processing_time = time.perf_counter() - start_time
 
         return result
+
+    async def _run_fetch_stage(self, result: PipelineResult, task_id: int) -> TaskInfo | None:
+        """fetch（必需阶段）：取不到数据即标记 failed 并返回 None（**不落盘产物**）。
+
+        ⚠️ 用入参 `task_id`，不用 `result.task_id`——两者此刻虽然相等，
+        但取数口径必须锚在调用方给的单号上。
+        """
+        task_data = await self._fetch_task_data(task_id)
+        if not task_data:
+            result.error = f"Task {task_id} not found"
+            result.stage_status[STAGE_FETCH] = STAGE_FAILED
+            return None
+        result.stage_status[STAGE_FETCH] = STAGE_SUCCESS
+        return task_data
+
+    async def _run_preprocess_stage(
+        self, task_data: TaskInfo, result: PipelineResult
+    ) -> ProcessedTask:
+        """preprocess（必需阶段）：异常**不局部吞**（下游全依赖它）。
+
+        降级（如图片读图失败）经 degradations 通道在这里映射为 degraded。
+        """
+        before = len(result.degradations)
+        preprocessed = await self._prepare_task_data(task_data, result)
+        result.stage_status[STAGE_PREPROCESS] = (
+            STAGE_DEGRADED if len(result.degradations) > before else STAGE_SUCCESS
+        )
+        return preprocessed
+
+    async def _run_analysis_stage(
+        self,
+        task_data: TaskInfo,
+        preprocessed: ProcessedTask,
+        result: PipelineResult,
+        incident_context: dict[str, Any] | None,
+    ) -> None:
+        """analysis（必需阶段）：异常只标 failed 后**原样上抛**，由顶层兜底记录。"""
+        before = len(result.degradations)
+        try:
+            await self._analyze_with_llm(
+                task_data, preprocessed, result, incident_context=incident_context
+            )
+        except Exception:  # noqa: BLE001 必需阶段仅标记 failed 后原样上抛，掩蔽与定位仍由顶层兜底负责
+            result.stage_status[STAGE_ANALYSIS] = STAGE_FAILED
+            raise
+        result.stage_status[STAGE_ANALYSIS] = (
+            STAGE_DEGRADED if len(result.degradations) > before else STAGE_SUCCESS
+        )
+
+    def _record_unexpected_failure(
+        self, result: PipelineResult, task_id: int, error: Exception
+    ) -> None:
+        """顶层兜底：记结构化摘要（不含任何变量值），并给对外的安全错误文案。
+
+        #31（方案③ 摘要 + 关联 ID）：兜底此前只留 exception_type，代价是**对内也
+        掩蔽**——线上某单失败后只能拿到"RuntimeError + task_id"，不知炸在哪一步，
+        只能翻 traceback。这里补一份**结构化摘要**：异常**最内层**的
+        文件名:行号 + 抛异常的函数名 + 异常类型 + 本单执行到哪一步(operation)。
+
+        为什么这样不破坏既有不变式：摘要里**一个变量值都不带**——没有 str(error)、
+        没有源码行文本、没有异常 args。被测试钉住的契约是"日志不含异常消息体"
+        （tests/analyzer/test_pipeline_refactored.py::test_run_single_redacts_unexpected_exception
+        用 sentinel 字符串同时锁 result 与 log 两侧），本摘要天然满足它：
+        文件名/行号/函数名/异常类型都不是异常消息。
+
+        安全掩蔽：意外异常消息可能含敏感内容（URL/密钥/SQL），不写入对外结果；
+        排查通过日志中的 correlation_id + exception_type + task_id 关联。
+        """
+        summary = self._exception_summary(error)
+        logger.bind(
+            task_id=task_id,
+            exception_type=type(error).__name__,
+            exception_site=summary,
+        ).error("Analysis pipeline failed | site={}", summary)
+        result.error = "Analysis failed due to an internal error"
+
+    async def _run_code_change_stage(self, task_data: TaskInfo, result: PipelineResult) -> None:
+        """code_change（辅助阶段）：无异常但无产物 ⇒ no_material。"""
+        await self._run_aux_stage(
+            result, STAGE_CODE_CHANGE, lambda: self._analyze_code_changes(task_data, result)
+        )
+        if result.stage_status[STAGE_CODE_CHANGE] != STAGE_FAILED and (
+            result.code_change_analysis is None
+        ):
+            result.stage_status[STAGE_CODE_CHANGE] = STAGE_NO_MATERIAL
+
+    async def _run_sql_evidence_stage(
+        self, task_data: TaskInfo, result: PipelineResult, sql_task_no: str | None
+    ) -> None:
+        """sql_evidence（辅助阶段，#51）：三级回退取数 + 确定性解析。
+
+        编排在 code_change 之后、analysis 之前（设计 R-4）——analysis 的
+        prompt 注入要吃 sql_change_summary / 脚本原文，必须先就绪。
+        """
+        await self._run_aux_stage(
+            result,
+            STAGE_SQL_EVIDENCE,
+            lambda: self._collect_sql_evidence(task_data, result, sql_task_no),
+        )
+        if result.stage_status[STAGE_SQL_EVIDENCE] == STAGE_SUCCESS and (
+            result.sql_change_summary is None
+        ):
+            # R-3：三级全空（无异常）→ 产物空 ⇒ no_material；异常路径已
+            # 落 degraded（degradations + probe_chain 留痕），保持不动。
+            result.stage_status[STAGE_SQL_EVIDENCE] = STAGE_NO_MATERIAL
+        if result.sql_change_summary is None:
+            self._warn_sql_ready_signal(result, result.task_id)
+
+    @staticmethod
+    def _warn_sql_ready_signal(result: PipelineResult, task_id: int) -> None:
+        """R-4 就绪信号（warning 级，走查 arch-R2-5 收紧条件）。
+
+        ① 取到脚本但无解析产物——解析/装配缺陷；② 链上无任何探查留痕——编排缺陷。
+        两者互斥（先判"有 hit"，再看是否整条链空）。
+        """
+        if any(a.outcome == "hit" for a in result.sql_probe_chain):
+            logger.bind(task_id=task_id).warning(
+                "sql_evidence 命中脚本但解析产物缺失（解析/装配缺陷信号）"
+            )
+        elif not result.sql_probe_chain:
+            logger.bind(task_id=task_id).warning(
+                "sql_evidence 阶段既无解析产物也无探查留痕（编排异常信号）"
+            )
+
+    async def _run_review_and_rules_stages(
+        self, task_data: TaskInfo, result: PipelineResult
+    ) -> None:
+        """复审 + 规范匹配 + 改进建议 + 规则 + 违规域复审。
+
+        顺序即依赖：结论域复审在**前**——被撤销的复盘结论不再传导至规范匹配与
+        改进建议（两者读 result.root_causes）；违规域复审在**后**——它要吃规则
+        初筛的候选。两域状态最后聚合到 delphi_review 一键。
+        """
+        conclusion_stage = await self._run_conclusion_review_stage(task_data, result)
+        await self._run_standards_stage(task_data, result)
+        self._generate_improvements(result)
+        await self._run_rules_stage(task_data, result)
+        violation_stage = await self._run_violation_review_stage(task_data, result)
+        result.stage_status[STAGE_DELPHI_REVIEW] = aggregate_stage_status(
+            [conclusion_stage, violation_stage]
+        )
+
+    async def _run_standards_stage(self, task_data: TaskInfo, result: PipelineResult) -> None:
+        """规范匹配（辅助阶段）：配置关闭时直接标 no_material，不发起任何调用。"""
+        if not self._pipeline_config.match_standards:
+            result.stage_status[STAGE_STANDARDS_MATCH] = STAGE_NO_MATERIAL
+            return
+        await self._run_aux_stage(
+            result, STAGE_STANDARDS_MATCH, lambda: self._match_standards(task_data, result)
+        )
+
+    async def _run_rules_stage(self, task_data: TaskInfo, result: PipelineResult) -> None:
+        """规则检查（辅助阶段）：配置关闭时直接标 no_material，不发起任何调用。"""
+        if not self._pipeline_config.check_rules:
+            result.stage_status[STAGE_RULES] = STAGE_NO_MATERIAL
+            return
+        await self._run_aux_stage(
+            result, STAGE_RULES, lambda: self._apply_rule_checks(task_data, result)
+        )
 
     async def _run_aux_stage(
         self, result: PipelineResult, name: str, step: Callable[[], Any]
@@ -679,83 +891,106 @@ class AnalysisPipeline:
         契约未给可靠"引入向"字段——关联单逐一探查，脚本归属以 probe_chain 的
         request 单号为准；方向字段以真实响应核验后再收窄（契约文档 _note 已声明）。
         """
-        probed_levels: set[str] = set()
-
-        async def _probe(level: str, task_no: str) -> bool:
-            """单号级探查。返回是否命中；空/异常分别留痕，异常另登记降级。"""
-            probed_levels.add(level)
-            try:
-                scripts = await self._get_api_client().get_task_sql(task_no)
-            except Exception as error:  # noqa: BLE001 与顶层兜底同纪律：只记类别不透传消息
-                logger.bind(
-                    task_id=result.task_id,
-                    stage="sql_evidence",
-                    level=level,
-                    exception_type=type(error).__name__,
-                ).warning("SQL 取数异常 | level={} | 单号见 probe_chain", level)
-                result.sql_probe_chain.append(
-                    SqlProbeAttempt(
-                        level=level,
-                        request=task_no,
-                        outcome="error",
-                        detail=type(error).__name__,
-                    )
-                )
-                result.degradations.append(
-                    DegradationNote(
-                        step=f"sql_evidence.{level}",
-                        reason=(
-                            f"SQL 脚本取数通道异常（{level} 级，单号 {task_no}，"
-                            f"异常类别见 sql_probe_chain）"
-                        ),
-                        impact="数据库模型变更类证据缺失",
-                    )
-                )
-                return False
-            if scripts:
-                result.sql_probe_chain.append(
-                    SqlProbeAttempt(
-                        level=level,
-                        request=task_no,
-                        outcome="hit",
-                        detail=f"{len(scripts)} 条脚本",
-                    )
-                )
-                result.sql_scripts.extend(scripts)
-                return True
-            result.sql_probe_chain.append(
-                SqlProbeAttempt(level=level, request=task_no, outcome="empty")
-            )
-            return False
-
+        prober = _SqlProber(self, result)
         fault_no = sql_task_no_override or str(result.task_id)
+        hit = await self._run_sql_fallback_chain(prober, fault_no, task_data, result)
+        prober.fill_skipped_levels(hit)
+        self._finalize_sql_evidence(result)
+
+    async def _run_sql_fallback_chain(
+        self,
+        prober: "_SqlProber",
+        fault_no: str,
+        task_data: TaskInfo,
+        result: PipelineResult,
+    ) -> bool:
+        """三级回退链：①故障单号 → ②引入单号 → ③主从单关系（命中即止）。"""
         introduce_no = (task_data.introduce_task_no or "").strip()
+        hit = await prober.probe("fault", fault_no)
+        if hit:
+            return True
+        hit = await prober.try_introduce_level(introduce_no, fault_no)
+        if hit:
+            return True
+        return await self._probe_relationship_level(fault_no, introduce_no, result, prober.probe)
 
-        hit = await _probe("fault", fault_no)
-
-        if not hit:
-            if introduce_no and introduce_no != fault_no:
-                hit = await _probe("introduce", introduce_no)
-            else:
-                result.sql_probe_chain.append(
-                    SqlProbeAttempt(level="introduce", request="", outcome="skipped")
-                )
-                # 走查确认轮修复：skipped 也计入已处理级，防命中补痕循环重复追加
-                probed_levels.add("introduce")
-
-        if not hit:
-            hit = await self._probe_relationship_level(fault_no, introduce_no, result, _probe)
-
-        # 命中即止：为跳过的后续级补 skipped 留痕（顺序 = 探查顺序，审计可辨）
-        for level in ("introduce", "relationship"):
-            if hit and level not in probed_levels:
-                result.sql_probe_chain.append(
-                    SqlProbeAttempt(level=level, request="", outcome="skipped")
-                )
-
+    @staticmethod
+    def _finalize_sql_evidence(result: PipelineResult) -> None:
+        """有脚本才解析摘要；无脚本时 summary 保持 None（由阶段状态标 no_material）。"""
         if not result.sql_scripts:
             return
         result.sql_change_summary = parse_sql_scripts(result.sql_scripts)
+
+    def _record_relationship_error(
+        self, fault_no: str, result: PipelineResult, error: Exception
+    ) -> None:
+        """第③级查询异常：留痕 + 登记降级，返回 False 由调用方接管（不冒泡）。"""
+        logger.bind(
+            task_id=result.task_id, stage="sql_evidence", exception_type=type(error).__name__
+        ).warning("主从单关系查询异常 | 单号 {} | 见 probe_chain", fault_no)
+        result.sql_probe_chain.append(
+            SqlProbeAttempt(
+                level="relationship",
+                request=fault_no,
+                outcome="error",
+                detail=type(error).__name__,
+            )
+        )
+        result.degradations.append(
+            DegradationNote(
+                step="sql_evidence.relationship",
+                reason="主从单关系查询异常（异常类别见 sql_probe_chain）",
+                impact="数据库模型变更类证据缺失（回退链第③级不可用）",
+            )
+        )
+
+    @staticmethod
+    def _related_task_list(item: dict[str, Any]) -> list[Any]:
+        """取一项的 `relatedTaskList`；缺失/null 时给空列表。"""
+        return item.get("relatedTaskList") or []
+
+    @staticmethod
+    def _related_no_of(related: dict[str, Any]) -> str:
+        """取一条关联记录的 `apiTask.taskNo`（strip；缺失/空 ⇒ 空串）。"""
+        api_task = related.get("apiTask") or {}
+        return str(api_task.get("taskNo") or "").strip()
+
+    @classmethod
+    def _iter_related_nos(cls, trunk_items: list[dict[str, Any]]) -> Iterator[str]:
+        """逐个产出主从单响应里出现的关联单号（已 strip，可能为空串）。"""
+        for item in trunk_items:
+            for related in cls._related_task_list(item):
+                yield cls._related_no_of(related)
+
+    @classmethod
+    def _collect_related_nos(cls, trunk_items: list[dict[str, Any]], seen: set[str]) -> list[str]:
+        """从主从单响应里提取**去重且未见过的**关联单号（保持出现顺序）。
+
+        `seen` 会被**就地更新**（与旧实现一致）：调用方传入的集合拿回去即含新收集的单号。
+        """
+        related_nos: list[str] = []
+        for related_no in cls._iter_related_nos(trunk_items):
+            if cls._is_new_no(related_no, seen):
+                related_nos.append(related_no)
+        return related_nos
+
+    @staticmethod
+    def _is_new_no(related_no: str, seen: set[str]) -> bool:
+        """非空且未见过 ⇒ 记为已见并返回 True（就地更新 `seen`）。"""
+        if not related_no:
+            return False
+        if related_no in seen:
+            return False
+        seen.add(related_no)
+        return True
+
+    async def _fetch_trunk_items(self, fault_no: str, result: PipelineResult) -> list[Any] | None:
+        """取主从单关系；异常时留痕并返回 None（表示"第③级不可用"）。"""
+        try:
+            return await self._get_api_client().get_main_trunk_tasks(fault_no)
+        except Exception as error:  # noqa: BLE001 只记类别不透传消息
+            self._record_relationship_error(fault_no, result, error)
+            return None
 
     async def _probe_relationship_level(
         self,
@@ -765,37 +1000,10 @@ class AnalysisPipeline:
         _probe: Callable[[str, str], Any],
     ) -> bool:
         """回退链第③级：主从单关系解析（走查修复 tech-R2：异常与 _probe 同构降级）。"""
-        try:
-            trunk_items = await self._get_api_client().get_main_trunk_tasks(fault_no)
-        except Exception as error:  # noqa: BLE001 只记类别不透传消息
-            logger.bind(
-                task_id=result.task_id, stage="sql_evidence", exception_type=type(error).__name__
-            ).warning("主从单关系查询异常 | 单号 {} | 见 probe_chain", fault_no)
-            result.sql_probe_chain.append(
-                SqlProbeAttempt(
-                    level="relationship",
-                    request=fault_no,
-                    outcome="error",
-                    detail=type(error).__name__,
-                )
-            )
-            result.degradations.append(
-                DegradationNote(
-                    step="sql_evidence.relationship",
-                    reason="主从单关系查询异常（异常类别见 sql_probe_chain）",
-                    impact="数据库模型变更类证据缺失（回退链第③级不可用）",
-                )
-            )
+        trunk_items = await self._fetch_trunk_items(fault_no, result)
+        if trunk_items is None:
             return False
-        related_nos: list[str] = []
-        seen = {fault_no, introduce_no}
-        for item in trunk_items:
-            for related in item.get("relatedTaskList") or []:
-                api_task = related.get("apiTask") or {}
-                related_no = str(api_task.get("taskNo") or "").strip()
-                if related_no and related_no not in seen:
-                    seen.add(related_no)
-                    related_nos.append(related_no)
+        related_nos = self._collect_related_nos(trunk_items, {fault_no, introduce_no})
         if not related_nos:
             result.sql_probe_chain.append(
                 SqlProbeAttempt(level="relationship", request=fault_no, outcome="empty")
@@ -805,6 +1013,36 @@ class AnalysisPipeline:
             if await _probe("relationship", related_no):
                 return True
         return False
+
+    @staticmethod
+    def _review_stage_outcome(
+        *,
+        has_material: bool,
+        produced: Any,
+        before: int,
+        result: PipelineResult,
+    ) -> str:
+        """复审阶段跑完后的状态映射（结论域与违规域共用，两域口径必须对称）。
+
+        - 没有素材（无结论 / 无初筛候选）⇒ no_material
+        - 复审器未启用/无凭据（产物 None）⇒ degraded
+        - 否则按 degradations 增量：新增即 degraded，否则 success
+        """
+        if not has_material:
+            return STAGE_NO_MATERIAL
+        if produced is None:
+            return STAGE_DEGRADED
+        return STAGE_DEGRADED if len(result.degradations) > before else STAGE_SUCCESS
+
+    def _log_review_failure(self, result: PipelineResult, domain: str, error: Exception) -> str:
+        """复审异常：只记类别（不透传消息）+ 返回 failed（局部捕获不冒泡）。"""
+        stage = f"{STAGE_DELPHI_REVIEW}.{domain}"
+        logger.bind(
+            task_id=result.task_id,
+            stage=stage,
+            exception_type=type(error).__name__,
+        ).warning("Aux stage failed | stage={}", stage)
+        return STAGE_FAILED
 
     async def _run_conclusion_review_stage(
         self, task_data: TaskInfo, result: PipelineResult
@@ -823,17 +1061,13 @@ class AnalysisPipeline:
         try:
             await self._review_conclusions_with_delphi(task_data, result)
         except Exception as error:  # noqa: BLE001 可选降级：复审缺席只记 failed，产物照出由 stage_status 说话
-            logger.bind(
-                task_id=result.task_id,
-                stage=f"{STAGE_DELPHI_REVIEW}.conclusions",
-                exception_type=type(error).__name__,
-            ).warning("Aux stage failed | stage={}", f"{STAGE_DELPHI_REVIEW}.conclusions")
-            return STAGE_FAILED
-        if not has_conclusions:
-            return STAGE_NO_MATERIAL
-        if result.conclusion_review is None:
-            return STAGE_DEGRADED
-        return STAGE_DEGRADED if len(result.degradations) > before else STAGE_SUCCESS
+            return self._log_review_failure(result, "conclusions", error)
+        return self._review_stage_outcome(
+            has_material=has_conclusions,
+            produced=result.conclusion_review,
+            before=before,
+            result=result,
+        )
 
     async def _run_violation_review_stage(self, task_data: TaskInfo, result: PipelineResult) -> str:
         """违规域 Delphi 复审的阶段状态（#26 REQ-3）。取值映射与结论域对称：
@@ -846,17 +1080,13 @@ class AnalysisPipeline:
         try:
             await self._review_violations_with_delphi(task_data, result)
         except Exception as error:  # noqa: BLE001 可选降级：复审缺席只记 failed，产物照出由 stage_status 说话
-            logger.bind(
-                task_id=result.task_id,
-                stage=f"{STAGE_DELPHI_REVIEW}.violations",
-                exception_type=type(error).__name__,
-            ).warning("Aux stage failed | stage={}", f"{STAGE_DELPHI_REVIEW}.violations")
-            return STAGE_FAILED
-        if not has_candidates:
-            return STAGE_NO_MATERIAL
-        if result.delphi_review is None:
-            return STAGE_DEGRADED
-        return STAGE_DEGRADED if len(result.degradations) > before else STAGE_SUCCESS
+            return self._log_review_failure(result, "violations", error)
+        return self._review_stage_outcome(
+            has_material=has_candidates,
+            produced=result.delphi_review,
+            before=before,
+            result=result,
+        )
 
     async def _fetch_task_data(self, task_id: int) -> TaskInfo | None:
         """Fetch task data from API or cache."""
@@ -921,6 +1151,53 @@ class AnalysisPipeline:
             task_data, preprocessed, degradations
         )
 
+    async def _run_labeling(
+        self, task_dict: dict[str, Any], preprocessed: ProcessedTask, result: PipelineResult
+    ) -> None:
+        """标签生成（可配置开关）。"""
+        if not self._pipeline_config.generate_labels:
+            return
+        result.labels = await self._generate_labels(task_dict, preprocessed)
+
+    async def _run_root_cause_chain(
+        self,
+        task_dict: dict[str, Any],
+        preprocessed: ProcessedTask,
+        result: PipelineResult,
+        introduce_diff: str,
+        incident_context: dict[str, Any] | None,
+    ) -> None:
+        """普通根因 → 深度根因（两条链各自可配开关，深度链依赖普通链的结论）。"""
+        if self._pipeline_config.analyze_root_cause:
+            result.root_causes = await self._analyze_root_cause(
+                task_dict,
+                preprocessed,
+                introduce_task_diff=introduce_diff,
+                incident_context=incident_context,
+            )
+        await self._run_deep_root_cause(task_dict, result, introduce_diff, incident_context)
+
+    async def _run_deep_root_cause(
+        self,
+        task_dict: dict[str, Any],
+        result: PipelineResult,
+        introduce_diff: str,
+        incident_context: dict[str, Any] | None,
+    ) -> None:
+        """深度根因（可配开关）：传入普通根因结论作为事实锚点。
+
+        锚点存在的理由：基于代码 diff，防止深度链路仅凭描述文本脑补机制概念。
+        """
+        if not self._pipeline_config.analyze_root_cause_deep:
+            return
+        result.deep_root_causes = await self._analyze_root_cause_deep(
+            task_dict,
+            prior_root_causes=result.root_causes,
+            introduce_task_diff=introduce_diff,
+            incident_context=incident_context,
+            degradations=result.degradations,
+        )
+
     async def _analyze_with_llm(
         self,
         task_data: TaskInfo,
@@ -929,42 +1206,26 @@ class AnalysisPipeline:
         incident_context: dict[str, Any] | None = None,
     ) -> None:
         """Perform LLM-based analysis if configured."""
-        if self._pipeline_config.use_llm:
-            task_dict = task_data.model_dump()
-            # #51：脚本证据段注入 segments（R-8 注入点 = build_segment_details），
-            # reasoning 与 labeling 两条 prompt 链路经同一份 segments 吃到；
-            # sql_scripts 为空（含取数失败/全空）时为空串 → 不注入空段。
-            self._inject_sql_evidence_segment(preprocessed, result)
-            # 引入单 diff 拉取一次，普通/深度两条根因链路共用
-            # （无引入单号、API 不可用或拉取失败时为空串，不阻断主流程）
-            introduce_diff = await self._fetch_introduce_task_diff(task_dict)
+        if not self._pipeline_config.use_llm:
+            return
+        task_dict = task_data.model_dump()
+        # #51：脚本证据段注入 segments（R-8 注入点 = build_segment_details），
+        # reasoning 与 labeling 两条 prompt 链路经同一份 segments 吃到；
+        # sql_scripts 为空（含取数失败/全空）时为空串 → 不注入空段。
+        self._inject_sql_evidence_segment(preprocessed, result)
+        # 引入单 diff 拉取一次，普通/深度两条根因链路共用
+        # （无引入单号、API 不可用或拉取失败时为空串，不阻断主流程）
+        introduce_diff = await self._fetch_introduce_task_diff(task_dict)
 
-            if self._pipeline_config.generate_labels:
-                result.labels = await self._generate_labels(task_dict, preprocessed)
+        await self._run_labeling(task_dict, preprocessed, result)
 
-            # 重复单结论复用：识别命中即跳过根因 LLM 链路（结论与复审状态
-            # 整体取自主单，保证重复单复盘结论一致）
-            if await self._try_reuse_related_conclusion(task_dict, result):
-                return
-
-            if self._pipeline_config.analyze_root_cause:
-                result.root_causes = await self._analyze_root_cause(
-                    task_dict,
-                    preprocessed,
-                    introduce_task_diff=introduce_diff,
-                    incident_context=incident_context,
-                )
-
-            if self._pipeline_config.analyze_root_cause_deep:
-                # 传入普通根因结论作为深度分析的事实锚点（基于代码 diff，
-                # 防止深度链路仅凭描述文本脑补机制概念）
-                result.deep_root_causes = await self._analyze_root_cause_deep(
-                    task_dict,
-                    prior_root_causes=result.root_causes,
-                    introduce_task_diff=introduce_diff,
-                    incident_context=incident_context,
-                    degradations=result.degradations,
-                )
+        # 重复单结论复用：识别命中即跳过根因 LLM 链路（结论与复审状态
+        # 整体取自主单，保证重复单复盘结论一致）
+        if await self._try_reuse_related_conclusion(task_dict, result):
+            return
+        await self._run_root_cause_chain(
+            task_dict, preprocessed, result, introduce_diff, incident_context
+        )
 
     def _sql_evidence_text(self, result: PipelineResult) -> str:
         """组装数据库脚本证据段文本（#51；空 = 无脚本证据，不注入）。
@@ -1026,6 +1287,37 @@ class AnalysisPipeline:
             result.deep_root_causes = reused["deep_root_causes"]
         return True
 
+    async def _llm_diff_analysis(
+        self, commits_data: Any, handler: Any, result: PipelineResult
+    ) -> str:
+        """LLM 语义分析（异步）：仅当启用 LLM 且**有原始 diff** 时执行。
+
+        门槛**与初筛分开**（#29）：LLM 看的是原始 diff（含删除行），它要区分
+        "删除代码"与"移入条件分支"；初筛看的是新增行（见 `_merge_violations`）。
+        两者曾共用 `all_diff_content`，于是"删除引入的故障"从未被 LLM 看过一眼。
+        """
+        if not self._pipeline_config.use_llm:
+            return ""
+        if not handler.has_raw_diff(commits_data):
+            return ""
+        return await self._llm_analyze_code_diff(commits_data, result.degradations)
+
+    def _merge_violations(
+        self, all_diff_content: str, task_data: TaskInfo, result: PipelineResult
+    ) -> None:
+        """Java 规范违规检测结果并入 `result.violations`（仅在有新增行时才跑）。
+
+        ⚠️ `result.violations = []` 之后又读 `existing = result.violations` 恒为 `[]`，
+        这是**既有行为**（等价改造不顺手改语义）；保留原样并在测试变更时再评估。
+        """
+        if not all_diff_content:
+            return
+        violation_violations = self._detect_violations(all_diff_content, task_data)
+        result.violations = []
+        if violation_violations:
+            existing = result.violations or []
+            result.violations = existing + violation_violations
+
     async def _analyze_code_changes(self, task_data: TaskInfo, result: PipelineResult) -> None:
         """分析代码变更（diff分析、模式检测、规范检查、LLM语义分析）。
 
@@ -1048,24 +1340,9 @@ class AnalysisPipeline:
         # 混入违规检测会把它们误判为本次引入（见 11964851 误报）
         all_diff_content = handler.collect_diff_content(task_data)
 
-        # 异步LLM代码分析（解决同步方法中无法await的问题）
-        # 门槛**与初筛分开**（#29）：LLM 看的是原始 diff（含删除行），它要区分
-        # "删除代码"与"移入条件分支"；初筛看的是新增行（见下方 `if all_diff_content:`）。
-        # 两者曾共用 `all_diff_content`，于是"删除引入的故障"从未被 LLM 看过一眼。
-        llm_analysis = ""
-        if self._pipeline_config.use_llm and handler.has_raw_diff(commits_data):
-            llm_analysis = await self._llm_analyze_code_diff(commits_data, result.degradations)
-
+        llm_analysis = await self._llm_diff_analysis(commits_data, handler, result)
         result.code_change_analysis = handler.build_analysis(commits_data, llm_analysis)
-
-        # 使用ViolationDetector进行Java规范违规检测
-        if all_diff_content:
-            violation_violations = self._detect_violations(all_diff_content, task_data)
-            result.violations = []
-            if violation_violations:
-                # 合并到result.violations
-                existing = result.violations or []
-                result.violations = existing + violation_violations
+        self._merge_violations(all_diff_content, task_data, result)
 
     def _check_and_generate_report(
         self, task_data: TaskInfo, _preprocessed: Any, result: PipelineResult
@@ -1170,6 +1447,17 @@ class AnalysisPipeline:
             self._delphi_reviewer = reviewer
         return self._delphi_reviewer
 
+    def _conclusions_for_review(self, result: PipelineResult) -> list[Any]:
+        """可以送去复审判的结论；返回空列表即"跳过复审"。
+
+        两条例外都在这里判：
+        - 结论复用自主单（reused_from 审计在案）⇒ 复审状态一并继承，不重复消耗配额；
+        - 没有结论 ⇒ 无材料可审。
+        """
+        if (result.conclusion_review or {}).get("reused_from"):
+            return []
+        return result.root_causes or []
+
     async def _review_conclusions_with_delphi(
         self, task_data: TaskInfo, result: PipelineResult
     ) -> None:
@@ -1178,11 +1466,7 @@ class AnalysisPipeline:
         本方法保留的是三条编排判断：复用自主单的结论其复审状态已一并继承、
         没有结论就不必建复审器、裁决结果写回哪两个字段。
         """
-        if (result.conclusion_review or {}).get("reused_from"):
-            # 结论复用自主单（reused_from 审计在案），复审状态一并继承，
-            # 不重复消耗复审配额
-            return
-        conclusions = result.root_causes or []
+        conclusions = self._conclusions_for_review(result)
         if not conclusions:
             return
         outcome = await self._get_review_handler().review_conclusions(
@@ -1240,6 +1524,41 @@ class AnalysisPipeline:
             code_change_analysis=result.code_change_analysis,
         )
 
+    @staticmethod
+    def _sql_summary_payload(result: PipelineResult) -> dict[str, Any] | None:
+        """sql_change_summary 转 JSON 安全 dict（缺失时 None）。
+
+        #73：把数据库脚本证据摘要喂给改进建议生成器——性能/数据库类
+        根因据此落到具体索引/SQL 动作，而非"代码审查+静态分析"错配。
+
+        ⚠️ 旧实现写的是 `if result.sql_change_summary`（真值判），这里用 `is None`：
+        两者等价的前提是 `SqlChangeSummary`（pydantic BaseModel）未定义
+        `__bool__`/`__len__`，任何实例恒为真值——**改那个模型时要回来看这一行**。
+        """
+        if result.sql_change_summary is None:
+            return None
+        return result.sql_change_summary.model_dump(mode="json")
+
+    @staticmethod
+    def _list_or_empty(value: Any) -> list[Any]:
+        """None/假值 → 空列表，否则原值（`x or []` 的命名版，便于在一处统一口径）。"""
+        return value or []
+
+    def _improvement_inputs(self, result: PipelineResult) -> dict[str, Any]:
+        """组装 `regenerate_improvements` 的入参（空值统一回落为空容器）。"""
+        deep = result.deep_root_causes or {}
+        return {
+            "root_causes": self._list_or_empty(result.root_causes),
+            "violations": self._list_or_empty(result.violations),
+            # 证据驱动分类（修复核心）：标准匹配 / 标签环节 / 违规 决定类目，
+            # 彻底替代对 root_causes[].cause_type 的关键词扫描。
+            "standard_matches": self._list_or_empty(result.standard_matches),
+            "labels": self._list_or_empty(result.labels),
+            "sql_change_summary": self._sql_summary_payload(result),
+            # LLM 主驱动措辞（缺省/离线走证据模板兜底）
+            "actionable_improvements": self._list_or_empty(deep.get("actionable_improvements")),
+        }
+
     def _generate_improvements(self, result: PipelineResult) -> None:
         """基于当前复盘结论与违规项生成改进建议（GAP G4）。
 
@@ -1251,27 +1570,7 @@ class AnalysisPipeline:
             return
         # 在线增强（DR-002/DR-003）：deep_root_causes 携带 LLM 证据化改进项，
         # 校验通过则作为措施措辞（LLM 主驱动），类目仍由下方标准/标签证据推导。
-        deep = result.deep_root_causes or {}
-        actionable_improvements = deep.get("actionable_improvements") or []
-        result.improvements = regenerate_improvements(
-            {
-                "root_causes": result.root_causes or [],
-                "violations": result.violations or [],
-                # 证据驱动分类（修复核心）：标准匹配 / 标签环节 / 违规 决定类目，
-                # 彻底替代对 root_causes[].cause_type 的关键词扫描。
-                "standard_matches": result.standard_matches or [],
-                "labels": result.labels or [],
-                # #73：把数据库脚本证据摘要喂给改进建议生成器——性能/数据库类
-                # 根因据此落到具体索引/SQL 动作，而非"代码审查+静态分析"错配。
-                "sql_change_summary": (
-                    result.sql_change_summary.model_dump(mode="json")
-                    if result.sql_change_summary
-                    else None
-                ),
-                # LLM 主驱动措辞（缺省/离线走证据模板兜底）
-                "actionable_improvements": actionable_improvements,
-            }
-        )
+        result.improvements = regenerate_improvements(self._improvement_inputs(result))
 
     def _get_standards_matcher(self) -> StandardsMatcher:
         """Get or create StandardsMatcher（复用embedding与LLM配置）。"""
@@ -1331,21 +1630,10 @@ class AnalysisPipeline:
 
         向量化留在本方法：实现已在 `src/embedding/generator.py`，这里只有 1 行调用。
         """
-        import asyncio
-
         # #12：与 run_single 同一规则——外层已绑定就继承，否则本次聚类执行新建一个 id，
         # 取数/向量化/分簇/标签各步的日志（含 handler 与 embedding 模块内部）都归到它下面。
         with use_correlation_id():
-            semaphore = asyncio.Semaphore(self._pipeline_config.max_concurrency)
-
-            async def fetch_with_limit(task_id: int) -> TaskInfo | None:
-                async with semaphore:
-                    return await self._fetch_task(task_id)
-
-            fetch_tasks = [fetch_with_limit(task_id) for task_id in task_ids]
-            fetched = await asyncio.gather(*fetch_tasks)
-            tasks_data: list[TaskInfo] = [t for t in fetched if t is not None]
-
+            tasks_data = await self._fetch_with_limit(task_ids)
             if not tasks_data:
                 return {"error": "No tasks to cluster", "missing_tasks": task_ids}
 
@@ -1360,13 +1648,9 @@ class AnalysisPipeline:
             embeddings = await embedding_gen.embed_batch(texts)
 
             labels_list = self._get_cluster_handler().assign_clusters(embeddings)
-
-            # G2: 为每个非噪声簇生成语义标签（需 LLM；无 LLM 时跳过）
-            cluster_labels: dict[int, str] = {}
-            if self._pipeline_config.use_llm and self._pipeline_config.generate_labels:
-                cluster_labels = await self._generate_cluster_labels(
-                    tasks_data, processed_tasks, labels_list
-                )
+            cluster_labels = await self._maybe_generate_cluster_labels(
+                tasks_data, processed_tasks, labels_list
+            )
 
             # G18: 噪声点（cluster_id=-1）在结果里单独列出，供下游逐单根因分析
             return self._get_cluster_handler().build_result(
@@ -1378,6 +1662,32 @@ class AnalysisPipeline:
                 cluster_labels=cluster_labels,
                 has_code_data=has_code_data,
             )
+
+    async def _fetch_with_limit(self, task_ids: list[int]) -> list[TaskInfo]:
+        """按 `max_concurrency` 限并发取数，丢弃取不到的（None）条目。"""
+        import asyncio
+
+        semaphore = asyncio.Semaphore(self._pipeline_config.max_concurrency)
+
+        async def fetch_with_limit(task_id: int) -> TaskInfo | None:
+            async with semaphore:
+                return await self._fetch_task(task_id)
+
+        fetched = await asyncio.gather(*(fetch_with_limit(tid) for tid in task_ids))
+        return [task for task in fetched if task is not None]
+
+    async def _maybe_generate_cluster_labels(
+        self,
+        tasks_data: list[TaskInfo],
+        processed_tasks: list[Any],
+        labels_list: list[int],
+    ) -> dict[int, str]:
+        """G2: 为每个非噪声簇生成语义标签（需 LLM；无 LLM 或配置关闭时跳过）。"""
+        if not self._pipeline_config.use_llm:
+            return {}
+        if not self._pipeline_config.generate_labels:
+            return {}
+        return await self._generate_cluster_labels(tasks_data, processed_tasks, labels_list)
 
     async def _generate_cluster_labels(
         self,
