@@ -4,6 +4,68 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.26] - 2026-10-24
+
+### refactor: `src/api/file_parsers.py` 7 个超标函数全部降到 CCN ≤ 5
+
+| 原函数 | 原 CCN | 拆分后的职责划分 |
+|---|---|---|
+| `parse_review_file` | 29 | `_ensure_within_limits` / `_try_template_b` / `_try_template_a` / `_try_column_mapping` |
+| `_parse_template_b` | 18 | `_column_plan` / `_iter_id_rows` / `_apply_row_meta` / `_apply_row_extra` |
+| `_supplement_from_incident_sheet` | 13 | `_locate_two_columns` / `_row_issue_pair` |
+| `_load_sheet_matrices` | 10 | `_sheet_matrix` / `_fill_merged_cell` |
+| `_locate_header` | 8 | `_header_cells` / `_looks_like_header`（`_header_cells` 同时供 column_mapping 兜底复用） |
+| `_coerce_task_id` | 6 | `_positive_or_none` |
+| `_find_id_column` | 6 | `_find_exact_column` / `_find_fuzzy_column` / `_matches_fuzzy_keyword` + 两个 `Final` 词典常量 |
+
+### 这一批的主线是"同一形状在三个地方重复"
+
+**越界读单元格**这个形状原来手写了 5 遍：
+
+```python
+row[col] if col < len(row) else None          # 取值
+issue_cell is None or not str(issue_cell).strip()   # 判非空
+```
+
+现在统一成 `_cell(row, index)`（下标 None 或越界都返回 None）和
+`_cell_text(row, index)`（把"非空文本"一步到位）。这两个函数顺带把
+`_supplement_from_incident_sheet` 和 `_parse_template_b` 的 CCN 各砍掉 3 点。
+
+**表头 → 字典**这个形状也写了 2 遍（`_locate_header` 内部 + column_mapping 兜底），
+归口到 `_header_cells`。两处原本是逐字相同的推导式，正是"复制的代码会各自漂移"的典型位置。
+
+**主表挑选的三级优先级**原本是 `next(...)` 套 `next(...)` 套 `next(...)` 的一行嵌套，
+读起来要逆着括号爬。现在拍平成 `_is_full_main_sheet` / `_is_non_issue_map` 两个谓词 +
+`_first_where(candidates, keep)`，三级优先级在文档串里就能逐条对照：
+①不是 issue_map 且含 Issue No ②第一个不是 issue_map 的 ③第一个候选。
+
+### 保留了原样的两处刻意写法
+
+- **两个 `assert ... is not None`**（`_parse_template_b` / `_parse_template_a` 的列下标）
+  一处没动。它们是"调用方已经保证过"的内部断言，改成 `if ... return` 会让
+  "不该发生的分支"变成静默空结果 —— 宁可炸。
+- **`_parse_mapped_sheet` 的 `issue_mapped and issue_mapped in header.values()`**
+  保持"先判真值再判成员"的短路顺序：`issue_mapped` 可能是空串，
+  空串语义上等于"没给映射"，不能改成 `is not None`。
+
+### 等价性举证
+
+39 条用例，`Compare-Object` 逐字节一致（`git stash` 前后对跑）。
+因为这一批全是**文件格式探测**逻辑，用例全部用**真实 .xlsx 文件**驱动
+（`openpyxl` 现建现删），而不是直接调内部函数 —— 直接调内部函数会绕过
+"三层探测谁先命中"这个真正被改的决策：
+
+- 模板 A 10 种（单列/taskNo/TaskId/中文模糊/id 模糊/任务模糊/表头不在首行/
+  小数被跳/0 与负数被跳/多 sheet 首个胜/跳过"汇总"sheet）
+- 模板 B 11 种（主表+issue_map、全小写表头、只有 issue_map、urId 无 Issue No、
+  元数据键提取、issue_map 补充、issue_map 缺列、坏 urId 跳行、重复 urId 首个胜、
+  优先完整主表、主表早于 issue_map）
+- 合并单元格 3 种（填充生效、区域越界、模板 A 的合并单号格）
+- column_mapping 5 种（模板 A 语义、带 Issue No、缺 urId 映射键、映射名不存在、
+  只映射 Issue No）
+- 异常路径 7 种（无法识别、空 sheet、行超限、列超限、边界内通过、
+  坏 zip 转 UnrecognizedFormatError、文件不存在）
+
 ## [0.10.25] - 2026-10-24
 
 ### refactor: `src/api/job_runner.py` 9 个超标函数全部降到 CCN ≤ 5
