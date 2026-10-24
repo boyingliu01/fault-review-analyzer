@@ -9,23 +9,23 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **20** |
-| 涉及文件 | **11** |
+| 超标函数（CCN > 5） | **14** |
+| 涉及文件 | **9** |
 | `src/` | **0（已清零）** |
-| `scripts/` | 20 个函数 / 11 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 0 / 11 |
+| `scripts/` | 14 个函数 / 9 个文件（**全部无测试**，按用户裁决留到最后） |
+| 有测试保护的文件 | 0 / 9 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **104 个文件**（76 个源文件 + 1 个测试文件 +
-> 18 个 `scripts/` 脚本，共 341 个函数归零）。**`src/` 从约 200 个降到 0，完成度 100%。**
-> 累计超额量从 417 降到 **66**（消掉 84%）。
+> 起点是 331 个函数 / 112 个文件。已清零 **106 个文件**（76 个源文件 + 1 个测试文件 +
+> 20 个 `scripts/` 脚本，共 348 个函数归零）。**`src/` 从约 200 个降到 0，完成度 100%。**
+> 累计超额量从 417 降到 **45**（消掉 89%）。
 
 ### 下一步目标（`scripts/`，按超额总量 Σ(CCN−5) 降序）
 
 | 文件 | 函数数 | 最大 CCN | 超额 |
 |---|---|---|---|
-| `scripts/reanalyze_with_images.py` | 3 | 13 | 13 |
-| `scripts/fetch_standards_online.py` | 3 | 9 | 9 |
 | `scripts/run_sample_analysis.py` | 2 | 10 | 10 |
+| `scripts/generate_image_evidence.py` | 2 | 10 | 10 |
+| `scripts/rerun_deep_analysis.py` | 2 | 9 | 9 |
 
 > ✅ 2026-10-25 批次 34：**两个最大的脚本清零**（6→0、7→0，共 13 个函数），
 > 超额量 183 消掉。`generate_client_report.py` 的最大 CCN 从 **51** 降到无超标，
@@ -262,6 +262,45 @@
 | 2026-10-25 | P2-a(40) | `scripts/run_single_verify.py` 1 函数（**18**/65 行）+ `scripts/run_delphi_review.py` 2 函数（**16**、8）→ **全 0**；前者全假件对跑 15 种 PipelineResult 组合共 173 行逐位一致（含"error 非空时只打表头、一个数据段都不打"这条 return 语义），后者全假件对跑 compute_violations 7 种分支 + run 10 种场景共 118 行逐位一致（含落盘 progress 的 delphi_review 结构逐字段比对）；超标函数 33 → **30**，文件 17 → **16**，超额量消掉 14 |
 | 2026-10-25 | P2-a(41-42) | `scripts/rerun_violations.py` 3 函数（**15**、10、6）+ `scripts/restore_revoked_for_rerun.py` 1 函数（**15**）+ `scripts/generate_report.py` 3 函数（**13**、9、9）→ **全 0**；分别对跑：真实 181 progress + 伪造缓存命中 43 行、合成目录 13×5 形态 88 行、真实 181 progress **2780 行**（含 xlsx 逐单元格样式比对 + 空数据边界）；超标函数 30 → **23**，文件 16 → **13**，超额量消掉 42 |
 | 2026-10-25 | P2-a(43) | `scripts/verify_delivery.py` 2 函数（**13**、10）+ `scripts/check_secret_tool_consistency.py` 1 函数（**15**）→ **全 0**；前者 122 行逐位一致（11 种 `--check` 分支含空扫描假绿 + 10 种 A1–A6 判定组合），后者 **711 行**逐位一致（`pin×installed×baseline` 全 64 组合 + exe 缺失 + quiet）；超标函数 23 → **20**，文件 13 → **11**，超额量消掉 23。**同时记账一处既有缺陷**：`verify_delivery.py` 真实运行本来就在红（`build_delivery_tree` 报 45 条"未知真实单号"，`CHANGELOG.md` 与 `data/standards/online-source/docs/106581.md` 里的单号不在 `TICKET_MAP`），与本批无关，已登记待办
+| 2026-10-25 | P2-a(44) | `scripts/reanalyze_with_images.py` 3 函数（**13**、7、7）+ `scripts/fetch_standards_online.py` 3 函数（9、8、7）→ **全 0**；前者 219 行逐位一致（13 种 JSON 解析输入 + 14 种单篇场景 + 7 种 main 场景），后者 130 行逐位一致（9 种令牌输入 + 4 组树 + 6 种拉取场景）；超标函数 20 → **14**，文件 11 → **9**，超额量消掉 21
+
+### 经验：带时间戳的产物，对跑时每个场景必须用干净目录
+
+`reanalyze_with_images.py` 覆盖前会把当前 progress 备份成
+`reanalysis_backup/progress_{urid}_{%Y%m%d_%H%M%S}.json`。我的脚手架让
+`reanalyze_one` 的多组场景和 `main` 的多组场景**共用同一个 output 目录**，
+于是 `progress_8` 被重分析了两次，两次备份文件名精确到秒完全相同，**后写的覆盖了前写的**。
+
+结果 OLD 和 NEW 的备份目录内容不一样，看起来像"行为变了"。实际与代码无关。
+
+⇒ 两条纪律：
+1. **每个场景一个干净目录**（`copytree` 到 `work/<场景名>`），不要共用。
+2. 写这类脚手架时，先问"我的产物里有没有 `datetime.now()`"——有的话，目录隔离是必须的，
+   不是可选的。
+
+### 经验：`elapsed_sec` 之类墙钟字段必须归一化，且要注意 `repr()` 会转义引号
+
+`main` 的批量汇总写到 `reanalysis_<ts>.json`，里面有 `"elapsed_sec": time.time() - start`。
+它每次跑都不同，必须归一化掉。
+
+第一版正则 `r'"elapsed_sec": [0-9.e-]+'` 没匹配上——因为对跑脚本用 `repr()` 把内容
+打出来，里面的引号变成了 `\"`。改成 `r"elapsed_sec[^:]*: [0-9.e+-]+"` 才稳定。
+
+⇒ **对跑输出经过 `repr()` / `json.dumps` 时，所有正则都要考虑引号转义。**
+
+### 经验：不要照着 `x.get("data") or {}` 里的 `{}` 去推原始类型
+
+`fetch_standards_online.main` 里 `tree = http_get(...).get("data") or {}`，
+然后 `walk(tree, [], docs)` 直接 `for n in nodes`。我照着那个 `or {}` 造了
+`{"children": [...]}` 的 dict，结果 `for n in tree` 遍历出的是**键名字符串**，
+`n.get("type")` 当场 `AttributeError`。
+
+真相：`.get("data")` 返回的是**节点数组（list）**，`or {}` 只是防御性空默认值
+（空 dict 迭代也是空，与空 list 行为一致，所以原作者没写 `or []`）。
+
+⇒ 造数据前先确认**原始结构**；`or {}` / `or []` 里的默认值常常只是"随便一个空值"，
+不代表真实类型。
+
 
 ### 经验：基线跑不通时，等价性不能拿"运行成功"当锚点
 

@@ -4,6 +4,64 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.52] - 2026-10-25
+
+### Changed — `scripts/` 技术债清理（批次 44）：两个脚本 CCN 归零
+
+| 文件 | 原超标函数 | 超额 | 拆分方式 |
+|------|-----------|------|----------|
+| `reanalyze_with_images.py` | 3（`main` **13**、`_parse_llm_json` 7、`reanalyze_one` 7） | 13 | `_parse_llm_json` 拆 `_strip_fence`/`_strip_fence_lines`；`reanalyze_one` 拆 `_load_inputs`/`_build_prompt`/`_ask_llm`/`_save_merged`；`main` 拆 `_urids_with_evidence`/`_resolve_urids`/`_run_all`/`_write_batch_summary` |
+| `fetch_standards_online.py` | 3（`main` 9、`walk` 8、`_load_token` 7） | 9 | `_load_token` 拆 `_token_from_env`/`_token_from_file`；`walk` 拆 `_walk_title`/`_walk_doc`/`_walk_other` + `_SKIP_TYPES`；`main` 拆 `_load_tree`/`_fetch_one`/`_pull_doc`/`_write_meta`/`_write_index` |
+
+### 行为等价性证据
+
+- **`reanalyze_with_images.py`（219 行逐位一致）**：`_parse_llm_json` 13 种输入
+  （纯 JSON / 前后空格 / ```` ```json ```` 包裹 / ```` ``` ```` 裸围栏 / 只有开头围栏 /
+  **只有结尾围栏（原实现不剥，必须照样报错）** / 单行 ```` ``` ```` / 空围栏 /
+  三连围栏 / `[]` 非对象 / `"str"` 非对象 / 非法 JSON / 空串）；
+  `reanalyze_one` 14 种场景（progress 缺失 / 无证据 / 证据损坏 / progress 损坏 /
+  证据文本为空 / 正常 / 围栏包裹 / LLM 抛异常 / LLM 返回空白 / LLM 返回空串 /
+  非法 JSON / JSON 非对象 / 缺字段 / 只有 labels）；
+  `main` 7 种场景（无参数 / LLM 未配置 / 指定单子 / 多个单子 / 单子缺失 /
+  非数字参数 / `all`）。落盘产物（progress + reanalysis_backup + 批量汇总）逐个比对。
+- **`fetch_standards_online.py`（130 行逐位一致）**：`_load_token` 9 种输入
+  （env 有值 / env 全空白 / env 空串 / env 缺失 + `.env` 有值 / `.env` 首个值为空取第二个 /
+  `.env` 全空 / 无 `.env` / `.env` 无该键 / env 与文件都有时取 env）；
+  `walk` 4 组树（11 节点混合嵌套，含 **DRAFT/README 即使带 children 也必须跳过**、
+  TITLE children 为 None、UNKNOWN 空/None/缺失 children、DOC 无 name）；
+  `main` 6 种场景（本地目录树 / 需拉目录树 / 跳过已存在 / `--force` 重拉 /
+  部分 http 失败 / 全部失败）。落盘产物（docs/*.md + *.meta.json + docs_index.json）
+  与 sleep 调用次数逐个比对。
+
+### 踩坑记录
+
+**1. `_merge_record` 算两次会写出两份不同内容。** 我第一版把 `merged = _merge_record(rec, new)`
+写在了 `reanalyze_one` 和 `_save_merged` 两处。`_merge_record` 里带 `datetime.now()`，
+两次调用会得到**不同的** `reanalysis_time`——落盘一份、打印里报另一份的时间，而且肉眼极难发现
+（同一秒内跑通常相同）。改成只算一次、把 `merged` 传进 `_save_merged`。
+
+**2. 备份文件名只精确到秒，同秒内两次写会互相覆盖——这在测试脚手架里表现为"新旧版本不一样"。**
+`reanalyze_one` 和 `main` 都对 `progress_8` 做过重分析，两次的备份文件名都是
+`progress_8_<同秒>.json`，后写的覆盖前写的。于是 OLD 和 NEW 的 `reanalysis_backup/`
+目录内容不一致，看起来像行为变了。实际是**测试脚手架的目录复用问题**：改成每个场景独立目录。
+⇒ 带 `%Y%m%d_%H%M%S` 时间戳的产物，对跑时**每个场景必须用干净目录**，否则同秒碰撞。
+
+**3. `elapsed_sec` 是墙钟，必须归一化。** 它是 `time.time() - start`，每次跑都不同。
+最初我试图用正则匹配 `"elapsed_sec": [0-9.e-]+`，但输出经过了 `repr()`，引号变成了
+`\"`，正则失配。改成 `elapsed_sec[^:]*: [0-9.e+-]+` 才稳定匹配。
+⇒ **对跑输出经过 `repr()` 时，所有正则都要考虑引号被转义。**
+
+**4. PowerShell 里往 `.py` 内容塞 `\n` 会变成字面量。** `Get-Content -Raw` + `.Replace()`
+里写 `"...\n..."` 时，PowerShell 双引号内 `\n` 不是换行而是反斜杠加 n，直接写进文件导致
+`SyntaxError: unexpected character after line continuation character`。
+⇒ 生成 Python 代码一律用 `write`/`edit` 工具，不要用 PowerShell 字符串拼接。
+
+**5. `walk(tree, [], docs)` 的 `tree` 必须是 list。** 我一度把它当 dict（`{"children": [...]}`）
+造数据，结果 `for n in tree` 遍历出的是键名字符串，`n.get("type")` 直接 `AttributeError`。
+原实现 `main` 里 `tree = http_get(...).get("data") or {}`——`.get("data")` 返回的就是
+**list**（目录节点数组），`or {}` 是防御性的空默认值（空 dict 迭代也是空，行为等价）。
+⇒ 造数据前先确认**原始结构**，不要照着 `.get("data") or {}` 里的 `{}` 就认为是 dict。
+
 ## [0.10.51] - 2026-10-25
 
 ### Changed — `scripts/` 技术债清理（批次 43）：两个脚本 CCN 归零

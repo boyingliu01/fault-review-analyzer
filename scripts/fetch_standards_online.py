@@ -44,18 +44,35 @@ DOCS_DIR = SRC_DIR / "docs"
 DIRECTORY_FILE = SRC_DIR / "directory.json"
 
 
-def _load_token() -> str:
-    """凭据解析：环境变量优先，.env 兜底。"""
+_TOKEN_KEY = "DEVCLOUD_TOKEN="
+
+
+def _token_from_env() -> str | None:
+    """环境变量里的令牌（空白视为没有）。"""
     env = os.environ.get("DEVCLOUD_TOKEN")
-    if env and env.strip():
-        return env.strip()
+    return env.strip() if env and env.strip() else None
+
+
+def _token_from_file(env_file: Path) -> str | None:
+    """.env 里 `DEVCLOUD_TOKEN=` 那一行的值（取第一个值为真的）。"""
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        if not line.startswith(_TOKEN_KEY):
+            continue
+        val = line.split("=", 1)[1].strip()
+        if val:
+            return val
+    return None
+
+
+def _load_token() -> str:
+    """凭据解析：环境变量优先，.env 兜底（`.env` 不存在时直接判缺）。"""
+    token = _token_from_env()
+    if token:
+        return token
     env_file = ROOT / ".env"
-    if env_file.is_file():
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            if line.startswith("DEVCLOUD_TOKEN="):
-                val = line.split("=", 1)[1].strip()
-                if val:
-                    return val
+    token = _token_from_file(env_file) if env_file.is_file() else None
+    if token:
+        return token
     raise RuntimeError(
         "缺少 DEVCLOUD_TOKEN（环境变量或仓库根 .env）。"
         "研发云文档中心 API 用 Bearer 令牌鉴权，见 docs/研发云API/。"
@@ -69,19 +86,100 @@ def http_get(url: str, hdr: dict[str, str]) -> dict[str, Any]:
         return data
 
 
+_SKIP_TYPES = ("DRAFT", "COVER_PAGE", "README")
+
+
+def _walk_title(n: dict, trail: list[str], acc: list[dict]) -> None:
+    """TITLE：别名节点，递归 children（`or []`：空/None 都变成空列表）。"""
+    walk(n.get("children") or [], trail + [n.get("name") or ""], acc)
+
+
+def _walk_doc(n: dict, trail: list[str], acc: list[dict]) -> None:
+    """DOC：正式文档，收款后不再下探。"""
+    nm = n.get("name") or ""
+    acc.append({"docId": n.get("docId"), "name": nm, "path": trail + [nm]})
+
+
+def _walk_other(n: dict, trail: list[str], acc: list[dict]) -> None:
+    """其它类型：仅当 children 为真值（非空列表）时才递归。"""
+    children = n.get("children")
+    if children:
+        walk(children, trail + [n.get("name") or ""], acc)
+
+
 def walk(nodes: list[dict], trail: list[str], acc: list[dict]) -> None:
+    """深度优先遍历目录树，按类型分发（TITLE / DOC / 跳过 / 其它）。"""
     for n in nodes:
         t = n.get("type")
-        nm = n.get("name") or ""
         if t == "TITLE":
-            walk(n.get("children") or [], trail + [nm], acc)
+            _walk_title(n, trail, acc)
         elif t == "DOC":
-            acc.append({"docId": n.get("docId"), "name": nm, "path": trail + [nm]})
-        elif t in ("DRAFT", "COVER_PAGE", "README"):
+            _walk_doc(n, trail, acc)
+        elif t in _SKIP_TYPES:
             continue
         else:
-            if n.get("children"):
-                walk(n["children"], trail + [nm], acc)
+            _walk_other(n, trail, acc)
+
+
+def _load_tree(hdr: dict[str, str]) -> Any:
+    """目录树：本地已有就用，没有就拉一份存下来。"""
+    if DIRECTORY_FILE.is_file():
+        tree: Any = json.loads(DIRECTORY_FILE.read_text(encoding="utf-8"))
+        print(f"用本地目录树 {DIRECTORY_FILE}", flush=True)
+        return tree
+    print(f"拉取目录树 GET /directory/{BOOK_ID} ...", flush=True)
+    tree = http_get(f"{API}/directory/{BOOK_ID}", hdr).get("data") or {}
+    DIRECTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    DIRECTORY_FILE.write_text(json.dumps(tree, ensure_ascii=False, indent=1), encoding="utf-8")
+    return tree
+
+
+def _write_meta(did: Any, data: dict, doc: dict) -> None:
+    """写单篇文档的 meta.json。"""
+    (DOCS_DIR / f"{did}.meta.json").write_text(
+        json.dumps(
+            {
+                "docId": did,
+                "title": data.get("title"),
+                "path": doc["path"],
+                "bookId": BOOK_ID,
+            },
+            ensure_ascii=False,
+            indent=1,
+        ),
+        encoding="utf-8",
+    )
+
+
+def _pull_doc(did: Any, doc: dict, hdr: dict[str, str], fp: Path) -> int:
+    """拉一篇并落盘（正文 + meta），返回正文字符数。异常直接抛给调用方。"""
+    data = http_get(f"{API}/document/{BOOK_ID}/{did}", hdr).get("data") or {}
+    content = data.get("content") or ""
+    fp.write_text(content, encoding="utf-8")
+    _write_meta(did, data, doc)
+    return len(content)
+
+
+def _fetch_one(i: int, total: int, doc: dict, hdr: dict[str, str], force: bool) -> None:
+    """拉一篇文档；已存在且非 --force 时跳过。单篇失败只打日志、不中断整批。"""
+    did = doc["docId"]
+    fp = DOCS_DIR / f"{did}.md"
+    if fp.exists() and not force:
+        print(f"[{i}/{total}] skip {did} {doc['name']}", flush=True)
+        return
+    try:
+        size = _pull_doc(did, doc, hdr, fp)
+        print(f"[{i}/{total}] ok {did} len={size} {doc['name']}", flush=True)
+    except Exception as e:  # noqa: BLE001 - 单篇失败不中断整批
+        print(f"[{i}/{total}] ERR {did} {doc['name']}: {e}", flush=True)
+    time.sleep(0.4)
+
+
+def _write_index(index: list[dict]) -> None:
+    """写 docs_index.json。"""
+    (SRC_DIR / "docs_index.json").write_text(
+        json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -91,16 +189,7 @@ def main(argv: list[str] | None = None) -> int:
 
     DOCS_DIR.mkdir(parents=True, exist_ok=True)
     hdr = {"Authorization": _load_token(), "Accept": "application/json"}
-
-    # 目录树：本地已有就用，没有就拉一份存下来
-    if DIRECTORY_FILE.is_file():
-        tree = json.loads(DIRECTORY_FILE.read_text(encoding="utf-8"))
-        print(f"用本地目录树 {DIRECTORY_FILE}", flush=True)
-    else:
-        print(f"拉取目录树 GET /directory/{BOOK_ID} ...", flush=True)
-        tree = http_get(f"{API}/directory/{BOOK_ID}", hdr).get("data") or {}
-        DIRECTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
-        DIRECTORY_FILE.write_text(json.dumps(tree, ensure_ascii=False, indent=1), encoding="utf-8")
+    tree = _load_tree(hdr)
 
     docs: list[dict] = []
     walk(tree, [], docs)
@@ -109,38 +198,10 @@ def main(argv: list[str] | None = None) -> int:
     index: list[dict] = []
     total = len(docs)
     for i, doc in enumerate(docs, 1):
-        did = doc["docId"]
-        fp = DOCS_DIR / f"{did}.md"
-        if fp.exists() and not args.force:
-            print(f"[{i}/{total}] skip {did} {doc['name']}", flush=True)
-        else:
-            try:
-                res = http_get(f"{API}/document/{BOOK_ID}/{did}", hdr)
-                data = res.get("data") or {}
-                content = data.get("content") or ""
-                fp.write_text(content, encoding="utf-8")
-                (DOCS_DIR / f"{did}.meta.json").write_text(
-                    json.dumps(
-                        {
-                            "docId": did,
-                            "title": data.get("title"),
-                            "path": doc["path"],
-                            "bookId": BOOK_ID,
-                        },
-                        ensure_ascii=False,
-                        indent=1,
-                    ),
-                    encoding="utf-8",
-                )
-                print(f"[{i}/{total}] ok {did} len={len(content)} {doc['name']}", flush=True)
-            except Exception as e:  # noqa: BLE001 - 单篇失败不中断整批
-                print(f"[{i}/{total}] ERR {did} {doc['name']}: {e}", flush=True)
-            time.sleep(0.4)
-        index.append(doc | {"file": f"{did}.md"})
+        _fetch_one(i, total, doc, hdr, args.force)
+        index.append(doc | {"file": f"{doc['docId']}.md"})
 
-    (SRC_DIR / "docs_index.json").write_text(
-        json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8"
-    )
+    _write_index(index)
     print("DONE", flush=True)
     return 0
 
