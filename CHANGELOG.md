@@ -4,6 +4,74 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.29] - 2026-10-24
+
+### refactor: `src/feedback/recurrence_detector.py` 6 个超标函数全部降到 CCN ≤ 5
+
+| 原函数 | 原 CCN | 拆分后的职责划分 |
+|---|---|---|
+| `detect` | 12 | `_warn_if_degraded_in_loop` / `_resolve_ids` / `_patterns_from_clusters` |
+| `_build_pattern` | 11 | `_timeline` / `_max_severity` / `_task_timestamp` |
+| `_cosine_similarity` | 9 | `_usable_vector_pair` / `_norm_of` |
+| `_cluster_by_similarity` | 8 | `_similar_unassigned` |
+| `_aggregate_keywords` | 6 | `_keyword_text` / `_count_tokens` |
+| `_parse_timestamp` | 6 | `_to_datetime`（只解析，不做时区归一） |
+
+### 🔴 三处"差一点改写既有行为"的点，全部如实保留
+
+**① `datetime.now()` 被调用两次，不是一次**
+
+`_build_pattern` 的旧写法是两条**独立**表达式：
+
+```python
+first_seen = min(parsed_ts) if parsed_ts else datetime.now()
+last_seen  = max(parsed_ts) if parsed_ts else datetime.now()
+```
+
+无时间戳时 `datetime.now()` 被调用**两次**（值通常只差几微秒）。抽
+`_timeline` 时最自然是 `now = datetime.now(); return now, now` —— 更整洁，
+但把两次取值合并成了一次。已如实复刻两次调用并在注释里说明。
+
+**② 余弦相似度的求和顺序不能变**
+
+`_cosine_similarity` → `_norm_of` 时把 `sum(a * a for a in vec_a)` 改成
+`sum(value * value for value in vec)`。**不是**恒等变形：浮点求和不满足结合律，
+换顺序可能改末位。这里保持"原序、原乘数位置"，对跑 10 组向量逐位比对通过。
+
+**③ `assigned` 的更新时机**
+
+旧实现在内层循环里边找边 `assigned.add(other)`。抽成
+`_similar_unassigned` 后是"先扫完再统一 `assigned.update(members)`"。
+**等价的前提是 `other` 严格递增、循环不回头** —— 满足，故结果相同。
+若哪天把 `range(pos+1, ...)` 改成可回头的遍历，这个等价立刻失效。
+
+### 等价性举证
+
+92 条用例，`Compare-Object` 逐字节一致（`git stash` 前后对跑）：
+
+- `detect()` 13 种输入形态（空/单条/全同/全异/混合）
+- `task_ids` 解析 6 种（显式、int、长度不匹配、空、None、任务无 id 字段）
+- `_extract_features` 6 种 labels 形态 × 2（模式输出 + 直接调函数）
+- 严重程度 6 种（含大小写）、时间线 5 种键名 × 时区、8 组
+- **顺序不变性**（issue #38 核心）：同一多重集合正序/逆序/随机打乱，
+  比较 `(name, sorted(task_ids), count, keywords)` 的集合 —— 三者必须相同
+- 阈值边界 6 档（0.0 / 0.3 / 0.5 / 0.7 / 0.9 / 1.0）
+- Jaccard 8 组、余弦 10 组（含空向量、长度不等、零向量、负数、浮点）**`repr` 逐位比**
+- 关键词聚合 5 种、时间戳解析 12 种（含 `datetime` 实例、aware/naive）
+- embedding 4 种（抛异常退化、正常、返回不足 2 个向量、事件循环内调用）
+
+### 记一笔：又一次"输出含随机内容"的假阳性
+
+第一版对跑报了 18 条差异，全部集中在 `first_seen`/`last_seen` ——
+都是无时间戳用例里的 `datetime.now()`，两次运行必然不同。
+
+这是本项目第三次栽在同一个坑上（前两次：临时文件名进了异常消息、
+用例 tag 里写了 `{case!r}` 导致对象 repr 含内存地址）。
+
+**判据：写对跑脚本时，先扫一遍"我要打印的字段里有没有 `now()` / `uuid` /
+`id()` / 临时路径 / pid"。有就改成比形态（如 `a == b`）而不是比值。**
+假阳性最贵的代价不是多看一眼，而是把真阳性淹没。
+
 ## [0.10.28] - 2026-10-24
 
 ### refactor: `src/ui/review_data.py` 7 个超标函数全部降到 CCN ≤ 5

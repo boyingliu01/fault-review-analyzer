@@ -9,24 +9,27 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **153** |
-| 涉及文件 | **52** |
-| `src/` | **80 个函数 / 23 个文件** |
+| 超标函数（CCN > 5） | **147** |
+| 涉及文件 | **51** |
+| `src/` | **74 个函数 / 22 个文件** |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 23 / 52 |
+| 有测试保护的文件 | 22 / 51 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **61 个文件**（53 个源文件 + 1 个测试文件，
-> 共 178 个函数归零）。
+> 起点是 331 个函数 / 112 个文件。已清零 **62 个文件**（54 个源文件 + 1 个测试文件，
+> 共 184 个函数归零）。
 
 ### 下一步目标（按超标量降序，`src/` 优先）
 
 | 文件 | 函数数 | 最大 CCN |
 |---|---|---|
 | `src/ui/streamlit_app.py` | 13 | 69（`_render_single_detail`） |
-| `src/feedback/recurrence_detector.py` | 6 | — |
 | `src/cli/commands/analyze.py` | 5 | — |
-| `src/analysis/code_change_analyzer.py` | 4 | — |
+| `src/analyzer/image_evidence.py` | 4 | 11 |
+| `src/analyzer/review/base.py` | 4 | 11 |
+| `src/analysis/code_change_analyzer.py` | 4 | 13 |
+| `src/cli/review_entry.py` | 4 | 13 |
 
+> ✅ 2026-10-24：`src/feedback/recurrence_detector.py` 已清零（6 → 0，最重 `detect` CCN 12）。
 > ✅ 2026-10-24：`src/ui/review_data.py` 已清零（7 → 0，最重 `build_improvement_summary_df` CCN 12）。
 > ✅ 2026-10-24：`src/report/generator.py` 已清零（7 → 0，最重 `_export_excel` CCN 15）。
 > ✅ 2026-10-24：`src/api/file_parsers.py` 已清零（7 → 0，最重 `parse_review_file` CCN 29）。
@@ -188,6 +191,7 @@
 | 2026-10-24 | P2-a(17) | `src/api/file_parsers.py` 7 函数（29/18/13/10/8/6/6）→ 0；39 条**真实 .xlsx 驱动**的对跑逐字节相同；覆盖率 91.88% → **92.14%** |
 | 2026-10-24 | P2-a(18) | `src/report/generator.py` 7 函数（15/12/11/11/9/9/8）→ 0；59 条对跑逐字节相同（含 md/html/excel 产物）；覆盖率 92.14% → **92.17%** |
 | 2026-10-24 | P2-a(19) | `src/ui/review_data.py` 7 函数（12/10/8/6/6/6/6）→ 0；53 条对跑**抓到 3 处差异**（1 处必须回退、1 处必须修、1 处差点改错）；覆盖率 92.17% 持平 |
+| 2026-10-24 | P2-a(20) | `src/feedback/recurrence_detector.py` 6 函数（12/11/9/8/6/6）→ 0；92 条对跑一致；**含顺序不变性**（issue #38）；覆盖率 92.17% → **92.18%** |
 
 ### 经验：降 CCN 的真正收益点是"消掉重复形状"，不是"切小函数"
 
@@ -413,6 +417,39 @@ set 只适合"只判成员、不迭代输出"的场合。**
 **判据：抽函数合并两个输出时，逐个输出问"它的判定条件是什么"，
 不能假设它们共用同一个条件。**（与 P2-a(16)/(18) 的"两条来源 None 待遇"同族：
 都是"合流时假设了对称性"。）
+
+### 🔴 经验：对跑脚本的输出里不许有"每次运行都不同"的东西（**第三次栽在这里**）
+
+`recurrence_detector` 第一版对跑报了 18 条差异，全部集中在 `first_seen`/`last_seen`
+—— 都是无时间戳用例里的 `datetime.now()`，两次运行必然不同。
+
+前两次：
+1. `file_parsers` —— 异常消息里带了 `tempfile` 的临时文件名（`tmp7i9rbi2x.xlsx`）；
+2. `generator` —— 用例 tag 写了 `f"deg[{i}]{case!r}"`，对象 repr 含内存地址。
+
+**假阳性最贵的代价不是多看一眼，而是把真阳性淹没。**`job_runner` 那批唯一一条
+真差异（空串在两条路径上待遇不同）能被我注意到，正是因为周围是安静的。
+
+**判据：写完对跑脚本，先 `Select-String` 自己的输出，找
+`now()` / `uuid` / `id()` / `tmp` / `pid` / `object at 0x`。有就改成比**形态**
+（如 `a == b`、`len(x)`）而不是比**值**。**
+
+### 🔴 经验：`datetime.now()` 写在两个分支里 ≠ 取同一个时刻
+
+```python
+first_seen = min(ts) if ts else datetime.now()
+last_seen  = max(ts) if ts else datetime.now()
+```
+
+无时间戳时 `now()` 被调用两次。抽成 `_timeline()` 时写成
+`now = datetime.now(); return now, now` 更整洁 —— 但那是**行为变更**（通常只差
+几微秒，看着无害）。已如实复刻两次调用。
+
+同族：`_norm_of` 把 `sum(a * a for a in vec)` 迁成 `sum(v * v for v in vec)` ——
+**浮点求和不满足结合律**，换顺序可能改末位。这批 10 组向量用 `repr` 逐位比过。
+
+**判据：抽函数时，凡是"调用了一次副作用/时钟/随机源"的表达式，数一数旧代码里
+它出现了几次。次数也是行为的一部分。**
 
 ### 🔴 本机环境缺陷：门禁跑的是**系统 Python**，不是项目 venv
 
