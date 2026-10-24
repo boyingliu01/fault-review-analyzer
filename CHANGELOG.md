@@ -4,6 +4,64 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.25] - 2026-10-24
+
+### refactor: `src/api/job_runner.py` 9 个超标函数全部降到 CCN ≤ 5
+
+| 原函数 | 原 CCN | 拆分后的职责划分 |
+|---|---|---|
+| `submit` | 12 | `_pending_task_ids` / `_all_skipped` / `_start_workers` |
+| `_summarize_names` | 10 | `_extract_name` / `_first_named_field` + `_NAME_KEYS` 键名回退表 |
+| `_build_task_entry` | 9 | `_as_str_list` / `_as_dict`（"非该形态就回空容器"这一族归口） |
+| `shutdown` | 8 | `_drain_active_tasks` / `_close_pipelines_quietly` |
+| `_finalize_job` | 8 | `_terminal_status`（判定顺序即优先级）/ `_release_job`（两处收尾合并）|
+| `_passes_quality_gate` | 7 | `_has_deep_root_cause` |
+| `_export_job_outputs` | 7 | `_job_totals` / `_empty_conclusion_count` / `_task_payloads` |
+| `_worker` | 6 | `_skip_if_cancelled` / `_handle_queue_item` |
+| `_run_task` | 6 | `_run_and_fetch_result` / `_summarize_or_fail` / `_fail_task` |
+
+### 🔴 等价比对当场抓到一个真实语义走样（已修）
+
+`_summarize_names` 的旧实现是：
+
+```python
+if isinstance(item, str):
+    names.append(item)      # ← 空串 "" 也会被收进结果
+```
+
+我第一版把它统一成"取值 → 非空才保留"，于是 **`["", {"label": "L"}]` 的旧结果
+是 `['', 'L']`，新结果变成 `['L']`** —— 对跑脚本第 15 条用例直接把这个差异照了出来。
+
+修法是把 `_extract_name` 的返回类型改成 `str | None`：`None` 才代表"该项不产出名称"，
+字符串条目**原样返回（含空串）**。改完 58 条用例逐字节一致。
+
+**这正是"抽函数把两个不同语义的提前返回合成一个"的典型事故**：
+旧代码里"是字符串"和"取到非空值"是两条独立的通过路径，合流时会丢信息。
+
+### 顺带统计口径的修正
+
+`_terminal_status` 把内联的 if/elif 链提成独立方法，并显式写明
+**判定顺序即优先级**（cancelled > 无成功单 ⇒ failed > 部分成功 > 全成功），
+后人重排这四个分支会被注释拦住。
+
+`_release_job` 合并了原本重复的两段"摘除活跃标记 + 关闭 pipeline"：
+导出失败早退与正常收尾各写了一份，且只有前者带那段 delphi 来历的注释 ——
+后者实际上也需要同样处置（否则 `cancel()` 也会误判活跃 supervisor）。
+
+### 等价性举证
+
+58 条用例，`Compare-Object` 逐字节一致（`git stash` 前后对跑）：
+
+- `_passes_quality_gate` 13 种形态（dict/list/None/字符串/键缺失/非 list 值/空根因+有深度）
+- `_summarize_names` 16 种（含空串条目、纯数字/布尔值、非 dict 混杂、键名回退优先级）
+- 终态判定 8 种（取消优先、无成功单、部分成功、全成功、全 skipped、混合 skipped）
+- `_build_task_entry` 7 种（labels 非 list、root_causes 元组、passthrough 非 dict）
+- `_export_job_outputs` 产物字节（summary.json 全文 JSON + 报告长度）
+- `shutdown` 3 种（无任务、drain 超时取消、单个 pipeline 关闭失败仍关其余）
+- `submit` 5 种（有 pending、全 skipped 落 cancelled、无跳过落 completed、
+  无单落 failed、已关闭抛 RuntimeError）
+- `_worker` 3 种（未取消 / 取号前已取消 / 信号量获取后取消）
+
 ## [0.10.24] - 2026-10-24
 
 ### refactor: `src/analyzer/pipeline.py` 12 个超标函数全部降到 CCN ≤ 5
