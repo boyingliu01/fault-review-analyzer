@@ -183,7 +183,11 @@ class SpecLibraryTrim(TypedDict):
 
 SPEC_LIBRARY_TRIM: SpecLibraryTrim = {
     "path": "docs/规范库内容.txt",
-    "pinned_blob": "41863c4dc294b105fa95ce476a699a64dfc0d7f3",
+    # 内容寻址的 git blob sha（40 位十六进制），不是凭据。
+    # detect-secrets 的 HexHighEntropyString 会把它当高熵 hex —— 显式 allowlist，
+    # 因为 gen_secrets_baseline 的"裸 hex 过滤"只在生成/核对侧生效，
+    # 而 pre-commit 的 detect-secrets-hook 不认那层过滤（两边口径必须靠本注释对齐）。
+    "pinned_blob": "41863c4dc294b105fa95ce476a699a64dfc0d7f3",  # pragma: allowlist secret
     # 手工新增、master 不存在的头部行（插在裁剪结果最前，按 \n 连接）
     "insert_prelude": (
         "# 内部 Java/安全编码规范提取文本",
@@ -339,6 +343,19 @@ TICKET_MAP: dict[str, str] = {
     "52013490": "90000016",  # tests/ui/test_review_data.py 明细 URL urId（与 11757372 共用槽位，
     #   与 oracle 一致；前向映射无碍，逆向不唯一已在方案文档记明）
     "1757372": "9000016",  # test_requirement_context.py task_id（7 位数字段）；oracle = 9000016
+    # ---- 2026-10-25 构建残扫补登（verify_delivery 实跑红：这些真实号早就在交付面内，
+    #      但 TICKET_MAP 漏收 ⇒ 交付物里原样带真实单号。全部为"引用"而非故障数据，映射为占位号）----
+    "11834534": "90000019",  # CHANGELOG.md（历史重构记录里作为"同xxx"示例引用的单号）
+    "11874684": "90000031",  # CHANGELOG.md（脱敏补抓案例里被当作"第 182 个真实单号"举例）
+    "11927203": "90000032",  # CHANGELOG.md（重复单对比被跳过的一对 (11927203, 11948713)）
+    "11948713": "90000040",  # CHANGELOG.md（同上，同一对里的另一单）
+    # 以下 6 条来自 data/standards/online-source/docs/*.md 的"规范来源：安全治理单/故障单xxx"引用
+    "11537913": "90000041",  # docs/{106581,23632}.md —— gomo app 安全治理「Sensitive Information Included in Snapshots」
+    "11546904": "90000042",  # docs/{106581,23632}.md —— gomo app 安全治理「Abuse of URL Schemes」
+    "11547236": "90000043",  # docs/{106581,23632}.md —— gomo app 安全治理「Excessive Application Permissions」
+    "11537910": "90000044",  # docs/23632.md —— gomo app 安全治理（设备日志敏感信息泄露 / No Tapjacking Protection）
+    "11109465": "90000045",  # docs/{4083,4084}.md —— 产品安全治理 V9 数字签名 JS 加固
+    "11511020": "90000046",  # docs/{4083,4084}.md —— 规范 18/26 章「PERF-001 防止前端重复提交」来源故障单
 }
 
 # 合成号白名单（不是真实单号，原样保留）：master 既有测试/文档值
@@ -484,6 +501,128 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         "tests/test_labeling_generator.py",
         "tests/test_labeling_models.py",
         "tests/test_skill_docs_sync.py",
+        # ---- 2026-10-25 CCN 技术债清理工程（git log 1cbf917..5aea288，331→0 超标函数）----
+        # 裁定：T' 随包取主线新版。理由：这些文件全部是行为等价重构（每个文件都有
+        # 逐位一致的差分对跑证据，记录在各批次 CHANGELOG 段），交付物应当拿到新代码；
+        # 敏感面由构建器残扫兜底（本轮残扫 0 命中，build_delivery_tree rc=0）。
+        ".github/workflows/ci.yml",
+        ".gitignore",
+        ".gitleaks.toml",
+        "CHANGELOG.md",
+        "data/standards/production/standards_provenance.json",
+        "docs/ROADMAP.md",
+        "githooks/gate-3.sh",
+        "githooks/gate-4.sh",
+        "githooks/gate-7.sh",
+        "githooks/gate-9.sh",
+        "pyproject.toml",
+        "scripts/align_duplicate_conclusions.py",
+        "scripts/analyze_faults.py",
+        "scripts/analyze_faults_v2.py",
+        "scripts/check_alignment_evidence.py",
+        "scripts/check_secret_tool_consistency.py",
+        "scripts/extract_product_line_map.py",
+        "scripts/fetch_project_map.py",
+        "scripts/gen_sample_fixtures.py",
+        "scripts/gen_secrets_baseline.py",
+        "scripts/gen_standards_provenance.py",
+        "scripts/generate_alignment_report.py",
+        "scripts/generate_client_report.py",
+        "scripts/generate_image_evidence.py",
+        "scripts/generate_report.py",
+        "scripts/parse_standards.py",
+        "scripts/reanalyze_with_images.py",
+        "scripts/recover_cache_db.py",
+        "scripts/regenerate_improvements.py",
+        "scripts/rerun_conclusions.py",
+        "scripts/rerun_deep_analysis.py",
+        "scripts/rerun_improvements.py",
+        "scripts/rerun_stats_and_sample.py",
+        "scripts/rerun_violations.py",
+        "scripts/restore_revoked_for_rerun.py",
+        "scripts/run_all_parallel.py",
+        "scripts/run_deep_analysis.py",
+        "scripts/run_delphi_review.py",
+        "scripts/run_sample_analysis.py",
+        "scripts/run_sample_parallel.py",
+        "scripts/run_single_verify.py",
+        "scripts/sanitize_output.py",
+        "scripts/scan_zero_reader_assets.py",
+        "scripts/strict_check.py",
+        "scripts/sync_xp_gate.py",
+        "src/analysis/code_change_analyzer.py",
+        "src/analysis/root_cause/analyzer.py",
+        "src/analysis/root_cause/prompts.py",
+        "src/analysis/sql_change_analyzer.py",
+        "src/analyzer/duplicate/detector.py",
+        "src/analyzer/duplicate/issue_map.py",
+        "src/analyzer/duplicate/reuser.py",
+        "src/analyzer/handlers/cluster.py",
+        "src/analyzer/handlers/code_analysis.py",
+        "src/analyzer/handlers/fetch.py",
+        "src/analyzer/handlers/preprocess.py",
+        "src/analyzer/handlers/report.py",
+        "src/analyzer/handlers/reuse.py",
+        "src/analyzer/handlers/review.py",
+        "src/analyzer/handlers/standards.py",
+        "src/analyzer/image_evidence.py",
+        "src/analyzer/introduce_diff.py",
+        "src/analyzer/llm_provider.py",
+        "src/analyzer/reasoning/generator.py",
+        "src/analyzer/requirement_context.py",
+        "src/analyzer/review/base.py",
+        "src/analyzer/review/conclusion_reviewer.py",
+        "src/analyzer/review/delphi_reviewer.py",
+        "src/analyzer/review/material.py",
+        "src/api/client.py",
+        "src/api/file_parsers.py",
+        "src/api/job_notifier.py",
+        "src/api/job_runner.py",
+        "src/api/job_store.py",
+        "src/api/middleware.py",
+        "src/api/routes/analyze.py",
+        "src/api/routes/clusters.py",
+        "src/api/routes/reports.py",
+        "src/api/routes/reviews.py",
+        "src/api/server.py",
+        "src/cli/commands/analyze.py",
+        "src/cli/commands/fetch.py",
+        "src/cli/commands/recurrence.py",
+        "src/cli/commands/report.py",
+        "src/cli/review_check.py",
+        "src/cli/review_entry.py",
+        "src/clustering/analyzer.py",
+        "src/config/manager.py",
+        "src/config/validator.py",
+        "src/embedding/generator.py",
+        "src/feedback/manager.py",
+        "src/feedback/notifier.py",
+        "src/feedback/recurrence_detector.py",
+        "src/preprocessor/processor.py",
+        "src/report/standards_wording.py",
+        "src/ui/review_data.py",
+        "src/ui/streamlit_app.py",
+        "src/utils/diff_utils.py",
+        "src/utils/excel_reader.py",
+        "src/utils/helpers.py",
+        "src/visualization/cluster_scatter.py",
+        "tests/analysis/test_sql_change_analyzer.py",
+        "tests/analyzer/test_pure_deletion_llm_gate.py",
+        "tests/api/test_config_gate.py",
+        "tests/integration/test_sprint_gate.py",
+        "tests/knowledge/standards_fixtures.py",
+        "tests/knowledge/test_database_standards.py",
+        "tests/knowledge/test_standards_packaging.py",
+        "tests/knowledge/test_standards_provenance.py",
+        "tests/scripts/test_align_duplicate_conclusions.py",
+        "tests/scripts/test_regenerate_improvements.py",
+        "tests/scripts/test_sync_xp_gate.py",
+        "tests/test_broad_except_hygiene.py",
+        "tests/test_dependency_hygiene.py",
+        "tests/test_gate8_secret_gate.py",
+        "tests/test_gate_alignment_cli.py",
+        "tests/test_utils.py",
+        "tests/visualization/test_cluster_scatter.py",
     }
 )
 

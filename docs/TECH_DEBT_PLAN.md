@@ -27,7 +27,7 @@
 
 ### 下一步目标
 
-**CCN 维度已无债。** 剩余技术债见下方 P0 / P1 条目（`P0-3` TICKET_MAP 回填等）。
+**CCN 维度已无债。** `P0-3`（`verify_delivery.py` 红）也已修复。剩余技术债见下方 P0 / P1 条目。
 
 > ✅ 2026-10-25 批次 34：**两个最大的脚本清零**（6→0、7→0，共 13 个函数），
 > 超额量 183 消掉。`generate_client_report.py` 的最大 CCN 从 **51** 降到无超标，
@@ -135,7 +135,7 @@
 |---|---|---|
 | P0-1 | `scripts/ccn_debt_report.py` 进仓并加测试 | 自带测试锁口径（Warnings 区块解析、风险排序） |
 | P0-2 | 把"债务数字"接进文档，防止后续漂移 | 本文件 §0 与实跑一致 |
-| P0-3 | **`verify_delivery.py` 真实运行在红**：`build_delivery_tree` 自检报 45 条"未知真实单号"（`CHANGELOG.md` 11948713/11834534/11874684，`data/standards/online-source/docs/106581.md` 11546904/11547236/11537913 等不在 `TICKET_MAP`）。**2026-10-25 批次 43 实测，改动前的 HEAD 同样红** | 二选一：补齐 `TICKET_MAP`，或确认交付树脱敏正则漏了这两类输入；`python scripts/verify_delivery.py` 回到 exit 0 |
+| P0-3 | ✅ **已修（2026-10-25 批次 47）** —— 原状：`verify_delivery.py` 真实运行在红，`build_delivery_tree` 自检报 54 条"未知真实单号"。根因是 10 个真实单号**早就在交付面内**但 `TICKET_MAP` 漏收（4 个在 `CHANGELOG.md` 的历史重构记录里被引用作示例，6 个在 `data/standards/online-source/docs/*.md` 里作为"规范来源：安全治理单/故障单xxx"引用）。已按空闲槽 90000019/31/32/40–46 补登，并在值旁注明每条的出处文件与语义 | ~~补齐 `TICKET_MAP`~~ → 已补齐；`python scripts/verify_delivery.py` 现在 exit 0 |
 
 ### P1：`scripts/` 剩余 48 个文件（**先做**）
 
@@ -357,6 +357,29 @@ failed = len(results) - passed
 - **目录里不得有 `cache.db-wal` / `cache.db-shm` 边车**
 
 本批还额外做了"同一目录连续跑两次，产物仍一致"的幂等性检查。
+
+### 经验：`A1 diff == INTENTIONAL_DIFF` 是双向判据，重构会把它顶红
+
+`verify_delivery.py` 的 A1 要求 `T'∩oracle` 中 blob 不等的文件集合**恰好等于**
+`INTENTIONAL_DIFF`：
+
+- 清单**外**有不等 → FAIL（说明有未登记的差异）
+- 清单**内**已回等/消失 → FAIL（说明清单陈旧，该销账）
+
+所以**任何改动了交付面文件的提交都会顶红 A1**。这不是缺陷，是设计意图。
+
+本轮 CCN 技术债清理（331→0）改了 118 个交付面文件，于是 A1 一次报 118 条。处理办法按
+`delivery_policy.py:449-452` 写明的惯例：
+
+1. 先把该路径**连同理由**加进 `INTENTIONAL_DIFF`；
+2. 理由要写清**裁定**（"T' 随包取主线新版"）与**兜底**（残扫 0 命中）；
+3. 回写方案文档（本文件）。
+
+`INTENTIONAL_DIFF` 30 → 148 条，与存量零重叠。
+
+⇒ 顺序上要注意：**先修 `TICKET_MAP`（让构建器 exit 0），再跑 verify 看 A1 差集**——
+因为构建器 fail-closed 时根本走不到 A1，你看不到真实差集。
+
 
 
 
