@@ -9,26 +9,26 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **147** |
-| 涉及文件 | **51** |
-| `src/` | **74 个函数 / 22 个文件** |
+| 超标函数（CCN > 5） | **142** |
+| 涉及文件 | **50** |
+| `src/` | **69 个函数 / 21 个文件** |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 22 / 51 |
+| 有测试保护的文件 | 21 / 50 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **62 个文件**（54 个源文件 + 1 个测试文件，
-> 共 184 个函数归零）。
+> 起点是 331 个函数 / 112 个文件。已清零 **63 个文件**（55 个源文件 + 1 个测试文件，
+> 共 189 个函数归零）。
 
 ### 下一步目标（按超标量降序，`src/` 优先）
 
 | 文件 | 函数数 | 最大 CCN |
 |---|---|---|
 | `src/ui/streamlit_app.py` | 13 | 69（`_render_single_detail`） |
-| `src/cli/commands/analyze.py` | 5 | — |
 | `src/analyzer/image_evidence.py` | 4 | 11 |
 | `src/analyzer/review/base.py` | 4 | 11 |
 | `src/analysis/code_change_analyzer.py` | 4 | 13 |
 | `src/cli/review_entry.py` | 4 | 13 |
 
+> ✅ 2026-10-24：`src/cli/commands/analyze.py` 已清零（5 → 0，最重 `_save_cluster_report` CCN 17）。
 > ✅ 2026-10-24：`src/feedback/recurrence_detector.py` 已清零（6 → 0，最重 `detect` CCN 12）。
 > ✅ 2026-10-24：`src/ui/review_data.py` 已清零（7 → 0，最重 `build_improvement_summary_df` CCN 12）。
 > ✅ 2026-10-24：`src/report/generator.py` 已清零（7 → 0，最重 `_export_excel` CCN 15）。
@@ -192,6 +192,7 @@
 | 2026-10-24 | P2-a(18) | `src/report/generator.py` 7 函数（15/12/11/11/9/9/8）→ 0；59 条对跑逐字节相同（含 md/html/excel 产物）；覆盖率 92.14% → **92.17%** |
 | 2026-10-24 | P2-a(19) | `src/ui/review_data.py` 7 函数（12/10/8/6/6/6/6）→ 0；53 条对跑**抓到 3 处差异**（1 处必须回退、1 处必须修、1 处差点改错）；覆盖率 92.17% 持平 |
 | 2026-10-24 | P2-a(20) | `src/feedback/recurrence_detector.py` 6 函数（12/11/9/8/6/6）→ 0；92 条对跑一致；**含顺序不变性**（issue #38）；覆盖率 92.17% → **92.18%** |
+| 2026-10-24 | P2-a(21) | `src/cli/commands/analyze.py` 5 函数（17/15/9/6/6）→ 0；60 条对跑比**退出码+控制台全文+落盘内容**一致；覆盖率 92.18% 持平 |
 
 ### 经验：降 CCN 的真正收益点是"消掉重复形状"，不是"切小函数"
 
@@ -450,6 +451,36 @@ last_seen  = max(ts) if ts else datetime.now()
 
 **判据：抽函数时，凡是"调用了一次副作用/时钟/随机源"的表达式，数一数旧代码里
 它出现了几次。次数也是行为的一部分。**
+
+### 🔴 经验：被测代码里有函数内 `import`，补丁要打到"它 import 的那个模块"
+
+`analyze_clusters` 旧版在函数体内写
+`from src.analyzer import AnalysisPipeline, PipelineConfig`。
+对跑脚本我只给 `mod.AnalysisPipeline` 打了假类 —— **旧版照样拿到真类**，
+于是去读假 config 的 `cache.ttl` 并崩掉，对跑报了 10 条 `TypeError` 差异，
+全部与重构无关。
+
+修法：`patch_pipeline()` 同时改 `mod.AnalysisPipeline` 与
+`src.analyzer.AnalysisPipeline`。
+
+**判据：找 `git grep "^\s*from .* import"` 里的函数内导入，逐个核对补丁点。**
+
+### 🔴 经验：对跑脚本要自带"不许空输出"的自检
+
+这批中途出现过一次"旧版脚本直接 AttributeError 退出 → 两遍都是空输出 →
+`Compare-Object` 报 IDENTICAL"。**假通过比假阳性危险得多**：假阳性你还会再查一眼，
+假通过你会直接当成结论。
+
+已加：`assert len(OUT) >= 50`（配一句"输出太少，几乎肯定是脚本在两边都崩了"）。
+
+### 🔴 经验：对跑脚本只能引用**新旧两边都存在**的符号
+
+同一次里还踩到：第 5 节原本直接调 `_cluster_members` / `_as_int` / `_result_rows`
+这些**新抽出来的**辅助函数 —— 旧版没有，脚本在旧版上 `AttributeError` 退出。
+后来改为只用"旧版里存在的入口"（`_report_target_dir` / `_save_task_reports`），
+新辅助函数的正确性靠它们被命令级用例**间接覆盖**。
+
+**判据：写对跑脚本时，每写一个 `mod.xxx` 就问一句"旧版有这个符号吗"。**
 
 ### 🔴 本机环境缺陷：门禁跑的是**系统 Python**，不是项目 venv
 
