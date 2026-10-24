@@ -263,32 +263,63 @@ class TestReportsDoNotFabricate:
         assert "tr ',' '\\n'" not in text, "跳过清单仍按逗号切分，原因里的逗号会把一条拆成两条"
 
     def test_emitted_prepush_report_is_internally_consistent(self) -> None:
-        """最近一份 pre-push 报告内部必须自洽。
+        """最近一份 pre-push 报告内部必须自洽（计数与门禁列表对得上）。
 
         这里刻意不比对"分数与门禁数量是否相等"之类的外形断言：缺陷形态一直是
         "计数写死/取值走了错分支"，而报告里的 `gates_total` 曾经是字面量 8、
         实际却只有 12 道门中的 3 道跑过，却仍打出 10.0/10。
+
+        分数那条判据单独拆到 `test_prepush_score_absent_when_mostly_skipped`，
+        因为它是已知上游缺陷的锁（见那里的说明）。
         """
-        reports = sorted(
-            pathlib.Path(".xp-gate/reports/pre-push").glob("*.json"),
-            key=lambda p: p.stat().st_mtime,
-        )
-        if not reports:
-            pytest.skip("还没有 pre-push 报告")
-        data = json.loads(reports[-1].read_text(encoding="utf-8"))
-        overall = data.get("overall", {})
-        gates = data.get("gates", [])
-        if "gates_total" not in overall:
-            pytest.skip("该报告早于本次修复")
+        overall, gates = _latest_prepush_report()
         assert overall["gates_total"] == len(gates)
         assert overall.get("gates_passed") == sum(1 for g in gates if g.get("status") == "PASS")
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason=(
+            "xp-gate #577（0.31.1 仍在）：_score() 只守住'分母为零'，没守'分母极小'——"
+            "11 道 SKIP + 1 道 PASS 仍印出 10.0/10。strict=True 保证上游修好后这里变 XPASS "
+            "并**判红**，逼着移除本标记；不要改断言来换取绿色。"
+        ),
+    )
+    def test_prepush_score_absent_when_mostly_skipped(self) -> None:
+        """不到一半的门禁跑过时，分数必须是 null（xp-gate #577 的锁）。"""
+        overall, gates = _latest_prepush_report()
         assert_score_absent_when_mostly_skipped(overall, len(gates))
 
 
 def assert_score_absent_when_mostly_skipped(overall: dict, gate_count: int) -> None:
-    """不到一半的门禁跑过时，真实分数不可能存在 ⇒ 必须是 null。"""
-    if overall.get("effective_gates", 0) * 2 >= gate_count:
+    """不到一半的门禁跑过时，真实分数不可能存在 ⇒ 必须是 null。
+
+    ⚠️ "跑过几道"用 `gate_count - gates_skipped` 算，**不再读 `effective_gates`**：
+    那个键在 xp-gate 的 pre-push 报告里从来没出现过，`overall.get("effective_gates", 0)`
+    恒为 0 ⇒ 这个守卫一直在要求"score 必须是 null"，只是旧报告恰好 score 为空没暴露。
+    依赖一个不存在的字段的守卫，等于没有守卫。
+
+    已知上游缺陷（xp-gate #577，0.31.1 仍在）：`_score()` 只守住"分母为零"，
+    没守"分母极小"——11 道 SKIP + 1 道 PASS 会印出 `10.0/10`。本断言就是抓它的锁。
+    """
+    ran = gate_count - overall.get("gates_skipped", 0)
+    if ran * 2 >= gate_count:
         return
     assert overall.get("score") is None, (
-        f"不到一半的门禁跑过，真实分数不可能存在；得到 {overall.get('score')!r}，应为 null"
+        f"不到一半的门禁跑过（{ran}/{gate_count}），真实分数不可能存在；"
+        f"得到 {overall.get('score')!r}，应为 null（xp-gate #577）"
     )
+
+
+def _latest_prepush_report() -> tuple[dict, list]:
+    """读最近一份 pre-push 报告的 `(overall, gates)`；没有可用报告就 skip。"""
+    reports = sorted(
+        pathlib.Path(".xp-gate/reports/pre-push").glob("*.json"),
+        key=lambda p: p.stat().st_mtime,
+    )
+    if not reports:
+        pytest.skip("还没有 pre-push 报告")
+    data = json.loads(reports[-1].read_text(encoding="utf-8"))
+    overall = data.get("overall", {})
+    if "gates_total" not in overall:
+        pytest.skip("该报告早于本次修复")
+    return overall, data.get("gates", [])

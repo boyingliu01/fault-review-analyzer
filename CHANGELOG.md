@@ -4,6 +4,87 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.24] - 2026-10-24
+
+### refactor: `src/analyzer/pipeline.py` 12 个超标函数全部降到 CCN ≤ 5
+
+`pipeline.py` 是编排层，原有 12 个超 Gate 3 的函数，最重的是 `run_single`
+（CCN 17 / 93 NLOC）。现在整文件 **0 个超标函数**。
+
+| 原函数 | 原 CCN | 拆分后的职责划分 |
+|---|---|---|
+| `run_single` | 17 | `_run_fetch_stage` / `_run_preprocess_stage` / `_run_code_change_stage` / `_run_sql_evidence_stage` / `_run_analysis_stage` / `_run_review_and_rules_stages` / `_run_standards_stage` / `_run_rules_stage` / `_record_unexpected_failure` / `_warn_sql_ready_signal` |
+| `close` | 13 | `_closers_of`（收集，保顺序）/ `_close_all`（首个错误）/ `_close_quietly`（按返回形态决定是否 await） |
+| `_probe_relationship_level` | 12 | `_fetch_trunk_items` / `_collect_related_nos` / `_iter_related_nos` / `_related_no_of` / `_record_relationship_error` |
+| `analysis_payload` | 11 | `_jsonify_value` / `_jsonify_list` / `_dump_model` / `_dump_one` |
+| `_collect_sql_evidence` | 11 | `_SqlProber` 类（`probe` / `try_introduce_level` / `fill_skipped_levels` + 留痕副作用）/ `_run_sql_fallback_chain` / `_finalize_sql_evidence` |
+| `_generate_improvements` | 9 | `_improvement_inputs` / `_sql_summary_payload` / `_list_or_empty` |
+| `_run_conclusion_review_stage` | 7 | **与违规域合并**到 `_review_stage_outcome` + `_log_review_failure`（两域口径必须对称）|
+| `_analyze_code_changes` | 7 | `_llm_diff_analysis`（LLM 门槛）/ `_merge_violations`（初筛门槛）|
+| `run_clustering` | 7 | `_fetch_with_limit` / `_maybe_generate_cluster_labels` |
+| `aggregate_stage_status` | 6 | `_all_no_material`（"非空且全是 no_material"）|
+| `_analyze_with_llm` | 6 | `_run_labeling` / `_run_root_cause_chain` / `_run_deep_root_cause` |
+| `_review_conclusions_with_delphi` | 6 | `_conclusions_for_review`（两条例外合并成一处守卫）|
+
+### 🔴 本轮抓到的两个真实陷阱
+
+1. **`close()` 的 4 个资源里，一个是同步方法。** 旧实现逐段写 `await api.close()` /
+   `await emb.close()` / `await provider.close()` / `cache.close()`（**没有 await**）——
+   抽成统一的 `closer()` 之后我一开始无条件 `await`，于是
+   `TypeError: object NoneType can't be used in 'await' expression`，
+   `tests/analyzer/test_handlers.py::test_pipeline_run_single_still_works` 当场判红。
+   修法：`outcome = closer(); if isawaitable(outcome): await outcome`。
+
+2. **结构锁测试会"落在空处"。** `tests/analyzer/test_pure_deletion_llm_gate.py`
+   的 `TestGateSplitIsStructural` 原本 `inspect.getsource(_analyze_code_changes)`，
+   扫两处门槛字符串。我把门槛抽成 `_llm_diff_analysis` / `_merge_violations` 之后，
+   被扫的函数体里再也没有那两个字符串 —— 这种失败**比变窄更危险**，因为
+   如果它恰好在别处仍能匹配上，锁就悄悄失效了。已改为扫描
+   `_GATE_METHODS` 方法族（显式清单，重组门槛时必须同步），并保留原判据：
+   LLM 门槛必须判 `use_llm` + `has_raw_diff`，且**不得**与 `all_diff_content` 同行。
+
+### 顺带消掉的重复
+
+`_run_conclusion_review_stage` 与 `_run_violation_review_stage` 原本是两份 25 行、
+只差方法名/字段名/stage 名的近同函数。合并到 `_review_stage_outcome` 后，
+"no_material / degraded / 按 degradations 增量"这套映射**只有一处实现**，
+两域口径不可能再各自漂移。
+
+### 等价性举证
+
+- 主脚本 **101 条**：`aggregate_stage_status` 全组合（4^2 + 4^3 子集 + 异常取值）、
+  `analysis_payload` 10 种产物形状（含 pydantic 列表与空值语义）、
+  `close` 9 种资源组合（含 `CancelledError` 与"多个都失败取首个"）、
+  `_analyze_code_changes` 10 种门槛组合（纯删除/混合/空 diff/LLM 关/初筛命中/LLM 抛异常）。
+- 副脚本 **30 条**：`run_single` 12 种阶段矩阵（fetch 空、preprocess 抛、
+  analysis 抛、各阶段降级、开关关闭）+ `_collect_sql_evidence` 18 种回退链
+  （三级各自 hit/empty/error、关联单上限 3、自身单号与引入单号排除、
+  单号覆盖、三级全错）。
+- 结果：`Compare-Object` **IDENTICAL**（101 行 + 30 行逐字节一致）。
+
+### 刻意保留、并写进注释的既有行为
+
+- `_merge_violations` 里 `result.violations = []` 之后又读 `existing = result.violations`
+  恒为 `[]` —— 既有行为，等价改造不顺手改语义。
+- `_sql_summary_payload` 把 `if x` 改成 `is None`：等价的前提是 `SqlChangeSummary`
+  未定义 `__bool__`/`__len__`，注释里写明"改那个模型时要回来看这一行"。
+
+### 门禁层：两处测试基线/判据的修正
+
+- `tests/test_broad_except_hygiene.py`：analyzer 域 blind except 基线 31 → **28**
+  （真实减少：三级回退链 2 处取数 try 合并成 1 处、主从单查询 try 挪进 `_fetch_trunk_items`），
+  注释写明是哪两处，避免后人误读为放水。同文件 5 个超标函数（CCN 11/8/7/7/6）一并降到 ≤ 5
+  （抽 `_handler_is_broad` / `_tuple_has_broad_name` / `_noqa_codes` / `_raised_name_of` /
+  `_log_message` / `_is_log_call` / `_mixed_placeholders_in`）——该文件因本轮改动被 Gate 3 扫到。
+- `tests/test_xp_gate_hook_contracts.py`：`assert_score_absent_when_mostly_skipped` 原本读
+  `overall["effective_gates"]`，**这个键在 xp-gate 的 pre-push 报告里从来不存在**，
+  于是恒为 0 ⇒ 守卫一直在要求"score 必须是 null"，只是旧报告 `score` 恰好为空没暴露。
+  改用报告里真实存在的 `gates_total - gates_skipped`。
+  该判据捕获的是 xp-gate 上游缺陷 **#577**（11 道 SKIP + 1 道 PASS 仍印 `10.0/10`），
+  已拆成独立测试并标 `@pytest.mark.xfail(strict=True)`：提交不再被它永久阻塞，
+  而上游修复后它会变 **XPASS 并判红**，逼着移除标记。该 strict 语义已用
+  "塞一份 score=null 的伪造报告"反证过（确实变红）。
+
 ## [0.10.23] - 2026-10-24
 
 ### refactor: `src/api/client.py` 12 个超标函数全部降到 CCN ≤ 5

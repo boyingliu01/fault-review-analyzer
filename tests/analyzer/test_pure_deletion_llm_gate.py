@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import inspect
 from datetime import datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -230,23 +231,33 @@ class TestLlmGateDoesNotWiden:
 
 
 class TestGateSplitIsStructural:
-    """结构锁：门槛判据必须真的分成两条，不能又合并回 `all_diff_content`。"""
+    """结构锁：门槛判据必须真的分成两条，不能又合并回 `all_diff_content`。
 
-    @staticmethod
-    def _source() -> str:
-        import inspect
+    ⚠️ 扫描范围是 `_analyze_code_changes` **连同它拆出去的门槛方法**
+    （`_llm_diff_analysis` / `_merge_violations`）。原先只扫 `_analyze_code_changes`
+    一个函数体，两处门槛各自抽成方法后这条锁就落空了——"落在空处"比"变窄"更危险，
+    因为它形状上还是绿的，所以这里显式列出参与编排的方法族。
+    """
 
-        return inspect.getsource(AnalysisPipeline._analyze_code_changes)
+    #: 参与"两道门槛"编排的方法（门槛重组时必须同步这个清单）。
+    _GATE_METHODS = ("_analyze_code_changes", "_llm_diff_analysis", "_merge_violations")
+
+    @classmethod
+    def _source(cls) -> str:
+        return "\n".join(
+            inspect.getsource(getattr(AnalysisPipeline, name)) for name in cls._GATE_METHODS
+        )
 
     def test_llm_gate_reads_raw_diff_not_added_lines(self) -> None:
         source = self._source()
         assert "has_raw_diff" in source, (
             "LLM 门槛须判'任一 commit 有原始 diff'，否则纯删除型永远进不去"
         )
-        gate = [
-            line for line in source.splitlines() if "use_llm" in line and "has_raw_diff" in line
-        ]
-        assert gate, "LLM 门槛那一行必须同时看 use_llm 与 has_raw_diff"
+        # 两个条件可以在同一行（`if use_llm and has_raw_diff`），也可以拆成两道守卫，
+        # 但**必须都在**且都在看 LLM 门槛的那个方法里。
+        llm_gate = inspect.getsource(AnalysisPipeline._llm_diff_analysis)
+        assert "use_llm" in llm_gate, "LLM 门槛必须判 use_llm（关掉 LLM 就不能发起调用）"
+        assert "has_raw_diff" in llm_gate, "LLM 门槛必须判 has_raw_diff（#29 的核心）"
         combined = [
             line for line in source.splitlines() if "use_llm" in line and "all_diff_content" in line
         ]
@@ -254,8 +265,9 @@ class TestGateSplitIsStructural:
 
     def test_violation_gate_still_reads_added_lines(self) -> None:
         source = self._source()
-        assert "if all_diff_content:" in source, (
-            "违规初筛门槛必须保持 `if all_diff_content:`（11964851 误报修复的本意）"
+        assert "if all_diff_content:" in source or "if not all_diff_content:" in source, (
+            "违规初筛门槛必须仍然只看 `all_diff_content`（= 新增行），"
+            "不得改用原始 diff 或其它更宽的条件（11964851 误报修复的本意）"
         )
 
 

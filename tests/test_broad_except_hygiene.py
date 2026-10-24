@@ -49,7 +49,11 @@ _MIN_REASON_CHARS: Final = 8
 # 批次6 取证基线：analyzer 域 20 处 `except Exception` + 4 处 `except BaseException`。
 # #26 REQ-3（2026-10-12）+4：run_single 阶段边界新增——analysis 必需阶段标记后上抛
 # 1 处、辅助阶段/两域 Delphi 复审局部捕获 3 处（均有理由豁免且 logger 处置）。
-_EXPECTED_BLIND_EXCEPTS: Final = 31
+# #29 技术债清理（2026-10-24）31 → 28：`_SqlProber` 把三级回退链的 2 处取数 try
+# 归并成 1 处、`_record_relationship_error` 把主从单查询的 try 挪进 `_fetch_trunk_items`，
+# 两域复审的 `except` 保留原样（各自仍有独立理由）。**这是真实的减少，不是豁免掉了**——
+# 若将来这里的数量再涨，说明新增了 blind except，必须带理由豁免或改判更窄的异常。
+_EXPECTED_BLIND_EXCEPTS: Final = 28
 
 
 def _broad_except_lines(path: Path) -> list[int]:
@@ -57,31 +61,44 @@ def _broad_except_lines(path: Path) -> list[int]:
     return [lineno for lineno, _, _ in _blind_except_sites(path)]
 
 
+def _tuple_has_broad_name(exc_type: ast.Tuple) -> bool:
+    """`except (A, B)` 里只要有一个宽泛名就算宽泛。"""
+    names = [elt.id for elt in exc_type.elts if isinstance(elt, ast.Name)]
+    return bool(_BROAD_NAMES.intersection(names))
+
+
+def _handler_is_broad(exc_type: ast.expr | None) -> bool:
+    """该 except 的异常类型算不算"宽泛"（裸 except / 元组或单元里的宽泛名）。
+
+    裸 except（`exc_type is None`）永远算；元组类型只要**有一个**宽泛名就算。
+    `except (ValueError, Exception)` 这种写法也拦得住，这正是要拦的。
+    """
+    if exc_type is None:
+        return True
+    if isinstance(exc_type, ast.Tuple):
+        return _tuple_has_broad_name(exc_type)
+    if isinstance(exc_type, ast.Name):
+        return exc_type.id in _BROAD_NAMES
+    return False
+
+
 def _blind_except_sites(path: Path) -> list[tuple[int, str, str | None]]:
     """每处 blind except 的 `(except 行号, 该 except 体源码, 绑定的异常变量名)`。"""
     source = path.read_text(encoding="utf-8")
     lines = source.splitlines()
     tree = ast.parse(source)
-    sites: list[tuple[int, str, str | None]] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.ExceptHandler):
-            continue
-        exc_type = node.type
-        if exc_type is None:
-            pass  # 裸 except:
-        elif isinstance(exc_type, ast.Tuple):
-            names = [elt.id for elt in exc_type.elts if isinstance(elt, ast.Name)]
-            if not _BROAD_NAMES.intersection(names):
-                continue
-        elif isinstance(exc_type, ast.Name):
-            if exc_type.id not in _BROAD_NAMES:
-                continue
-        else:
-            continue
-        end = node.end_lineno if node.end_lineno is not None else node.lineno
-        body = "\n".join(lines[node.lineno : end])
-        sites.append((node.lineno, body, node.name))
-    return sites
+    return [
+        _site_of(node, lines)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ExceptHandler) and _handler_is_broad(node.type)
+    ]
+
+
+def _site_of(node: ast.ExceptHandler, lines: list[str]) -> tuple[int, str, str | None]:
+    """把一个 ExceptHandler 转成 `(行号, 体源码, 变量名)`。"""
+    end = node.end_lineno if node.end_lineno is not None else node.lineno
+    body = "\n".join(lines[node.lineno : end])
+    return node.lineno, body, node.name
 
 
 def _noqa_reason(line: str) -> str | None:
@@ -89,10 +106,14 @@ def _noqa_reason(line: str) -> str | None:
     match = _NOQA_RE.search(line)
     if match is None:
         return None
-    codes = {c.strip().upper() for c in (match.group("codes") or "").split(",") if c.strip()}
-    if "BLE001" not in codes:
+    if "BLE001" not in _noqa_codes(match.group("codes")):
         return None
     return (match.group("reason") or "").strip(" \t-:#")
+
+
+def _noqa_codes(raw: str | None) -> set[str]:
+    """`# noqa: E501,BLE001` 的代码列 → `{"E501", "BLE001"}`（去空白、统一大写）。"""
+    return {code.strip().upper() for code in (raw or "").split(",") if code.strip()}
 
 
 def _scoped_files() -> list[Path]:
@@ -125,6 +146,18 @@ class TestBlindExceptCarriesReason:
                     offenders.append(f"{label} 豁免理由过短：{reason!r}")
         assert not offenders, "blind except 未说明降级后果的位置：\n" + "\n".join(offenders)
 
+    @staticmethod
+    def _disposes_of_error(body: str, name: str | None) -> bool:
+        """接住的异常是否被处置掉（上抛 / 记日志 / 交给后续）。
+
+        `raise\\b` 而不是 `"raise "`：裸 `raise`（单独一行）后面没有空格，
+        旧判断把"就地裸上抛"这种 docstring 明列的合格处置漏判成 silent
+        （#26 REQ-3 在 run_single 的 analysis 必需阶段边界首次踩中）。
+        """
+        if "logger." in body or re.search(r"\braise\b", body):
+            return True
+        return bool(name and re.search(rf"\b{re.escape(name)}\b", body))
+
     def test_degradation_sites_dispose_of_the_error(self) -> None:
         """光有理由注释不够：接住的异常必须被处置掉。
 
@@ -133,17 +166,12 @@ class TestBlindExceptCarriesReason:
         不合格的是 `except Exception: return ""` —— 缓存坏了和确实没数据在结果上
         长得一样，批次6 在 `image_evidence` 里修掉的正是这一处。
         """
-        silent: list[str] = []
-        for path in _scoped_files():
-            for lineno, body, name in _blind_except_sites(path):
-                # `raise\b` 而不是 `"raise "`：裸 `raise`（单独一行）后面没有空格，
-                # 旧判断把"就地裸上抛"这种 docstring 明列的合格处置漏判成 silent
-                # （#26 REQ-3 在 run_single 的 analysis 必需阶段边界首次踩中）。
-                if "logger." in body or re.search(r"\braise\b", body):
-                    continue
-                if name and re.search(rf"\b{re.escape(name)}\b", body):
-                    continue
-                silent.append(f"{path.relative_to(REPO_ROOT).as_posix()}:{lineno}")
+        silent = [
+            f"{path.relative_to(REPO_ROOT).as_posix()}:{lineno}"
+            for path in _scoped_files()
+            for lineno, body, name in _blind_except_sites(path)
+            if not self._disposes_of_error(body, name)
+        ]
         assert not silent, (
             "以下 blind except 既不上抛、不记日志，也没把异常对象交出去：\n" + "\n".join(silent)
         )
@@ -170,18 +198,21 @@ def _defined_exception_classes(path: Path) -> list[str]:
     ]
 
 
+def _raised_name_of(node: ast.AST) -> str | None:
+    """`raise X` / `raise X(...)` 里的类名；不是 `ast.Name` 形态（如 `raise Mod.X`）返回 None。"""
+    if not isinstance(node, ast.Raise) or node.exc is None:
+        return None
+    exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+    return exc.id if isinstance(exc, ast.Name) else None
+
+
 def _raised_exception_names() -> set[str]:
     """src/ 与 scripts/ 中所有 `raise <Name>` 用到的类名（含 `raise X from e`）。"""
     raised: set[str] = set()
     for base in (REPO_ROOT / "src", REPO_ROOT / "scripts"):
         for path in sorted(base.rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Raise) or node.exc is None:
-                    continue
-                exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
-                if isinstance(exc, ast.Name):
-                    raised.add(exc.id)
+            raised.update(filter(None, map(_raised_name_of, ast.walk(tree))))
     return raised
 
 
@@ -210,23 +241,43 @@ class TestDegradationLogsAreRenderable:
                 named += 1
         return auto, named
 
+    def _is_log_call(self, node: ast.AST) -> bool:
+        """是否 `logger.<method>(...)` 形态的调用（不看参数）。"""
+        if not isinstance(node, ast.Call) or not node.args:
+            return False
+        func = node.func
+        return isinstance(func, ast.Attribute) and func.attr in self._METHODS
+
+    def _log_message(self, node: ast.AST) -> str | None:
+        """若是 `logger.<level>("常量串", ...)` 形态，返回那个常量串；否则 None。"""
+        if not self._is_log_call(node):
+            return None
+        first = node.args[0]  # type: ignore[attr-defined]
+        if not isinstance(first, ast.Constant) or not isinstance(first.value, str):
+            return None
+        return first.value
+
+    def _mixed_placeholders_in(self, path: Path) -> list[str]:
+        """该文件里混用 `{}` 与 `{name}` 的日志调用位置列表。"""
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        found: list[str] = []
+        for node in ast.walk(tree):
+            msg = self._log_message(node)
+            if msg is None:
+                continue
+            auto, named = self._classify(msg)
+            if auto and named:
+                lineno = getattr(node, "lineno", 0)
+                found.append(f"{rel}:{lineno} {msg[:60]!r}")
+        return found
+
     def test_no_mixed_placeholder_style(self) -> None:
-        offenders: list[str] = []
-        for path in sorted((REPO_ROOT / "src").rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call) or not node.args:
-                    continue
-                func = node.func
-                if not isinstance(func, ast.Attribute) or func.attr not in self._METHODS:
-                    continue
-                first = node.args[0]
-                if not isinstance(first, ast.Constant) or not isinstance(first.value, str):
-                    continue
-                auto, named = self._classify(first.value)
-                if auto and named:
-                    rel = path.relative_to(REPO_ROOT).as_posix()
-                    offenders.append(f"{rel}:{node.lineno} {first.value[:60]!r}")
+        offenders = [
+            hit
+            for path in sorted((REPO_ROOT / "src").rglob("*.py"))
+            for hit in self._mixed_placeholders_in(path)
+        ]
         assert not offenders, "同一条日志消息混用了 {} 与 {name} 占位符：\n" + "\n".join(offenders)
 
 
