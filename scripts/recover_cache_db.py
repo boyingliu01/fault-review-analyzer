@@ -58,8 +58,8 @@ def serial_size(st: int) -> int:
     return (0, 1, 2, 3, 4, 6, 8, 8, 0, 0, 0, 0)[st]
 
 
-def parse_record(payload: bytes) -> list[Any]:
-    """反序列化 SQLite record：header + serial types + body。"""
+def _read_header_types(payload: bytes) -> tuple[int, list[int]]:
+    """读 record header，返回 (header_len, serial types 列表)。"""
     header_len, offset = read_varint(payload, 0)
     if header_len <= 0 or header_len > len(payload):
         raise IndexError("invalid header length")
@@ -67,37 +67,152 @@ def parse_record(payload: bytes) -> list[Any]:
     while offset < header_len:
         st, offset = read_varint(payload, offset)
         types.append(st)
+    return header_len, types
+
+
+def _decode_int(raw: bytes) -> int:
+    """serial type 1..6：大端有符号整数（宽度由 serial_size 决定）。"""
+    return int.from_bytes(raw, "big", signed=True)
+
+
+_TYPE_INT = range(1, 7)
+_CONST_TYPES = (8, 9)
+
+
+def _is_text_type(st: int) -> bool:
+    """奇数且 >=13 的 serial type 是 TEXT（偶数 >=12 是 BLOB）。"""
+    return st >= 13 and st % 2 == 1
+
+
+def _const_value(st: int) -> int:
+    """serial type 8 是常量 0、9 是常量 1（占位 0 字节）。"""
+    return st - 8
+
+
+def _blob_or_text(st: int, raw: bytes) -> Any:
+    """TEXT（奇数且 >=13）解码成 str，其余原样返回 bytes。"""
+    return raw.decode("utf-8", errors="replace") if _is_text_type(st) else raw
+
+
+def _decode_serial(st: int, raw: bytes) -> Any:
+    """按 serial type 解码一个字段值。
+
+    分支顺序即原实现的 if/elif 顺序：NULL(0) → 整数(1..6) → float(7) → 常量 0(8)/
+    1(9) → 奇数且 >=13 为 TEXT → 其余按 BLOB 原样返回。
+    """
+    if st == 0:
+        return None
+    if st in _TYPE_INT:
+        return _decode_int(raw)
+    if st == 7:
+        return struct.unpack(">d", raw)[0]
+    if st in _CONST_TYPES:
+        return _const_value(st)
+    return _blob_or_text(st, raw)
+
+
+def parse_record(payload: bytes) -> list[Any]:
+    """反序列化 SQLite record：header + serial types + body。"""
+    header_len, types = _read_header_types(payload)
     values: list[Any] = []
     body = header_len
     for st in types:
         size = serial_size(st)
-        raw = payload[body : body + size]
-        if st == 0:
-            values.append(None)
-        elif 1 <= st <= 6:
-            values.append(int.from_bytes(raw, "big", signed=True))
-        elif st == 7:
-            values.append(struct.unpack(">d", raw)[0])
-        elif st == 8:
-            values.append(0)
-        elif st == 9:
-            values.append(1)
-        elif st >= 13 and st % 2 == 1:
-            values.append(raw.decode("utf-8", errors="replace"))
-        else:
-            values.append(raw)
+        values.append(_decode_serial(st, payload[body : body + size]))
         body += size
     return values
 
 
+def _page_geometry(data: bytes) -> tuple[int, int, int]:
+    """返回 (page_count, usable, min_local)——溢出判定要用的三个量。
+
+    `reserved` 取自文件头 offset 20（每页保留字节数），`max_local = usable - 35`、
+    `min_local` 按 SQLite 官方公式；三者都是全文件统一的常量，不必每页重算。
+    """
+    usable = PAGE_SIZE - data[20]
+    min_local = ((usable - 12) * 32) // 255 - 23
+    return len(data) // PAGE_SIZE, usable, min_local
+
+
+def _chain_overflow(
+    data: bytes, page: bytes, off: int, local: int, payload_len: int, usable: int
+) -> bytes:
+    """沿 overflow 页链把超出 local 部分拼回来。
+
+    `seen` 防环（损坏库可能出现自指链）——这是原实现就有的保护，不是新加。
+    """
+    buf = bytearray(page[off : off + local])
+    next_pg = int.from_bytes(page[off + local : off + local + 4], "big")
+    remaining = payload_len - local
+    seen: set[int] = set()
+    while next_pg and remaining > 0 and next_pg not in seen:
+        seen.add(next_pg)
+        op_start = (next_pg - 1) * PAGE_SIZE
+        op = data[op_start : op_start + PAGE_SIZE]
+        chunk = op[4 : 4 + min(remaining, usable - 4)]
+        buf.extend(chunk)
+        remaining -= len(chunk)
+        next_pg = int.from_bytes(op[:4], "big")
+    return bytes(buf)
+
+
+def _cell_payload(
+    data: bytes, page: bytes, off: int, payload_len: int, usable: int, min_local: int
+) -> bytes:
+    """取一个 cell 的完整 payload（必要时沿 overflow 链拼）。"""
+    max_local = usable - 35
+    if payload_len <= max_local:
+        return page[off : off + payload_len]
+    local = min_local + ((payload_len - min_local) % (usable - 4))
+    if local > max_local:
+        local = min_local
+    return _chain_overflow(data, page, off, local, payload_len, usable)
+
+
+def _one_cell(
+    data: bytes, page: bytes, cell_off: int, usable: int, min_local: int
+) -> tuple[int, list[Any]] | None:
+    """解析一个 cell；任何格式异常都返回 None（调用方跳过）。"""
+    try:
+        payload_len, off = read_varint(page, cell_off)
+        rowid, off = read_varint(page, off)
+        if payload_len <= 0 or payload_len > 10_000_000:
+            return None
+        payload = _cell_payload(data, page, off, payload_len, usable, min_local)
+        return rowid, parse_record(payload)
+    except (IndexError, struct.error):
+        return None
+
+
+def _cell_offsets(page: bytes, page_no: int) -> list[int]:
+    """叶页的 cell 指针数组（已过滤掉越界指针）。"""
+    hdr = 100 if page_no == 1 else 0
+    ncells = int.from_bytes(page[hdr + 3 : hdr + 5], "big")
+    ptr_start = hdr + 8
+    floor = ptr_start + 2 * ncells
+    offs = [
+        int.from_bytes(page[ptr_start + 2 * i : ptr_start + 2 * i + 2], "big")
+        for i in range(ncells)
+    ]
+    return [o for o in offs if _in_page(o, floor)]
+
+
+def _in_page(cell_off: int, floor: int) -> bool:
+    """cell 指针必须落在 [指针数组之后, 页尾) 内。"""
+    return floor <= cell_off < PAGE_SIZE
+
+
+def _leaf_cells(
+    data: bytes, page_no: int, page: bytes, usable: int, min_local: int
+) -> list[tuple[int, list[Any]]]:
+    """一个表 btree 叶页内的全部 cell（越界指针跳过）。"""
+    parsed = [_one_cell(data, page, off, usable, min_local) for off in _cell_offsets(page, page_no)]
+    return [p for p in parsed if p is not None]
+
+
 def extract_records(data: bytes) -> list[tuple[int, list[Any]]]:
     """扫描全部页，提取表 btree 叶页中的 (rowid, record values)。"""
-    page_count = len(data) // PAGE_SIZE
-    reserved = data[20]  # 文件头 offset 20：每页保留字节数
-    usable = PAGE_SIZE - reserved
-    max_local = usable - 35
-    min_local = ((usable - 12) * 32) // 255 - 23
-
+    page_count, usable, min_local = _page_geometry(data)
     results: list[tuple[int, list[Any]]] = []
     for page_no in range(1, page_count + 1):
         start = (page_no - 1) * PAGE_SIZE
@@ -105,60 +220,49 @@ def extract_records(data: bytes) -> list[tuple[int, list[Any]]]:
         hdr = 100 if page_no == 1 else 0
         if page[hdr] != 0x0D:  # 非表叶页（索引页/溢出页/freelist trunk 等）
             continue
-        ncells = int.from_bytes(page[hdr + 3 : hdr + 5], "big")
-        ptr_start = hdr + 8
-        for i in range(ncells):
-            cell_off = int.from_bytes(page[ptr_start + 2 * i : ptr_start + 2 * i + 2], "big")
-            if cell_off < ptr_start + 2 * ncells or cell_off >= PAGE_SIZE:
-                continue
-            try:
-                payload_len, off = read_varint(page, cell_off)
-                rowid, off = read_varint(page, off)
-                if payload_len <= 0 or payload_len > 10_000_000:
-                    continue
-                if payload_len <= max_local:
-                    payload = page[off : off + payload_len]
-                else:
-                    local = min_local + ((payload_len - min_local) % (usable - 4))
-                    if local > max_local:
-                        local = min_local
-                    buf = bytearray(page[off : off + local])
-                    next_pg = int.from_bytes(page[off + local : off + local + 4], "big")
-                    remaining = payload_len - local
-                    seen: set[int] = set()
-                    while next_pg and remaining > 0 and next_pg not in seen:
-                        seen.add(next_pg)
-                        op_start = (next_pg - 1) * PAGE_SIZE
-                        op = data[op_start : op_start + PAGE_SIZE]
-                        chunk = op[4 : 4 + min(remaining, usable - 4)]
-                        buf.extend(chunk)
-                        remaining -= len(chunk)
-                        next_pg = int.from_bytes(op[:4], "big")
-                    payload = bytes(buf)
-                values = parse_record(payload)
-                results.append((rowid, values))
-            except (IndexError, struct.error):
-                continue
+        results.extend(_leaf_cells(data, page_no, page, usable, min_local))
     return results
 
 
+def _task_text(values: list[Any]) -> str | None:
+    """record 的第 2 列若是 str 就返回它，否则 None。"""
+    if len(values) < 2 or not isinstance(values[1], str):
+        return None
+    text: str = values[1]
+    return text
+
+
+def _is_task_obj(obj: Any) -> bool:
+    """顶层是 dict 且含 task_id 与 title 才算 task 数据。"""
+    return isinstance(obj, dict) and "task_id" in obj and "title" in obj
+
+
+def _task_obj(text: str) -> dict | None:
+    """把 record 文本解析成 task dict；坏 JSON 或非 task 数据都返回 None。"""
+    try:
+        obj = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return obj if _is_task_obj(obj) else None
+
+
 def collect_tasks(data: bytes) -> dict[int, str]:
-    """从页记录中提取并去重 task JSON，返回 task_id -> data json 文本。"""
+    """从页记录中提取并去重 task JSON，返回 task_id -> data json 文本。
+
+    `malformed` 的计数口径与改造前一致：只看"第 2 列是 str 但解析失败或不是 task"，
+    第 2 列不是 str 的 record 静默跳过、不计入。
+    """
     tasks: dict[int, str] = {}
     malformed = 0
     for _rowid, values in extract_records(data):
-        if len(values) < 2 or not isinstance(values[1], str):
+        text = _task_text(values)
+        if text is None:
             continue
-        text = values[1]
-        try:
-            obj = json.loads(text)
-        except json.JSONDecodeError:
-            malformed += 1
-            continue
-        if isinstance(obj, dict) and "task_id" in obj and "title" in obj:
+        obj = _task_obj(text)
+        if obj is not None:
             tasks[int(obj["task_id"])] = text
-        else:
-            malformed += 1
+            continue
+        malformed += 1
     if malformed:
         print(f"[提示] 跳过无法解析/非 task 数据的 record: {malformed} 条")
     return tasks
