@@ -89,44 +89,33 @@ def _get_infra(request: Request) -> tuple[JobStore, JobRunner | None, CallbackNo
     return store, runner, notifier
 
 
+def _invalid_task_id(message: str) -> HTTPException:
+    """`InvalidTaskId` 400 的统一构造。"""
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail={"error": "InvalidTaskId", "message": message, "detail": {}},
+    )
+
+
+def _normalize_one_task_id(item: str | int) -> int:
+    """单个 task_id 规范化：bool / 非 ASCII 数字 / 超界均 400。"""
+    if isinstance(item, bool):
+        raise _invalid_task_id("task id must be numeric, got a boolean")
+    text = str(item).strip()
+    # isascii 防御 Unicode 数字（"²".isdigit() 为 True 但 int() 失败 → 500）
+    if not (text.isascii() and text.isdigit()):
+        raise _invalid_task_id(f"task id must be numeric, got: {text!r}")
+    normalized_value = int(text)
+    # delphi R2 minor：SQLite INTEGER 上限 2^63-1，超界单号入库时
+    # OverflowError → 500，受理层显式拦截为 400
+    if normalized_value >= 2**63:
+        raise _invalid_task_id(f"task id exceeds sqlite integer limit: {text!r}")
+    return normalized_value
+
+
 def _normalize_task_ids(raw: list[str | int]) -> list[int]:
     """受理层 task_id 规范化：str → int，非数字 → 400（design.md §2.5）。"""
-    normalized: list[int] = []
-    for item in raw:
-        if isinstance(item, bool):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "error": "InvalidTaskId",
-                    "message": "task id must be numeric, got a boolean",
-                    "detail": {},
-                },
-            )
-        text = str(item).strip()
-        # isascii 防御 Unicode 数字（"²".isdigit() 为 True 但 int() 失败 → 500）
-        if not (text.isascii() and text.isdigit()):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "error": "InvalidTaskId",
-                    "message": f"task id must be numeric, got: {text!r}",
-                    "detail": {},
-                },
-            )
-        normalized_value = int(text)
-        # delphi R2 minor：SQLite INTEGER 上限 2^63-1，超界单号入库时
-        # OverflowError → 500，受理层显式拦截为 400
-        if normalized_value >= 2**63:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "error": "InvalidTaskId",
-                    "message": f"task id exceeds sqlite integer limit: {text!r}",
-                    "detail": {},
-                },
-            )
-        normalized.append(normalized_value)
-    return normalized
+    return [_normalize_one_task_id(item) for item in raw]
 
 
 def _status_payload(store: JobStore, job_id: str) -> dict[str, Any]:
@@ -280,6 +269,145 @@ async def create_review_job(payload: ReviewJobCreateRequest, request: Request) -
     }
 
 
+def _upload_bad_request(error: str, message: str, detail: dict[str, Any]) -> HTTPException:
+    """上传端点的 400 统一构造。"""
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail={"error": error, "message": message, "detail": detail},
+    )
+
+
+def _upload_unprocessable(error: str, message: str, detail: dict[str, Any]) -> HTTPException:
+    """上传端点的 422 统一构造。"""
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail={"error": error, "message": message, "detail": detail},
+    )
+
+
+def _file_too_large(detail: dict[str, Any]) -> HTTPException:
+    """上传超过字节上限的 413。"""
+    return HTTPException(
+        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+        detail={
+            "error": "FileTooLarge",
+            "message": f"upload exceeds {_MAX_UPLOAD_BYTES} bytes",
+            "detail": detail,
+        },
+    )
+
+
+def _check_xlsx_filename(filename: str) -> None:
+    if not filename.lower().endswith(".xlsx"):
+        raise _upload_bad_request(
+            "UnsupportedFileType", "only .xlsx files are accepted", {"filename": filename}
+        )
+
+
+def _check_conclusion_mode(conclusion_mode: str) -> None:
+    if conclusion_mode not in ("force", "reuse"):
+        raise _upload_bad_request(
+            "InvalidConclusionMode", "conclusion_mode must be 'force' or 'reuse'", {}
+        )
+
+
+def _parse_column_mapping(column_mapping: str | None) -> dict[str, str] | None:
+    """解析列映射 JSON；非法 JSON 或不是对象都返回 400。"""
+    if not column_mapping:
+        return None
+    invalid = _upload_bad_request(
+        "InvalidColumnMapping", "column_mapping must be a JSON object", {}
+    )
+    try:
+        loaded = json.loads(column_mapping)
+    except json.JSONDecodeError as error:
+        raise invalid from error
+    if not isinstance(loaded, dict):
+        raise invalid
+    return loaded
+
+
+def _reject_declared_oversize(request: Request) -> None:
+    """按 Content-Length 预检：超限请求在读取之前就拒绝。"""
+    declared_size = request.headers.get("content-length")
+    if declared_size is None:
+        return
+    if not declared_size.isdigit():
+        return
+    if int(declared_size) > _MAX_UPLOAD_BYTES:
+        raise _file_too_large({"declared_bytes": int(declared_size)})
+
+
+async def _read_upload_bytes(request: Request, file: UploadFile) -> bytes:
+    """分块读取上传内容并边收边计数，超限或空文件直接拒绝。
+
+    delphi R1-C2：先按 Content-Length 预检（超限请求拒绝在读取之前），
+    再分块读取边收边计数——原实现先 await file.read() 整读进内存后才校验，
+    超限请求可耗尽内存（DoS）。multipart 开销使声明值略大于文件本身，
+    预检按声明值保守拒绝，精确计数以分块累计为准。
+    """
+    _reject_declared_oversize(request)
+    chunks: list[bytes] = []
+    received = 0
+    while True:
+        chunk = await file.read(_UPLOAD_CHUNK_SIZE)
+        if not chunk:
+            break
+        received += len(chunk)
+        if received > _MAX_UPLOAD_BYTES:
+            raise _file_too_large({})
+        chunks.append(chunk)
+    data = b"".join(chunks)
+    if not data:
+        raise _upload_bad_request("EmptyFile", "uploaded file is empty", {})
+    return data
+
+
+async def _parse_uploaded_xlsx(data: bytes, mapping: dict[str, str] | None) -> Any:
+    """把上传字节写到临时文件后交给解析器；两类解析失败都映射到 422。"""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_path = Path(tmp_dir) / "upload.xlsx"
+        tmp_path.write_bytes(data)
+        try:
+            return await asyncio.to_thread(
+                parse_review_file,
+                tmp_path,
+                max_rows=_MAX_UPLOAD_ROWS,
+                max_cols=_MAX_UPLOAD_COLS,
+                column_mapping=mapping,
+            )
+        except FileTooLargeError as error:
+            raise _upload_unprocessable("FileTooLarge", str(error), {}) from error
+        except UnrecognizedFormatError as error:
+            raise _upload_unprocessable("UnrecognizedFormat", str(error), {}) from error
+
+
+def _check_parsed_task_ids(parsed: Any) -> None:
+    """解析结果的单号数量校验：空与超上限都 422。"""
+    if not parsed.task_ids:
+        raise _upload_unprocessable(
+            "NoValidTaskIds",
+            "no valid task IDs found in the uploaded file",
+            {"skipped_rows": [row.row for row in parsed.skipped_rows]},
+        )
+    if len(parsed.task_ids) > MAX_BATCH_TASK_IDS:
+        raise _upload_unprocessable(
+            "TooManyTaskIds",
+            f"at most {MAX_BATCH_TASK_IDS} task IDs per upload",
+            {"found": len(parsed.task_ids)},
+        )
+
+
+def _parse_job_options(options: str | None) -> ReviewJobOptions:
+    """解析 options JSON；非法内容 400。"""
+    try:
+        return ReviewJobOptions.model_validate_json(options) if options else ReviewJobOptions()
+    except ValidationError as error:
+        raise _upload_bad_request(
+            "InvalidOptions", "options must be a valid ReviewJobOptions JSON", {}
+        ) from error
+
+
 @router.post(
     "/reviews/jobs/upload",
     response_model=ReviewJobAcceptedResponse,
@@ -307,164 +435,19 @@ async def upload_review_file(
     模板 B 的 incident_meta 随 job 透传存储（S6 注入分析链路）。
     """
     store, runner, _ = _get_infra(request)
-    filename = file.filename or ""
-    if not filename.lower().endswith(".xlsx"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "error": "UnsupportedFileType",
-                "message": "only .xlsx files are accepted",
-                "detail": {"filename": filename},
-            },
-        )
-    if conclusion_mode not in ("force", "reuse"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "error": "InvalidConclusionMode",
-                "message": "conclusion_mode must be 'force' or 'reuse'",
-                "detail": {},
-            },
-        )
+    _check_xlsx_filename(file.filename or "")
+    _check_conclusion_mode(conclusion_mode)
     if callback_url is not None:
         whitelist: frozenset[str] = getattr(
             request.app.state, "callback_url_whitelist", frozenset()
         )
         await _validate_callback_or_400(callback_url, whitelist)
 
-    mapping: dict[str, str] | None = None
-    if column_mapping:
-        try:
-            loaded_mapping = json.loads(column_mapping)
-        except json.JSONDecodeError as error:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "error": "InvalidColumnMapping",
-                    "message": "column_mapping must be a JSON object",
-                    "detail": {},
-                },
-            ) from error
-        if not isinstance(loaded_mapping, dict):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "error": "InvalidColumnMapping",
-                    "message": "column_mapping must be a JSON object",
-                    "detail": {},
-                },
-            )
-        mapping = loaded_mapping
-
-    # delphi R1-C2：先按 Content-Length 预检（超限请求拒绝在读取之前），
-    # 再分块读取边收边计数——原实现先 await file.read() 整读进内存后才校验，
-    # 超限请求可耗尽内存（DoS）。multipart 开销使声明值略大于文件本身，
-    # 预检按声明值保守拒绝，精确计数以分块累计为准。
-    declared_size = request.headers.get("content-length")
-    if (
-        declared_size is not None
-        and declared_size.isdigit()
-        and int(declared_size) > _MAX_UPLOAD_BYTES
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail={
-                "error": "FileTooLarge",
-                "message": f"upload exceeds {_MAX_UPLOAD_BYTES} bytes",
-                "detail": {"declared_bytes": int(declared_size)},
-            },
-        )
-
-    chunks: list[bytes] = []
-    received = 0
-    while True:
-        chunk = await file.read(_UPLOAD_CHUNK_SIZE)
-        if not chunk:
-            break
-        received += len(chunk)
-        if received > _MAX_UPLOAD_BYTES:
-            raise HTTPException(
-                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                detail={
-                    "error": "FileTooLarge",
-                    "message": f"upload exceeds {_MAX_UPLOAD_BYTES} bytes",
-                    "detail": {},
-                },
-            )
-        chunks.append(chunk)
-    data = b"".join(chunks)
-    if not data:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "error": "EmptyFile",
-                "message": "uploaded file is empty",
-                "detail": {},
-            },
-        )
-
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        tmp_path = Path(tmp_dir) / "upload.xlsx"
-        tmp_path.write_bytes(data)
-        try:
-            parsed = await asyncio.to_thread(
-                parse_review_file,
-                tmp_path,
-                max_rows=_MAX_UPLOAD_ROWS,
-                max_cols=_MAX_UPLOAD_COLS,
-                column_mapping=mapping,
-            )
-        except FileTooLargeError as error:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={
-                    "error": "FileTooLarge",
-                    "message": str(error),
-                    "detail": {},
-                },
-            ) from error
-        except UnrecognizedFormatError as error:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={
-                    "error": "UnrecognizedFormat",
-                    "message": str(error),
-                    "detail": {},
-                },
-            ) from error
-
-    if not parsed.task_ids:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={
-                "error": "NoValidTaskIds",
-                "message": "no valid task IDs found in the uploaded file",
-                "detail": {"skipped_rows": [row.row for row in parsed.skipped_rows]},
-            },
-        )
-    if len(parsed.task_ids) > MAX_BATCH_TASK_IDS:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={
-                "error": "TooManyTaskIds",
-                "message": f"at most {MAX_BATCH_TASK_IDS} task IDs per upload",
-                "detail": {"found": len(parsed.task_ids)},
-            },
-        )
-
-    try:
-        options_model = (
-            ReviewJobOptions.model_validate_json(options) if options else ReviewJobOptions()
-        )
-    except ValidationError as error:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "error": "InvalidOptions",
-                "message": "options must be a valid ReviewJobOptions JSON",
-                "detail": {},
-            },
-        ) from error
+    mapping = _parse_column_mapping(column_mapping)
+    data = await _read_upload_bytes(request, file)
+    parsed = await _parse_uploaded_xlsx(data, mapping)
+    _check_parsed_task_ids(parsed)
+    options_model = _parse_job_options(options)
 
     job, created = await _accept_job(
         store,
@@ -575,6 +558,22 @@ async def cancel_review_job(job_id: str, request: Request) -> Any:
     return {"job_id": job_id, "status": "cancelling"}
 
 
+def _job_not_found(job_id: str) -> HTTPException:
+    """`JobNotFound` 404 的统一构造。"""
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail={"error": "JobNotFound", "message": f"job {job_id} not found", "detail": {}},
+    )
+
+
+def _get_job_or_404(store: JobStore, job_id: str) -> Job:
+    """取 job；不存在即 404。"""
+    job = store.get_job(job_id)
+    if job is None:
+        raise _job_not_found(job_id)
+    return job
+
+
 @router.get(
     "/reviews/jobs/{job_id}/result",
     response_model=ReviewJobResultResponse,
@@ -588,16 +587,7 @@ async def cancel_review_job(job_id: str, request: Request) -> Any:
 async def get_review_job_result(job_id: str, request: Request) -> Any:
     """获取任务结果（仅终态可获取）。"""
     store, _, _ = _get_infra(request)
-    job = store.get_job(job_id)
-    if job is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={
-                "error": "JobNotFound",
-                "message": f"job {job_id} not found",
-                "detail": {},
-            },
-        )
+    job = _get_job_or_404(store, job_id)
     if job.status not in job_store.JOB_TERMINAL_STATUSES:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -625,6 +615,37 @@ async def get_review_job_result(job_id: str, request: Request) -> Any:
     }
 
 
+def _download_bad_request(error: str, message: str) -> HTTPException:
+    """下载端点的 400 统一构造。"""
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail={"error": error, "message": message, "detail": {}},
+    )
+
+
+def _check_download_job_id(job_id: str) -> None:
+    """job_id 必须形如 uuid4().hex（32 位小写十六进制）。"""
+    if not _JOB_ID_RE.fullmatch(job_id):
+        raise _download_bad_request("InvalidJobId", "malformed job id")
+
+
+def _check_download_name(name: str) -> None:
+    """文件名不得含路径分隔符或 `..`（防穿越）。"""
+    if "/" in name or "\\" in name or ".." in name:
+        raise _download_bad_request("InvalidFileName", "file name must not contain path separators")
+
+
+def _resolve_download_target(request: Request, job_id: str, name: str) -> Path:
+    """解析下载目标的绝对路径，越出 job 输出目录即 400。"""
+    # 输出根目录与导出侧同源（app.state 注入），避免自定义 job_output_root 时 404
+    output_root = getattr(request.app.state, "job_output_root", None)
+    base = ((Path(output_root) if output_root else JOB_OUTPUT_ROOT) / job_id).resolve()
+    target = (base / name).resolve()
+    if base not in target.parents and target != base:
+        raise _download_bad_request("InvalidFilePath", "resolved path escapes job output directory")
+    return target
+
+
 @router.get(
     "/reviews/jobs/{job_id}/files/{name}",
     responses={
@@ -637,37 +658,9 @@ async def get_review_job_result(job_id: str, request: Request) -> Any:
 async def download_job_file(job_id: str, name: str, request: Request) -> Response:
     """下载任务输出物（summary.json / batch_report.html / batch_summary.xlsx）。"""
     _get_infra(request)
-    if not _JOB_ID_RE.fullmatch(job_id):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "error": "InvalidJobId",
-                "message": "malformed job id",
-                "detail": {},
-            },
-        )
-    if "/" in name or "\\" in name or ".." in name:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "error": "InvalidFileName",
-                "message": "file name must not contain path separators",
-                "detail": {},
-            },
-        )
-    # 输出根目录与导出侧同源（app.state 注入），避免自定义 job_output_root 时 404
-    output_root = getattr(request.app.state, "job_output_root", None)
-    base = ((Path(output_root) if output_root else JOB_OUTPUT_ROOT) / job_id).resolve()
-    target = (base / name).resolve()
-    if base not in target.parents and target != base:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "error": "InvalidFilePath",
-                "message": "resolved path escapes job output directory",
-                "detail": {},
-            },
-        )
+    _check_download_job_id(job_id)
+    _check_download_name(name)
+    target = _resolve_download_target(request, job_id, name)
     if not target.is_file():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

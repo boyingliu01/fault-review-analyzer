@@ -4,6 +4,69 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.36] - 2026-10-25
+
+### Changed — 技术债清理：`api/routes/reviews.py` 的 4 个超标函数降到 CCN ≤ 5
+
+`src/api/routes/reviews.py` 4 → **0**（最重 `upload_review_file` CCN 22 / 177 行）。
+技术债基线 107 函数 / 42 文件 → **103 函数 / 41 文件**，`src/` 34 → **30**。
+
+| 超标函数 | 原 CCN | 拆分去向 |
+|---|---|---|
+| `upload_review_file` | 22 | `_check_xlsx_filename` / `_check_conclusion_mode` / `_parse_column_mapping` / `_reject_declared_oversize` / `_read_upload_bytes` / `_parse_uploaded_xlsx` / `_check_parsed_task_ids` / `_parse_job_options` + 三个错误构造函数 |
+| `download_job_file` | 9 | `_check_download_job_id` / `_check_download_name` / `_resolve_download_target` |
+| `_normalize_task_ids` | 6 | `_normalize_one_task_id` + `_invalid_task_id` |
+| `get_review_job_result` | 6 | `_get_job_or_404` + `_job_not_found` |
+
+收益点不只是分支搬家：上传端点的 6 处 `raise HTTPException(...)` 内联字典
+（400 × 4、413 × 2、422 × 4）原本各写一遍同样的三段结构，改成
+`_upload_bad_request` / `_upload_unprocessable` / `_file_too_large` 三个构造器后，
+"哪个错误码配哪个 status"这件事集中成三处，改一处即改全部。
+
+### 等价性对跑
+
+**390 行**完全一致。判据是 HTTP 状态码 + 响应体 `detail.error` / `detail.message` /
+`detail.detail` 的每个字段（不是内部调用序列）——因为这些端点对外的契约就是响应体，
+内部怎么拆不影响它。覆盖：
+
+- 503（job 基础设施未配置）：5 个端点各一遍
+- `_normalize_task_ids` 15 种输入：正常、空、bool（True/False）、非数字、空串、
+  Unicode 数字（`²`）、全角数字、负数、小数、`2^63`、`2^63-1`、int 超界、混合、
+  None —— 逐个比 `error` + `message` + `status_code`
+- `list_review_jobs` 分页归一：8 种 query（`page=0`/`-5`/`abc`、
+  `page_size=0`/`99999`/`1`、`status_filter`）
+- `get_review_job_result`：404 / 409（running）/ 6 种终态与非终态 / 空 task 列表
+- `download_job_file`：正常两个文件 / 不存在 / `../` / `..\` / `sub/../../` /
+  大写 job_id / 31 位 / 非 hex 字符 / 300 字符文件名
+- `upload_review_file`：文件扩展名 4 种、`conclusion_mode` 5 种、
+  `column_mapping` 7 种、`callback_url` 4 种、`options` 5 种、
+  声明超限 Content-Length、真实超限（临时收紧 `_MAX_UPLOAD_BYTES` 到 4）、
+  分块读取、两类解析异常（monkeypatch `parse_review_file`）、
+  成功受理全字段、无有效单号 422、无法识别格式 422
+
+### 🔴 记录：`InvalidFilePath` 是不可达的防御性兜底
+
+`download_job_file` 里"解析后路径逃出 job 输出目录"那条 400 分支，新旧两版**都走不到**：
+`name` 带 `/`、`\`、`..` 的任何组合都会先被上一条 `InvalidFileName` 拦掉；
+而通过检查的 `name` 全是单段文件名，`(base / name).resolve()` 之后 `base` 必然是
+`target` 的祖先。对跑把这个观察显式打进了输出
+（`### InvalidFilePath-reached False`），新旧一致。
+
+不删它（纵深防御，且 `Path.resolve()` 的行为依赖平台），但**不得把它算进测试覆盖的分支**。
+
+### 记录的其他坑
+
+- **写桩时 `asyncio.to_thread` 的替身必须是 coroutine**：第一版写成
+  `def to_thread_stub(fn, *a): return fn(*a)`，于是 `await` 拿到的是 `boom()` 返回的
+  coroutine 本身，报 `AttributeError: 'coroutine' object has no attribute 'task_ids'`。
+  替身要 `async def` 且内部 `await fn(...)`。
+- **对跑必须屏蔽随机 id**：`job_id` 是 `uuid4().hex`，直接打进输出会让
+  `Compare-Object` 每次都是"有差异"。要把它替换成定值（`<uuid>`）**而不是删掉**——
+  删掉就看不出"这个字段存不存在"了，那是契约的一部分。
+- **`TemporaryDirectory` 清理时数据库句柄还开着**：`TestClient` 必须在
+  `with TemporaryDirectory()` **内部**用 `with client:` 关闭，否则 Windows 报
+  `PermissionError: [WinError 32] 另一个程序正在使用此文件`。
+
 ## [0.10.35] - 2026-10-25
 
 ### Changed — 技术债清理：`requirement_context.py` + `processor.py` 的 2 个超标函数降到 CCN ≤ 5
