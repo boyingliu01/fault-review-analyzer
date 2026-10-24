@@ -9,28 +9,30 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **207** |
-| 涉及文件 | **58** |
-| 累计超标量 Σ(CCN−5) | **1409**（CCN 总和 2444） |
-| `src/` | **134 个函数 / 29 个文件** |
+| 超标函数（CCN > 5） | **195** |
+| 涉及文件 | **57** |
+| 累计超标量 Σ(CCN−5) | **195**（CCN 总和 1014） |
+| `src/` | **122 个函数 / 28 个文件** |
 | `scripts/` | 73 个函数 / 29 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 26 / 58；**32 个无测试**（其中 29 个在 `scripts/`） |
+| 有测试保护的文件 | 27 / 57；**30 个无测试**（其中 29 个在 `scripts/`） |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **55 个文件**（47 个源文件 + 1 个测试文件，
-> 共 124 个函数归零）。
+> 起点是 331 个函数 / 112 个文件。已清零 **56 个文件**（48 个源文件 + 1 个测试文件，
+> 共 136 个函数归零）。
 
 ### 下一步目标（按超标量降序，`src/` 优先）
 
-| 文件 | 函数数 | 超标量 | 最大 CCN |
-|---|---|---|---|
-| `src/ui/streamlit_app.py` | 13 | 113 | 69（`_render_single_detail`） |
-| `src/api/client.py` | 12 | 68 | 27 |
-| `src/api/file_parsers.py` | 7 | 55 | 29 |
-| `src/analyzer/pipeline.py` | 12 | 52 | 17 |
-| `src/report/generator.py` | 7 | 40 | 15 |
-| `src/api/server.py` | 3 | 39 | 20 |
-| `src/analyzer/duplicate/detector.py` | 4 | 35 | 16 |
-| `src/embedding/generator.py` | 4 | 35 | 28 |
+| 文件 | 函数数 | 最大 CCN |
+|---|---|---|
+| `src/ui/streamlit_app.py` | 13 | 69（`_render_single_detail`） |
+| `src/analyzer/pipeline.py` | 12 | 17 |
+| `src/api/job_runner.py` | 9 | — |
+| `src/api/file_parsers.py` | 7 | 29 |
+| `src/report/generator.py` | 7 | 15 |
+| `src/ui/review_data.py` | 7 | — |
+| `src/feedback/recurrence_detector.py` | 6 | — |
+| `src/cli/commands/analyze.py` | 5 | — |
+
+> ✅ 2026-10-24：`src/api/client.py` 已清零（12 → 0，最重 `get_commits` CCN 27、`_request` CCN 22）。
 
 > `src/ui/streamlit_app.py` 的 `_render_single_detail`（CCN 69 / 187 NLOC）是全仓最大单点，
 > 但它跑在 Streamlit 渲染层、测试是 mock 驱动，等价验证成本最高 —— 建议放在 `src/` 批次末段。
@@ -48,7 +50,7 @@
 > **7 个无测试文件**标成"有测试"。修正后无测试 29 → 36。**看板自身也是被测对象**，
 > 它的判据错了，整张优先级队就都错了。
 
-其他门禁当前状态：pytest **2820 passed / 3 skipped**、覆盖率 **91.05%**（阈值 82%）、
+其他门禁当前状态：pytest **2859 passed / 3 skipped**、覆盖率 **91.71%**（阈值 82%）、
 ruff / mypy / gitleaks / detect-secrets 全绿。
 
 ## 1. 为什么不能一次清完
@@ -179,6 +181,27 @@ ruff / mypy / gitleaks / detect-secrets 全绿。
 | 2026-10-23 | P2-a(11) | `analysis/standards_matcher.py` 4 函数 → 0；28 行快照相同；补 5 条 embedding 路径测试，覆盖率 91.32% → 91.57% |
 | 2026-10-23 | P2-a(12) | `analysis/improvement_recommender.py` 8 函数（CCN 27/22/15/11/11/10/10/9）→ 0；155 行快照相同 |
 | 2026-10-23 | P2-a(13) | `tests/test_dependency_hygiene.py` 6 函数（11/10/7/6/6/6）→ 0；消掉 3 份重复判据；185 条成对判定 + 100 行与旧版一致 |
+| 2026-10-24 | P2-a(14) | `src/api/client.py` 12 函数（27/22/11/9/8/8/8/8/7/7/7/6）→ 0；265 + 12 条新旧对跑逐字节相同；覆盖率 91.71% → 91.88% |
+
+### 经验：降 CCN 的真正收益点是"消掉重复形状"，不是"切小函数"
+
+`client.py` 里 `response.get("data") if isinstance(response, dict) else None` 出现 **5 次**。
+把它统一到 `_envelope_data` / `_data_list` 之后，`get_change_files`、`get_task_sql`、
+`get_main_trunk_tasks`、`get_commits` 四个函数的 CCN **同时**下降——因为重复形状本身
+就是分支。**先数重复形状，再想怎么切**，比对着 CCN 数字硬拆有效得多。
+
+### 经验：状态码分派适合表驱动，但只限"纯抛无副作用"的那几支
+
+`_raise_for_status` 里 401/404 是**纯读 + 抛异常、无任何记账**，合进
+`_NO_RETRY_ERRORS` 表是安全的；而 200（记成功）/ 429（记失败）/ >=500（不记账）
+各自副作用不同，**必须留在 if 链里**。判据：**副作用是否完全相同**。
+
+### 经验：等价比对要单列"降级路径矩阵"
+
+`get_full_task` 拆成三段后，真正的风险不是字段值，而是**哪条例外该被吞、哪条该上抛**。
+主脚本 265 条覆盖不到这一点，所以另写了 12 条的降级矩阵
+（NotFound/连接/服务端/认证/限流/裸 APIError/"未关联代码分支"/生产信息 404/复盘异常）。
+两条脚本结论都是 IDENTICAL。**改 try/except 结构时，这条单列比对是必需的。**
 
 ### 🔴 本机环境缺陷：门禁跑的是**系统 Python**，不是项目 venv
 
