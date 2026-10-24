@@ -53,19 +53,30 @@ SUSPICIOUS_WORDS = [
 ]
 
 
-def load_task_from_cache(task_id: int) -> dict[str, Any] | None:
-    """直接读 cache.db 原始数据（绕过 TTL 过期检查）。"""
-    db_path = next((p for p in CACHE_DB_CANDIDATES if p.exists()), None)
-    if db_path is None:
-        return None
+def _db_path() -> Path | None:
+    """真实缓存库位置（data/cache/ 优先，其次 data/）；都没有返回 None。"""
+    return next((p for p in CACHE_DB_CANDIDATES if p.exists()), None)
+
+
+def _query_data(db_path: Path, task_id: int) -> str | None:
+    """查 cache 表里该 task 的 data 列原文。"""
     conn = sqlite3.connect(db_path)
     try:
         row = conn.execute("SELECT data FROM cache WHERE task_id = ?", (task_id,)).fetchone()
     finally:
         conn.close()
-    if row is None:
+    return None if row is None else str(row[0])
+
+
+def load_task_from_cache(task_id: int) -> dict[str, Any] | None:
+    """直接读 cache.db 原始数据（绕过 TTL 过期检查）。"""
+    db_path = _db_path()
+    if db_path is None:
         return None
-    data: dict[str, Any] = json.loads(row[0])
+    raw = _query_data(db_path, task_id)
+    if raw is None:
+        return None
+    data: dict[str, Any] = json.loads(raw)
     return data
 
 
@@ -142,6 +153,26 @@ async def run(urids: list[int]) -> None:
     await provider.close()
 
 
+def _load_old(urid: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """读旧的 deep_root_causes 与普通链路 root_causes（文件不存在时都为空）。"""
+    old_fp = OUT_DIR / f"progress_{urid}.json"
+    if not old_fp.exists():
+        return {}, []
+    old_rec: dict[str, Any] = json.loads(old_fp.read_text(encoding="utf-8"))
+    return old_rec.get("deep_root_causes") or {}, old_rec.get("root_causes") or []
+
+
+def _print_review(new_deep: dict[str, Any]) -> None:
+    """打印高风险表述复核提示。"""
+    hits = scan_suspicious(new_deep)
+    if not hits:
+        print("\n[人工复核提示] 新结论未命中高风险表述词表。")
+        return
+    print("\n[人工复核提示] 新结论命中高风险表述（需人工判断是否有事实依据）:")
+    for hit in hits:
+        print(f"  - {hit}")
+
+
 async def _rerun_one(handler: AnalyzeHandler, urid: int) -> None:
     """重跑单个故障单：分析 → 对比 → 更新 progress。"""
     logger.info(f"===== 重跑深度分析 urId={urid} =====")
@@ -150,15 +181,9 @@ async def _rerun_one(handler: AnalyzeHandler, urid: int) -> None:
         logger.warning(f"urId={urid} 缓存缺失，跳过")
         return
 
-    old_fp = OUT_DIR / f"progress_{urid}.json"
-    old_deep: dict[str, Any] = {}
-    prior_root_causes: list[dict[str, Any]] = []
-    if old_fp.exists():
-        old_rec: dict[str, Any] = json.loads(old_fp.read_text(encoding="utf-8"))
-        old_deep = old_rec.get("deep_root_causes") or {}
-        # 普通链路结论（基于代码 diff）作为深度分析的事实锚点，
-        # 与 pipeline 运行时传 result.root_causes 的行为一致
-        prior_root_causes = old_rec.get("root_causes") or []
+    # 普通链路结论（基于代码 diff）作为深度分析的事实锚点，
+    # 与 pipeline 运行时传 result.root_causes 的行为一致
+    old_deep, prior_root_causes = _load_old(urid)
 
     new_deep = await handler.analyze_root_cause_deep(task_data, prior_root_causes=prior_root_causes)
     if not new_deep:
@@ -170,13 +195,7 @@ async def _rerun_one(handler: AnalyzeHandler, urid: int) -> None:
         print_deep_result("旧结论（修复前）", old_deep)
     print_deep_result("新结论（事实纪律修复后）", new_deep)
 
-    hits = scan_suspicious(new_deep)
-    if hits:
-        print("\n[人工复核提示] 新结论命中高风险表述（需人工判断是否有事实依据）:")
-        for hit in hits:
-            print(f"  - {hit}")
-    else:
-        print("\n[人工复核提示] 新结论未命中高风险表述词表。")
+    _print_review(new_deep)
 
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     backup = update_progress(urid, new_deep, ts)

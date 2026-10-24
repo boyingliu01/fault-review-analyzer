@@ -9,26 +9,25 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **8** |
-| 涉及文件 | **6** |
+| 超标函数（CCN > 5） | **0** ✅ |
+| 涉及文件 | **0** ✅ |
 | `src/` | **0（已清零）** |
-| `scripts/` | 8 个函数 / 6 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 0 / 6 |
+| `scripts/` | **0（已清零）** |
+| 有测试保护的文件 | — |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **109 个文件**（76 个源文件 + 1 个测试文件 +
-> 23 个 `scripts/` 脚本，共 354 个函数归零）。**`src/` 从约 200 个降到 0，完成度 100%。**
-> 累计超额量从 417 降到 **18**（消掉 96%）。
+> **🎉 全项目清零。** 起点是 331 个函数 / 112 个文件；已清零 **115 个文件**
+> （76 个源文件 + 1 个测试文件 + 29 个 `scripts/` 脚本，共 **362 个函数**归零）。
+> 累计超额量从 417 降到 **0**（消掉 100%）。
 
-### 下一步目标（`scripts/`，剩余全部）
+```
+超标函数总数：0    涉及文件：0
+其中有测试保护的：0 个文件    无测试：0 个文件
+累计超标量：0（CCN 总和 0，阈值总和 0）
+```
 
-| 文件 | 函数 | 超标函数 | 超额 |
-|---|---|---|---|
-| `scripts/run_sample_parallel.py` | — | `run_all` 10 | 5 |
-| `scripts/rerun_deep_analysis.py` | — | `_rerun_one` 9、`load_task_from_cache` 6 | 5 |
-| `scripts/rerun_improvements.py` | — | `main` 8 | 3 |
-| `scripts/strict_check.py` | — | `main` 7 | 2 |
-| `scripts/run_deep_analysis.py` | — | `_pending_urids` 6、`main` 6 | 2 |
-| `scripts/gen_sample_fixtures.py` | — | `generate` 6 | 1 |
+### 下一步目标
+
+**CCN 维度已无债。** 剩余技术债见下方 P0 / P1 条目（`P0-3` TICKET_MAP 回填等）。
 
 > ✅ 2026-10-25 批次 34：**两个最大的脚本清零**（6→0、7→0，共 13 个函数），
 > 超额量 183 消掉。`generate_client_report.py` 的最大 CCN 从 **51** 降到无超标，
@@ -267,6 +266,8 @@
 | 2026-10-25 | P2-a(43) | `scripts/verify_delivery.py` 2 函数（**13**、10）+ `scripts/check_secret_tool_consistency.py` 1 函数（**15**）→ **全 0**；前者 122 行逐位一致（11 种 `--check` 分支含空扫描假绿 + 10 种 A1–A6 判定组合），后者 **711 行**逐位一致（`pin×installed×baseline` 全 64 组合 + exe 缺失 + quiet）；超标函数 23 → **20**，文件 13 → **11**，超额量消掉 23。**同时记账一处既有缺陷**：`verify_delivery.py` 真实运行本来就在红（`build_delivery_tree` 报 45 条"未知真实单号"，`CHANGELOG.md` 与 `data/standards/online-source/docs/106581.md` 里的单号不在 `TICKET_MAP`），与本批无关，已登记待办
 | 2026-10-25 | P2-a(44) | `scripts/reanalyze_with_images.py` 3 函数（**13**、7、7）+ `scripts/fetch_standards_online.py` 3 函数（9、8、7）→ **全 0**；前者 219 行逐位一致（13 种 JSON 解析输入 + 14 种单篇场景 + 7 种 main 场景），后者 130 行逐位一致（9 种令牌输入 + 4 组树 + 6 种拉取场景）；超标函数 20 → **14**，文件 11 → **9**，超额量消掉 21
 | 2026-10-25 | P2-a(45) | `scripts/resolve_cos_images.py` 2 函数（**11**、10）+ `scripts/run_sample_analysis.py` 2 函数（10、9）+ `scripts/generate_image_evidence.py` 2 函数（10、7）→ **全 0**；分别 128 / 28 / 65 行逐位一致（后者显式断言落盘字典**键顺序**，前者用假 httpx 覆盖 10 种下载场景，末者覆盖"有缓存且无占位符必须走缓存分支返回 True"）；超标函数 14 → **8**，文件 9 → **6**，超额量消掉 27
+| 2026-10-25 | P2-a(46) | **🎉 收尾**：`run_sample_parallel.py`（`run_all` 10）、`rerun_deep_analysis.py`（9、6）、`rerun_improvements.py`（8）、`strict_check.py`（7）、`run_deep_analysis.py`（6、6）、`gen_sample_fixtures.py`（6）→ **全 0**；分别 40 / 151 / 38 / 314 / 渲染核对 / 118 行逐位一致；超标函数 8 → **0**，文件 6 → **0**，超额量消掉 18 ⇒ **全项目 CCN 技术债清零（331 → 0，417 → 0，消掉 100%）**
+
 
 ### 经验：`**dict` 展开会改变 JSON 落盘字段顺序
 
@@ -314,6 +315,49 @@ def _or_default(value: _T | None, default: _T) -> _T:
   （同样只接收一个 `task` 参数）。
 
 ⇒ 抽闭包为模块级函数时，**捕获的自由变量就是那几个额外参数**，用 `partial` 绑定。
+
+### 经验：替换脚本的先后顺序——先长后短
+
+`gen_sample_fixtures.py` 里三段一模一样的"删 SQLite 边车"循环，其中一段的文本是另一段的
+**子串**（前者多一个 `cache_db.name` 元素）。我先替换短的那段，结果把长的待匹配文本也改了，
+第二次 `sub()` 直接 assert 失败。
+
+⇒ 用生成脚本批量替换时，**先替换更长 / 更具体的文本**，短的放后面；给 anchor 加足够上下文
+（比如带上紧邻的注释行），并始终 `assert s.count(old) == 1`。
+
+### 经验：跨行 f-string 拼接要核对中间的空格
+
+`run_deep_analysis.main` 的汇总行原本是一行 100+ 字符的 `print(f"...")`。拆成两行相邻
+f-string 时，Python 会自动拼接字面量，所以**第一行结尾那个空格**（`", "` 里的空格）直接
+决定渲染结果。
+
+肉眼核对不可靠。做法：写个小脚本从 `git show HEAD:<file>` 取旧版源码、从工作区取新版，
+各自把那段表达式 `eval` 出来比**渲染后的字符串**——一次确认相等。
+
+### 经验：`sum(1 for r in xs if r == 0)` 占 2 分 CCN
+
+生成器里的 `if` 是决策点。`strict_check._print_summary` 里两个这样的生成器 + 一个
+`all(...)` 生成器，合起来 7 分。改成：
+
+```python
+passed = sum(not r for r in results)   # bool 求和，无 filter
+failed = len(results) - passed
+```
+
+零决策点，也更直白。（`sum(bool for x in xs)` 里 `bool` 是表达式不是判断，不计分。）
+
+### 经验：SQLite 产物不能比文件字节
+
+`gen_sample_fixtures.generate` 产出 `cache.db`。同一个写入序列两次跑出来的 `cache.db`
+字节数可能不同（页内空闲空间、journal 状态），所以等价性比对要下沉到语义层：
+
+- `PRAGMA journal_mode`（本项目要求是 `delete`，不是 `wal`）
+- `sqlite_master` 全量 schema（表 + 索引的定义 SQL）
+- `SELECT task_id, data FROM cache ORDER BY task_id` 逐行
+- **目录里不得有 `cache.db-wal` / `cache.db-shm` 边车**
+
+本批还额外做了"同一目录连续跑两次，产物仍一致"的幂等性检查。
+
 
 
 ### 经验：带时间戳的产物，对跑时每个场景必须用干净目录

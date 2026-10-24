@@ -4,6 +4,84 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.54] - 2026-10-25
+
+### Changed — 🎉 `scripts/` 技术债清零：**全项目 CCN 超标函数 331 → 0**
+
+批次 46，`scripts/` 最后 6 个文件、8 个超标函数（超额量 18）全部归零。
+
+| 文件 | 原超标函数 | 超额 | 拆分方式 |
+|------|-----------|------|----------|
+| `run_sample_parallel.py` | `run_all` **10** | 5 | 抽 `_or_default`/`_has_code_change`/`_record_head`/`_record_tail`/`_record`/`_pipeline_config` |
+| `rerun_deep_analysis.py` | `_rerun_one` 9、`load_task_from_cache` 6 | 5 | 前者抽 `_load_old`/`_print_review`；后者抽 `_db_path`/`_query_data` |
+| `rerun_improvements.py` | `main` 8 | 3 | 抽 `_Tally` 类 + `_write_record`/`_rerun_one`/`_print_summary`/`_require_files` |
+| `strict_check.py` | `main` 7 | 2 | 抽 `CHECKS` 表 + `_run_all_checks`/`_print_summary`；`sum(1 for r in ... if ...)` 改 `sum(not r for r in ...)` |
+| `run_deep_analysis.py` | `_pending_urids` 6、`main` 6 | 2 | 前者抽 `_is_pending`；后者抽 `_parse_force`/`_print_errors` |
+| `gen_sample_fixtures.py` | `generate` 6 | 1 | 三段重复的"删 SQLite 边车"合并为 `_sidecars`/`_unlink_if_exists` |
+
+**全项目最终状态（`python scripts/ccn_debt_report.py` 全量扫描）**：
+
+```
+超标函数总数：0    涉及文件：0
+其中有测试保护的：0 个文件    无测试：0 个文件
+累计超标量：0（CCN 总和 0，阈值总和 0）
+```
+
+起点是 **331 个超标函数 / 112 个文件 / 累计超额量 417**；现在是 **0 / 0 / 0**。
+`src/`、`tests/`、`scripts/` 三个目录全部清零。
+
+### 行为等价性证据
+
+- **`run_sample_parallel.py`（40 行逐位一致）**：`run_all` 3 种场景，每种都打印
+  `PipelineConfig` 的**全部字段值**（尤其 `max_concurrency=3`）、上下文进入/退出标志、
+  透传给 `run_batch` 的 urids，以及返回记录的**键顺序**（12 个字段依次比对）。
+- **`rerun_deep_analysis.py`（151 行逐位一致）**：`load_task_from_cache` 覆盖 3 组候选路径
+  （只有 `data/cache/cache.db` / 只有 `data/cache.db` / 两者都有取第一个 / 都没有）
+  × 5 个 task_id + `data` 非法 JSON；`_rerun_one` 7 种场景（缓存缺失 / progress 不存在 /
+  新结论为空保留旧数据 / LLM 抛异常 / 有旧结论 / 命中高风险词 / 未命中 / 旧结论为 `{}`），
+  比对待写回 progress 文件与备份文件的规范化内容。
+- **`rerun_improvements.py`（38 行逐位一致）**：5 种目录形态（无 root_causes / 无
+  improvements / 有单内重复 / 多单混合 / 空目录触发 `SystemExit(1)`），比对 stdout +
+  stderr + 全目录落盘内容（含改名后的备份目录与 `improvements_deduped_at`）。
+- **`strict_check.py`（314 行逐位一致）**：假 `subprocess.run` 驱动 5 种返回码组合
+  （全绿 / 首个红 / 末个红 / 全红 / 混合且无输出），逐条比对 5 个命令的**完整 argv**
+  （含 ruff 严格检查那串 28 条 ignore 规则）、打印的标题/命令/STDOUT/STDERR/返回码，
+  以及汇总通过数与进程退出码。
+- **`gen_sample_fixtures.py`（118 行逐位一致）**：3 组样本（默认 3 单 / 单笔 / 900001-900002
+  重复对）+ `main()` 全流程，比对产物文件清单、progress/all_urids 的规范化 JSON、
+  `cache.db` 的 `journal_mode`、`sqlite_master` 全量 schema、每条 `(task_id, data)` 记录，
+  以及**无 `-wal`/`-shm` 边车残留**；另含"同目录重跑一次产物仍一致"的幂等性检查。
+- **`run_deep_analysis.py`**：汇总行是跨行 f-string 拼接（`f"... 空 {x}, "` + `f"错误 {y}..."`），
+  单独写了渲染核对脚本，把两版 f-string 各自 eval 后比对，结果逐字符一致
+  （`'\n完成 3 起: 成功 2, 空 1, 错误 0，耗时 13s'`）。
+
+### 踩坑记录
+
+**1. 替换顺序错了会让后一处 anchor 匹配不上。**
+`gen_sample_fixtures.py` 里三段一模一样的"删边车"循环，其中第一段的文本是第二段的**子串**。
+我先替换了 `_remove_db_and_sidecars` 里那段（含 `cache_db.name` 的更短版本），再把
+`generate` 里那段替换成调用——结果第一次替换把第二处的待匹配文本也改掉了。
+正确做法：**先替换更长/更具体的文本，再替换短的**；或给每处 anchor 加足够的上下文。
+
+**2. 跨行 f-string 拼接必须核对中间的空格。**
+把一行超长的 print 拆成两行相邻 f-string：
+`f"... 空 {s['empty']}, "` + `f"错误 {s['error']}..."`。
+Python 自动拼接字符串字面量，所以 `", "` 末尾那个空格决定了渲染结果。
+肉眼核对不可靠，我另写了脚本把旧版源码里的 f-string 和新版两行拼起来的表达式分别
+`eval`，再比字符串——一次就确认了相等。
+
+**3. `sum(1 for r in xs if r == 0)` 是 2 分 CCN，不是 0 分。**
+`strict_check._print_summary` 里两个这样的生成器（一个 `if` 各算 1 分）+ `all(...)` 一个
+生成器，合起来 7 分。改成：
+
+```python
+passed = sum(not r for r in results)   # bool 求和，无 filter
+failed = len(results) - passed
+```
+
+零决策点，而且比原来更直白。（注意：`sum(bool for x in xs)` 里 `bool` 是表达式不是判断，
+不算 CCN。）
+
 ## [0.10.53] - 2026-10-25
 
 ### Changed — `scripts/` 技术债清理（批次 45）：三个脚本 CCN 归零

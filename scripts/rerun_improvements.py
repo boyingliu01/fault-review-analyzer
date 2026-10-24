@@ -30,55 +30,86 @@ def has_duplicate(imps: list[dict]) -> bool:
     return len(set(keys)) < len(keys)
 
 
-def main() -> None:
-    progress_files = sorted(OUT.glob("progress_*.json"))
-    if not progress_files:
-        print(
-            f"[错误] {OUT} 下无 progress_*.json，无法重算 improvements。"
-            "请先运行 fetch/分析流程生成数据（见 README『首次运行前置步骤』）。",
-            file=sys.stderr,
-        )
-        raise SystemExit(1)
+class _Tally:
+    """一次重算的计数。"""
 
+    def __init__(self) -> None:
+        self.total = 0
+        self.changed = 0
+        self.dup_before = 0
+        self.dup_after = 0
+        self.count_before = 0
+        self.count_dist: dict[int, int] = {}
+
+    def observe_before(self, old_imps: list[dict]) -> None:
+        self.count_before += len(old_imps)
+        if has_duplicate(old_imps):
+            self.dup_before += 1
+
+    def observe_after(self, new_imps: list[dict]) -> None:
+        if has_duplicate(new_imps):
+            self.dup_after += 1
+        self.count_dist[len(new_imps)] = self.count_dist.get(len(new_imps), 0) + 1
+
+
+def _write_record(fp: Path, rec: dict, new_imps: list[dict], backup_dir: Path) -> None:
+    """备份后覆盖 improvements 并落盘。"""
+    shutil.copyfile(fp, backup_dir / fp.name)
+    rec["improvements"] = new_imps
+    rec["improvements_deduped_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    atomic_write_json(fp, rec)
+
+
+def _rerun_one(fp: Path, backup_dir: Path, tally: _Tally) -> None:
+    """重算一份 progress 的 improvements；有根因才处理。"""
+    rec = json.loads(fp.read_text(encoding="utf-8"))
+    if not rec.get("root_causes"):
+        return
+    tally.total += 1
+
+    old_imps = rec.get("improvements") or []
+    tally.observe_before(old_imps)
+
+    new_imps = regenerate_improvements(rec)
+    tally.observe_after(new_imps)
+
+    if old_imps != new_imps:
+        tally.changed += 1
+        _write_record(fp, rec, new_imps, backup_dir)
+
+
+def _print_summary(tally: _Tally, backup_dir: Path) -> None:
+    print(f"处理单数: {tally.total}")
+    print(f"improvements 有变化: {tally.changed} 单（备份至 {backup_dir.name}）")
+    total_after = sum(k * v for k, v in tally.count_dist.items())
+    print(f"条数: {tally.count_before} -> {total_after}")
+    print(f"单内重复: {tally.dup_before} 单 -> {tally.dup_after} 单")
+    print(f"重算后条数分布: {dict(sorted(tally.count_dist.items()))}")
+
+
+def _require_files() -> list[Path]:
+    """progress 文件列表；一个都没有就直接报错退出。"""
+    progress_files = sorted(OUT.glob("progress_*.json"))
+    if progress_files:
+        return progress_files
+    print(
+        f"[错误] {OUT} 下无 progress_*.json，无法重算 improvements。"
+        "请先运行 fetch/分析流程生成数据（见 README『首次运行前置步骤』）。",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+
+
+def main() -> None:
+    progress_files = _require_files()
     backup_dir = OUT / f"improvements_dedupe_backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
     backup_dir.mkdir(exist_ok=True)
 
-    total = 0
-    changed = 0
-    dup_before = 0
-    dup_after = 0
-    count_before = 0
-    count_dist: dict[int, int] = {}
-
+    tally = _Tally()
     for fp in progress_files:
-        rec = json.loads(fp.read_text(encoding="utf-8"))
-        if not rec.get("root_causes"):
-            continue
-        total += 1
+        _rerun_one(fp, backup_dir, tally)
 
-        old_imps = rec.get("improvements") or []
-        count_before += len(old_imps)
-        if has_duplicate(old_imps):
-            dup_before += 1
-
-        new_imps = regenerate_improvements(rec)
-        if has_duplicate(new_imps):
-            dup_after += 1
-
-        if old_imps != new_imps:
-            changed += 1
-            shutil.copyfile(fp, backup_dir / fp.name)
-            rec["improvements"] = new_imps
-            rec["improvements_deduped_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            atomic_write_json(fp, rec)
-
-        count_dist[len(new_imps)] = count_dist.get(len(new_imps), 0) + 1
-
-    print(f"处理单数: {total}")
-    print(f"improvements 有变化: {changed} 单（备份至 {backup_dir.name}）")
-    print(f"条数: {count_before} -> {sum(k * v for k, v in count_dist.items())}")
-    print(f"单内重复: {dup_before} 单 -> {dup_after} 单")
-    print(f"重算后条数分布: {dict(sorted(count_dist.items()))}")
+    _print_summary(tally, backup_dir)
 
 
 if __name__ == "__main__":

@@ -17,23 +17,65 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import TypeVar
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from loguru import logger
 
-from src.analyzer import AnalysisPipeline, PipelineConfig
+from src.analyzer import AnalysisPipeline, PipelineConfig, PipelineResult
 from src.config.manager import ConfigManager
 
 MAX_CONCURRENCY = 3  # 本地 LLM 服务并发上限约 3-4，超过触发 429
 
 
-async def run_all(urids: list[int]) -> list[dict]:
-    """用 run_batch 并行跑所有 urId。"""
-    config_manager = ConfigManager()
-    config = config_manager.load()
+_T = TypeVar("_T")
 
-    pipeline_config = PipelineConfig(
+
+def _or_default(value: _T | None, default: _T) -> _T:
+    """空值兜底（原实现每个字段各写一次 `x or 默认值`，7 个字段 = 7 分 CCN）。"""
+    return value or default
+
+
+def _has_code_change(task_data: dict) -> bool:
+    """有没有代码变更：development 真值且 commits 真值（空 dict / 空 list 都算没有）。"""
+    development = task_data.get("development")
+    return bool(development and development.get("commits"))
+
+
+def _record_head(result: PipelineResult) -> dict:
+    """记录的前半段（urId ~ violations）。"""
+    task_data = _or_default(result.task_data, {})
+    return {
+        "urId": result.task_id,
+        "error": result.error,
+        "processing_time": result.processing_time,
+        "title": task_data.get("title", ""),
+        "description": task_data.get("description", ""),
+        "has_code_change": _has_code_change(task_data),
+        "labels": _or_default(result.labels, []),
+        "root_causes": _or_default(result.root_causes, []),
+        "violations": _or_default(result.violations, []),
+    }
+
+
+def _record_tail(result: PipelineResult) -> dict:
+    """记录的后半段（code_change_analysis ~ standard_matches）。"""
+    return {
+        "code_change_analysis": _or_default(result.code_change_analysis, {}),
+        "improvements": _or_default(result.improvements, []),
+        "standard_matches": _or_default(result.standard_matches, []),
+    }
+
+
+def _record(result: PipelineResult) -> dict:
+    """把 PipelineResult 压成可序列化记录。键顺序即落盘 JSON 字段顺序。"""
+    return {**_record_head(result), **_record_tail(result)}
+
+
+def _pipeline_config() -> PipelineConfig:
+    """本脚本的流水线配置（并行批处理专用）。"""
+    return PipelineConfig(
         use_cache=True,
         use_llm=True,
         generate_labels=True,
@@ -45,34 +87,18 @@ async def run_all(urids: list[int]) -> list[dict]:
         max_concurrency=MAX_CONCURRENCY,
     )
 
-    pipeline = AnalysisPipeline(config_manager, pipeline_config)
+
+async def run_all(urids: list[int]) -> list[dict]:
+    """用 run_batch 并行跑所有 urId。"""
+    config_manager = ConfigManager()
+    config_manager.load()
+
+    pipeline = AnalysisPipeline(config_manager, _pipeline_config())
     async with pipeline:
         results = await pipeline.run_batch(urids)
 
     # 转换为可序列化记录
-    records = []
-    for result in results:
-        task_data = result.task_data or {}
-        records.append(
-            {
-                "urId": result.task_id,
-                "error": result.error,
-                "processing_time": result.processing_time,
-                "title": task_data.get("title", ""),
-                "description": task_data.get("description", ""),
-                "has_code_change": bool(
-                    task_data.get("development")
-                    and task_data.get("development", {}).get("commits")
-                ),
-                "labels": result.labels or [],
-                "root_causes": result.root_causes or [],
-                "violations": result.violations or [],
-                "code_change_analysis": result.code_change_analysis or {},
-                "improvements": result.improvements or [],
-                "standard_matches": result.standard_matches or [],
-            }
-        )
-    return records
+    return [_record(result) for result in results]
 
 
 if __name__ == "__main__":
