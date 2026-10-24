@@ -4,6 +4,107 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.38] - 2026-10-25
+
+### Changed — 技术债清理：`cli/review_check.py` 与 `rules/engine.py` 全部降到 CCN ≤ 5
+
+`src/cli/review_check.py` 2 → **0**（`check` CCN 20、`_probe_llm_endpoint` CCN 6）。
+`src/rules/engine.py` 4 → **0**（`check` CCN 20、`_match_with_context` CCN 14、
+`_load_rules_from_yaml` / `_load_rules_from_json` 各 CCN 6）。
+技术债基线 100 函数 / 40 文件 → **94 函数 / 38 文件**，`src/` 27 → **21**。
+覆盖率 92.50% → **92.55%**。
+
+`review_check.check`（CCN 20 / 79 行）拆成"一项一个函数"：
+`_load_manager`（config）/ `_check_token` / `_check_llm` / `_check_embedding` /
+`_check_configured_items`，每项返回 `(lines, required_failed)`。
+
+`rules/engine.check`（CCN 20 / 47 行）拆成
+`_collect_code_content` → `_collect_dev_content` → `_commit_parts`（收集阶段）
+与 `_rule_violation` → `_should_scan` → `_context_gate_passes` / `_excluded`（判定阶段），
+`check` 本体只剩 5 行。
+
+**顺手消除的逐字重复（本轮真正降维护成本的部分）：**
+
+- `_load_rules_from_yaml` 与 `_load_rules_from_json` 里各写了一遍**一模一样的 14 行
+  `Rule(...)` 字段构造**。抽成模块级 `_RULE_FIELD_DEFAULTS` 映射表 +
+  `_rule_fields()` 后，两个加载器各自只剩"读文件 + 调一个函数"。这不是纯美化：
+  以前 YAML 侧加字段（`context_in_window` 就是这么加的）必须记得同步 JSON 侧，
+  漏了就是"同一条自定义规则换个扩展名行为不同"。
+- `_probe_llm_endpoint` 与 `_probe_embedding_endpoint` 的 URL/headers 拼接口径
+  抽成 `_models_url_and_headers`。
+
+### 等价性对跑
+
+`review_check.py` **221 行**、`rules/engine.py` **300 行**，两轮均完全一致。
+
+**`review_check.py` 判据**（CLI 出口）：退出码 + stdout 逐行 + stderr 逐行。
+打桩覆盖 `ConfigManager`（正常 / 校验失败 / `ValueError`）、`APIClient.verify_token`
+（正常 / `AuthenticationError` / `APIConnectionError` / `ServerError` / 未分类异常）、
+`httpx.get`（200 / 302 / 401 / 403 / 404 / 500 / 503 / `ConnectError` /
+`TimeoutException` / `HTTPError` / `ReadError`），并交叉组合 token×llm×embedding 的
+失败矩阵。探测函数**绕过 CLI 直接调用**再跑一遍同样的状态码/异常矩阵——因为两个
+探测对同一状态码的归类口径不同，只从 CLI 出口看不出内部差异。
+
+**`rules/engine.py` 判据**：`check()` 返回值的 `rule_id / rule_name / severity /
+message / evidence` 全字段。
+
+- 内置规则全集快照（id/category/severity/enabled/pattern/context_pattern/
+  exclude_pattern/context_in_window/options 键）
+- 14 个代码样本（敏感信息、硬编码 token、单线程 vs 并发 ArrayList、subList、
+  字符串拼接、try-with-resources vs 未关闭资源、SQL 拼接、循环内正则编译、
+  equals 无 hashCode）逐条判定
+- 7 种文件路径的跳过判定（`__tests__` / `test/` / `tests/` / `Test.java` /
+  `.spec.ts` / `mocks/`）
+- `code_changes` 只取 `new_content`（`old_content`、空串、测试文件、无 `file_path`）
+- diff 行筛选：只有删除行 / 只有上下文行 / 新增行 / 多处新增 / 多文件 / 无 diff 头
+- 500KB 截断的两个边界（超限 / 近限）
+- 自定义规则 YAML 与 JSON 各 10 种加载（正常 / 空文件 / 无 `rules` 键 / 坏语法 /
+  文件不存在）的返回条数 + 全字段快照
+- 自定义规则装载后的实际判定：`context_in_window` 窗口内/外、`exclude_pattern`
+  排除、`value_group`+`value_exclude` 后置排除、无 id 跳过、`enabled=False` 跳过、
+  非法正则只告警
+- `_context_in_window` 8 个窗口语义用例 + 2 个非法正则
+- `_match_with_context` 10 个用例（无分组 / 上限 5 条 / 空行匹配 / 超长行截断 /
+  value_group 命中与排除 / lastindex 越界 / 只有 group / 只有 exclude / 非法正则）
+
+### 🔴 对跑抓到的真实行为变更：`config` 失败时会短路其余三项探测
+
+第一版 `_load_manager` 在 `ConfigManager.load()` 抛异常时 `return None, ...`，
+于是下游 `if manager is not None:` 把 token / llm-connect / embedding 三项**全部跳过**。
+
+但改动前的行为是：`manager` 在 `try` 内**先构造再 load**，构造成功而 `load()` 失败时
+它已非空 ⇒ **三项探测照常跑完**。对跑输出直接摊开差异：
+
+```
+--- config/校验失败
+ exit 2
+ out[0] FAIL config 凭据类 配置校验未通过（0 项，见下方明细）
+-out[1] ok token 凭据有效                      ← 旧版有，新版没了
+-out[2] ok llm-connect 网关可达（...）
+-out[3] ok embedding 端点可达（...）
+```
+
+这是**用户体验上的退步**，不是"更严谨"：用户改一处配置就能一次看到所有问题，
+短路后必须"修完 config 才能发现网关也连不上"，多跑几轮。
+
+修复：`_load_manager` 在异常分支返回**已构造的 manager**（`manager: ConfigManager | None = None`
+先声明，`except` 里 `return manager, ...`），并在 docstring 写明"这里不许写成
+`return None` —— 那是行为变更"。这类"`None` 有两种含义（没构造出来 / 构造了但没通过）"
+的坑，靠读代码很难发现，只有让新旧两版跑同一组输入才会暴露。
+
+### 记录的其他坑
+
+- **类名是 `RulesEngine` 不是 `RuleEngine`**。批量替换时按记忆写了 `RuleEngine`，
+  ruff `F821` + mypy `name-defined` 立刻报出来。教训同前：`edit`/`sed` 改完立刻跑
+  `ruff check` + `mypy`。
+- **`Rule` 的 `description` 是必填字段**（无默认值）。对跑里构造 `Rule(id=..., name=...)`
+  直接 `TypeError`。
+- **`RulesEngine.__init__` 已经自动装载内置规则 + 自定义路径**，没有 `load_builtin_rules()`
+  这个公开方法（只有私有的 `_load_builtin_rules`）；`load_custom_rules` 收的是**单个
+  `Path`**（目录或文件），不是路径列表。对跑脚本按想象调 API 会连错三处。
+- **`httpx` 的 `ReadError` 是 `HTTPError` 的子类但不是 `ConnectError`/`TimeoutException`**，
+  用来验证"第三类兜底 except"这一分支确实可达。
+
 ## [0.10.37] - 2026-10-25
 
 ### Changed — 技术债清理：`api/server.py` 的 3 个超标函数降到 CCN ≤ 5

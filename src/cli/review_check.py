@@ -26,6 +26,7 @@ import asyncio
 from pathlib import (
     Path,  # noqa: TC003  Typer 运行时解析注解，Path 不能进 TYPE_CHECKING（实测 CliRunner 注册即 NameError）
 )
+from typing import Any
 
 import httpx
 import typer
@@ -47,6 +48,9 @@ EXIT_OK = 0
 #: 退出码：任一必需项失败（复用既有"前置失败"语义，与 review 的退出码 2 同义）。
 EXIT_REQUIRED_FAILED = 2
 
+#: 网关把 API key 拒掉的状态码（凭据类，不是连通类）。
+_LLM_REJECTED_STATUSES = frozenset({401, 403})
+
 _TROUBLESHOOT_HINT = (
     "排查指引：确认公司内网可达（VPN/内网 DNS）；"
     "研发云 API 与 LLM 网关地址见使用说明 §2；"
@@ -63,6 +67,11 @@ class _ProbeFailure(Exception):
         super().__init__(detail)
 
 
+def _models_url_and_headers(base_url: str, api_key: str) -> tuple[str, dict[str, str]]:
+    """`/models` 探测的 URL 与鉴权头（两个探测共用同一拼接口径）。"""
+    return base_url.rstrip("/") + "/models", {"Authorization": f"Bearer {api_key}"}
+
+
 def _probe_llm_endpoint(base_url: str, api_key: str) -> None:
     """OpenAI 兼容网关轻量连通探测：GET {base_url}/models。
 
@@ -70,8 +79,7 @@ def _probe_llm_endpoint(base_url: str, api_key: str) -> None:
     5xx / 连接失败 / 超时 = 连通类失败；**404 算连通成功**——部分网关不暴露
     /models 路由，但"服务器应答了 404"本身就证明端点可达、凭据被接受到路由层。
     """
-    url = base_url.rstrip("/") + "/models"
-    headers = {"Authorization": f"Bearer {api_key}"}
+    url, headers = _models_url_and_headers(base_url, api_key)
     try:
         resp = httpx.get(url, headers=headers, timeout=PROBE_TIMEOUT_SECONDS)
     except httpx.ConnectError as error:
@@ -80,18 +88,26 @@ def _probe_llm_endpoint(base_url: str, api_key: str) -> None:
         raise _ProbeFailure("连通", f"连接超时（>{PROBE_TIMEOUT_SECONDS:.0f}s）") from error
     except httpx.HTTPError as error:
         raise _ProbeFailure("连通", f"请求失败（{type(error).__name__}）") from error
+    _raise_on_bad_llm_status(resp.status_code)
 
-    if resp.status_code in (401, 403):
-        raise _ProbeFailure("凭据", f"API key 被网关拒绝（HTTP {resp.status_code}）")
-    if resp.status_code >= 500:
-        raise _ProbeFailure("连通", f"网关服务端错误（HTTP {resp.status_code}）")
-    # 其余（200/404 等）：端点可达即认为通过
+
+def _raise_on_bad_llm_status(status_code: int) -> None:
+    """LLM 网关状态码判定：401/403 凭据类、≥500 连通类，其余（200/404 等）通过。"""
+    if status_code in _LLM_REJECTED_STATUSES:
+        raise _ProbeFailure("凭据", f"API key 被网关拒绝（HTTP {status_code}）")
+    if status_code >= 500:
+        raise _ProbeFailure("连通", f"网关服务端错误（HTTP {status_code}）")
 
 
 def _probe_embedding_endpoint(base_url: str, api_key: str) -> None:
-    """嵌入服务连通探测（与 LLM 同口径，失败只 WARN）。"""
-    url = base_url.rstrip("/") + "/models"
-    headers = {"Authorization": f"Bearer {api_key}"}
+    """嵌入服务连通探测（失败只 WARN）。
+
+    ⚠️ 与 `_probe_llm_endpoint` 的异常/状态口径**故意不同**，不要合并：
+    - 异常：这里所有 `httpx.HTTPError` 一律报"端点不可达"，不分超时/请求失败
+    - 状态：这里不看 401/403（嵌入有既定降级路径，凭据问题不升级成失败）
+    合并会改变对用户输出的文案，属于行为变更。
+    """
+    url, headers = _models_url_and_headers(base_url, api_key)
     try:
         resp = httpx.get(url, headers=headers, timeout=PROBE_TIMEOUT_SECONDS)
     except httpx.HTTPError as error:
@@ -110,6 +126,100 @@ async def _probe_token(base_url: str, token: str) -> None:
         await client.close()
 
 
+def _config_error_lines(error: Exception) -> list[str]:
+    """把配置加载异常渲染成 FAIL 行（校验错误逐条展开，其余单条）。"""
+    if isinstance(error, ConfigValidationError):
+        items = [f"  - {item}" for item in error.errors]
+        return [
+            f"FAIL config 凭据类 配置校验未通过（{len(error.errors)} 项，见下方明细）",
+            *items,
+        ]
+    return [f"FAIL config 凭据类 配置错误（{error}）"]
+
+
+def _load_manager(config_path: Path | None) -> tuple[ConfigManager | None, list[str], bool]:
+    """config 检测项：配置可加载且可通过校验（必需）。
+
+    返回 `(manager, lines, required_failed)`。
+
+    ⚠️ **`load()` 失败时仍返回已构造的 manager**（而不是 `None`）：这是改动前就有的
+    行为——`manager` 在 `try` 内先构造再 `load`，所以构造成功但校验失败时它已非空，
+    下游的 token / llm-connect / embedding 探测**照常跑完**，让一次自检把能查的都
+    查出来（否则用户要修完配置才能看到"网关也连不上"）。这里不许写成
+    `return None, ...` —— 那是行为变更（等价性对跑抓到过）。
+    """
+    profile = config_path or (DEFAULT_PROFILE_PATH if DEFAULT_PROFILE_PATH.is_file() else None)
+    manager: ConfigManager | None = None
+    try:
+        manager = ConfigManager(profile)
+        manager.load(validate=True)
+    except (ConfigValidationError, ValueError) as error:
+        return manager, _config_error_lines(error), True
+    return manager, [], False
+
+
+def _check_token(cfg: Any) -> tuple[list[str], bool]:
+    """token 检测项：研发云令牌可拉数（必需）。返回 `(lines, required_failed)`。"""
+    token = cfg.api.api_key
+    if not token:
+        return ["FAIL token 凭据类 DEVCLOUD_TOKEN 未配置"], True
+    try:
+        asyncio.run(_probe_token(cfg.api.base_url, token))
+    except AuthenticationError as error:
+        return [f"FAIL token 凭据类 {error}"], True
+    except (APIConnectionError, ServerError) as error:
+        return [f"FAIL token 连通类 {error}"], True
+    except Exception as error:  # noqa: BLE001 自检自身不许崩：未分类异常按连通类上报
+        return [f"FAIL token 连通类 未分类异常（{type(error).__name__}）"], True
+    return ["ok token 凭据有效"], False
+
+
+def _check_llm(cfg: Any) -> tuple[list[str], bool]:
+    """llm-connect 检测项：配了 API_KEY 才探测（探测时必需）。"""
+    llm_key = cfg.llm.api_key
+    llm_base = cfg.llm.base_url
+    if not llm_key:
+        return ["skip llm-connect LLM_API_KEY 未配置（--no-llm 跑规则初筛不受影响）"], False
+    if not llm_base:
+        message = (
+            "FAIL llm-connect 凭据类 LLM_API_KEY 已配置但 LLM_BASE_URL 为空（fail-closed 口径）"
+        )
+        return [message], True
+    try:
+        _probe_llm_endpoint(llm_base, llm_key)
+    except _ProbeFailure as failure:
+        return [f"FAIL llm-connect {failure.kind}类 {failure.detail}"], True
+    return [f"ok llm-connect 网关可达（{llm_base}）"], False
+
+
+def _check_embedding(cfg: Any) -> list[str]:
+    """embedding 检测项：失败仅 WARN，不阻断（不影响退出码）。"""
+    emb_key = cfg.embedding.api_key
+    emb_base = cfg.embedding.base_url
+    if not emb_key:
+        return ["skip embedding EMBEDDING_API_KEY 未配置（规范匹配自动退化关键词+LLM）"]
+    if not emb_base:
+        return ["skip embedding 未配置自定义端点（官方/本地通道），跳过连通探测"]
+    try:
+        _probe_embedding_endpoint(emb_base, emb_key)
+    except _ProbeFailure as failure:
+        return [
+            f"WARN embedding {failure.kind}类 {failure.detail}"
+            "（不影响复盘：规范匹配已退化为关键词+LLM 通道）"
+        ]
+    return [f"ok embedding 端点可达（{emb_base}）"]
+
+
+def _check_configured_items(cfg: Any) -> tuple[list[str], bool]:
+    """config 加载成功后的三个探测项：token / llm-connect / embedding。
+
+    返回 `(lines, required_failed)`；embedding 只出 WARN，不影响 `required_failed`。
+    """
+    token_lines, token_failed = _check_token(cfg)
+    llm_lines, llm_failed = _check_llm(cfg)
+    return [*token_lines, *llm_lines, *_check_embedding(cfg)], token_failed or llm_failed
+
+
 @app.command()
 def check(
     config_path: Path | None = typer.Option(
@@ -121,83 +231,11 @@ def check(
     全部必需项通过退出码 0；任一必需项失败退出码 2（与 review 的前置失败同义）。
     逐行机器可读输出（ok/FAIL/WARN/skip），供 Agent 或脚本判定。
     """
-    lines: list[str] = []
-    required_failed = False
-
-    # ---- config：配置可加载（必需）----
-    profile = config_path or (DEFAULT_PROFILE_PATH if DEFAULT_PROFILE_PATH.is_file() else None)
-    manager: ConfigManager | None = None
-    try:
-        manager = ConfigManager(profile)
-        manager.load(validate=True)
-    except ConfigValidationError as error:
-        lines.append(f"FAIL config 凭据类 配置校验未通过（{len(error.errors)} 项，见下方明细）")
-        required_failed = True
-        for item in error.errors:
-            lines.append(f"  - {item}")
-    except ValueError as error:
-        lines.append(f"FAIL config 凭据类 配置错误（{error}）")
-        required_failed = True
-
-    cfg = manager.get_config() if manager is not None else None
-
-    # ---- token：研发云令牌可拉数（必需）----
-    if cfg is not None:
-        token = cfg.api.api_key
-        if not token:
-            lines.append("FAIL token 凭据类 DEVCLOUD_TOKEN 未配置")
-            required_failed = True
-        else:
-            try:
-                asyncio.run(_probe_token(cfg.api.base_url, token))
-            except AuthenticationError as error:
-                lines.append(f"FAIL token 凭据类 {error}")
-                required_failed = True
-            except (APIConnectionError, ServerError) as error:
-                lines.append(f"FAIL token 连通类 {error}")
-                required_failed = True
-            except Exception as error:  # noqa: BLE001 自检自身不许崩：未分类异常按连通类上报
-                lines.append(f"FAIL token 连通类 未分类异常（{type(error).__name__}）")
-                required_failed = True
-            else:
-                lines.append("ok token 凭据有效")
-
-        # ---- llm-connect：配了 API_KEY 才探测（探测时必需）----
-        llm_key = cfg.llm.api_key
-        llm_base = cfg.llm.base_url
-        if not llm_key:
-            lines.append("skip llm-connect LLM_API_KEY 未配置（--no-llm 跑规则初筛不受影响）")
-        elif not llm_base:
-            lines.append(
-                "FAIL llm-connect 凭据类 LLM_API_KEY 已配置但 LLM_BASE_URL 为空（fail-closed 口径）"
-            )
-            required_failed = True
-        else:
-            try:
-                _probe_llm_endpoint(llm_base, llm_key)
-            except _ProbeFailure as failure:
-                lines.append(f"FAIL llm-connect {failure.kind}类 {failure.detail}")
-                required_failed = True
-            else:
-                lines.append(f"ok llm-connect 网关可达（{llm_base}）")
-
-        # ---- embedding：失败仅 WARN，不阻断 ----
-        emb_key = cfg.embedding.api_key
-        emb_base = cfg.embedding.base_url
-        if not emb_key:
-            lines.append("skip embedding EMBEDDING_API_KEY 未配置（规范匹配自动退化关键词+LLM）")
-        elif not emb_base:
-            lines.append("skip embedding 未配置自定义端点（官方/本地通道），跳过连通探测")
-        else:
-            try:
-                _probe_embedding_endpoint(emb_base, emb_key)
-            except _ProbeFailure as failure:
-                lines.append(
-                    f"WARN embedding {failure.kind}类 {failure.detail}"
-                    "（不影响复盘：规范匹配已退化为关键词+LLM 通道）"
-                )
-            else:
-                lines.append(f"ok embedding 端点可达（{emb_base}）")
+    manager, lines, required_failed = _load_manager(config_path)
+    if manager is not None:
+        probe_lines, probe_failed = _check_configured_items(manager.get_config())
+        lines.extend(probe_lines)
+        required_failed = required_failed or probe_failed
 
     for line in lines:
         typer.echo(line)
