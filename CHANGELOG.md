@@ -4,6 +4,63 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.43] - 2026-10-25
+
+### Changed — `scripts/` 技术债清理（批次 34）：两个最大脚本的 CCN 归零
+
+Gate 3（`lizard -C 5`）此前对 `scripts/` 是盲区：这两个脚本从不进 `CHANGED_FILES`
+之外的扫描，累计 **13 个超标函数、超额量 183**。本批按"整文件清零"处理。
+
+**`scripts/generate_client_report.py`（6 → 0）**
+
+| 函数 | 原 CCN | 拆分方式 |
+|------|--------|----------|
+| `render_md` | **51** | 按「一~七」章节拆成 `_sec_header/_sec_summary/_sec_panorama/_sec_pareto/_sec_layers/_sec_lines/_sec_violations/_sec_roadmap/_sec_footer`，顶层只留调用顺序 |
+| `aggregate` | 23 | 逐条累加搬进 `_Agg` 累加器（`add`/`_add_confidence`/`_add_deep`/`_add_layer_item`/`_add_violations`/`as_stats`），产品线定档拆出 `_assign_lines` |
+| `_apply_group_majority` | 18 | 拆 `_load_project_groups` / `_group_majority` / `_apply_one_group` / `_fill_pending` |
+| `_llm_common_themes` | 15 | 拆 `_layer_sample` / `_layer_blocks` / `_parse_themes` / `_ask_llm_themes` |
+| `classify_product_line` | 12 | 拆 `_line_by_module` / `_line_by_keywords(min_hits=)` |
+| `load_product_line_map` | 6 | 拆 `_read_product_line_data` |
+
+**`scripts/export_review_archive.py`（7 → 0）**
+
+| 函数 | 原 CCN | 拆分方式 |
+|------|--------|----------|
+| `export_excel` | **42** | 8 个 sheet 各拆成 `_sheet_*`，表头/列宽提成模块常量；顶层只是顺序调用 |
+| `render_report` | **40** | 按小节拆成 `_rep_labels/_rep_root_causes/_rep_deep/_rep_improvements/_rep_standards/_rep_code_change/_rep_image/_rep_review`，`_report_sections` 负责顺序 |
+| `main` | 13 | 按「1.~7.」步骤拆成 `_backup_jsons`/`_copy_images`/`_copy_summary_mds`/`_make_zip`/`_parse_args` |
+| `render_index` | 10 | 拆 `_index_cards` / `_index_filter_buttons` / `_index_row` |
+| `_deep_rows` | 9 | 拆 `_deep_base` / `_deep_tail` / `_layer_row` / `_layer_rows` |
+| `_overview_row` | 7 | 拆 `_title_of` / `_deep_flag` / `_verdict_or_empty` |
+| `strip_scores` / `load_data` / `_sheet_evidence` / `_sheet_improvements` / `export_html` | 6 | 各自拆出单职责辅助函数 |
+
+### 行为等价性证据（不是"测试过了"就算）
+
+脚本无单元测试，故两个文件都做了**差分对跑**，且是真实数据（`output/progress_*.json`
+181 单 + 对比明细 181 单）：
+
+- `generate_client_report.py`：旧/新各跑一遍等价脚本，输出 **169 行逐字节相同**
+  （`Compare-Object` 零差异）。覆盖 `aggregate` 全部 11 个字段、`aggregate_line`、
+  `classify_product_line` 15 个构造用例、`render_md` 6 种
+  `(themes, use_llm, line_themes)` 组合的全文 sha256、`_llm_common_themes` 的
+  prompt **逐字**比对、空 stats 边界、provider=None、LLM 抛异常、坏 JSON。
+- `export_review_archive.py`：旧/新各**真实生成一整套归档**（636 文件），逐文件
+  sha256 比对：**635 个完全相同**；`html/index.html` 唯一差异是页脚的
+  `datetime.now()` 时间戳（归一化后逐字节相同）；`复盘数据汇总.xlsx` 比到
+  **17770 个单元格**的值/字体/填充/换行/列宽/冻结窗格/自动筛选，**完全一致**。
+
+### 有意保留的不对称（写进注释，不"顺手统一"）
+
+- `_sec_themes`：`use_llm` 传 `None` 且 `themes` 非空时，原实现的 `if/elif` **两条都不走**，
+  这一节整段不输出。改成 `if not (themes and use_llm)` 会多印一个标题，故保留双守卫并注明。
+- `_sec_line_themes`：`lt` 为空但 `use_llm` 为真时走"列示例"分支——两条路径并不按
+  "有没有主题"互斥，不能合成 `if/else`。
+- `_read_json_or_warn`：文件不存在时**静默**返回 `None`，只有解析失败才 `[warn]`
+  （原实现 `progress_*` 靠 glob 保证存在，汇总 JSON 靠 `if fp.exists()` 静默跳过）。
+- `_html_stats`：`lines` 恒为 3 是既有硬编码，不是按数据算的。
+- `classify_product_line`：两轮关键词判定（先"≥2 个命中"、再"≥1 个命中"）是既有口径，
+  合成一轮会让弱信号抢在强信号前面。
+
 ## [0.10.42] - 2026-10-25
 
 ### Fixed — #75：`match_mode` 标签与真实召回来源不符

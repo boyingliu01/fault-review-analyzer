@@ -9,21 +9,19 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **73** |
-| 涉及文件 | **29** |
+| 超标函数（CCN > 5） | **60** |
+| 涉及文件 | **27** |
 | `src/` | **0（已清零）** |
-| `scripts/` | 73 个函数 / 29 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 0 / 29 |
+| `scripts/` | 60 个函数 / 27 个文件（**全部无测试**，按用户裁决留到最后） |
+| 有测试保护的文件 | 0 / 27 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **84 个文件**（76 个源文件 + 1 个测试文件，
-> 共 258 个函数归零）。**`src/` 从约 200 个降到 0，完成度 100%。**
+> 起点是 331 个函数 / 112 个文件。已清零 **86 个文件**（76 个源文件 + 1 个测试文件 +
+> 2 个 `scripts/` 脚本，共 271 个函数归零）。**`src/` 从约 200 个降到 0，完成度 100%。**
 
 ### 下一步目标（`scripts/`，按超额总量 Σ(CCN−5) 降序）
 
 | 文件 | 函数数 | 最大 CCN | 超额 |
 |---|---|---|---|
-| `scripts/generate_client_report.py` | 6 | 51 | 95 |
-| `scripts/export_review_archive.py` | 7 | 42 | 88 |
 | `scripts/compare_ai_vs_manual_review.py` | 3 | 50 | 73 |
 | `scripts/rerun_stats_and_sample.py` | 5 | 17 | 37 |
 | `scripts/run_all_parallel.py` | 4 | 23 | 31 |
@@ -34,6 +32,12 @@
 | `scripts/fetch_project_map.py` | 2 | 17 | 17 |
 | `scripts/extract_product_line_map.py` | 2 | 17 | 17 |
 | `scripts/rerun_violations.py` | 3 | 15 | 16 |
+
+> ✅ 2026-10-25 批次 34：**两个最大的脚本清零**（6→0、7→0，共 13 个函数），
+> 超额量 183 消掉。`generate_client_report.py` 的最大 CCN 从 **51** 降到无超标，
+> `export_review_archive.py` 从 **42** 降到无超标。等价性靠**真实数据差分对跑**：
+> 前者 169 行逐字节相同；后者真实生成整套 636 文件归档，635 个 sha256 完全相同 +
+> xlsx 17770 个单元格逐个比对一致，唯一差异是 `index.html` 里的 `datetime.now()`。
 
 > ✅ 2026-10-25：**`src/` 圈复杂度债务全部清零**。最后 5 个文件 / 10 个函数：
 > `code_analysis.py`（15、15、7）、`cluster.py`（13、12、8）、`middleware.py`（12、11）、
@@ -248,6 +252,57 @@
 
 | 2026-10-25 | P2-a(31) | `src/analyzer/duplicate/detector.py` 4 函数（**16**、**16**、12、11）→ 0 + `src/cli/commands/report.py` 2 函数（**16**/95 行、6）→ 0；218 行对跑一致（含 19 种 task_data 形态 + 10 种 progress 形态 + 「禁止重复配对」+ 15 组 CLI 退出码/落盘）；**两次踩到「抽函数但判定条件留在调用方」** → CCN 不降反涨；覆盖率持平 **92.58%**；`src/` 完成度 **95%**（200 → 10） |
 | 2026-10-25 | P2-a(32) | `code_analysis.py` 3（**15**、**15**、7）+ `cluster.py` 3（**13**、12、8）+ `middleware.py` 2（12、11）+ `routes/reports.py` 1（7）+ `cli/recurrence.py` 1（9）→ **全 0**；主脚本 114 行 + recurrence 39 行对跑一致；新增 21 个用例补覆盖率 92.58% → **92.67%**；**`src/` 完成度 100%**（约 200 → 0） |
+| 2026-10-25 | P2-a(33) | `scripts/generate_client_report.py` 6 函数（**51**/210 行、23、18、15、12、6）→ **全 0**；169 行对跑逐字节相同（真实 181 单）；`render_md` 按「一~七」章节拆 9 个 `_sec_*`；`aggregate` 累加搬进 `_Agg`；覆盖率持平 **92.7%**、2885 passed |
+| 2026-10-25 | P2-a(34) | `scripts/export_review_archive.py` 7 函数（**42**/216 行、**40**/156 行、13、10、9、7、6…）→ **全 0**；**真实生成整套归档差分对跑**：636 文件里 635 个 sha256 相同，xlsx 17770 个单元格值/样式一致，`index.html` 唯一差异是 `datetime.now()`；`export_excel` 拆 8 个 `_sheet_*`、`render_report` 拆 8 个 `_rep_*`、`main` 拆 5 步；超标函数 73 → **60**，文件 29 → **27**，超额量消掉 183 |
+
+### 经验：`scripts/` 没有单元测试，等价性必须靠"真实产物差分"
+
+`src/` 的重构能靠 `pytest` 兜底，`scripts/` 不能——它们零测试覆盖。所以本批换了个判据：
+**让新旧两版各跑一遍真实业务，然后比产物的 sha256**。
+
+`export_review_archive.py` 尤其适合这么比：它一次产出 636 个文件（Excel/HTML/JSON/
+图片副本/manifest），每一类都能独立校验：
+
+```powershell
+python scripts/export_review_archive.py --output-dir .git/arch_old --no-zip   # 旧版
+python scripts/export_review_archive.py --output-dir .git/arch_new --no-zip   # 新版
+Compare-Object (Get-Content .git/arch_old/manifest.tsv) (Get-Content .git/arch_new/manifest.tsv)
+```
+
+`manifest.tsv` 本身就是 `相对路径 + 字节数 + sha256`，**差分几乎零成本**。635/636 相同，
+剩下的 `index.html` 是因为页脚有 `datetime.now()` —— 归一化时间戳后逐字节相同。
+
+xlsx 不能比 sha256（zip 容器里带创建时间，每次都不同），要**打开来比单元格**：17770 个
+单元格逐个比 `value` / `font.bold` / `fill.fgColor.rgb` / `alignment.wrap_text`，外加列宽、
+冻结窗格、自动筛选。这才是"Excel 没变"的定义，sha256 相等只是"文件没变"。
+
+### 经验：拆分前先确认"这个函数是不是一串顺序拼接"
+
+`export_excel`（CCN 42）和 `render_md`（CCN 51）都是被误认为"分支多得没法拆"的典型。
+实际读一遍会发现：它们的分支几乎全是**并列的 `if <某字段存在>: 追加一段`**，
+彼此不嵌套、不共享状态。这种形状的拆分是**纯搬运**，风险极低：
+
+- 每个 `if` 块整块剪进 `_sheet_xxx` / `_sec_xxx`；
+- 顶层只留"按顺序调用"那一列；
+- 表头、列宽这类长字面量提成模块常量（否则每个函数还是一大坨）。
+
+判断依据是**有没有跨块共享的中间变量**。`render_md` 里 `cum`（累计占比）只在帕累托
+一节内用，`render_report` 里 `sec`（小节列表）是各块 append 的同一列表——后者就保留
+在顶层传下去，不要为了"纯函数"把它也塞进每个 `_rep_*`。
+
+### 经验：`add = lines.append` 这种局部别名，拆函数时要跟着改签名
+
+`render_md` 里 `add = lines.append` 是个局部变量，拆成 `_sec_*(add, stats, n)` 后
+`add` 变成参数，mypy 立刻报 `no-untyped-def`。正确做法是每个参数都注解，别偷懒：
+
+```python
+_Add = Callable[[str], None]
+def _sec_summary(add: _Add, stats: dict[str, Any], n: int) -> None: ...
+```
+
+⚠️ 别用正则批量替换 `(add,` → `(add: _Add,`——**调用点也会被改到**，变成
+`_sec_themes(add: _Add, stats, ...)` 直接语法错误。`def` 行和调用点的前缀不同
+（`def ` vs 缩进），正则必须锚定。
 
 ### 经验：对跑脚本只能引用两版都有的符号
 
