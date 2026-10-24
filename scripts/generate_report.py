@@ -34,50 +34,80 @@ def primary_cause(rec: dict) -> str:
     return str(rcs[0].get("cause_type", "未知"))
 
 
+def _root_summary(rcs: list) -> str:
+    """根因摘要（前 2 条，`类型:描述前50字`）。"""
+    return "; ".join(
+        f"{rc.get('cause_type', '')}:{rc.get('description', '')[:50]}" for rc in rcs[:2]
+    )
+
+
+def _imp_summary(imps: list) -> str:
+    """改进建议摘要（前 3 条，`[优先级]措施前40字`）。"""
+    return "; ".join(
+        f"[{imp.get('priority', '')}]{imp.get('measure', '')[:40]}" for imp in imps[:3]
+    )
+
+
+def _deep_summary(deep: dict) -> str:
+    """深度根因摘要（前 2 条，`[层] 根因前40字`）。"""
+    return "; ".join(
+        f"[{rc.get('layer', '')}] {rc.get('root_cause', '')[:40]}"
+        for rc in deep.get("deep_root_causes", [])[:2]
+    )
+
+
+def _detail_row(u: int, rec: dict) -> dict:
+    """缺陷明细表的一行。"""
+    # 根因摘要（首要 + 数量）
+    rcs = rec.get("root_causes", [])
+    imps = rec.get("improvements", [])
+    viols = rec.get("violations", [])
+    # 深度分析（5层追问）
+    deep = rec.get("deep_root_causes") or {}
+    return {
+        "urId": u,
+        "标题": rec.get("title", ""),
+        "首要根因": rcs[0].get("cause_type", "") if rcs else "",
+        "根因数": len(rcs),
+        "根因摘要": _root_summary(rcs),
+        "问题分类(deep)": deep.get("problem_category", ""),
+        "初步归因(deep)": str(deep.get("initial_cause", ""))[:80],
+        "深层根因摘要(deep)": _deep_summary(deep),
+        "Checklist建议数(deep)": len(deep.get("checklist_recommendations", [])),
+        "规范违规": "; ".join(v.get("rule_id", "") for v in viols),
+        "违规数": len(viols),
+        "改进建议数": len(imps),
+        "改进建议摘要": _imp_summary(imps),
+        "有代码变更": "是" if rec.get("has_code_change") else "否",
+        "耗时(秒)": round(rec.get("processing_time", 0), 1),
+    }
+
+
 def build_detail_df(recs: dict) -> pd.DataFrame:
     """缺陷明细表。"""
-    rows = []
-    for u, rec in recs.items():
-        # 根因摘要（首要 + 数量）
-        rcs = rec.get("root_causes", [])
-        primary = rcs[0].get("cause_type", "") if rcs else ""
-        root_summary = "; ".join(
-            f"{rc.get('cause_type', '')}:{rc.get('description', '')[:50]}" for rc in rcs[:2]
-        )
-        # 改进建议
-        imps = rec.get("improvements", [])
-        imp_summary = "; ".join(
-            f"[{imp.get('priority', '')}]{imp.get('measure', '')[:40]}" for imp in imps[:3]
-        )
-        # 规范违规
-        viols = rec.get("violations", [])
-        viol_ids = "; ".join(v.get("rule_id", "") for v in viols)
-        # 深度分析（5层追问）
-        deep = rec.get("deep_root_causes") or {}
-        deep_summary = "; ".join(
-            f"[{rc.get('layer', '')}] {rc.get('root_cause', '')[:40]}"
-            for rc in deep.get("deep_root_causes", [])[:2]
-        )
-        rows.append(
-            {
-                "urId": u,
-                "标题": rec.get("title", ""),
-                "首要根因": primary,
-                "根因数": len(rcs),
-                "根因摘要": root_summary,
-                "问题分类(deep)": deep.get("problem_category", ""),
-                "初步归因(deep)": str(deep.get("initial_cause", ""))[:80],
-                "深层根因摘要(deep)": deep_summary,
-                "Checklist建议数(deep)": len(deep.get("checklist_recommendations", [])),
-                "规范违规": viol_ids,
-                "违规数": len(viols),
-                "改进建议数": len(imps),
-                "改进建议摘要": imp_summary,
-                "有代码变更": "是" if rec.get("has_code_change") else "否",
-                "耗时(秒)": round(rec.get("processing_time", 0), 1),
-            }
-        )
-    return pd.DataFrame(rows)
+    return pd.DataFrame([_detail_row(u, rec) for u, rec in recs.items()])
+
+
+def _group_rules(members: list[int], recs: dict) -> Counter[str]:
+    """组内规范违规计数。"""
+    rules: Counter[str] = Counter()
+    for u in members:
+        for v in recs[u].get("violations", []):
+            rules[v.get("rule_id", "")] += 1
+    return rules
+
+
+def _group_row(cause: str, members: list[int], recs: dict) -> dict:
+    """缺陷模式分组表的一行。"""
+    rules = _group_rules(members, recs)
+    return {
+        "缺陷模式": cause,
+        "涉及缺陷数": len(members),
+        "占比(%)": round(len(members) / len(recs) * 100, 1),
+        "代码变更缺陷数": sum(1 for u in members if recs[u].get("has_code_change")),
+        "主要规范违规": "; ".join(f"{r}({c})" for r, c in rules.most_common(5)),
+        "缺陷单号": ", ".join(str(m) for m in members[:10]),
+    }
 
 
 def build_group_df(recs: dict) -> pd.DataFrame:
@@ -85,27 +115,8 @@ def build_group_df(recs: dict) -> pd.DataFrame:
     groups = defaultdict(list)
     for u, rec in recs.items():
         groups[primary_cause(rec)].append(u)
-
-    rows = []
-    for cause, members in sorted(groups.items(), key=lambda x: -len(x[1])):
-        # 组内规范违规
-        rules: Counter[str] = Counter()
-        for u in members:
-            for v in recs[u].get("violations", []):
-                rules[v.get("rule_id", "")] += 1
-        # 组内代码变更率
-        code_count = sum(1 for u in members if recs[u].get("has_code_change"))
-        rows.append(
-            {
-                "缺陷模式": cause,
-                "涉及缺陷数": len(members),
-                "占比(%)": round(len(members) / len(recs) * 100, 1),
-                "代码变更缺陷数": code_count,
-                "主要规范违规": "; ".join(f"{r}({c})" for r, c in rules.most_common(5)),
-                "缺陷单号": ", ".join(str(m) for m in members[:10]),
-            }
-        )
-    return pd.DataFrame(rows)
+    ordered = sorted(groups.items(), key=lambda x: -len(x[1]))
+    return pd.DataFrame([_group_row(cause, members, recs) for cause, members in ordered])
 
 
 def build_violation_df(recs: dict) -> pd.DataFrame:
@@ -120,8 +131,8 @@ def build_violation_df(recs: dict) -> pd.DataFrame:
     )
 
 
-def build_summary_md(recs: dict, group_df: pd.DataFrame, viol_df: pd.DataFrame) -> str:
-    """生成管理层摘要 Markdown。"""
+def _head_lines(recs: dict, group_df: pd.DataFrame) -> list[str]:
+    """标题 + 一、总体结论 + 二、缺陷模式分布表。"""
     lines = [
         "# 研发泄漏缺陷复盘分析汇总",
         "",
@@ -142,8 +153,12 @@ def build_summary_md(recs: dict, group_df: pd.DataFrame, viol_df: pd.DataFrame) 
         lines.append(
             f"| {row['缺陷模式']} | {row['涉及缺陷数']} | {row['占比(%)']}% | {row['主要规范违规']} |"
         )
+    return lines
 
-    lines += [
+
+def _viol_lines(viol_df: pd.DataFrame) -> list[str]:
+    """三、规范违规 Top 分布（前 10）。"""
+    lines = [
         "",
         "## 三、规范违规 Top 分布",
         "",
@@ -152,25 +167,38 @@ def build_summary_md(recs: dict, group_df: pd.DataFrame, viol_df: pd.DataFrame) 
     ]
     for _, row in viol_df.head(10).iterrows():
         lines.append(f"| {row['规范条款']} | {row['违规次数']} |")
+    return lines
 
-    # 改进建议分布
+
+def _imp_category_counts(recs: dict) -> Counter[str]:
+    """改进建议按类别计数。"""
     imp_cat: Counter[str] = Counter()
     for rec in recs.values():
         for imp in rec.get("improvements", []):
             imp_cat[imp.get("category", "未知")] += 1
-    lines += ["", "## 四、改进建议类别分布", ""]
-    for cat, cnt in imp_cat.most_common():
-        lines.append(f"- **{cat}**: {cnt} 条")
+    return imp_cat
 
-    lines += ["", "## 五、重点改进方向", ""]
-    # 取最大的几个模式给出建议
-    top_modes = group_df.head(4)
-    for _, row in top_modes.iterrows():
+
+def _imp_lines(recs: dict) -> list[str]:
+    """四、改进建议类别分布。"""
+    lines = ["", "## 四、改进建议类别分布", ""]
+    for cat, cnt in _imp_category_counts(recs).most_common():
+        lines.append(f"- **{cat}**: {cnt} 条")
+    return lines
+
+
+def _focus_lines(group_df: pd.DataFrame) -> list[str]:
+    """五、重点改进方向（取最大的 4 个模式）。"""
+    lines = ["", "## 五、重点改进方向", ""]
+    for _, row in group_df.head(4).iterrows():
         lines.append(f"### {row['缺陷模式']}（{row['涉及缺陷数']} 起，占比 {row['占比(%)']}%）")
         lines.append(f"- 规范违规重点: {row['主要规范违规']}")
         lines.append("")
+    return lines
 
-    # 深度分析问题分类分布
+
+def _deep_distribution(recs: dict) -> tuple[Counter[str], int]:
+    """深度分析问题分类分布 + 已覆盖单数。"""
     deep_cat: Counter[str] = Counter()
     deep_covered = 0
     for rec in recs.values():
@@ -178,19 +206,35 @@ def build_summary_md(recs: dict, group_df: pd.DataFrame, viol_df: pd.DataFrame) 
         if d and isinstance(d, dict) and d.get("problem_category"):
             deep_covered += 1
             deep_cat[d["problem_category"]] += 1
-    if deep_covered:
-        lines += [
-            "",
-            "## 六、深度分析·问题分类分布",
-            "",
-            f"已完成 {deep_covered}/{len(recs)} 起的 5 层深度根因分析。",
-            "",
-            "| 问题分类 | 数量 | 占比 |",
-            "|---------|------|------|",
-        ]
-        for cat, cnt in deep_cat.most_common():
-            lines.append(f"| {cat} | {cnt} | {round(cnt / len(recs) * 100, 1)}% |")
+    return deep_cat, deep_covered
 
+
+def _deep_lines(recs: dict) -> list[str]:
+    """六、深度分析·问题分类分布（没有深度数据时整段不出现）。"""
+    deep_cat, deep_covered = _deep_distribution(recs)
+    if not deep_covered:
+        return []
+    lines = [
+        "",
+        "## 六、深度分析·问题分类分布",
+        "",
+        f"已完成 {deep_covered}/{len(recs)} 起的 5 层深度根因分析。",
+        "",
+        "| 问题分类 | 数量 | 占比 |",
+        "|---------|------|------|",
+    ]
+    for cat, cnt in deep_cat.most_common():
+        lines.append(f"| {cat} | {cnt} | {round(cnt / len(recs) * 100, 1)}% |")
+    return lines
+
+
+def build_summary_md(recs: dict, group_df: pd.DataFrame, viol_df: pd.DataFrame) -> str:
+    """生成管理层摘要 Markdown（六节，顺序固定）。"""
+    lines = _head_lines(recs, group_df)
+    lines += _viol_lines(viol_df)
+    lines += _imp_lines(recs)
+    lines += _focus_lines(group_df)
+    lines += _deep_lines(recs)
     return "\n".join(lines)
 
 
