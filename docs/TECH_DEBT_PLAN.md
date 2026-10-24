@@ -9,21 +9,19 @@
 
 | 指标 | 数值 |
 |---|---|
-| 超标函数（CCN > 5） | **57** |
-| 涉及文件 | **26** |
+| 超标函数（CCN > 5） | **48** |
+| 涉及文件 | **24** |
 | `src/` | **0（已清零）** |
-| `scripts/` | 57 个函数 / 26 个文件（**全部无测试**，按用户裁决留到最后） |
-| 有测试保护的文件 | 0 / 26 |
+| `scripts/` | 48 个函数 / 24 个文件（**全部无测试**，按用户裁决留到最后） |
+| 有测试保护的文件 | 0 / 24 |
 
-> 起点是 331 个函数 / 112 个文件。已清零 **89 个文件**（76 个源文件 + 1 个测试文件 +
-> 3 个 `scripts/` 脚本，共 287 个函数归零）。**`src/` 从约 200 个降到 0，完成度 100%。**
+> 起点是 331 个函数 / 112 个文件。已清零 **91 个文件**（76 个源文件 + 1 个测试文件 +
+> 5 个 `scripts/` 脚本，共 305 个函数归零）。**`src/` 从约 200 个降到 0，完成度 100%。**
 
 ### 下一步目标（`scripts/`，按超额总量 Σ(CCN−5) 降序）
 
 | 文件 | 函数数 | 最大 CCN | 超额 |
 |---|---|---|---|
-| `scripts/rerun_stats_and_sample.py` | 5 | 17 | 37 |
-| `scripts/run_all_parallel.py` | 4 | 23 | 31 |
 | `scripts/desensitize_comparison_data.py` | 3 | 24 | 22 |
 | `scripts/analyze_faults_v2.py` | 3 | 16 | 22 |
 | `scripts/recover_cache_db.py` | 3 | 15 | 21 |
@@ -259,6 +257,41 @@
 | 2026-10-25 | P2-a(33) | `scripts/generate_client_report.py` 6 函数（**51**/210 行、23、18、15、12、6）→ **全 0**；169 行对跑逐字节相同（真实 181 单）；`render_md` 按「一~七」章节拆 9 个 `_sec_*`；`aggregate` 累加搬进 `_Agg`；覆盖率持平 **92.7%**、2885 passed |
 | 2026-10-25 | P2-a(34) | `scripts/export_review_archive.py` 7 函数（**42**/216 行、**40**/156 行、13、10、9、7、6…）→ **全 0**；**真实生成整套归档差分对跑**：636 文件里 635 个 sha256 相同，xlsx 17770 个单元格值/样式一致，`index.html` 唯一差异是 `datetime.now()`；`export_excel` 拆 8 个 `_sheet_*`、`render_report` 拆 8 个 `_rep_*`、`main` 拆 5 步；超标函数 73 → **60**，文件 29 → **27**，超额量消掉 183 |
 | 2026-10-25 | P2-a(35) | `scripts/compare_ai_vs_manual_review.py` 3 函数（**50**/151 行、21、17）→ **全 0**；真实数据对跑：控制台 13 行逐字节相同、`_summary` + 181 条 `detail` 逐字段相同；合成边界对跑 135 行归一化后完全一致；超标函数 60 → **57**，文件 27 → **26**，超额量消掉 73 |
+| 2026-10-25 | P2-a(36) | `scripts/rerun_stats_and_sample.py` 5 函数（**17**、15、12、11、7）+ `scripts/run_all_parallel.py` 4 函数（**23**、10、10、8）→ **全 0**；前者真实数据对跑控制台 11 行 + 两份 md（6158/3233 字符）归一化后完全一致，后者纯函数合成输入对跑 44 行逐字节一致（含"畸形参数两版抛同一个 ValueError"）；超标函数 57 → **48**，文件 26 → **24**，超额量消掉 68 |
+
+### 经验：`or` 就是决策点，`or []` 也算一分
+
+`_to_record` 原本 CCN 10。抽出 `_has_code_change(task_data)` 之后仍是 9——因为那句话
+只贡献 1 个决策点，剩下 6 个全在六行 `"labels": result.labels or []` 上。
+**每个 `or` 都是一次分支。** 把兜底收敛成一处实现才真正降下来：
+
+```python
+def _or_default(value: Any, default: Any) -> Any:
+    return value or default
+```
+
+调用点变成 `_or_default(result.labels, [])`、`_or_default(result.image_evidence, "")`，
+整函数降到 5。同理 `data.get(k) or {}` 也该收敛，否则十个字段就是十分。
+
+### 经验：`dict.get(k) or {}` 反过来还能救命——但要看它在哪
+
+`_load_existing` 原本还把"读文件 + 过滤 + 合并"三件事缠在一个双循环里。拆的时候
+**先把两种文件的警告文案参数化成模板**（`warn_tpl.format(f=f, e=e)`），再让同一个
+`_read_json_file` 服务两条路径——因为这两句 warning 是用户可见输出的一部分，
+不能为了"统一"改掉任何一句。
+
+### 经验：会花钱/会打网络的脚本，对跑要退到函数级
+
+`run_all_parallel.py` 端到端跑一次就是 194 次真实 LLM 调用。这种情况不能对跑整体，
+但它的**纯函数**（`_load_existing`/`_to_record`/`_append_batch_index`/`_parse_mode`）
+占全部超标函数 100%（`run_all` 本身 CCN 不高，因为它只是 `asyncio.gather`），
+所以合成输入就够。`main` 的六种模式分支全部用 monkeypatch 假掉 `run_all`/`_save_batch`
+来覆盖，不联网。
+
+**顺带一条**：畸形输入 `python run_all_parallel.py 1 2 all` 两版都抛
+`ValueError: invalid literal for int() with base 10: 'all'`。这在"真实 CLI"里不算问题
+（不会有人这么敲），但**它是现状行为，重构不许改**。我把它写进对跑用例，就是为了防止
+以后有人"顺手加个容错"——那是行为变更，应当先立 issue 再改。
 
 ### 经验：差分基线必须是"同输入下新旧互比"，不能是"上一次的产物"
 

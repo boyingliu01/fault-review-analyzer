@@ -117,22 +117,50 @@ def find_backup_dir() -> Path | None:
     return candidates[-1] if candidates else None
 
 
+def _revoked_of(rec: dict[str, Any]) -> list[dict[str, Any]]:
+    """该单被撤销的结论条目（缺失/None 给空 list）。"""
+    return (rec.get("conclusion_review") or {}).get("revoked") or []
+
+
+def _backup_descriptions(backup: dict[str, Any]) -> set[str]:
+    """备份里原始结论的 description 集合。"""
+    return {c.get("description", "") for c in backup.get("root_causes") or []}
+
+
+def _backup_file(rec: dict[str, Any], backup_dir: Path | None) -> Path | None:
+    """该单的备份文件路径；目录缺失或文件不存在都返回 None。"""
+    if backup_dir is None:
+        return None
+    fp = backup_dir / f"progress_{rec['urId']}.json"
+    return fp if fp.exists() else None
+
+
+def _backup_mismatch(revoked: list[dict[str, Any]], orig: set[str]) -> int:
+    """撤销条目里原文不在备份中的条数。"""
+    return sum(1 for r in revoked if r.get("description", "") not in orig)
+
+
+def _verify_text(mismatch: int, n_revoked: int) -> str:
+    """把不一致条数换成文案。"""
+    return f"不一致 x{mismatch}" if mismatch else f"一致 x{n_revoked}"
+
+
 def verify_backup(rec: dict[str, Any], backup_dir: Path | None) -> str:
-    """校验撤销条目原文与复审前备份一致（防撤销时篡改原文）。"""
+    """校验撤销条目原文与复审前备份一致（防撤销时篡改原文）。
+
+    返回的五种文案是报告里的既有契约（顺序也是）：
+    「未找到备份目录」/「备份缺失」/「无撤销条目」/「不一致 xN」/「一致 xN」。
+    """
     if backup_dir is None:
         return "未找到备份目录"
-    fp = backup_dir / f"progress_{rec['urId']}.json"
-    if not fp.exists():
+    fp = _backup_file(rec, backup_dir)
+    if fp is None:
         return "备份缺失"
-    backup = json.loads(fp.read_text(encoding="utf-8"))
-    orig = {c.get("description", "") for c in backup.get("root_causes") or []}
-    revoked = (rec.get("conclusion_review") or {}).get("revoked") or []
+    revoked = _revoked_of(rec)
     if not revoked:
         return "无撤销条目"
-    mismatch = sum(1 for r in revoked if r.get("description", "") not in orig)
-    if mismatch:
-        return f"不一致 x{mismatch}"
-    return f"一致 x{len(revoked)}"
+    orig = _backup_descriptions(json.loads(fp.read_text(encoding="utf-8")))
+    return _verify_text(_backup_mismatch(revoked, orig), len(revoked))
 
 
 def gaps_of(reason: str) -> list[str]:
@@ -166,22 +194,25 @@ def _gap_samples(revocations: list[dict[str, Any]], label: str, n: int = 2) -> l
     return [f"- [{r['urId']}][{r['cause_type']}] {r['reason'][:90]}…" for r in picked]
 
 
-def build_breakdown_md(
-    revocations: list[dict[str, Any]],
-    full_categories: Counter[str],
-    all_categories: Counter[str],
-    n_full_revoked: int,
-    n_records: int,
-) -> str:
-    """撤销理由证据缺口细分报告（含三类归属、主缺口分布、纯推理缺口全量清单）。"""
-    total = max(len(revocations), 1)
-    primary_counter: Counter[str] = Counter(r["primary"] for r in revocations)
-    multi_counter: Counter[str] = Counter()
-    group_counter: Counter[str] = Counter()
-    for r in revocations:
-        multi_counter.update(r["gaps"])
-        group_counter[r["group"]] += 1
+_GROUPS = ["正当撤销", "数据源缺口", "裁决基准错位"]
+_PURE_REASONING = "纯推理缺口"
 
+
+def _breakdown_counters(revocations: list[dict[str, Any]]) -> dict[str, Counter[str]]:
+    """三套计数器：主缺口 / 多标签命中 / 三大类。"""
+    primary: Counter[str] = Counter(r["primary"] for r in revocations)
+    multi: Counter[str] = Counter()
+    group: Counter[str] = Counter()
+    for r in revocations:
+        multi.update(r["gaps"])
+        group[r["group"]] += 1
+    return {"primary": primary, "multi": multi, "group": group}
+
+
+def _breakdown_head(
+    revocations: list[dict[str, Any]], counters: dict[str, Counter[str]], total: int
+) -> list[str]:
+    """标题 + 裁决口径 + 三大类分布。"""
     lines: list[str] = [
         "# 撤销理由证据缺口细分报告",
         "",
@@ -203,46 +234,76 @@ def build_breakdown_md(
         "| 大类 | 条数 | 占比 |",
         "|------|------|------|",
     ]
-    for group in ["正当撤销", "数据源缺口", "裁决基准错位"]:
-        n = group_counter.get(group, 0)
+    for group in _GROUPS:
+        n = counters["group"].get(group, 0)
         lines.append(f"| {group} | {n} | {n / total:.0%} |")
+    return lines
 
-    lines += [
+
+def _breakdown_primary(
+    revocations: list[dict[str, Any]], counters: dict[str, Counter[str]], total: int
+) -> list[str]:
+    """主缺口分布表（空计数不输出行）。"""
+    lines = [
         "",
         "## 主缺口分布（单标签）",
         "",
         "| 主缺口 | 条数 | 占比 | 归属 |",
         "|--------|------|------|------|",
     ]
-    for label in [*GAP_PRIORITY, "纯推理缺口"]:
-        n = primary_counter.get(label, 0)
-        if not n:
-            continue
-        lines.append(f"| {label} | {n} | {n / total:.0%} | {GAP_GROUPS.get(label, '正当撤销')} |")
+    for label in [*GAP_PRIORITY, _PURE_REASONING]:
+        n = counters["primary"].get(label, 0)
+        if n:
+            lines.append(
+                f"| {label} | {n} | {n / total:.0%} | {GAP_GROUPS.get(label, '正当撤销')} |"
+            )
+    return lines
 
-    lines += ["", "## 信号词命中分布（多标签，一条理由可命中多个）", ""]
+
+def _breakdown_multi(counters: dict[str, Counter[str]], total: int) -> list[str]:
+    """信号词多标签命中分布（空计数不输出行）。"""
+    lines = ["", "## 信号词命中分布（多标签，一条理由可命中多个）", ""]
     for label, _ in GAP_PATTERNS:
-        n = multi_counter.get(label, 0)
+        n = counters["multi"].get(label, 0)
         if n:
             lines.append(f"- {label}: {n} 次 ({n / total:.0%})")
+    return lines
 
-    lines += ["", "## 各主缺口样例（供核验分类质量）", ""]
-    for label in [*GAP_PRIORITY, "纯推理缺口"]:
-        if not primary_counter.get(label):
+
+def _breakdown_samples(
+    revocations: list[dict[str, Any]], counters: dict[str, Counter[str]]
+) -> list[str]:
+    """各主缺口样例。"""
+    lines = ["", "## 各主缺口样例（供核验分类质量）", ""]
+    for label in [*GAP_PRIORITY, _PURE_REASONING]:
+        if not counters["primary"].get(label):
             continue
         lines.append(f"### {label}")
         lines += _gap_samples(revocations, label)
         lines.append("")
+    return lines
 
-    reasoning_all = [r for r in revocations if r["primary"] == "纯推理缺口"]
-    lines += ["## 纯推理缺口全量清单（未命中任何数据缺口信号词）", ""]
+
+def _breakdown_reasoning(revocations: list[dict[str, Any]]) -> list[str]:
+    """纯推理缺口全量清单。"""
+    reasoning_all = [r for r in revocations if r["primary"] == _PURE_REASONING]
+    lines = ["## 纯推理缺口全量清单（未命中任何数据缺口信号词）", ""]
     if reasoning_all:
         for r in reasoning_all:
             lines.append(f"- [{r['urId']}][{r['cause_type']}] {r['reason']}")
     else:
         lines.append("-（无）")
+    return lines
 
-    lines += [
+
+def _breakdown_categories(
+    full_categories: Counter[str],
+    all_categories: Counter[str],
+    n_full_revoked: int,
+    n_records: int,
+) -> list[str]:
+    """全撤单 vs 全体的 problem_category 对比表。"""
+    lines = [
         "",
         "## 全撤单业务特征（深度根因链路 problem_category，未复审，参考口径）",
         "",
@@ -255,10 +316,15 @@ def build_breakdown_md(
         f_n = full_categories.get(cat, 0)
         a_n = all_categories.get(cat, 0)
         lines.append(
-            f"| {cat} | {f_n} | {f_n / max(n_full_revoked, 1):.0%} | {a_n} | {a_n / max(n_records, 1):.0%} |"
+            f"| {cat} | {f_n} | {f_n / max(n_full_revoked, 1):.0%} "
+            f"| {a_n} | {a_n / max(n_records, 1):.0%} |"
         )
+    return lines
 
-    lines += [
+
+def _breakdown_tail() -> list[str]:
+    """固定文案：改进指向。"""
+    return [
         "",
         "## 改进指向（按影响面排序）",
         "",
@@ -272,7 +338,37 @@ def build_breakdown_md(
         "   「测试证据缺失」「运行时数据缺失」类结论可重审。",
         "",
     ]
+
+
+def build_breakdown_md(
+    revocations: list[dict[str, Any]],
+    full_categories: Counter[str],
+    all_categories: Counter[str],
+    n_full_revoked: int,
+    n_records: int,
+) -> str:
+    """撤销理由证据缺口细分报告（含三类归属、主缺口分布、纯推理缺口全量清单）。"""
+    total = max(len(revocations), 1)
+    counters = _breakdown_counters(revocations)
+    lines = _breakdown_head(revocations, counters, total)
+    lines += _breakdown_primary(revocations, counters, total)
+    lines += _breakdown_multi(counters, total)
+    lines += _breakdown_samples(revocations, counters)
+    lines += _breakdown_reasoning(revocations)
+    lines += _breakdown_categories(full_categories, all_categories, n_full_revoked, n_records)
+    lines += _breakdown_tail()
     return "\n".join(lines)
+
+
+def _by_revoked_count(rec: dict[str, Any]) -> tuple[int, int]:
+    """抽样排序键：撤销条数降序，同数按 urId 升序（保证确定性）。"""
+    return (-len(_revoked_of(rec)), int(rec["urId"]))
+
+
+def _by_item_count(rec: dict[str, Any]) -> tuple[int, int]:
+    """抽样排序键：裁决条目数降序，同数按 urId 升序。"""
+    items = (rec.get("conclusion_review") or {}).get("items") or []
+    return (-len(items), int(rec["urId"]))
 
 
 def pick_sample(
@@ -298,32 +394,15 @@ def pick_sample(
             n -= 1
 
     take([by_id[u] for u in FORCED_SAMPLE_IDS if u in by_id], len(FORCED_SAMPLE_IDS))
-    take(
-        sorted(
-            full_revoked,
-            key=lambda r: (-len(r["conclusion_review"].get("revoked") or []), int(r["urId"])),
-        ),
-        2,
-    )
-    take(
-        sorted(
-            partial,
-            key=lambda r: (-len(r["conclusion_review"].get("revoked") or []), int(r["urId"])),
-        ),
-        1,
-    )
-    take(
-        sorted(
-            kept,
-            key=lambda r: (-len(r["conclusion_review"].get("items") or []), int(r["urId"])),
-        ),
-        1,
-    )
+    take(sorted(full_revoked, key=_by_revoked_count), 2)
+    take(sorted(partial, key=_by_revoked_count), 1)
+    take(sorted(kept, key=_by_item_count), 1)
     return sample
 
 
-def build_sample_md(sample: list[dict[str, Any]], backup_dir: Path | None) -> str:
-    lines: list[str] = [
+def _sample_head(sample: list[dict[str, Any]]) -> list[str]:
+    """UAT 材料的标题与比对要点（固定文案 + 抽样单数）。"""
+    return [
         "# 复盘结论重审 UAT 抽样比对材料",
         "",
         f"> 生成时间: {datetime.now().strftime('%Y-%m-%d %H:%M')} ｜ 抽样 {len(sample)} 单",
@@ -337,105 +416,172 @@ def build_sample_md(sample: list[dict[str, Any]], backup_dir: Path | None) -> st
         "4. 撤销仅标记 pending_rebuild 待人工重建，原结论已存备份，可随时恢复。",
         "",
     ]
-    for idx, rec in enumerate(sample, 1):
-        review = rec.get("conclusion_review") or {}
-        items = review.get("items") or []
-        revoked = review.get("revoked") or []
-        lines.append(f"## 样本 {idx}: {rec['urId']} {rec.get('title', '')}")
-        lines.append("")
+
+
+def _verdict_table(items: list[dict[str, Any]]) -> list[str]:
+    """裁决摘要表。"""
+    lines = [
+        "### 裁决摘要",
+        "",
+        "| # | 结论类型 | 最终裁决 | 共识 | 轮数 |",
+        "|---|----------|----------|------|------|",
+    ]
+    for j, it in enumerate(items, 1):
         lines.append(
-            f"- 复审状态: {review.get('conclusion_status', '?')} ｜ "
-            f"裁决 {len(items)} 条 / 撤销 {len(revoked)} 条 ｜ "
-            f"备份原文校验: {verify_backup(rec, backup_dir)}"
+            f"| {j} | {it.get('cause_type', '?')} | {it.get('final_verdict', '?')} "
+            f"| {it.get('consensus', '?')} | {it.get('rounds', '?')} |"
         )
+    lines.append("")
+    return lines
+
+
+def _evidence_lines(ev: list[Any]) -> list[str]:
+    """ "原结论所引证据"清单；无证据返回空列表（整段不输出）。"""
+    if not ev:
+        return []
+    return ["- 原结论所引证据:", *(f"  {k}. {e}" for k, e in enumerate(ev, 1))]
+
+
+def _revoked_block(revoked: list[dict[str, Any]]) -> list[str]:
+    """被撤销结论段（原文 + 撤销理由 + 所引证据）。空入参返回空列表。"""
+    if not revoked:
+        return []
+    lines = ["### 被撤销的结论（原文 + 撤销理由）", ""]
+    for j, rev in enumerate(revoked, 1):
+        lines.append(f"**{j}. [{rev.get('cause_type', '?')}] 原结论**")
         lines.append("")
-        lines.append("### 裁决摘要")
+        lines.append(str(rev.get("description", "")))
         lines.append("")
-        lines.append("| # | 结论类型 | 最终裁决 | 共识 | 轮数 |")
-        lines.append("|---|----------|----------|------|------|")
-        for j, it in enumerate(items, 1):
-            lines.append(
-                f"| {j} | {it.get('cause_type', '?')} | {it.get('final_verdict', '?')} "
-                f"| {it.get('consensus', '?')} | {it.get('rounds', '?')} |"
-            )
+        lines.append(f"- 复审裁决: {rev.get('conclusion_verdict', '?')}")
+        lines.append(f"- 撤销理由: {rev.get('conclusion_reason', '')}")
+        lines += _evidence_lines(rev.get("evidence") or [])
         lines.append("")
-        if revoked:
-            lines.append("### 被撤销的结论（原文 + 撤销理由）")
-            lines.append("")
-            for j, rev in enumerate(revoked, 1):
-                lines.append(f"**{j}. [{rev.get('cause_type', '?')}] 原结论**")
-                lines.append("")
-                lines.append(str(rev.get("description", "")))
-                lines.append("")
-                lines.append(f"- 复审裁决: {rev.get('conclusion_verdict', '?')}")
-                lines.append(f"- 撤销理由: {rev.get('conclusion_reason', '')}")
-                ev = rev.get("evidence") or []
-                if ev:
-                    lines.append("- 原结论所引证据:")
-                    for k, e in enumerate(ev, 1):
-                        lines.append(f"  {k}. {e}")
-                lines.append("")
-        kept_causes = rec.get("root_causes") or []
-        confirmed = [it for it in items if it.get("final_verdict") == "confirmed"]
-        if kept_causes:
-            lines.append("### 被保留的结论（原文 + 保留理由）")
-            lines.append("")
-            for j, c in enumerate(kept_causes, 1):
-                lines.append(f"**{j}. [{c.get('cause_type', '?')}] 结论（保留）**")
-                lines.append("")
-                lines.append(str(c.get("description", "")))
-                lines.append("")
-            for it in confirmed:
-                lines.append(f"- 保留理由[{it.get('cause_type', '?')}]: {it.get('reason', '')}")
-            lines.append("")
-        lines.append("---")
+    return lines
+
+
+def _confirmed_reasons(items: list[dict[str, Any]]) -> list[str]:
+    """保留理由列表。"""
+    confirmed = [it for it in items if it.get("final_verdict") == "confirmed"]
+    return [f"- 保留理由[{it.get('cause_type', '?')}]: {it.get('reason', '')}" for it in confirmed]
+
+
+def _kept_block(kept_causes: list[dict[str, Any]], items: list[dict[str, Any]]) -> list[str]:
+    """被保留结论段。空入参返回空列表。"""
+    if not kept_causes:
+        return []
+    lines = ["### 被保留的结论（原文 + 保留理由）", ""]
+    for j, c in enumerate(kept_causes, 1):
+        lines.append(f"**{j}. [{c.get('cause_type', '?')}] 结论（保留）**")
         lines.append("")
+        lines.append(str(c.get("description", "")))
+        lines.append("")
+    lines += _confirmed_reasons(items)
+    lines.append("")
+    return lines
+
+
+def _sample_block(idx: int, rec: dict[str, Any], backup_dir: Path | None) -> list[str]:
+    """单个样本的整段。"""
+    review = rec.get("conclusion_review") or {}
+    items = review.get("items") or []
+    revoked = review.get("revoked") or []
+    lines = [f"## 样本 {idx}: {rec['urId']} {rec.get('title', '')}", ""]
+    lines.append(
+        f"- 复审状态: {review.get('conclusion_status', '?')} ｜ "
+        f"裁决 {len(items)} 条 / 撤销 {len(revoked)} 条 ｜ "
+        f"备份原文校验: {verify_backup(rec, backup_dir)}"
+    )
+    lines.append("")
+    lines += _verdict_table(items)
+    lines += _revoked_block(revoked)
+    lines += _kept_block(rec.get("root_causes") or [], items)
+    lines += ["---", ""]
+    return lines
+
+
+def build_sample_md(sample: list[dict[str, Any]], backup_dir: Path | None) -> str:
+    """UAT 抽样比对材料全文。段落顺序即输出结构。"""
+    lines = _sample_head(sample)
+    for idx, rec in enumerate(sample, 1):
+        lines += _sample_block(idx, rec, backup_dir)
     return "\n".join(lines)
 
 
-def main() -> None:
-    records = load_records()
-    reviewed, skipped, errored = classify(records)
+def _revocation_entry(rec: dict[str, Any], rev: dict[str, Any]) -> dict[str, Any]:
+    """一条撤销记录（供细分报告用）。"""
+    reason = str(rev.get("conclusion_reason", ""))
+    cause_type = str(rev.get("cause_type", ""))
+    primary = primary_gap(reason, cause_type)
+    return {
+        "urId": rec["urId"],
+        "cause_type": cause_type,
+        "reason": reason,
+        "gaps": gaps_of(reason),
+        "primary": primary,
+        "group": GAP_GROUPS.get(primary, "正当撤销"),
+    }
 
-    full_revoked: list[dict[str, Any]] = []
-    partial: list[dict[str, Any]] = []
-    kept: list[dict[str, Any]] = []
+
+def _bucket_of(items: list[Any], revoked: list[Any]) -> str:
+    """按撤销比例给单据分桶：全撤 / 部分撤 / 全保留。"""
+    if items and len(revoked) == len(items):
+        return "full"
+    return "partial" if revoked else "kept"
+
+
+def _merge_record(
+    rec: dict[str, Any],
+    buckets: dict[str, list[dict[str, Any]]],
+    verdicts: Counter[str],
+    statuses: Counter[str],
+    revocations: list[dict[str, Any]],
+) -> tuple[int, int]:
+    """把一条已复审单据并入各累加器，返回它的 (条目数, 撤销数)。"""
+    review = rec["conclusion_review"]
+    items = review.get("items") or []
+    revoked = review.get("revoked") or []
+    statuses[str(review.get("conclusion_status", "unknown"))] += 1
+    for it in items:
+        verdicts[str(it.get("final_verdict", "unknown"))] += 1
+    buckets[_bucket_of(items, revoked)].append(rec)
+    for rev in revoked:
+        revocations.append(_revocation_entry(rec, rev))
+    return len(items), len(revoked)
+
+
+def collect_stats(reviewed: list[dict[str, Any]]) -> dict[str, Any]:
+    """遍历已复审单据，统计条目数/裁决分布/撤销明细与三种分桶。
+
+    分桶键 `full` / `partial` / `kept` 的顺序不影响输出，但**分类判据不能改**：
+    `items` 为空时既不算全撤也不算部分撤，会落进 `kept`（原实现即如此）。
+    """
+    buckets: dict[str, list[dict[str, Any]]] = {"full": [], "partial": [], "kept": []}
     verdicts: Counter[str] = Counter()
     statuses: Counter[str] = Counter()
-    total_items = 0
-    total_revoked = 0
     revocations: list[dict[str, Any]] = []
-    for rec in reviewed:
-        review = rec["conclusion_review"]
-        items = review.get("items") or []
-        revoked = review.get("revoked") or []
-        total_items += len(items)
-        total_revoked += len(revoked)
-        statuses[str(review.get("conclusion_status", "unknown"))] += 1
-        for it in items:
-            verdicts[str(it.get("final_verdict", "unknown"))] += 1
-        if items and len(revoked) == len(items):
-            full_revoked.append(rec)
-        elif revoked:
-            partial.append(rec)
-        else:
-            kept.append(rec)
-        for rev in revoked:
-            reason = str(rev.get("conclusion_reason", ""))
-            cause_type = str(rev.get("cause_type", ""))
-            primary = primary_gap(reason, cause_type)
-            revocations.append(
-                {
-                    "urId": rec["urId"],
-                    "cause_type": cause_type,
-                    "reason": reason,
-                    "gaps": gaps_of(reason),
-                    "primary": primary,
-                    "group": GAP_GROUPS.get(primary, "正当撤销"),
-                }
-            )
+    totals = [_merge_record(rec, buckets, verdicts, statuses, revocations) for rec in reviewed]
+    return {
+        "buckets": buckets,
+        "verdicts": verdicts,
+        "statuses": statuses,
+        "revocations": revocations,
+        "total_items": sum(n_items for n_items, _ in totals),
+        "total_revoked": sum(n_rev for _, n_rev in totals),
+    }
 
+
+def _print_counts(
+    records: list[dict[str, Any]],
+    reviewed: list[dict[str, Any]],
+    skipped: list[int],
+    errored: list[int],
+    stats: dict[str, Any],
+) -> None:
+    """控制台：条目级统计。顺序与文案是既有输出契约。"""
+    total_items = stats["total_items"]
+    total_revoked = stats["total_revoked"]
     ratio = total_revoked / total_items if total_items else 0.0
+    buckets = stats["buckets"]
     print(f"progress 文件总数: {len(records)}")
     print(f"已复审: {len(reviewed)}")
     print(f"跳过(无结论/未复审): {len(skipped)} {skipped}")
@@ -444,16 +590,33 @@ def main() -> None:
         f"结论条目: {total_items} ｜ 撤销 {total_revoked} 条 ({ratio:.0%}) ｜ "
         f"保留 {total_items - total_revoked} 条"
     )
-    print(f"全撤单: {len(full_revoked)} ｜ 部分撤单: {len(partial)} ｜ 全保留单: {len(kept)}")
-    print(f"final_verdict 分布: {dict(verdicts)}")
-    print(f"conclusion_status 分布: {dict(statuses)}")
+    print(
+        f"全撤单: {len(buckets['full'])} ｜ 部分撤单: {len(buckets['partial'])} "
+        f"｜ 全保留单: {len(buckets['kept'])}"
+    )
+    print(f"final_verdict 分布: {dict(stats['verdicts'])}")
+    print(f"conclusion_status 分布: {dict(stats['statuses'])}")
 
+
+def _print_groups(revocations: list[dict[str, Any]]) -> None:
+    """控制台：撤销理由三大类分布。"""
     group_counter: Counter[str] = Counter(r["group"] for r in revocations)
     n_rev = max(len(revocations), 1)
     print(
         "撤销理由三大类: "
         + " ｜ ".join(f"{g} {n}条({n / n_rev:.0%})" for g, n in group_counter.most_common())
     )
+
+
+def write_reports(
+    records: list[dict[str, Any]],
+    reviewed: list[dict[str, Any]],
+    stats: dict[str, Any],
+) -> None:
+    """落盘两份 md：缺口细分报告 + UAT 抽样材料。"""
+    revocations = stats["revocations"]
+    buckets = stats["buckets"]
+    full_revoked = buckets["full"]
     BREAKDOWN_REPORT.write_text(
         build_breakdown_md(
             revocations,
@@ -465,11 +628,18 @@ def main() -> None:
         encoding="utf-8",
     )
     print(f"细分报告: {BREAKDOWN_REPORT}")
-
-    sample = pick_sample(reviewed, full_revoked, partial, kept)
-    backup_dir = find_backup_dir()
-    SAMPLE_REPORT.write_text(build_sample_md(sample, backup_dir), encoding="utf-8")
+    sample = pick_sample(reviewed, full_revoked, buckets["partial"], buckets["kept"])
+    SAMPLE_REPORT.write_text(build_sample_md(sample, find_backup_dir()), encoding="utf-8")
     print(f"UAT 抽样材料: {SAMPLE_REPORT}")
+
+
+def main() -> None:
+    records = load_records()
+    reviewed, skipped, errored = classify(records)
+    stats = collect_stats(reviewed)
+    _print_counts(records, reviewed, skipped, errored, stats)
+    _print_groups(stats["revocations"])
+    write_reports(records, reviewed, stats)
 
 
 if __name__ == "__main__":
