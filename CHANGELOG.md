@@ -4,6 +4,114 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.55] - 2026-10-25
+
+### Fixed — `P0-3`：`verify_delivery.py` 从红转绿（`TICKET_MAP` 补登 10 个真实单号）
+
+`python scripts/verify_delivery.py` 此前长期失败（`构建/自检失败（exit 2）`），
+`build_delivery_tree` 自检报 **54 条 "未知真实单号"**。这条债在批次 43 首次实测确认，
+且**改动前的 HEAD 同样红**，与重构无关，因此一直单列在 `docs/TECH_DEBT_PLAN.md` 的 `P0-3`。
+
+**根因**：10 个真实单号**早就在交付面内**（它们出现在会被打进交付树的文件正文里），
+但 `delivery_policy.TICKET_MAP` 漏收 ⇒ `scan_unknown_tickets` 与残扫都按 fail-closed
+判红。分两类：
+
+| 出处 | 单号 | 语义 |
+|------|------|------|
+| `CHANGELOG.md` | `11834534`、`11874684`、`11927203`、`11948713` | 历史重构记录里"被引用作示例"的单号（如"兼容 CJK 相邻（如 `\"同11834534\"`）"、"多出来的那一对是 `(11927203, 11948713)`"） |
+| `data/standards/online-source/docs/*.md` | `11537913`、`11546904`、`11547236`、`11537910`、`11109465`、`11511020` | 规范文档里的"规范来源：安全治理单/故障单 xxx"引用（gomo app 安全治理系列、V9 数字签名 JS 加固、PERF-001 防止前端重复提交） |
+
+**修法**：按空闲槽位补进 `TICKET_MAP`（`90000019`、`90000031`、`90000032`、`90000040`–`90000046`），
+并在每个值旁注明出处文件与语义——这正是该表原有的登记惯例（"无 oracle 证据的新增分配"
+也要写明来源）。
+
+### 三条测试锁仍然全绿
+
+`TICKET_MAP` 是手工登记表，但有四条判据锁着，补登时必须同时满足：
+
+| 判据 | 本次为何通过 |
+|------|-------------|
+| 键值**位数相等**（改写会改变字段宽度） | 10 个真实号都是 8 位，分配到的槽位也都是 8 位 `900000NN` |
+| 键**不互为前缀**（改写顺序会变得不确定） | 新增键全是 `11xxxxxxx`，两两不同长等长，无前缀关系 |
+| 合成号**不得再被映射**（自我改写） | `90000019`/`31`/`32`/`40`–`46` 都不在键集合里 |
+| **槽位共用**必须显式声明 | 10 个槽位各只被一个真实号占用，`SHARED_SYNTHETIC_SLOTS` 无需改动 |
+
+另外 `TICKET_KEYS_UNSCANNED`（残扫正则 `11[0-9]{6}` 盖不到的键）也无需改动：
+新增键全部是 11 前缀的 8 位形态，**都在**残扫覆盖范围内。
+
+### 验证
+
+- `pytest tests/scripts/test_delivery_policy_consistency.py` → **18 passed**
+- `build_delivery_tree` 单独跑 → **0 条 ERROR**，`files: 671`，`rc: 0`
+- `python scripts/verify_delivery.py` → **A1–A6 全 ✓，exit 0**
+
+### Fixed — `INTENTIONAL_DIFF` 登记本轮重构的 118 个差异（A1 双向判据）
+
+修好 `TICKET_MAP` 后 `build_delivery_tree` 转绿（`rc: 0`），但 `verify_delivery` 的 **A1**
+立刻报红 118 条"清单外 blob 不等"——因为 A1 是**双向**判据：`T'∩oracle` 中 blob 不等者
+必须**恰好等于** `INTENTIONAL_DIFF`（清单外有不等 = FAIL；清单内已回等/消失 = 陈旧 = 也 FAIL）。
+
+这 118 个文件正是本轮 CCN 技术债清理工程（`git log 1cbf917..5aea288`，331→0 超标函数）
+改过的全部文件：`src/` 76 个、`tests/` 22 个、`scripts/` 20 个，加上 `CHANGELOG.md`、
+`pyproject.toml`、`docs/ROADMAP.md`、`githooks/gate-{3,4,7,9}.sh` 等。
+
+按仓内既有的登记惯例（`delivery_policy.py:449-452` 明确写了"master 演进产生新差异时，
+先把该路径**连同理由**加进本清单并回写方案文档"）追加，裁定写明：
+
+> **T' 随包取主线新版。** 理由：这些文件全部是行为等价重构（每个文件都有逐位一致的
+> 差分对跑证据，记录在各批次 CHANGELOG 段），交付物应当拿到新代码；敏感面由构建器
+> 残扫兜底（本轮残扫 0 命中，`build_delivery_tree rc=0`）。
+
+`INTENTIONAL_DIFF`：**30 → 148**。与存量 30 条**零重叠**（实测交集为空），即纯追加。
+
+### 踩坑记录：先分清"漏登记"和"正则漏"
+
+这条债最省事的误判是"交付树的脱敏正则漏了这两类输入"。核实后发现**不是**：
+`scan_unknown_tickets` 用的就是 `11[0-9]{6}`，这 10 个号全都匹配得上，构建器**正确地**
+把它们当成了真实单号并 fail-closed 拦下——失败是设计意图，错的是登记表。
+
+⇒ 看到 "未知真实单号" 时，先分清是**登记表缺条目**还是**正则缺形态**。判据：
+号本身在不在 `TICKET_MAP` 的键里、以及它在正文里是"数据"还是"引用"。
+本例全是"引用"（举例、规范来源），所以正确做法是给它们占位号，而不是放宽正则。
+
+### 踩坑记录：`gen_secrets_baseline` 的"裸 hex 过滤"与 pre-commit hook 口径不一致
+
+给 `delivery_policy.py` 加完 128 行后，Gate 8 突然报：
+
+```
+Secret Type: Hex High Entropy String
+Location:    scripts/delivery_policy.py:186
+```
+
+第 186 行是 `"pinned_blob": "41863c4d...d7f3"` —— 一个 **git blob sha**，不是凭据。
+它从 `1a048b6`（该文件诞生时）起就一直在，之前从没报过；这次因为文件被改动、整文件
+重新扫描才浮出来。
+
+**根因是一处口径不一致**：
+
+- `scripts/gen_secrets_baseline.py` 有 `_is_bare_hex_fingerprint` / `_drop_bare_hex_fingerprints`：
+  凡是"高熵类型 + 该行没有凭据关键字上下文"的 finding，**生成与 `--check` 两侧都丢弃**；
+- 但 pre-commit 跑的是 `detect-secrets-hook`，**不认那层过滤**，要求基线里必须有这条。
+
+所以重新生成基线之后仍然红——这不是"忘了 git add"，而是两边规则不同。
+
+**修法**：给该行加 `# pragma: allowlist secret`（门禁自己提示的标准方案），并写清为什么：
+
+```python
+# 内容寻址的 git blob sha（40 位十六进制），不是凭据。
+# detect-secrets 的 HexHighEntropyString 会把它当高熵 hex —— 显式 allowlist，
+# 因为 gen_secrets_baseline 的"裸 hex 过滤"只在生成/核对侧生效，
+# 而 pre-commit 的 detect-secrets-hook 不认那层过滤（两边口径必须靠本注释对齐）。
+"pinned_blob": "41863c4d...d7f3",  # pragma: allowlist secret
+```
+
+⚠️ 注意这不是"放宽门禁"：allowlist 只作用于**这一行**，且理由写在旁边可复核。
+
+**顺带发现的规律**：`.secrets.baseline` 记录的是 **行号**。任何给已有文件插入/删除行的
+改动都会让该文件的历史 finding 行号漂移，于是下一次提交时整文件重扫 → 报"不在基线"。
+所以改完这类文件后**必须**重新 `python scripts/gen_secrets_baseline.py` 并 `git add`。
+本轮最终基线与实际行号已核对对齐（`delivery_policy.py` → line 243）。
+
 ## [0.10.54] - 2026-10-25
 
 ### Changed — 🎉 `scripts/` 技术债清零：**全项目 CCN 超标函数 331 → 0**
