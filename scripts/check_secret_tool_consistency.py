@@ -79,6 +79,96 @@ def which_executable() -> str | None:
     return shutil.which("detect-secrets")
 
 
+_PIN_MISSING = (
+    'pyproject 未用 `detect-secrets==X` 锁版本。不锁则"本机装的"与"基线生成的"'
+    "必然漂移，--check 的比对结果不可信。"
+)
+_INSTALLED_MISSING = (
+    "当前环境解析不到 detect-secrets 的发行元数据（importlib.metadata 抛 "
+    "PackageNotFoundError）⇒ 装的是无 dist-info 的不可追溯拷贝（#46 病灶）。"
+    '修复：在项目 venv 里 `pip install -e ".[dev]"`。'
+)
+_BASELINE_MISSING = (
+    "`.secrets.baseline` 缺失或没有 version 字段。修复："
+    "`python scripts/gen_secrets_baseline.py && git add .secrets.baseline`"
+)
+
+
+def _missing_problems(pin: str | None, installed: str | None, baseline: str | None) -> list[str]:
+    """三处元数据各自"缺失/无 version"的问题。"""
+    problems: list[str] = []
+    if pin is None:
+        problems.append(_PIN_MISSING)
+    if installed is None:
+        problems.append(_INSTALLED_MISSING)
+    if baseline is None:
+        problems.append(_BASELINE_MISSING)
+    return problems
+
+
+def _pair_problem(left: str | None, right: str | None, msg: str) -> list[str]:
+    """两边都拿得到且不等时给一条问题（任一为 None 由 _missing_problems 负责）。"""
+    if left and right and left != right:
+        return [msg]
+    return []
+
+
+def _mismatch_problems(pin: str | None, installed: str | None, baseline: str | None) -> list[str]:
+    """三对两两比对的差异问题（工具/锁/基线各一对）。"""
+    problems: list[str] = []
+    problems += _pair_problem(
+        pin,
+        installed,
+        f"工具版本 != 锁定版本（{installed} != {pin}）。当前环境的插件集/关键字规则"
+        "与基线生成时不同 ⇒ `--check` 会误报，且按指引重生成基线也解不开。"
+        '修复：`pip install -e ".[dev]"` 装回锁定版本。',
+    )
+    problems += _pair_problem(
+        pin,
+        baseline,
+        f"锁定版本 != 基线版本（{pin} != {baseline}）。升级 = 改锁 + 重跑 "
+        "`python scripts/gen_secrets_baseline.py` + `git add .secrets.baseline`。",
+    )
+    problems += _pair_problem(
+        installed,
+        baseline,
+        f"工具版本 != 基线版本（{installed} != {baseline}）⇒ 本机 Gate 8 的 "
+        "detect-secrets-hook 会拿 A 的规则扫、与 B 生成的基线比对，"
+        "结果是永远解不开的误阻断（开发者只剩 --no-verify）。",
+    )
+    return problems
+
+
+def _report_header(
+    pin: str | None, installed: str | None, baseline: str | None, exe: str | None
+) -> list[str]:
+    """四行元数据核对（--quiet 时整段不打）。"""
+    return [
+        "detect-secrets 版本三方核对（#46）：",
+        f"  pyproject 锁定      : {pin or '❌ 未锁定'}",
+        f"  当前环境已安装      : {installed or '❌ 无法解析（无 dist-info 的野拷贝？）'}",
+        f"  基线 .secrets.baseline: {baseline or '❌ 缺失/无 version 字段'}",
+        f"  PATH 上可执行文件   : {exe or '（不在 PATH；脚本会退到解释器同目录查找）'}",
+    ]
+
+
+def _report_ok(pin: str | None, quiet: bool) -> list[str]:
+    """全绿时的收尾两行。"""
+    if quiet:
+        return []
+    return [
+        f"\n✅ 三者一致：锁定 == 已安装 == 基线 == {pin}",
+        "   （本自检只读元数据、不扫描文件；全树比对仍以 gen_secrets_baseline.py --check 为准）",
+    ]
+
+
+def _report_fail(problems: list[str]) -> None:
+    """不一致时往 stderr 打清单。"""
+    print("\n❌ 三版本不一致：", file=sys.stderr)
+    for problem in problems:
+        print(f"   - {problem}", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="detect-secrets 三版本一致性自检")
     parser.add_argument("--quiet", action="store_true", help="只在失败时输出")
@@ -89,60 +179,19 @@ def main(argv: list[str] | None = None) -> int:
     baseline = baseline_version()
     exe = which_executable()
 
-    def say(msg: str) -> None:
-        if not args.quiet:
-            print(msg)
+    if not args.quiet:
+        for line in _report_header(pin, installed, baseline, exe):
+            print(line)
 
-    say("detect-secrets 版本三方核对（#46）：")
-    say(f"  pyproject 锁定      : {pin or '❌ 未锁定'}")
-    say(f"  当前环境已安装      : {installed or '❌ 无法解析（无 dist-info 的野拷贝？）'}")
-    say(f"  基线 .secrets.baseline: {baseline or '❌ 缺失/无 version 字段'}")
-    say(f"  PATH 上可执行文件   : {exe or '（不在 PATH；脚本会退到解释器同目录查找）'}")
-
-    problems: list[str] = []
-    if pin is None:
-        problems.append(
-            'pyproject 未用 `detect-secrets==X` 锁版本。不锁则"本机装的"与"基线生成的"'
-            "必然漂移，--check 的比对结果不可信。"
-        )
-    if installed is None:
-        problems.append(
-            "当前环境解析不到 detect-secrets 的发行元数据（importlib.metadata 抛 "
-            "PackageNotFoundError）⇒ 装的是无 dist-info 的不可追溯拷贝（#46 病灶）。"
-            '修复：在项目 venv 里 `pip install -e ".[dev]"`。'
-        )
-    if baseline is None:
-        problems.append(
-            "`.secrets.baseline` 缺失或没有 version 字段。修复："
-            "`python scripts/gen_secrets_baseline.py && git add .secrets.baseline`"
-        )
-
-    if pin and installed and pin != installed:
-        problems.append(
-            f"工具版本 != 锁定版本（{installed} != {pin}）。当前环境的插件集/关键字规则"
-            "与基线生成时不同 ⇒ `--check` 会误报，且按指引重生成基线也解不开。"
-            '修复：`pip install -e ".[dev]"` 装回锁定版本。'
-        )
-    if pin and baseline and pin != baseline:
-        problems.append(
-            f"锁定版本 != 基线版本（{pin} != {baseline}）。升级 = 改锁 + 重跑 "
-            "`python scripts/gen_secrets_baseline.py` + `git add .secrets.baseline`。"
-        )
-    if installed and baseline and installed != baseline:
-        problems.append(
-            f"工具版本 != 基线版本（{installed} != {baseline}）⇒ 本机 Gate 8 的 "
-            "detect-secrets-hook 会拿 A 的规则扫、与 B 生成的基线比对，"
-            "结果是永远解不开的误阻断（开发者只剩 --no-verify）。"
-        )
+    problems = _missing_problems(pin, installed, baseline)
+    problems += _mismatch_problems(pin, installed, baseline)
 
     if problems:
-        print("\n❌ 三版本不一致：", file=sys.stderr)
-        for problem in problems:
-            print(f"   - {problem}", file=sys.stderr)
+        _report_fail(problems)
         return 1
 
-    say(f"\n✅ 三者一致：锁定 == 已安装 == 基线 == {pin}")
-    say("   （本自检只读元数据、不扫描文件；全树比对仍以 gen_secrets_baseline.py --check 为准）")
+    for line in _report_ok(pin, args.quiet):
+        print(line)
     return 0
 
 
