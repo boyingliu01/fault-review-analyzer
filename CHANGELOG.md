@@ -4,6 +4,66 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.35] - 2026-10-25
+
+### Changed — 技术债清理：`requirement_context.py` + `processor.py` 的 2 个超标函数降到 CCN ≤ 5
+
+`src/analyzer/requirement_context.py` 1 → 0（`fetch_requirement_context` CCN 27），
+`src/preprocessor/processor.py` 1 → 0（`_extract_segments` CCN 24 / 143 行）。
+技术债基线 109 函数 / 44 文件 → **107 函数 / 42 文件**，`src/` 36 → **34**。
+
+| 超标函数 | 原 CCN | 拆分去向 |
+|---|---|---|
+| `fetch_requirement_context` | 27 | `_task_keys` / `_collect_test_case_ids` / `_collect_parent_task` / `_usable_parent` / `_collect_requirement_chain` / `_apply_introduce_fallback` / `_collect_requirement_detail` / `_note_missing_description` |
+| `_extract_segments` | 24 | `_extract_doc_segments`（标题/描述/需求/设计，表驱动）/ `_extract_dev_segments` / `_extract_test_segments` / `_extract_production_segments` / `_append_indexed` / `_append_labelled` + 模块级 `_simple_segment` / `_indexed_segment` / `_commit_text` / `_review_text` |
+
+### 等价性对跑
+
+- `requirement_context.py`：**319 行**完全一致。比 `RequirementContext` 全部字段
+  （`source` / `requirement_no` / `requirement_title` / `requirement_desc` /
+  `test_case_ids` / `data_gaps` 的顺序与文案）+ api_client 被调用的方法与参数序列。
+  覆盖 api_client 为 None、内部 ID 六种形态（int/数字串/非数字串/None/浮点/bool）、
+  三套 task_data 字段名回退、父单八种形态、引入单五种回退、需求详情六种结果、
+  五种失败组合、`degrade_requirement_gaps` 六种输入。
+- `processor.py`：**179 行**完全一致。比 `ProcessedTask` 的 segments 顺序 + 每段
+  全字段 + `combined_text` + `metadata`。覆盖全空 / 单字段 / 空串边界、开发四类
+  提交（无 diff / 恰好 2000 / 2001 字符 / 有变更文件 / 无）、评审通过与否、
+  测试用例、生产四段全组合与空串、六种截断上限、时间字段有无、process_batch
+  顺序与空列表。
+
+### 🔴 对跑抓到并修掉：`_as_int_id` 少了 `int()` 一次，`True` 不再是 `1`
+
+抽 `_as_int_id` 时写成：
+
+```python
+if isinstance(value, int):
+    return value          # ← 漏了 int(value)
+```
+
+`bool` 是 `int` 的子类，`isinstance(True, int)` 为真，所以旧版走 `int(internal_id)`
+会把 `True` 变成 `1`；新版原样返回 `True`，对跑立刻抓到
+`test_cases(True)` vs `test_cases(1)` 的差异。若内部 ID 是真值布尔，
+`get_related_test_case_ids(True)` 与 `get_related_test_case_ids(1)` 在 HTTP
+序列化上可能不同（`true` vs `1`）。已补 `int(value)` 并把这个理由写进 docstring。
+
+**教训**：`isinstance(x, int)` 通过后仍要真的 `int()` 一次——`bool` 会从这条缝里进来。
+
+### 记录的其他坑
+
+- **`_extract_production_segments` 差点改掉片段顺序**：第一版把"现象"和"解决方案"
+  合并成一个 `(type, value, prefix)` 表驱动循环，结果 `resolution` 排到了
+  `logs` / `stack_traces` **之前**。片段顺序会进 `combined_text`、进而影响向量，
+  是**可观测行为**。已改回"标量段单独调 `_append_labelled`、列表段调
+  `_append_indexed`"，把顺序写死并在 docstring 里注明"这里不许表驱动"。
+- **对跑桩的哨兵值**：`run_case(client=None)` 最初写成
+  `c = client if client is not None else FakeClient(...)`，于是"测 api_client 为 None"
+  永远测不到（被替换成了桩）。改用 `"_default_"` 哨兵区分"没传"与"显式传 None"。
+  自检立刻发现了这点（`calls` 不为空、`source` 不为空），否则那条最重要的
+  降级分支根本没有被对跑覆盖。
+- **`TaskInfo` / `CommitInfo` / `CodeReview` / `ProductionInfo` 的必填字段**：
+  `title`、`create_time`、`commit_id`、`message`、`time`、`incident_time` 都是必填。
+  对跑构造 fixture 时逐个补齐（`create_time` 还接受不了 `None`，只能给真 datetime）。
+
 ## [0.10.34] - 2026-10-25
 
 ### Changed — 技术债清理：`embedding/generator.py` 的 4 个超标函数降到 CCN ≤ 5
