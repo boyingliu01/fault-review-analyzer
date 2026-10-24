@@ -33,9 +33,16 @@ from collections.abc import Callable
 DEFAULT_HOOKS_DIR = pathlib.Path.home() / ".config" / "xp-gate" / "hooks"
 
 #: 装完之后必须还在的行为标记（`sync_xp_gate.py` 也用同一条复验）。
-GATE5_FAIL_CLOSED_MARKER = "BLOCKED - Could not determine Python coverage percentage"
+#:
+#: ⚠️ 只匹配"没有 .coverage 数据"那条 fail-closed 消息。不要用泛化的
+#: `"BLOCKED - Could not determine Python coverage percentage"`——`coverage-tool-fail-closed`
+#: 补丁插的 `"coverage.py is not on PATH"` 消息里也含这句，用它当标记会让
+#: `coverage-cannot-determine-fail-closed` 误判成 already 而静默跳过（实测踩过）。
+GATE5_FAIL_CLOSED_MARKER = "no .coverage / coverage report found"
 #: 修复后横幅按 `|` 切分的形态。
 BANNER_SPLIT_MARKER = "tr '|' '\\n'"
+#: 修复后覆盖率文案必须读阈值的形态（而非字面 80）。
+COVERAGE_THRESHOLD_MARKER = "below ${COVERAGE_THRESHOLD"
 
 
 class PatchError(RuntimeError):
@@ -190,74 +197,91 @@ def patch_degraded_arm(text: str) -> tuple[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# pre-commit：覆盖率 fail-closed
+# lib/coverage-total.sh：覆盖率 fail-closed + 文案读真实阈值
 # ---------------------------------------------------------------------------
+#
+# xp-gate 0.31.1 把 Python 覆盖率判定从 `pre-commit` 抽到了
+# `hooks/lib/coverage-total.sh`（上游 #523/#555）。旧补丁锚在 pre-commit 的内联块上，
+# 上游抽取后锚点消失 ⇒ 本脚本报 PatchError。改为直接修那个库。
 
-_COVERAGE_OLD = """      if [ -n "$COVERAGE_PERCENT" ] && [ "$COVERAGE_PERCENT" != "parse_error" ] && [ "$COVERAGE_PERCENT" -gt 0 ]; then
-        if [ "$COVERAGE_PERCENT" -lt "$COVERAGE_THRESHOLD" ]; then
-          # Only a subset test run (smart selection) warns — the full suite may
-          # still reach ≥80%; a full suite run must block.
-          if [ "${PARTIAL_TEST_RUN:-false}" = "true" ]; then
-            echo "⚠️  Partial coverage ${COVERAGE_PERCENT}% (subset test run, not full suite)."
-            echo "    Run the full test suite for a complete ${CURRENT_LANG} coverage check."
-          else
-            echo "❌ BLOCKED - ${CURRENT_LANG} coverage ${COVERAGE_PERCENT}% below ${COVERAGE_THRESHOLD}% threshold"
-            exit 1
-          fi
-        else
-          echo "${CURRENT_LANG} coverage: ${COVERAGE_PERCENT}% ✅ (≥ 80%)"
-        fi
-      else
-        echo "⚠️  Could not determine ${CURRENT_LANG} coverage percentage. No standard coverage report files found."
-      fi
+_COVERAGE_TOOL_GUARD_OLD = """  if ! command -v coverage &> /dev/null; then
+    echo "⚠️  coverage.py not available, cannot enforce Python coverage threshold."
+    return 0
+  fi
 """
 
-_COVERAGE_NEW = """      # `-ge 0` 而不是 `-gt 0`：实测到 0% 是 DATA（coverage.py 跑了，什么都没覆盖），
-      # 不是缺失值。把它并进"无法判定"分支会让一个什么都没测的套件通过覆盖率门禁。
-      if [ -n "$COVERAGE_PERCENT" ] && [ "$COVERAGE_PERCENT" != "parse_error" ] && [ "$COVERAGE_PERCENT" -ge 0 ] 2>/dev/null; then
-        if [ "$COVERAGE_PERCENT" -lt "$COVERAGE_THRESHOLD" ]; then
-          # Only a subset test run (smart selection) warns — the full suite may
-          # still reach the threshold; a full suite run must block.
-          if [ "${PARTIAL_TEST_RUN:-false}" = "true" ]; then
-            echo "⚠️  Partial coverage ${COVERAGE_PERCENT}% (subset test run, not full suite)."
-            echo "    Run the full test suite for a complete ${CURRENT_LANG} coverage check."
-          else
-            echo "❌ BLOCKED - ${CURRENT_LANG} coverage ${COVERAGE_PERCENT}% below ${COVERAGE_THRESHOLD}% threshold"
-            exit 1
-          fi
-        else
-          echo "${CURRENT_LANG} coverage: ${COVERAGE_PERCENT}% ✅ (≥ ${COVERAGE_THRESHOLD}%)"
-        fi
-      else
-        # #45 AC2：FAIL CLOSED。读不到覆盖率是一次失败的覆盖率检查，不是宽容的。
-        # 本仓 tests/test_xp_gate_hook_contracts.py 断言这条行为；删掉它测试会红。
-        #
-        # 子集运行是唯一合法例外：它的全局百分比按定义无意义，PARTIAL_TEST_RUN
-        # 已经在上面处理过了。
-        if [ "${PARTIAL_TEST_RUN:-false}" = "true" ]; then
-          echo "⚠️  Could not determine ${CURRENT_LANG} coverage percentage (subset run) — not blocking."
-        else
-          echo "❌ BLOCKED - Could not determine Python coverage percentage: no .coverage / coverage report found, so the ${COVERAGE_THRESHOLD}% floor cannot be verified. Run the full suite with --cov, or delete stale artefacts and re-run."
-          exit 1
-        fi
-      fi
+_COVERAGE_TOOL_GUARD_NEW = """  if ! command -v coverage &> /dev/null; then
+    # FAIL CLOSED：没有覆盖率工具 = 判不出覆盖率 = 覆盖率检查失败。
+    # 上游这里是 `return 0`（只警告），等于 `mv .coverage` 就能让门禁静默失效。
+    # 本仓 tests/test_xp_gate_hook_contracts.py 断言这条行为；删掉会红。
+    if [ "${PARTIAL_TEST_RUN:-false}" = "true" ]; then
+      echo "⚠️  coverage.py not available (subset run) — not blocking."
+      return 0
+    fi
+    echo "❌ BLOCKED - Could not determine Python coverage percentage: coverage.py is not on PATH, so the coverage floor cannot be verified."
+    return 1
+  fi
+"""
+
+_COVERAGE_CANNOT_DETERMINE_OLD = """  else
+    echo "⚠️  Could not determine Python coverage percentage. Ensure pytest-cov or coverage.py data exists."
+  fi
+  return 0
+"""
+
+_COVERAGE_CANNOT_DETERMINE_NEW = """  else
+    # FAIL CLOSED（上游 #570 仍未修）。读不到覆盖率是一次**失败的**覆盖率检查，
+    # 不是一次宽容的检查。子集运行是唯一合法例外：它的全局百分比按定义无意义。
+    if [ "${PARTIAL_TEST_RUN:-false}" = "true" ]; then
+      echo "⚠️  Could not determine Python coverage percentage (subset run) — not blocking."
+      return 0
+    fi
+    echo "❌ BLOCKED - Could not determine Python coverage percentage: no .coverage / coverage report found, so the ${COVERAGE_THRESHOLD:-80}% floor cannot be verified. Run the full suite with --cov, or delete stale artefacts and re-run."
+    return 1
+  fi
+  return 0
+"""
+
+_COVERAGE_MESSAGE_OLD = """      echo "❌ BLOCKED - Python coverage ${COVERAGE_PERCENT}% below 80% threshold"
+      return 1
+    fi
+    echo "Python coverage: ${COVERAGE_PERCENT}% ✅ (≥ 80%)"
+"""
+
+_COVERAGE_MESSAGE_NEW = """      echo "❌ BLOCKED - Python coverage ${COVERAGE_PERCENT}% below ${COVERAGE_THRESHOLD:-80}% threshold"
+      return 1
+    fi
+    echo "Python coverage: ${COVERAGE_PERCENT}% ✅ (≥ ${COVERAGE_THRESHOLD:-80}%)"
 """
 
 
-def patch_coverage_fail_closed(text: str) -> tuple[str, str]:
-    """#45 AC2：无法判定覆盖率时必须判红，且 0% 是数据不是"未知"。
+def patch_coverage_tool_fail_closed(text: str) -> tuple[str, str]:
+    """没有 `coverage` 命令时 fail-closed（上游 fail-open）。"""
+    if "coverage.py is not on PATH" in text:
+        return text, "already"
+    return _replace_exactly(text, _COVERAGE_TOOL_GUARD_OLD, _COVERAGE_TOOL_GUARD_NEW), "applied"
 
-    修复前实测（把判据块抽出来用真实输入跑）：
-        COVERAGE_PERCENT=""            -> ⚠️ 警告, exit=0
-        COVERAGE_PERCENT=parse_error   -> ⚠️ 警告, exit=0
-        COVERAGE_PERCENT=0             -> ⚠️ 警告, exit=0   ← 实测 0% 也被当成"未知"
-        COVERAGE_PERCENT=23            -> ❌ BLOCKED, exit=1
-    三个"不知道覆盖率"的输入全部放行。覆盖率门禁唯一的职责就是回答覆盖率问题；
-    答不出来是一次**失败的**回答，不是一次宽容的回答。
-    """
+
+def patch_coverage_cannot_determine_fail_closed(text: str) -> tuple[str, str]:
+    """判不出覆盖率时 fail-closed（上游 #570 仍未修，见本仓 issue 面板）。"""
     if GATE5_FAIL_CLOSED_MARKER in text:
         return text, "already"
-    return _replace_exactly(text, _COVERAGE_OLD, _COVERAGE_NEW), "applied"
+    return (
+        _replace_exactly(text, _COVERAGE_CANNOT_DETERMINE_OLD, _COVERAGE_CANNOT_DETERMINE_NEW),
+        "applied",
+    )
+
+
+def patch_coverage_message_threshold(text: str) -> tuple[str, str]:
+    """阻断/成功文案必须报**真实**阈值，不写字面 80（上游 #555 只修了判据没修文案）。
+
+    实测（xp-gate 0.31.1）：`COVERAGE_THRESHOLD=95`、覆盖率 90% 时钩子打印
+    `❌ BLOCKED - Python coverage 90% below 80% threshold`——判据对了，文案错了。
+    一条说"你的 90% 低于 80%"的阻断消息会教人怀疑门禁，比含糊的更糟。
+    """
+    if COVERAGE_THRESHOLD_MARKER in text:
+        return text, "already"
+    return _replace_exactly(text, _COVERAGE_MESSAGE_OLD, _COVERAGE_MESSAGE_NEW), "applied"
 
 
 # ---------------------------------------------------------------------------
@@ -453,16 +477,31 @@ PATCHES: tuple[tuple[str, str, PatchFn], ...] = (
     ("partial-verdict", "pre-commit", patch_partial_verdict),
     ("publish-warn-counts", "pre-commit", patch_publish_warn_counts),
     ("degraded-arm", "pre-commit", patch_degraded_arm),
-    ("coverage-fail-closed", "pre-commit", patch_coverage_fail_closed),
+    ("coverage-tool-fail-closed", "coverage-total.sh", patch_coverage_tool_fail_closed),
+    (
+        "coverage-cannot-determine-fail-closed",
+        "coverage-total.sh",
+        patch_coverage_cannot_determine_fail_closed,
+    ),
+    ("coverage-message-threshold", "coverage-total.sh", patch_coverage_message_threshold),
     ("banner-delimiter", "pre-push", patch_banner_delimiter),
     ("report-is-derived", "pre-push", patch_prepush_report_is_derived),
     ("alignment-reasons", "check-alignment-runner.cjs", patch_alignment_reasons),
 )
 
 #: 需要打补丁的目标文件 → 解析方式不同（钩子在 hooks_dir，cjs 在 npm 包内）。
+#:
+#: ⚠️ `coverage-total.sh` **不在**这里：它看起来"在 lib 下"，但 `pre-commit` 用
+#: `AUDIT_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"` 定位自己，
+#: 再 source `${AUDIT_SCRIPT_DIR}/lib/coverage-total.sh` ⇒ 被加载的是
+#: `hooks_dir/lib/coverage-total.sh`。npm 包里那份同名文件（字节数相同）只是安装源，
+#: 改它等于改了个没人读的副本。归属见下面的 `_HOOKS_LIB_TARGETS`。
 _TARGET_RELPATHS: dict[str, pathlib.Path] = {
     "check-alignment-runner.cjs": pathlib.Path("lib") / "check-alignment-runner.cjs",
 }
+
+#: 住在 `hooks_dir/lib/` 下的目标（不是 npm 包内）。
+_HOOKS_LIB_TARGETS = frozenset({"coverage-total.sh"})
 
 
 def _npm_package_root() -> pathlib.Path | None:
@@ -490,9 +529,9 @@ def _npm_package_root() -> pathlib.Path | None:
 
 
 def _precommit_problems(text: str) -> list[str]:
+    # fail-closed 那条不在这里查了：xp-gate 0.31.1 起 Python 覆盖率判定搬到了
+    # `lib/coverage-total.sh`，由 `_coverage_total_problems` 负责复验。
     problems = []
-    if GATE5_FAIL_CLOSED_MARKER not in text:
-        problems.append("fail-closed 标记缺失")
     if 'VERDICT="PARTIAL"' not in text:
         problems.append("PARTIAL verdict 缺失")
     if _G5_OLD in text:
@@ -520,6 +559,17 @@ def _alignment_problems(text: str) -> list[str]:
     return problems
 
 
+def _coverage_total_problems(text: str) -> list[str]:
+    problems = []
+    if GATE5_FAIL_CLOSED_MARKER not in text:
+        problems.append("判不出覆盖率时仍 fail-open（只警告不 return 1）")
+    if "coverage.py is not on PATH" not in text:
+        problems.append("没有 coverage 命令时仍 fail-open")
+    if COVERAGE_THRESHOLD_MARKER not in text:
+        problems.append("阻断/成功文案仍写死 80（未读 COVERAGE_THRESHOLD）")
+    return problems
+
+
 def verify(hook_name: str, hook_path: pathlib.Path) -> list[str]:
     """装完后自校验：失败返回问题列表（空 = 通过）。"""
     raw = hook_path.read_bytes()
@@ -530,6 +580,8 @@ def verify(hook_name: str, hook_path: pathlib.Path) -> list[str]:
         return _precommit_problems(text)
     if hook_name == "check-alignment-runner.cjs":
         return _alignment_problems(text)
+    if hook_name == "coverage-total.sh":
+        return _coverage_total_problems(text)
     return _prepush_problems(text)
 
 
@@ -584,7 +636,7 @@ def _report_verify(hook_name: str, hook_path: pathlib.Path) -> int:
     problems = verify(hook_name, hook_path)
     if not problems:
         size = hook_path.stat().st_size
-        if hook_name in _TARGET_RELPATHS:
+        if hook_name in _TARGET_RELPATHS or hook_name in _HOOKS_LIB_TARGETS:
             print(f"✅ {hook_path.name} 自校验通过（{size} 字节）")
         else:
             print(f"✅ {hook_path.name} 自校验通过（{size} 字节，无 CRLF）")
@@ -616,8 +668,10 @@ def _check_mode(hook_path: pathlib.Path, hook: str, pending: list[str]) -> int:
 
 
 def _resolve_target(args: argparse.Namespace, target: str) -> pathlib.Path:
-    """钩子直接在 hooks_dir 下；包内文件按 npm 包根定位。"""
+    """解析目标文件路径：钩子在 hooks_dir 下、lib 库在 hooks_dir/lib 下、cjs 在 npm 包内。"""
     hooks_dir: pathlib.Path = args.hooks_dir
+    if target in _HOOKS_LIB_TARGETS:
+        return hooks_dir / "lib" / target
     relpath = _TARGET_RELPATHS.get(target)
     if relpath is None:
         return hooks_dir / target

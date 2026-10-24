@@ -4,6 +4,100 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.42] - 2026-10-25
+
+### Fixed — #75：`match_mode` 标签与真实召回来源不符
+
+`StandardsMatcher` 的降级裁决原本问的是**"配没配 embedding generator"**：
+
+```python
+return self._degraded_result(query_text, matches, self._embedding_generator is not None)
+```
+
+于是"配了 embedding、但向量召回抛异常、回落到关键词"这条路径会报
+`similarity_only` —— 而它的 `similarity` 其实是字面重合度。标签的字面承诺
+（"按向量相似度判定"）与真实来源相反，调用方无法区分"真的向量判定"与
+"向量服务挂了、实际按字面重合度凑出来的"。
+
+**根因是判据选错了对象**：问"配置里有什么"而不是"这次实际发生了什么"。
+与 #56 同一族（用成功的标签描述降级/失败的结果）。
+
+#### 修复
+
+新增内部枚举 `_RecallMode`（`EMBEDDING` / `EMBEDDING_FAILED` / `KEYWORD`），
+由 `_retrieve_candidates()` 与 `_prepare_candidates()` 一路带出，交给
+`_degraded_result()` 裁决：
+
+| 场景 | 修复前 | 修复后 |
+|---|---|---|
+| 向量召回成功 | `similarity_only` | `similarity_only`（不变） |
+| 配了 embedding，向量召回抛异常 | `similarity_only` ❌ | **`similarity_degraded_no_embed`** |
+| 压根没有 embedding 能力 | `keyword_only` / `keyword_degraded_no_match` | 同左（不变） |
+
+`src/report/standards_wording.py` 同步登记新模式，分「有结果」「空结果」两套说明；
+`_EMPTY_AFTER_RECALL` 补了相应补语——空结果时必须能说清"这**不是**『无相关规范』的判定结果"。
+
+#### 等价性对跑
+
+6 种召回场景 × 8 条查询 = **51 行**输出，**只有 8 行差异**——正好是那两条降级路径的
+`match_mode` 取值。其余（`matches` 数量、`rule_id`、`similarity` 值、`relations`、
+`to_dict()` 形状、`SIMILARITY_THRESHOLD`）逐字一致，**无连带行为漂移**。
+
+#### 测试
+
+原 `TestEmbeddingPathDegradation` 里两条"照抄既有语义锁定缺陷"的断言改成断言正确行为；
+新增 `TestModeDescribesWhatHappenedNotWhatIsConfigured`（3 个参数化场景 + 文案登记检查）。
+覆盖率 92.67% → **92.70%**。
+
+### Changed — 适配 xp-gate 0.31.1 的钩子结构变更
+
+上游 #523/#555 把 Python 覆盖率的解析与裁决从 `hooks/pre-commit` 的内联块搬进了
+`hooks/lib/coverage-total.sh`（钩子用 `source_gate_lib` 读入）。旧补丁锚在 pre-commit
+的内联块上，上游抽取后锚点消失 ⇒ `patch_xp_gate_hooks.py` 抛 `PatchError`。
+
+#### 补丁脚本重写
+
+| 补丁 id | 旧目标 | 新目标 |
+|---|---|---|
+| `coverage-tool-fail-closed`（新） | — | `lib/coverage-total.sh` |
+| `coverage-cannot-determine-fail-closed` | `pre-commit`（`coverage-fail-closed`） | `lib/coverage-total.sh` |
+| `coverage-message-threshold`（新） | — | `lib/coverage-total.sh` |
+
+⚠️ **`coverage-total.sh` 不在 npm 包内**。它看起来"在 `lib/` 下"，但 `pre-commit` 用
+`AUDIT_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"` 定位自己，
+再 source `${AUDIT_SCRIPT_DIR}/lib/coverage-total.sh` ⇒ 真正被加载的是
+`~/.config/xp-gate/hooks/lib/coverage-total.sh`。npm 包里那份**同名同字节数（4162）**
+只是安装源，改它等于改了个没人读的副本。新增 `_HOOKS_LIB_TARGETS` 区分归属。
+
+#### 顺带修掉一条**误伤**
+
+旧 `_COVERAGE_OLD` 锚点（`if [ -n "$COVERAGE_PERCENT" ] ... -gt 0`）在新版上游里
+**不在 Python 分支上**，而是落在 `"dart"|"flutter")` 分支里（其上是
+`grep -oP 'coverage: \K' coverage/lcov.info`）。旧补丁一直在**误改 Dart/Flutter 分支**，
+而本仓是纯 Python 项目，Dart 分支根本不会被执行——于是这个"修复"从未真正保护过它声称
+保护的东西，还让 `pre-commit` 的字节数多出 6336 字节的无意义改动。
+
+**教训**：锚点是纯文本的，它在文件里的位置必须**逐个确认**（往上找到 `case` 分支标签），
+不能因为"这句话看着像是 Python 覆盖率的"就直接打。已把 `pre-commit` 还原为上游原版
+（197709 字节）后重打那 4 处真修复（`gate5-render-defaults` / `partial-verdict` /
+`publish-warn-counts` / `degraded-arm`，这些锚点确认仍在且确实属于 Gate 5 自身）。
+
+#### 测试随之更新
+
+`test_coverage_floor_fails_closed_when_undeterminable` 原本从 `pre-commit` 里正则抽块——
+块搬家后永远 skip（**假绿**）。改为直接 source `lib/coverage-total.sh` 调真实函数，
+用假 `coverage` 命令绕开"工具在不在 PATH"那条更早的分支，直击"判不出"。
+新增 `test_coverage_floor_blocks_on_low_coverage`：覆盖率 90%/阈值 95% 必须拦，
+且文案必须报真实阈值。
+
+### 关于 xp-gate 自身
+
+- 已补评论到 [xp-gate#555](https://github.com/boyingliu01/xp-gate/issues/555)：
+  `coverage-total.sh` 的**提示文案**仍硬编码 `80`（判据已经读 `COVERAGE_THRESHOLD` 了，
+  但阻断消息写着"90% below 80% threshold"——一条会教人怀疑门禁的错话）。
+- 上游 fail-open（判不出覆盖率只警告不阻断）仍在 [xp-gate#570](https://github.com/boyingliu01/xp-gate/issues/570)
+  跟踪（OPEN），本仓用补丁先兜住。
+
 ## [0.10.41] - 2026-10-25
 
 ### Changed — 技术债清理收口：`src/` 圈复杂度债务**全部清零**

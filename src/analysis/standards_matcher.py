@@ -16,6 +16,7 @@ import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass, field
+from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -37,6 +38,18 @@ RELATION_UNRELATED = "unrelated"  # 无关
 DEFAULT_TOP_K = 8
 SIMILARITY_THRESHOLD = 0.55  # 降级模式下判定"相关"的相似度下限
 MAX_RULES_FOR_LLM = 8  # 送LLM精排的候选上限
+
+
+class _RecallMode(Enum):
+    """召回环节**实际**走过的通道（不是"配置里有没有"）。
+
+    issue #75：降级模式的判据必须是"这次发生了什么"，否则"配了 embedding 但向量
+    服务挂了"会被贴上只有真走向量时才有资格用的标签。
+    """
+
+    EMBEDDING = "embedding"  # 向量召回成功
+    EMBEDDING_FAILED = "embedding_failed"  # 配了 embedding，但召回抛异常回落关键词
+    KEYWORD = "keyword"  # 压根没有 embedding 能力
 
 
 @dataclass
@@ -64,7 +77,10 @@ class StandardsMatchResult:
     """规范匹配整体结果"""
 
     matches: list[StandardMatch] = field(default_factory=list)
-    match_mode: str = "llm_rerank"  # llm_rerank / similarity_only / keyword_only
+    #: 匹配成因。取值语义见 docs/TECH_DEBT_PLAN.md 与 src/report/standards_wording.py：
+    #: llm_rerank / similarity_only / similarity_degraded_no_embed / keyword_only /
+    #: keyword_degraded_no_match / empty / no_candidates
+    match_mode: str = "llm_rerank"
     query_text: str = ""
 
     @property
@@ -125,9 +141,9 @@ class StandardsMatcher:
 
     @staticmethod
     def _degraded_result(
-        query_text: str, matches: list[StandardMatch], has_embedding: bool
+        query_text: str, matches: list[StandardMatch], recall_mode: _RecallMode
     ) -> StandardsMatchResult:
-        """无精排时的降级判定：有 embedding 报 similarity_only，否则关键词路径。
+        """无精排时的降级判定：按**这次召回实际走的通道**报模式。
 
         ⚠️ **关键词路径不声称"已匹配"**（issue #56，用户裁定选方案②）
 
@@ -140,10 +156,29 @@ class StandardsMatcher:
         现改为显式的**降级态** `keyword_degraded_no_match`：明确告诉调用方
         "本结果来自字面重合度，不足以支撑'命中某规范'的结论"。
         该分数的语义是字面重合度，与"与某规范相关"无对应关系，故**不作为对外结论**。
+
+        ⚠️ **模式必须描述"这次实际发生了什么"，不是"配置里有什么"**（issue #75）
+
+        旧实现第三个参数传的是 `self._embedding_generator is not None`，问的是
+        **"配没配 embedding"**。于是"配了但向量召回抛异常、回落到关键词"这条路径
+        会报 `similarity_only`——而它的 `similarity` 其实是字面重合度，
+        与标签的字面承诺（"按向量相似度判定"）相反。
+
+        现在改传 `_RecallMode`（`match()` 从召回环节带出来的**实际通道**）：
+        向量召回失败时如实报 `similarity_degraded_no_embed`。
+        "相似度判定"这个说法因此**只出现在真的用了向量的时候**。
         """
-        if has_embedding:
+        if recall_mode is _RecallMode.EMBEDDING:
             return StandardsMatchResult(
                 matches=matches, match_mode="similarity_only", query_text=query_text
+            )
+        if recall_mode is _RecallMode.EMBEDDING_FAILED:
+            # 配了 embedding 但这次没成：仍按相似度阈值判定，但那是字面重合度
+            logger.warning(
+                "向量召回失败后回落关键词通道，报 similarity_degraded_no_embed 而非 similarity_only"
+            )
+            return StandardsMatchResult(
+                matches=matches, match_mode="similarity_degraded_no_embed", query_text=query_text
             )
         if not matches:
             logger.warning(
@@ -160,17 +195,26 @@ class StandardsMatcher:
 
     async def _prepare_candidates(
         self, query_text: str
-    ) -> tuple[list[StandardMatch] | None, StandardsMatchResult | None]:
-        """前置校验 + 召回：返回 (候选列表, 早退结果)。
+    ) -> tuple[list[StandardMatch] | None, StandardsMatchResult | None, _RecallMode]:
+        """前置校验 + 召回：返回 (候选列表, 早退结果, 实际召回通道)。
 
         早退结果非 None 时调用方应直接返回它（空查询 / 无候选两种成因）。
+        早退时候选为 None、通道无意义（调用方不看它）。
         """
         if not query_text or not query_text.strip():
-            return None, StandardsMatchResult(match_mode="empty", query_text="")
-        candidates = await self._retrieve_candidates(query_text)
+            return (
+                None,
+                StandardsMatchResult(match_mode="empty", query_text=""),
+                _RecallMode.KEYWORD,
+            )
+        candidates, recall_mode = await self._retrieve_candidates(query_text)
         if not candidates:
-            return None, StandardsMatchResult(match_mode="no_candidates", query_text=query_text)
-        return candidates, None
+            return (
+                None,
+                StandardsMatchResult(match_mode="no_candidates", query_text=query_text),
+                recall_mode,
+            )
+        return candidates, None, recall_mode
 
     async def match(self, query_text: str) -> StandardsMatchResult:
         """将故障分析结论文本与规范库匹配。
@@ -181,7 +225,7 @@ class StandardsMatcher:
         Returns:
             StandardsMatchResult: 匹配结果（仅含 violated/related，已过滤无关项）
         """
-        candidates, early = await self._prepare_candidates(query_text)
+        candidates, early, recall_mode = await self._prepare_candidates(query_text)
         if early is not None:
             return early
         assert candidates is not None
@@ -192,7 +236,7 @@ class StandardsMatcher:
 
         # 降级：按相似度阈值判定
         matches = [m for m in candidates if m.similarity >= SIMILARITY_THRESHOLD]
-        return self._degraded_result(query_text, matches, self._embedding_generator is not None)
+        return self._degraded_result(query_text, matches, recall_mode)
 
     # ------------------------------------------------------------------
     # 召回
@@ -210,20 +254,32 @@ class StandardsMatcher:
             logger.warning(f"embedding召回失败，降级为关键词匹配: {e}")
             return None
 
-    async def _retrieve_candidates(self, query_text: str) -> list[StandardMatch]:
-        """embedding召回Top-K候选规范；无embedding时用关键词降级。"""
+    def _fallback_mode(self) -> _RecallMode:
+        """向量召回失败/未尝试时走关键词通道——但"配了却失败"要和"压根没有"分开。"""
+        if self._embedding_generator is None:
+            return _RecallMode.KEYWORD
+        return _RecallMode.EMBEDDING_FAILED
+
+    async def _retrieve_candidates(
+        self, query_text: str
+    ) -> tuple[list[StandardMatch], _RecallMode]:
+        """embedding召回Top-K候选规范；无embedding/召回失败时用关键词降级。
+
+        返回 `(候选, 实际通道)`——**通道要带出去**，下游的降级判定才能如实描述来源
+        （issue #75：此前下游只能看"配没配 embedding"，配了但失败与成功同形）。
+        """
         rules = [
             rule
             for category in self._standards_manager.get_all_categories()
             for rule in category.rules
         ]
         if not rules:
-            return []
+            return [], _RecallMode.KEYWORD
 
         by_embedding = await self._retrieve_by_embedding_or_none(query_text, rules)
         if by_embedding is not None:
-            return by_embedding
-        return self._retrieve_by_keywords(query_text, rules)
+            return by_embedding, _RecallMode.EMBEDDING
+        return self._retrieve_by_keywords(query_text, rules), self._fallback_mode()
 
     async def _retrieve_by_embedding(
         self, query_text: str, rules: list[Any]

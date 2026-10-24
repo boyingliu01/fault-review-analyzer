@@ -31,6 +31,8 @@ REPO = pathlib.Path(__file__).resolve().parents[1]
 HOOKS = pathlib.Path.home() / ".config" / "xp-gate" / "hooks"
 PRE_COMMIT = HOOKS / "pre-commit"
 PRE_PUSH = HOOKS / "pre-push"
+#: xp-gate 0.31.1（#523）起 Python 覆盖率的解析与裁决住在这里，钩子 `source_gate_lib` 它。
+COVERAGE_LIB = HOOKS / "lib" / "coverage-total.sh"
 PATCH_SCRIPT = REPO / "scripts" / "patch_xp_gate_hooks.py"
 
 requires_hooks = pytest.mark.skipif(
@@ -200,36 +202,80 @@ class TestGateFiveVerdictHonesty:
     def test_coverage_floor_fails_closed_when_undeterminable(self) -> None:
         """#45 AC2：读不到覆盖率就是一次失败的覆盖率检查。
 
-        用 bash 把钩子里的真实判定块跑一遍，因为缺陷形态是"某个值走了哪条分支"。
-        本仓 `sync_xp_gate.py` 的 tripwire 也是这么复验的（"删掉 .coverage 后门禁
-        必须非零退出"）。
-        """
-        lines = _text(PRE_COMMIT).splitlines()
-        try:
-            block = _extract_if_block(
-                lines,
-                lambda ln: 'if [ -n "$COVERAGE_PERCENT" ]' in ln and "-g" in ln,
-            )
-        except (StopIteration, AssertionError):
-            pytest.skip("该版本找不到覆盖率判定块")
+        xp-gate 0.31.1 把这段裁决搬进了 `lib/coverage-total.sh` 的
+        `enforce_python_coverage()`（上游 #523）。所以这里直接 source 那个库、
+        调真实函数——比从 `pre-commit` 里正则抽块更贴近现实，也不会因为上游
+        重新格式化就失效。
 
-        indent = len(block[0]) - len(block[0].lstrip())
-        body = "\n".join(ln[indent:] if ln.startswith(" " * indent) else ln for ln in block)
+        上游此时的行为是 `⚠️ 警告 + return 0`（fail-open，见 xp-gate #570）。
+        本仓 `scripts/patch_xp_gate_hooks.py` 的 `coverage-cannot-determine-fail-closed`
+        补丁把它改成 `return 1`；本测试是那条补丁的行为锁。
+        """
+        if not COVERAGE_LIB.is_file():
+            pytest.skip("该版本没有 lib/coverage-total.sh（上游改回去了？）")
+        lib_text = _text(COVERAGE_LIB)
+        assert "enforce_python_coverage" in lib_text, (
+            "coverage-total.sh 里找不到 enforce_python_coverage —— 上游改了实现，"
+            "本测试的调用点已失效，请重新定位覆盖率裁决入口"
+        )
+
+        # 没有 .coverage 数据 ⇒ 判不出覆盖率 ⇒ 必须非零退出。
+        # 用假 coverage 命令绕开"工具在不在 PATH"这条更早的分支，直击"判不出"。
         script = f"""
-CURRENT_LANG=Python
+set -u
+FAKE="$(mktemp -d)"
+printf '#!/bin/bash\\necho ""\\n' > "$FAKE/coverage"
+chmod +x "$FAKE/coverage"
+export PATH="$FAKE:$PATH"
+WORK="$(mktemp -d)"
+cd "$WORK" || exit 1
+source "{COVERAGE_LIB.as_posix()}"
 COVERAGE_THRESHOLD=82
-COVERAGE_SOURCE=src
 PARTIAL_TEST_RUN=false
-COVERAGE_PERCENT=""
-(
-{body}
-) >/dev/null 2>&1
+enforce_python_coverage >/dev/null 2>&1
 echo "exit=$?"
 """
         result = _run_bash(script)
         assert "exit=0" not in result.stdout, (
-            "覆盖率判不出来却 exit 0 —— 覆盖率门禁 fail-open（#45 AC2 回归）。"
+            "覆盖率判不出来却 exit 0 —— 覆盖率门禁 fail-open（#45 AC2 回归，xp-gate #570）。"
             f"output={result.stdout!r}"
+        )
+        assert "exit=1" in result.stdout, f"预期 exit=1，实测 output={result.stdout!r}"
+
+    def test_coverage_floor_blocks_on_low_coverage(self) -> None:
+        """对照：真的低于阈值时必须拦，且文案报**真实**阈值而不是字面 80。
+
+        上游 #555 把判据改成了读 `COVERAGE_THRESHOLD`，但提示文案里
+        还硬编码 80（已在上游 issue #555 下补评论）。一条写着
+        "你的 90% 低于 80%" 的阻断消息会教人怀疑门禁。
+        """
+        if not COVERAGE_LIB.is_file():
+            pytest.skip("该版本没有 lib/coverage-total.sh")
+
+        script = f"""
+set -u
+FAKE="$(mktemp -d)"
+printf '#!/bin/bash\\necho "90"\\n' > "$FAKE/coverage"
+chmod +x "$FAKE/coverage"
+export PATH="$FAKE:$PATH"
+WORK="$(mktemp -d)"
+cd "$WORK" || exit 1
+: > .coverage
+source "{COVERAGE_LIB.as_posix()}"
+COVERAGE_THRESHOLD=95
+PARTIAL_TEST_RUN=false
+out=$(enforce_python_coverage)
+rc=$?
+echo "exit=$rc"
+echo "out=$out"
+"""
+        result = _run_bash(script)
+        assert "exit=1" in result.stdout, (
+            f"覆盖率 90% 低于阈值 95% 却没拦：output={result.stdout!r}"
+        )
+        assert "below 95%" in result.stdout, (
+            "阻断文案没有报真实阈值（仍是字面 80）——"
+            f"应显示 'below 95%'，实测 output={result.stdout!r}"
         )
 
 

@@ -985,11 +985,44 @@ git commit ...
 
 同时确定：下一阶段**按文件大小降序**推进（一次清掉多个函数的文件，单位工作量收益最高）。
 
-### 🟡 已提 issue #75：降级后仍贴 `similarity_only`（模式标签与真实来源不符）
+### ✅ 已修复 issue #75：降级后仍贴 `similarity_only`（模式标签与真实来源不符）
 
 `_degraded_result` 的判据是"有没有配 embedding generator"，而非"这次向量召回成没成"。
 向量服务挂了会回落到关键词候选，却仍报 `similarity_only`。与 #56 同族。
-用户裁决：**提 issue 记录，暂不修**（与 CCN 清理解耦）。
+
+**2026-10-25 已修（方案 A）**：新增内部枚举 `_RecallMode`
+（`EMBEDDING` / `EMBEDDING_FAILED` / `KEYWORD`），由 `_retrieve_candidates()` 与
+`_prepare_candidates()` 一路带出。配了 embedding 但召回失败 ⇒
+`similarity_degraded_no_embed`；只有真走向量才是 `similarity_only`。
+文案表 `src/report/standards_wording.py` 同步登记（有结果/空结果两套）。
+
+对跑 51 行输出只有 8 行差异（正是那两条降级路径的取值），其余逐字一致。
+原`TestEmbeddingPathDegradation` 里两条"锁定缺陷"的断言改为断言正确行为；
+新增 `TestModeDescribesWhatHappenedNotWhatIsConfigured`。覆盖率 92.67% → 92.70%。
+
+### 🟡 xp-gate 0.31.1：Python 覆盖率判定搬进 `lib/coverage-total.sh`
+
+上游 #523/#555 把这段从 `hooks/pre-commit` 内联块抽成了
+`hooks/lib/coverage-total.sh` 的 `enforce_python_coverage()`（钩子 `source_gate_lib` 它）。
+旧补丁锚在内联块上 ⇒ 锚点消失，`patch_xp_gate_hooks.py` 抛 `PatchError`。
+
+已重写补丁脚本：3 个覆盖率补丁改打 `hooks_dir/lib/coverage-total.sh`
+（**不是** npm 包里那份同名同字节数的副本——`AUDIT_SCRIPT_DIR` 指向 hooks_dir 自己）。
+详见 CHANGELOG `[0.10.42]`。
+
+### 🔴 曾长期误伤：旧锚点其实落在 Dart/Flutter 分支
+
+旧 `_COVERAGE_OLD` 锚点（`... -gt 0 ]; then`）在新版上游里落在
+`"dart"|"flutter")` 分支内（其上是 `grep -oP 'coverage: \K' coverage/lcov.info`），
+**不是** Python 分支。也就是说那条补丁一直在改一个本仓根本不会执行的分支——
+它从未保护过自己声称保护的东西，却让 `pre-commit` 多出 6336 字节无意义改动。
+
+已把 `pre-commit` 还原为上游原版（197709 字节）后重打 4 处真修复。
+
+**教训**：补丁锚点是纯文本，**必须往上找到 `case` 分支标签确认它属于哪个语言/哪段逻辑**，
+不能因为"这句话看起来像是 Python 覆盖率的"就直接打。同类锚点误伤没有编译器帮你发现，
+只有"这段代码永远不会被执行"这一事实会在很久以后暴露。
+
 
 ### 🔴 Gate 3 只扫 `CHANGED_FILES` ⇒ 不碰的文件永远不被检查
 

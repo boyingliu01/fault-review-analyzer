@@ -603,14 +603,14 @@ class TestEmbeddingPathDegradation:
     async def test_embedding_recall_failure_falls_back_to_keywords(
         self, real_manager: StandardsManager, tmp_path: Path
     ) -> None:
-        """向量召回抛异常 ⇒ 降级到关键词召回，但模式仍是 `similarity_only`。
+        """向量召回抛异常 ⇒ 降级到关键词召回，模式**如实报降级态**（issue #75）。
 
-        ⚠️ 这里断言 `similarity_only` 而非 `keyword_degraded_no_match`，是**照抄
-        既有语义**：`_degraded_result` 的判据是"有没有配 embedding generator"，
-        而不是"这次向量召回成不成功"。召回失败后回落到关键词候选，这些候选的
-        `similarity` 也是字面重合度，却仍被贴上 `similarity_only` 标签——
-        这是已知的**模式标签与真实来源不符**（属 #56 同族问题，未在本轮修改）。
-        本测试锁的是"降级不抛异常且不谎称 llm_rerank"，不锁这个标签缺陷。
+        修复前：`_degraded_result` 的判据是"有没有配 embedding generator"，于是
+        召回失败后回落到关键词候选，这些候选的 `similarity` 其实是字面重合度，
+        却仍被贴上 `similarity_only`（标签字面承诺"按向量相似度判定"）。
+
+        修复后：模式描述**这次实际走的通道**。配了 embedding 但召回失败 ⇒
+        `similarity_degraded_no_embed`；只有向量召回真的成功才是 `similarity_only`。
         """
         emb = _StubEmbedding(fail_batch=True)
         m = StandardsMatcher(
@@ -620,9 +620,9 @@ class TestEmbeddingPathDegradation:
             cache_dir=tmp_path,
         )
         result = await m.match(_QUERY_MATCHING_MANY_RULES)
-        assert result.match_mode == "similarity_only", (
-            f"既有语义下应报 similarity_only，实测 {result.match_mode!r}；"
-            "若改了这条语义，请同步本测试与模块 docstring"
+        assert result.match_mode == "similarity_degraded_no_embed", (
+            f"向量召回失败后回落到关键词通道，模式必须如实描述来源，实测 {result.match_mode!r}；"
+            "similarity_only 的字面承诺是'按向量相似度判定'，此路径不满足"
         )
         assert len(emb.batch_calls) == 1, (
             f"应当只尝试一次批量 embedding（失败后走关键词，不再重试），实测 {emb.batch_calls}"
@@ -640,13 +640,61 @@ class TestEmbeddingPathDegradation:
             cache_dir=tmp_path,
         )
         result = await m.match(_QUERY_MATCHING_MANY_RULES)
-        assert result.match_mode == "similarity_only", (
-            f"查询向量失败后应回落并报既有模式，实测 {result.match_mode!r}"
+        assert result.match_mode == "similarity_degraded_no_embed", (
+            f"查询向量失败同样属于'配了但没成'，应报降级态，实测 {result.match_mode!r}"
         )
 
     async def test_no_embedding_is_not_reported_as_similarity_only(
         self, matcher: StandardsMatcher
     ) -> None:
-        """反向对照：没有 embedding 时绝不能出现 similarity_only。"""
+        """反向对照：没有 embedding 时绝不能出现 similarity 系列模式。"""
         result = await matcher.match(_QUERY_MATCHING_MANY_RULES)
         assert result.match_mode != "similarity_only"
+        assert result.match_mode != "similarity_degraded_no_embed"
+
+
+class TestModeDescribesWhatHappenedNotWhatIsConfigured:
+    """#75 的核心：模式标签的判据必须是**实际通道**，不是**配置**。"""
+
+    @pytest.mark.parametrize(
+        ("fail_batch", "fail_text", "expected"),
+        [
+            (False, False, "similarity_only"),
+            (True, False, "similarity_degraded_no_embed"),
+            (False, True, "similarity_degraded_no_embed"),
+        ],
+        ids=["向量成功", "批量embedding失败", "查询embedding失败"],
+    )
+    async def test_mode_follows_actual_recall_channel(
+        self,
+        real_manager: StandardsManager,
+        tmp_path: Path,
+        fail_batch: bool,
+        fail_text: bool,
+        expected: str,
+    ) -> None:
+        """三种场景**都配了** embedding generator，只有第一种真走了向量通道。"""
+        emb = _StubEmbedding(fail_batch=fail_batch, fail_text=fail_text)
+        m = StandardsMatcher(
+            standards_manager=real_manager,
+            embedding_generator=emb,
+            llm_provider=None,
+            cache_dir=tmp_path,
+        )
+        result = await m.match(_QUERY_MATCHING_MANY_RULES)
+        assert result.match_mode == expected, (
+            f"配了 embedding 但实际通道不同，模式必须区分（实测 {result.match_mode!r}，"
+            f"期望 {expected!r}）；这正是 #75 要消灭的'标签与真实来源不符'"
+        )
+
+    def test_new_mode_has_report_wording(self) -> None:
+        """新模式必须在报告文案表里登记，否则渲染层无法解释该状态。"""
+        from src.report.standards_wording import MATCH_MODE_NOTES, build_match_note
+
+        assert "similarity_degraded_no_embed" in MATCH_MODE_NOTES
+        note = build_match_note("similarity_degraded_no_embed", has_matches=True)
+        assert "向量召回失败" in note, f"文案应说清向量召回失败，实测 {note!r}"
+        # 空结果时还要补一句"这不是'无相关规范'的判定结果"
+        empty_note = build_match_note("similarity_degraded_no_embed", has_matches=False)
+        assert empty_note != note, "空结果与有结果的说明应当不同"
+        assert "不是" in empty_note
