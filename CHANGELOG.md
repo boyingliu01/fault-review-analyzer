@@ -4,6 +4,88 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.10.30] - 2026-10-24
+
+### refactor: `src/cli/commands/analyze.py` 5 个超标函数全部降到 CCN ≤ 5
+
+| 原函数 | 原 CCN | 拆分后的职责划分 |
+|---|---|---|
+| `_save_cluster_report` | 17 | `_cluster_members` / `_cluster_summary_text` / `_to_cluster_report` / `_overall_summary` / `_cluster_report_path` / `_cluster_metrics` / `_as_int` |
+| `analyze_clusters` | 15 | `_cached_task_ids` / `_run_pipeline_coroutine` / `_clusters_by_task` / `_cluster_distribution_table` / `_cluster_report_lines` / `_output_file` |
+| `analyze_single` | 9 | `_result_table` / `_result_rows` / `_segment_count` / `_top_labels` / `_single_report_path` |
+| `analyze_batch` | 6 | `_excel_task_ids` / `_cached_task_ids` |
+| `_run_batch_analysis` | 6 | `_report_cluster_outcome` / `_report_batch_outcome` |
+
+### 🔴 差点把两种退出码合并成一种
+
+`analyze_batch --excel` 的旧实现在 Excel 分支上有**两条不同的出口**：
+
+```python
+try:
+    task_ids = read_task_ids_from_excel(excel)
+except (FileNotFoundError, ValueError) as e:
+    console.print(f"[red]{e}[/red]")
+    raise typer.Exit(1) from None      # ← 读取失败：exit 1
+
+if not task_ids:
+    console.print("[yellow]Excel 中未找到有效的故障单号[/yellow]")
+    return                             # ← 读到但没单号：exit 0
+```
+
+抽 `_excel_task_ids` 时最自然是"都返回 `[]`、调用方统一判空"——那会把
+"Excel 里没有有效单号"从 **exit 0** 改成 **exit 1**，等于把一次正常的信息性
+退出变成失败。已改成三态：
+
+| 情形 | 返回 | 调用方 |
+|---|---|---|
+| 读取失败 | `None` | `raise typer.Exit(1)` |
+| 读到但无有效单号 | `[]` | `return`（exit 0） |
+| 正常 | 非空 `list` | 继续分析 |
+
+### 其余如实保留的行为
+
+- **`_run_pipeline_coroutine`** 把各处重复的 `try/finally: await pipeline.close()`
+  收口。`close()` 的时机与旧实现完全一致（同一个 `asyncio.run` 内、异常照常上抛），
+  对跑覆盖了 `run_single` / `run_clustering` / `run_batch` 三条路径的抛异常用例。
+- **`analyze_clusters` 里的重复导入**（函数内 `from src.analyzer import
+  AnalysisPipeline, PipelineConfig`）已删除，改用模块级导入 —— 两者是同一个类，
+  但 `PipelineConfig(use_cache=True, use_llm=False)` 的参数**保留原样**（模块级
+  其他地方用的是 `use_llm=True`），这是有意为之。
+- **`ClusterReport` 提升到模块层**：它既在注解里、又在构造时用到，`TYPE_CHECKING`
+  会触发 ruff `TC004`，字符串注解会触发 `F821`/mypy `name-defined`。模块层导入是
+  唯一同时满足两条的选择（`src/report/models.py` 不导入任何 `src` 模块，无循环风险）。
+- `ReportGenerator` / `BatchReport` 仍保持函数内延迟导入（沿用原行为）。
+
+### 等价性举证
+
+60 条用例，`Compare-Object` 逐字节一致（`git stash` 前后对跑）。
+这批是 CLI 命令，所以比的是**退出码 + 控制台全文 + 落盘文件路径与内容**，
+pipeline / 缓存 / config 全部用假对象替换：
+
+- `analyze_single` 6 种（正常、结果全空、仅 preprocessed、无 segments 键、
+  error、pipeline 抛异常）× 输出到目录 / 输出到文件 / 不输出
+- `analyze_batch` 12 种（clusters 模式 6 + 逐单模式 6：无缓存、无 output、
+  output 目录、output 文件、错误结果、pipeline 抛异常、全部报告为空、空结果列表）
+- `analyze_batch --excel` 4 种（ok / 空 / 文件不存在 / 内容非法）——**退出码是本批重点**
+- `analyze_clusters` 7 种（无缓存、无 output、output 目录、output 文件、错误结果、
+  错误+无 output、抛异常）
+- `_save_task_reports` / `_report_target_dir` 的直接行为
+
+### 记一笔：测试桩把"假类"和"函数内导入"打架，造出 10 条假差异
+
+`analyze_clusters` 旧版在函数体内写 `from src.analyzer import AnalysisPipeline`。
+我只在 `mod.AnalysisPipeline` 上打补丁，旧版仍然拿到**真类**，于是去读假 config 的
+`cache.ttl` 并崩掉 —— 对跑报了 10 条 `TypeError`/`AttributeError` 差异，全部与我的
+重构无关。
+
+修法：`patch_pipeline()` 同时改 `mod.` 与 `src.analyzer.` 两个名字。
+
+**判据：被测代码里有函数内 `import` 时，打补丁必须打到"它 import 的那个模块"上，
+而不是"它所在的那个模块"上。**
+
+同时补了脚本自检：`assert len(OUT) >= 50`，防止两边都崩 → 都是空输出 → 报 IDENTICAL
+的假通过（这次差点就发生了）。
+
 ## [0.10.29] - 2026-10-24
 
 ### refactor: `src/feedback/recurrence_detector.py` 6 个超标函数全部降到 CCN ≤ 5
