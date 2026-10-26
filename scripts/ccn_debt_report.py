@@ -18,8 +18,28 @@ Gate 3 用 lizard 按**整文件**判 CCN ≤ 5，所以任何被改动触碰的
 
 ## 口径
 
-- 只统计 lizard `-C 5` 的 **Warnings** 区块（各文件明细里也有同形行，直接正则匹配会把
-  全部函数都算成超标 —— 这个坑踩过，所以严格按区块解析）。
+- 解析 lizard 输出里的**函数明细表**，再按 `CCN > 5` 自行筛选。
+
+  ⚠️ **2026-10-27 重大修正** —— 此前本看板只解析 lizard 的 `Warnings` 区块，而
+  **`-C 5` 恰恰不产生该区块**，于是它长期恒报"超标函数总数：0"：
+
+      $ lizard -C 5 src/api/job_notifier.py    # 该文件有 CCN=6 的函数
+      → 输出里根本没有 "Warnings (cyclomatic_complexity > 5" 这一节
+
+      $ lizard -C 4 src/api/job_notifier.py    # 改成 4 才有
+      → !!!! Warnings (cyclomatic_complexity > 4 ...) !!!!
+
+  lizard 1.21.3 实测：`-C 1/2/3/4` 有 Warnings 区块，`-C 5/6` 没有。这个取值恰好落在
+  "不产生 Warnings 区块"的区间里，`_iter_table_rows()` 于是永远返回空。
+
+  旧注释还给过一条**错误的**理由（"明细区的同形行必须排除，否则会把全部函数算成超标"）
+  —— 那是把"不筛选"当成了"不解析"。正确做法是照常解析明细表、再按 CCN 自己筛：
+  既不依赖 lizard 的 Warnings 阈值语义，也不会把所有函数都算成超标。
+
+- 同一函数可能同时出现在明细表与 Warnings 区块里，必须按 `(path, name, 起始行)` 去重，
+  否则债务数字虚高（实测过：1 个函数被算成 2 个）。
+- lizard **缺失/崩溃/无输出**时直接报错退出（rc=2），不返回空列表。
+  注意 lizard 的 **rc=1 表示"扫出了警告"**，是正常结果，不是失败。
 - "有测试保护"用启发式：`tests/` 下是否有文件按模块名引用它。误判方向是**保守**的
   （漏认测试 ⇒ 该文件被排到后面，不会让人误以为安全）。
 """
@@ -43,6 +63,10 @@ LIZARD_CANDIDATES = (
 ROW_RE = re.compile(r"^\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(.+?)@(\d+)-(\d+)@(.+)$")
 #: CCN ≤ 5 是 Gate 3 的判据本身，不可调。
 THRESHOLD = 5
+
+
+class LizardUnavailable(RuntimeError):
+    """lizard 缺失/崩溃/无输出 —— 此时"CCN 债务"这个数字**不存在**，不能报 0。"""
 
 
 class Entry:
@@ -72,40 +96,79 @@ def find_lizard() -> str:
 
 _WARN_OPEN = "Warnings (cyclomatic_complexity"
 _WARN_CLOSE = "Total nloc"
+#: 明细表头的列名行；用它判定"明细区从这里开始"，比正则硬猜更稳。
+_TABLE_HEADER_RE = re.compile(r"^\s*NLOC\s+CCN\s+token\s+PARAM\s+length\s+location\s*$")
 
 
-def _is_body_line(line: str, in_warn: bool) -> bool:
-    """该行是否属于 Warnings 区块的正文（开/闭标记行本身不算）。"""
-    return in_warn and _WARN_OPEN not in line and not line.startswith(_WARN_CLOSE)
+def _iter_table_rows(stdout: str) -> list[str]:
+    """取 lizard 输出里**函数明细表**的行（每个 `NLOC CCN token ...` 区块）。
 
-
-def _advance(line: str, in_warn: bool) -> bool:
-    """状态机：开标记进入、闭标记退出，其余保持不变。"""
-    if _WARN_OPEN in line:
-        return True
-    if in_warn and line.startswith(_WARN_CLOSE):
-        return False
-    return in_warn
-
-
-def _iter_warning_rows(stdout: str) -> list[str]:
-    """只取 lizard 输出里 Warnings 区块的行（明细区的同形行必须排除）。"""
+    为什么不再解析 `Warnings` 区块、以及 `-C 5` 恰好不产生该区块的实测证据，
+    见模块文档「口径」一节与 `_is_table_filler()`。本函数只负责状态机，
+    保持 CCN ≤ 5（本仓有"看板脚本不得自己超标"的锁）。
+    """
     rows: list[str] = []
-    in_warn = False
+    in_table = False
     for line in stdout.splitlines():
-        if _is_body_line(line, in_warn):
+        in_table, kind = _classify_row(line, in_table)
+        if kind == _ROW:
             rows.append(line)
-        in_warn = _advance(line, in_warn)
     return rows
 
 
+#: `_classify_row` 的三态：表格数据行 / 表格结构行（表头、分隔线、空行）/ 表格结束。
+_ROW, _FILLER, _END = "row", "filler", "end"
+
+
+def _classify_row(line: str, in_table: bool) -> tuple[bool, str]:
+    """判定一行属于表格的哪一类，并返回**下一行**是否仍处于表格中。
+
+    把"分类"与"累积"分开，是为了让两个函数各自都留在 CCN ≤ 5：
+    合在一个函数里就是 6（表头 / 未入表 / 填充行 / 数据行 / 结束 五处分支）。
+    """
+    if _TABLE_HEADER_RE.match(line):
+        return True, _FILLER
+    if not in_table:
+        return False, _END
+    if _is_table_filler(line):
+        return True, _FILLER
+    if not ROW_RE.match(line):
+        return False, _END
+    return True, _ROW
+
+
+def _is_table_filler(line: str) -> bool:
+    """表头下的 `-----` 分隔线与空行属于表格本身，不算"表结束"。
+
+    ⚠️ 第一版把这两类行当成表结束，于是表头之后立刻退出、明细行一条也读不到
+    （实测 `row` 数 0，看板仍旧恒报 0 —— 修了一半等于没修）。
+    """
+    stripped = line.strip()
+    return not stripped or set(stripped) <= {"-", "="}
+
+
 def parse_warnings(stdout: str) -> list[Entry]:
-    """把 lizard 的 Warnings 区块解析成 Entry 列表。"""
+    """把 lizard 的函数明细解析成 Entry 列表，**只保留 CCN 超阈值的**。
+
+    函数名保留 `parse_warnings` 是为了不改调用方与既有测试的接口，
+    但它的实现已从"读 Warnings 区块"改为"读明细表 + 自行筛选"（见上一函数）。
+
+    ⚠️ 必须去重：同一份输出里，明细表**和** Warnings 区块可能都列出同一个函数
+    （实测 `scripts/ccn_debt_report.py`：`-C 5` 下它既出现在明细表里，也出现在
+    "Warnings (cyclomatic_complexity > 5 ...)" 区块里），于是同一个函数被算两次、
+    债务数字虚高。按 `(path, name, 起始行)` 去重 —— 这三样构成一个函数在文件里的唯一身份。
+    """
+    seen: set[tuple[str, str, int]] = set()
     entries: list[Entry] = []
-    for line in _iter_warning_rows(stdout):
-        m = ROW_RE.match(line)
-        if m:
+    for line in _iter_table_rows(stdout):
+        if m := ROW_RE.match(line):
             nloc, ccn, _t, _p, _l, name, start, _e, path = m.groups()
+            if int(ccn) <= THRESHOLD:
+                continue
+            key = (path, name, int(start))
+            if key in seen:
+                continue
+            seen.add(key)
             entries.append(Entry(path, name, int(ccn), int(nloc), int(start)))
     return entries
 
@@ -141,18 +204,47 @@ def _tracked_py(targets: list[str]) -> list[str]:
 
 
 def scan(targets: list[str]) -> list[Entry]:
-    """跑 lizard，只取 Warnings 区块内的行。"""
+    """跑 lizard，解析函数明细并筛出 CCN 超阈值的函数。
+
+    ⚠️ 2026-10-27 修正 fail-open：旧实现不看 `proc.returncode`、丢掉 stderr，
+    lizard **根本没装**或**崩了**时 stdout 为空 ⇒ 返回 `[]` ⇒ 看板报"超标 0"。
+    "工具缺失"被显示成"债务清零"，是同一种 fail-open 里最坏的一种：
+    它让"技术债清光了"这个结论看起来有数据支撑，而实际上根本没测。
+    现在：非零退出或无输出 ⇒ 抛错（由调用方转成可见的失败），绝不静默返回空。
+    """
     files = _tracked_py(targets)
     if not files:
         return []
-    proc = subprocess.run(
-        [find_lizard(), "-C", str(THRESHOLD), *files],
-        capture_output=True,
-        text=True,
-        cwd=REPO_ROOT,
-        timeout=900,
-        check=False,
-    )
+    exe = find_lizard()
+    try:
+        proc = subprocess.run(
+            [exe, "-C", str(THRESHOLD), *files],
+            capture_output=True,
+            text=True,
+            cwd=REPO_ROOT,
+            timeout=900,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise LizardUnavailable(
+            f"找不到 lizard（尝试了 {exe}）。CCN 债务无法计量 —— "
+            f'请先安装：pip install lizard（或 pip install -e ".[dev]"）'
+        ) from exc
+    # ⚠️ lizard 的退出码语义（1.21.3 实测，别想当然）：
+    #   rc=0 → 没扫出任何超默认阈值的函数（正常）
+    #   rc=1 → **扫出了警告**（正常！这是我们想知道的那种结果）
+    #   rc=2+ / stderr 有内容 / stdout 为空 → 才是真失败
+    # 第一版修复把 `rc != 0` 一律当失败，结果每次有债务就报"结果不可信"——
+    # 一个方向是"永远 0"，另一个方向是"永远失败"，两个都不对。
+    if proc.returncode not in (0, 1):
+        raise LizardUnavailable(
+            f"lizard 退出码 {proc.returncode}（0/1 之外），本次扫描结果不可信：\n{proc.stderr[:800]}"
+        )
+    if not proc.stdout.strip():
+        raise LizardUnavailable(
+            "lizard 没有任何输出。这既可能是扫描面为空，也可能是调用方式错了 —— "
+            "无论哪种都不该当成'零债务'，请人工确认。"
+        )
     return parse_warnings(proc.stdout)
 
 
@@ -395,7 +487,12 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
 
-    entries = scan(args.target)
+    try:
+        entries = scan(args.target)
+    except LizardUnavailable as exc:
+        # fail-closed：测不出来就说测不出来，绝不打印"超标 0"这种看起来干净的结论。
+        print(f"❌ 无法计量 CCN 债务：{exc}", file=sys.stderr)
+        return 2
     face = _test_face()
     grouped = by_file(entries)
 
