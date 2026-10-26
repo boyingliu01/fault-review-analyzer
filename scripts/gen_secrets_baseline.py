@@ -322,8 +322,13 @@ def _check(exe: str) -> int:
         print(f"❌ {BASELINE} 不存在，请先运行本脚本生成基线", file=sys.stderr)
         return 2
     committed = json.loads(BASELINE.read_text(encoding="utf-8"))
-    # `_scan` 已经做过 `_normalize` + 裸 hex 过滤，此处不再重复 _normalize
-    # （旧写法 `_normalize(_scan(...))` 是幂等的，但重复调用会让"过滤只在一处"失效）。
+    # ⚠️ 已提交基线也必须规范化比较：它在**磁盘上**可能仍是旧版写出的反斜杠形态
+    # （2026-10-26 实测：进阶前 88/90 条嵌套 filename 与 50/51 个顶层键都是反斜杠）。
+    # `_scan` 只保证**新扫出来的**是正斜杠；不规范化已提交侧，两边的 key 永远对不上，
+    # 于是每次 `--check` 都把全部已知项报成"基线外新发现"（本文件第 176 行警告的正是
+    # 这件事，但当时的修法只覆盖了生成侧，漏了核对侧）。
+    # `_normalize` 是纯函数式的键/字段重写，对已经是正斜杠的基线是 no-op（幂等）。
+    committed = _normalize(committed)
     fresh = _scan(exe)
     problem = _version_problem(committed, fresh)
     if problem:
