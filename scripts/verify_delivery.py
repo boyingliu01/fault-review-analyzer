@@ -6,7 +6,7 @@
      起因是本清单曾从 48 静默漂到 61 而无人报错）
   A2 无意外缺失：oracle−T' == ORACLE_ONLY_ALLOWED ∪ MAINLINE_DELETED（**双向**，同上理由。
      MAINLINE_DELETED = 主线主动删除的路径，与"交付面主动排除"分开记账）
-  A3 完整性：MUST_INCLUDE ∪ REINSTATE_FILES ⊆ T'
+  A3 完整性：MUST_INCLUDE ∪ REINSTATE_FILES ∪ CARRIED_FROM_REMOTE ⊆ T'
   A4 残扫：构建器自身 fail-closed（本脚本要求其退出码为 0）
   A5 幂等：两次构建产出同一 tree hash
   A6 交付树密钥基线自洽：在导出的 T' 上跑交付版 `gen_secrets_baseline.py --check`
@@ -141,9 +141,16 @@ def _a2_only(v: dict[str, list[str]]) -> tuple[list[str], list[str]]:
 
 
 def _a3_missing(v: dict[str, list[str]]) -> list[str]:
-    """A3：必备文件里缺的那些。"""
+    """A3：必备文件里缺的那些。
+
+    必备面 = MUST_INCLUDE ∪ REINSTATE_FILES ∪ CARRIED_FROM_REMOTE。
+    携带面（2026-10-25 新增，参赛材料 8 份）语义是"不许丢"：它们只存在于已发布的
+    交付仓、主线里没有对等物，重建时若被排除规则或改名规则吞掉，A1/A2 都不会报
+    （那两面只看两侧都有的路径）—— 只有把它们并进本断言才拦得住。
+    """
     built = set(v["equal"]) | set(v["diff"]) | set(v["t_only"])
-    return sorted((P.MUST_INCLUDE | P.REINSTATE_FILES) - built)
+    required = P.MUST_INCLUDE | P.REINSTATE_FILES | P.CARRIED_FROM_REMOTE
+    return sorted(required - built)
 
 
 def _diff_failures(v: dict[str, list[str]]) -> tuple[bool, list[str]]:
@@ -218,7 +225,7 @@ def _print_report(
         f"A2 o_only == ORACLE_ONLY_ALLOWED({len(P.ORACLE_ONLY_ALLOWED)}) "
         f"∪ MAINLINE_DELETED({len(P.MAINLINE_DELETED)})：{_mark(verdicts['a2'])}"
     )
-    print(f"A3 MUST_INCLUDE ∪ REINSTATE ⊆ T'：{_mark(verdicts['a3'])}")
+    print(f"A3 MUST_INCLUDE ∪ REINSTATE ∪ CARRIED ⊆ T'：{_mark(verdicts['a3'])}")
     # A4 的判定发生在 run_build 里（构建器 fail-closed 且要求 exit 0），能走到这里就是过
     print("A4 残扫（构建器 fail-closed exit 0）：✓")
     print(f"A5 幂等：{_mark(verdicts['a5'])}")

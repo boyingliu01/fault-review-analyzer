@@ -191,6 +191,15 @@ def test_ticket_map_values_keep_digit_width_of_their_keys() -> None:
     assert not bad, f"TICKET_MAP 键值位数不等（改写会改变字段宽度）：{bad}"
 
 
+def _prefix_shadowed(keys: set[str]) -> list[str]:
+    """互为前缀的键对（拆出只为把 CCN 压到门禁阈值以内）。"""
+    return sorted(f"{a} 是 {b} 的前缀" for a in keys for b in keys if a != b and b.startswith(a))
+
+
+def _self_mapped(keys: set[str]) -> list[str]:
+    return sorted(v for v in set(P.TICKET_MAP.values()) if v in keys)
+
+
 def test_ticket_map_keys_are_prefix_free_and_not_self_mapped() -> None:
     """键之间不得互为前缀，任何合成号也不得再被映射。
 
@@ -200,12 +209,10 @@ def test_ticket_map_keys_are_prefix_free_and_not_self_mapped() -> None:
     合成号若成了键（把 `90000016` 再映射一次）则是自我改写，多半是抄错列。
     """
     keys = set(P.TICKET_MAP)
-    shadowing = sorted(
-        f"{a} 是 {b} 的前缀" for a in keys for b in keys if a != b and b.startswith(a)
+    assert not _prefix_shadowed(keys), (
+        f"TICKET_MAP 键互为前缀（改写不确定）：{_prefix_shadowed(keys)}"
     )
-    assert not shadowing, f"TICKET_MAP 键互为前缀（改写不确定）：{shadowing}"
-    self_mapped = sorted(v for v in set(P.TICKET_MAP.values()) if v in keys)
-    assert not self_mapped, f"合成号同时是映射键（自我改写？）：{self_mapped}"
+    assert not _self_mapped(keys), f"合成号同时是映射键（自我改写？）：{_self_mapped(keys)}"
 
 
 def test_shared_synthetic_slots_are_declared() -> None:
@@ -239,3 +246,119 @@ def test_unscanned_ticket_keys_are_declared() -> None:
         f"残扫盖不到的键实测 {sorted(unscanned)}，声明 {sorted(P.TICKET_KEYS_UNSCANNED)} 不符"
         "（漏登的真实号不会有任何报警，只能靠这条声明显式化）"
     )
+
+
+# ---------------------------------------------------------------------------
+# 携带面与残扫豁免（2026-10-25，D-R3）：参赛材料 8 份原样保留。
+#
+# 这一组判据的共同目的：**让"豁免"这件事不能被悄悄扩大**。
+# 豁免清单是全仓唯一的"已知敏感词可以留下"的口子，没有锁的话，
+# 下次有人往里加一条就能让任意文件通过残扫，而构建器照样报绿。
+# ---------------------------------------------------------------------------
+
+
+def _excluded_carried() -> list[str]:
+    return sorted(p for p in P.CARRIED_FROM_REMOTE if is_excluded(p))
+
+
+def _renamed_carried() -> list[str]:
+    """会被 RENAME_DIRS 改写路径的携带文件（拆分只为压低本函数的 CCN）。"""
+    return sorted(p for p in P.CARRIED_FROM_REMOTE if _is_renamed(p))
+
+
+def _is_renamed(path: str) -> bool:
+    return any(path.startswith(src) for src, _ in P.RENAME_DIRS)
+
+
+def test_carried_files_are_not_excluded_or_renamed() -> None:
+    """携带面里的路径必须原样出现（不被排除规则吞掉、不被改名规则搬走）。
+
+    携带的语义是"这个路径在已发布的交付仓里就是这个路径"。若它同时命中排除面，
+    构建器会先跳过主循环再原样补上，看似能出包，但两条账本互相矛盾（同一条路径
+    既"排除"又"携带"），下次改动时无法判断意图 ⇒ 直接判红。
+    """
+    assert not _excluded_carried(), f"携带面路径被排除规则命中：{_excluded_carried()}"
+    assert not _renamed_carried(), f"携带面路径会被改名规则改写：{_renamed_carried()}"
+
+
+def test_carried_paths_all_have_docs_prefix() -> None:
+    """当前携带面全部是 docs/ 前缀的参赛材料；新增其它前缀须同步审视裁定。
+
+    写成"前缀白名单"而不是"必须恰好 8 条"：条数会随参赛材料增删而变，
+    写死条数就是埋一条会腐烂的事实源（issue #41 的教训）。
+    """
+    bad = sorted(p for p in P.CARRIED_FROM_REMOTE if not p.startswith("docs/"))
+    assert not bad, f"携带面出现 docs/ 之外的路径（需重新审视裁定与残扫豁免）：{bad}"
+
+
+def test_residual_allowlist_targets_are_carried_or_known() -> None:
+    """残扫豁免只能作用于"已知会被构建器处理"的路径，不能凭空豁免一个不存在的文件。
+
+    判据：豁免路径 ∈ 携带面 ∪ MUST_INCLUDE ∪ OVERRIDE_FILES ∪ REINSTATE_FILES，
+    或它本身在主仓 git 索引里（如 sanitize_output.py 那两条）。
+    目的：防止把豁免挂到一个拼错的路径上——那样豁免默默不生效，而下一个真正
+    命中敏感词的文件照样报红，排查时看不出原因。
+    """
+    allow_paths = {p for p, _name, _vals in P.RESIDUAL_ALLOWLIST}
+    build_faces = (
+        set(P.CARRIED_FROM_REMOTE)
+        | set(P.MUST_INCLUDE)
+        | set(P.OVERRIDE_FILES)
+        | set(P.REINSTATE_FILES)
+    )
+    known = allow_paths & build_faces
+    rest = allow_paths - known
+    if rest:
+        proc = subprocess.run(
+            ["git", "ls-files", "--", *sorted(rest)],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        tracked = {line.strip() for line in proc.stdout.splitlines() if line.strip()}
+        missing = sorted(rest - tracked)
+        assert not missing, f"残扫豁免指向既不参与构建、也不在 git 索引里的路径：{missing}"
+
+
+def test_residual_allowlist_values_are_nonempty_and_reach_patterns() -> None:
+    """豁免三元组必须"有名有值"，且模式名必须是 RESIDUAL_PATTERNS 里真实存在的名字。
+
+    空值集合等于没豁免（构建器那侧会照样报红，排查成本高）；
+    模式名拼错则豁免永远匹配不上 —— 两种都只在交付构建时才暴露，所以在这里先判。
+    """
+    pattern_names = {name for name, _rx in P.RESIDUAL_PATTERNS}
+    problems: list[str] = []
+    for path, name, vals in P.RESIDUAL_ALLOWLIST:
+        if name not in pattern_names:
+            problems.append(f"{path}: 未知模式名 {name!r}")
+        if not vals:
+            problems.append(f"{path}: [{name}] 豁免值为空")
+    assert not problems, f"残扫豁免条目不合法：{problems}"
+
+
+def test_carried_files_must_be_disjoint_from_mainline_rename_targets() -> None:
+    """携带面与改名规则的目标面不得重叠到"同一路径两个来源"。
+
+    参赛材料的来源是 oracle（已脱敏），主线的 参赛材料/ 是未脱敏原文。
+    若哪天 RENAME_DIRS 把主线的 参赛材料/ 也映射到 docs/参赛材料/，
+    同一个路径就会有两个候选来源，谁赢取决于遍历顺序 —— 未脱敏的可能进包。
+    本判据用"主线源路径经改名后是否等于某条携带路径"来判，命中即红。
+    """
+    swallowed: list[str] = []
+    for src, dst in P.RENAME_DIRS:
+        for carried in P.CARRIED_FROM_REMOTE:
+            if not carried.startswith(dst):
+                continue
+            tail = carried[len(dst) :]
+            main_candidate = src + tail
+            # 主线若有这个路径，改名后会与携带路径撞车
+            proc = subprocess.run(
+                ["git", "cat-file", "-e", f"HEAD:{main_candidate}"],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+            )
+            if proc.returncode == 0:
+                swallowed.append(f"{main_candidate} → {carried}")
+    assert not swallowed, f"主线路径改名后与携带面撞车（未脱敏版可能进包）：{swallowed}"

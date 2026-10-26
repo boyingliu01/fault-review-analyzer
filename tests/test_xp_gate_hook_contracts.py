@@ -110,6 +110,16 @@ def _extract_if_block(lines: list[str], predicate) -> list[str]:
 
 
 @requires_hooks
+def _strip_comment_lines(text: str) -> str:
+    """把整行注释替换成空行，保留行号；用于避免把注释里提到的旧写法当成现行代码。"""
+    return "\n".join("\n" if ln.lstrip().startswith("#") else ln for ln in text.splitlines())
+
+
+def _command_substitutions(body: str) -> list[str]:
+    """heredoc 主体里会被 bash 展开的行（反引号或 `$(`）。"""
+    return [ln.strip()[:100] for ln in body.splitlines() if "`" in ln or "$(" in ln]
+
+
 class TestHooksAreRunnable:
     @pytest.mark.parametrize("hook", ["pre-commit", "pre-push"])
     def test_no_crlf_contamination(self, hook: str) -> None:
@@ -128,15 +138,31 @@ class TestHooksAreRunnable:
 
         我本人踩过：在 heredoc 的注释里写了一个数字加反引号，bash 就去执行
         `score 10.0`，把 pre-push 的报告写入器搞崩了。
+
+        ⚠️ 2026-10-26 修订（xp-gate 0.31.2）：上游 **#597 把 Python 主体从 `<<PY`
+        heredoc 改成了临时文件**（pre-push 第 120 行注释：「the Python body goes to a
+        TEMP FILE, not a `<<PY` heredoc」），因为 heredoc 会把 bash 的命令替换规则
+        带进整段主体。于是本用例原来"找不到 `\\nPY\\n` 就 assert 失败"变成了假红 ——
+        它假设了"一定存在 heredoc"这个已经不成立的前提。
+
+        判据分两支（都是"没有坑"的正面表达，不会因为上游换实现而假红）：
+          · 没有 heredoc  ⇒ 该坑已从根上消失，直接通过；
+          · 有 heredoc    ⇒ 仍按原判据要求主体内不得出现命令替换。
+
+        ⚠️ 必须**先剥掉注释行**再找：0.31.2 的 pre-push 把 `python3 - <<PY` 写在了
+        **注释里**（描述 #597 的修复历史，见第 71/125/129 行）。不剥注释就会把
+        "注释提到过旧写法"当成"现在还在用旧写法"，并对注释文本做 heredoc 配对 ——
+        这正是我第一版修订踩的坑。
+        只认**未加引号**的 `<<PY`（`<<'PY'` / `<<"PY"` 不展开，是安全的）。
         """
         text = _text(PRE_PUSH)
-        start = text.find("python3 - <<PY")
+        code = _strip_comment_lines(text)
+        start = code.find("python3 - <<PY")
         if start == -1:
-            pytest.skip("该版本钩子没有内嵌 python heredoc")
-        end = text.find("\nPY\n", start)
-        assert end != -1, "heredoc 未闭合"
-        body = text[start:end]
-        offenders = [ln.strip()[:100] for ln in body.splitlines() if "`" in ln or "$(" in ln]
+            return
+        end = code.find("\nPY\n", start)
+        assert end != -1, "存在未加引号的 `<<PY` heredoc 却未闭合——bash 会把后续整段当主体"
+        offenders = _command_substitutions(code[start:end])
         assert not offenders, f"未加引号的 heredoc 里出现了命令替换（会被 bash 执行）：{offenders}"
 
 
@@ -322,16 +348,19 @@ class TestReportsDoNotFabricate:
         assert overall["gates_total"] == len(gates)
         assert overall.get("gates_passed") == sum(1 for g in gates if g.get("status") == "PASS")
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "xp-gate #577（0.31.1 仍在）：_score() 只守住'分母为零'，没守'分母极小'——"
-            "11 道 SKIP + 1 道 PASS 仍印出 10.0/10。strict=True 保证上游修好后这里变 XPASS "
-            "并**判红**，逼着移除本标记；不要改断言来换取绿色。"
-        ),
-    )
     def test_prepush_score_absent_when_mostly_skipped(self) -> None:
-        """不到一半的门禁跑过时，分数必须是 null（xp-gate #577 的锁）。"""
+        """不到一半的门禁跑过时，分数必须是 null（xp-gate #577 的锁）。
+
+        ⚠️ 2026-10-26：原为 `@pytest.mark.xfail(strict=True)`，xp-gate 升到 **0.31.2** 后
+        本用例转 XPASS ⇒ strict 判红，按该标记自身的要求「上游修好后必须移除标记，
+        不要改断言换绿」已摘除。上游修法实测在 `hooks/lib/prepush-score.py`：
+
+            if len(ran) * 2 <= total:
+                return None, "%d of %d gates is too few to summarise" % (len(ran), total)
+
+        正是 #577 报的"分母极小也要拒绝评分"。断言保持原样 —— 它现在是对上游
+        既有行为的回归锁，上游若回退，本用例立刻重新判红。
+        """
         overall, gates = _latest_prepush_report()
         assert_score_absent_when_mostly_skipped(overall, len(gates))
 
