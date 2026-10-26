@@ -3,13 +3,22 @@
 ## 为什么要测这个量具
 
 技术债清理计划（`docs/TECH_DEBT_PLAN.md`）里所有"进度"数字都出自这个脚本。
-量具自己错了，进度就是假的。已经踩过一次：第一版用正则逐行匹配 lizard 输出，
-把各文件明细里的**全部函数**都当成超标行，得出 1606 个超标函数的错误数字
-（真实是 331）。所以这里把三件事锁住：
+量具自己错了，进度就是假的。已经踩过**两次**：
 
-1. 只解析 lizard 的 **Warnings 区块**，明细区的同形行不算；
-2. 风险排序是「有测试保护的在前」，且这是启发式（漏认测试 = 排到后面，方向保守）；
-3. `--json` 的字段与总数能和 Python 直接统计对上。
+1. 第一版用正则逐行匹配 lizard 输出，把各文件明细里的**全部函数**都当成超标行，
+   得出 1606 个超标函数的错误数字（真实是 331）；
+2. 第二版"修"成**只解析 Warnings 区块**，但 `lizard -C 5` **根本不产生该区块**
+   （实测 1.21.3：`-C 1/2/3/4` 有、`-C 5/6` 没有），于是看板**长期恒报 0**，
+   而"0"看起来像"债务清光了"。这是本仓历史上最坏的 fail-open 之一。
+
+现在锁这几件事：
+
+1. 解析**函数明细表**再按 `CCN > 5` 自行筛选 —— 既不把全部函数算成超标，
+   也不依赖 lizard 的 Warnings 阈值语义；
+2. 同一函数在明细表与 Warnings 区块里各出现一次时**只算一次**（去重）；
+3. lizard 缺失/崩溃/无输出 ⇒ **报错退出**，绝不返回空列表冒充"零债务"；
+   但 `rc=1` 表示"扫出了警告"，是正常结果，不能当失败；
+4. 风险排序是「有测试保护的在前」，且这是启发式（漏认测试 = 排到后面，方向保守）。
 """
 
 from __future__ import annotations
@@ -32,13 +41,15 @@ LIZARD_SAMPLE = """\
   NLOC    CCN   token  PARAM  length  location
 ------------------------------------------------
       10      3     50      1      12 small_ok@1-12@a.py
+      20      6     80      1      22 edge_six@30-52@a.py
       40     17    200      2      50 big_bad@20-70@b.py
 ================================================
 
-Warnings (cyclomatic_complexity > 5, length > 1000, nloc > 1000000, or parameter_count > 100)
+!!!! Warnings (cyclomatic_complexity > 15 or length > 1000 or nloc > 1000000 or parameter_count > 100) !!!!
 ================================================
+  NLOC    CCN   token  PARAM  length  location
+------------------------------------------------
       40     17    200      2      50 big_bad@20-70@b.py
-      30      8    100      1      40 medium_bad@5-45@c.py
 ================================================
 Total nloc   Avg.NLOC  AvgCCN  Avg.token   Fun Cnt
       80       30      12     150        2
@@ -50,21 +61,44 @@ def _parse(text: str) -> list[report.Entry]:
     return report.parse_warnings(text)
 
 
-class TestParsingOnlyTakesWarningsBlock:
-    def test_detail_rows_are_not_counted(self):
-        """明细区的 big_bad（CCN 17）与 small_ok（CCN 3）都不能进结果。"""
+class TestParsesDetailTableAndFiltersByCcn:
+    """第三版口径：解析明细表 + 自行筛 CCN > 5。
+
+    ⚠️ 旧的 `TestParsingOnlyTakesWarningsBlock` 锁的是**错误设计**（只读 Warnings
+    区块），而 `-C 5` 根本不产生该区块，于是它"通过"的同时看板恒报 0。
+    因更好的实现而失效的测试要按新语义重写，不能反过来迁就旧实现。
+    """
+
+    def test_only_functions_above_threshold_are_counted(self):
+        """CCN 3 的 `small_ok` 不算；CCN 6 的 `edge_six` 算（刚超一点）。"""
         names = [e.name for e in _parse(LIZARD_SAMPLE)]
-        assert names == ["big_bad", "medium_bad"]
         assert "small_ok" not in names
+        assert "edge_six" in names
+
+    def test_function_appearing_in_both_tables_counts_once(self):
+        """`big_bad` 在明细表与 Warnings 区块里都出现，只能算一次。
+
+        ⚠️ 这是实测踩到的真实缺陷：去重前 `scripts/ccn_debt_report.py` 自身的
+        同一个函数被算成 2 个，债务数字虚高。
+        """
+        names = [e.name for e in _parse(LIZARD_SAMPLE)]
+        assert names.count("big_bad") == 1
 
     def test_correct_ccn_and_location(self):
         entries = _parse(LIZARD_SAMPLE)
-        assert [(e.path, e.ccn, e.start) for e in entries] == [("b.py", 17, 20), ("c.py", 8, 5)]
+        assert [(e.path, e.ccn, e.start) for e in entries] == [
+            ("a.py", 6, 30),
+            ("b.py", 17, 20),
+        ]
 
     def test_over_by_is_measured_against_threshold(self):
         entries = {e.name: e for e in _parse(LIZARD_SAMPLE)}
         assert entries["big_bad"].over_by == 12
-        assert entries["medium_bad"].over_by == 3
+        assert entries["edge_six"].over_by == 1
+
+    def test_empty_output_is_empty_not_crash(self):
+        """纯空输入由 `scan()` 负责拦成 rc=2；`parse` 本身只返回空列表。"""
+        assert _parse("") == []
 
 
 class TestThresholdIsTheGateCriterion:
@@ -189,3 +223,73 @@ class TestLiveRun:
         proc = _run(["--file", "scripts/does_not_exist.py"])
         assert proc.returncode == 0
         assert "无超标函数" in proc.stdout
+
+
+class TestLizardFailureIsNeverReportedAsZeroDebt:
+    """量具 fail-closed：测不出来 ≠ 没有债务。
+
+    ⚠️ 这条锁是有来历的：`-C 5` 不产生 Warnings 区块的那段时间里，看板每次都打印
+    "超标函数总数：0"，看上去像"债务清光了"。如果只锁"0 是 0"，这种 bug 永不被发现；
+    必须锁"**工具不可用时不许返回 0**"这个方向。
+    """
+
+    def test_missing_lizard_raises_instead_of_returning_empty(self, monkeypatch):
+        def _boom(_targets):
+            return ["scripts/ccn_debt_report.py"]
+
+        monkeypatch.setattr(report, "_tracked_py", _boom)
+        monkeypatch.setattr(report, "find_lizard", lambda: "definitely-not-a-real-lizard-xyz")
+        with pytest.raises(report.LizardUnavailable):
+            report.scan(["scripts"])
+
+    def test_nonzero_exit_raises(self, monkeypatch):
+        class _Proc:
+            returncode = 2
+            stdout = ""
+            stderr = "boom"
+
+        monkeypatch.setattr(report, "_tracked_py", lambda _t: ["x.py"])
+        monkeypatch.setattr(report, "find_lizard", lambda: "lizard")
+        monkeypatch.setattr(report.subprocess, "run", lambda *_a, **_k: _Proc())
+        with pytest.raises(report.LizardUnavailable):
+            report.scan(["scripts"])
+
+    def test_exit_code_one_is_a_normal_finding_not_a_failure(self, monkeypatch):
+        """rc=1 是 lizard "扫出了警告"的正常结果，绝不能被当成失败。"""
+        sample = (
+            "  NLOC    CCN   token  PARAM  length  location\n"
+            "-------\n"
+            "      40     17    200      2      50 big@20-70@b.py\n"
+        )
+
+        class _Proc:
+            returncode = 1
+            stdout = sample
+            stderr = ""
+
+        monkeypatch.setattr(report, "_tracked_py", lambda _t: ["b.py"])
+        monkeypatch.setattr(report, "find_lizard", lambda: "lizard")
+        monkeypatch.setattr(report.subprocess, "run", lambda *_a, **_k: _Proc())
+        entries = report.scan(["scripts"])
+        assert [e.name for e in entries] == ["big"]
+
+    def test_main_returns_two_and_says_so_on_failure(self, monkeypatch, capsys):
+        monkeypatch.setattr(report, "_tracked_py", lambda _t: ["x.py"])
+        monkeypatch.setattr(report, "find_lizard", lambda: "definitely-not-a-real-lizard-xyz")
+        rc = report.main(["--target", "scripts"])
+        assert rc == 2
+        err = capsys.readouterr().err
+        assert "无法计量" in err
+        assert "超标函数总数" not in err
+
+    def test_empty_stdout_raises(self, monkeypatch):
+        class _Proc:
+            returncode = 0
+            stdout = "   "
+            stderr = ""
+
+        monkeypatch.setattr(report, "_tracked_py", lambda _t: ["x.py"])
+        monkeypatch.setattr(report, "find_lizard", lambda: "lizard")
+        monkeypatch.setattr(report.subprocess, "run", lambda *_a, **_k: _Proc())
+        with pytest.raises(report.LizardUnavailable):
+            report.scan(["scripts"])
