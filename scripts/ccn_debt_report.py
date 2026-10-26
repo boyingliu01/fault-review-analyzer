@@ -292,17 +292,34 @@ def _count_by_dir(grouped: dict[str, list[Entry]]) -> dict[str, int]:
     return counts
 
 
-def _print_overview(
-    entries: list[Entry], grouped: dict[str, list[Entry]], face: dict[str, list[str]]
+def _overview_header(
+    entries: list[Entry], protected: list[str], grouped: dict[str, list[Entry]]
 ) -> None:
-    protected = [p for p in grouped if has_tests(p, face)]
+    """总量与「有无测试保护」的统计口径（三行输出）。"""
     print(f"超标函数总数：{len(entries)}    涉及文件：{len(grouped)}")
     print(
         f"其中有测试保护的：{len(protected)} 个文件    无测试：{len(grouped) - len(protected)} 个文件"
     )
     total_over = sum(e.over_by for e in entries)
     budget = THRESHOLD * len(entries)
-    print(f"累计超标量：{total_over}（CCN 总和 {sum(e.ccn for e in entries)}，阈值总和 {budget}）")
+    print(f"累计超标量：{total_over}（CCN 总和 {_ccn_sum(entries)}，阈值总和 {budget}）")
+
+
+def _ccn_sum(entries: list[Entry]) -> int:
+    return sum(e.ccn for e in entries)
+
+
+def _print_overview(
+    entries: list[Entry], grouped: dict[str, list[Entry]], face: dict[str, list[str]]
+) -> None:
+    """概览（拆出 `_overview_header` / `_count_by_dir` 后本函数 CCN 降到阈值内）。
+
+    原实现把"列表推导式 + 条件去重 + 两处 sum 推导"都写在一个函数体里，
+    实测 CCN 6（阈值 5）—— 本脚本自身也被自己的债务门禁扫描，所以这类
+    纯展示函数的复杂度同样要压到阈值以下。
+    """
+    protected = [p for p in grouped if has_tests(p, face)]
+    _overview_header(entries, protected, grouped)
     print()
     print("按顶层目录：")
     for name, count in sorted(_count_by_dir(grouped).items(), key=lambda kv: -kv[1]):
