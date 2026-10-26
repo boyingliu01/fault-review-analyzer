@@ -36,6 +36,23 @@ from scripts import gen_secrets_baseline as GS  # noqa: E402
 
 ORACLE_REF = "internal-open-source"
 
+# oracle 的**钉住版**（2026-10-26 引入，专供携带面使用）。
+#
+# 为什么携带面需要它：
+#   `internal-open-source` 是**会随发布移动的分支**（runbook 第 2 步 `git branch -f`）。
+#   携带面要回答的是"上一次真实**发布出去**的交付树里有什么"，这必须是**已发布**的快照，
+#   而不是"我本地刚 build 出来还没推的东西"。用可移动分支会让携带源变成自己的产物。
+#
+# ⚠️ 但 ledger 前提校验（MAINLINE_DELETED / ORACLE_ONLY_ALLOWED 的"条目必须真的在
+#    oracle 树里"）**不能**用它 —— 那三个面的语义是"**当前 oracle** 树"，即 ORACLE_REF。
+#   实测反例：`.dev-workflow/config.yml` 在 ORACLE_REF(dd9e06c) 里存在、在已发布快照
+#   c134fa6 里不存在（远端交付树从未带过它）。把 ledger 挂到钉住快照上会误判这条为
+#   "陈旧应销账" —— 我 2026-10-26 正是这样误销了一次，后来按 ORACLE_REF 实测才纠正。
+#   ⇒ ledger 用什么 ref，取决于该面自己的语义，不能图省事统一。
+#
+# 待办：每次发布后把本常量推进到新交付树，并同步 CARRIED_REF。
+ORACLE_PINNED_REF = "delivery-oracle-v0.10.13"
+
 # 交付树条目：(mode, content, action, counts)。content 恒为 str——文本内容或
 # blob sha（action ∈ _SHA_ACTIONS 时），由 action 区分语义。
 BuildEntry = tuple[str, str, str, "dict[str, int] | None"]
@@ -152,6 +169,8 @@ class DeliveryBuilder:
         self.src = ls_tree(source_ref)
         self.override_src = ls_tree(P.OVERRIDE_REF)
         self.oracle = ls_tree(ORACLE_REF)
+        # 携带面：只从 CARRIED_REF 取，从不看主线（语义见 delivery_policy 的说明）。
+        self.carried_src = ls_tree(P.CARRIED_REF)
         self.report: dict[str, Any] = {"source": source_ref, "actions": {}, "errors": []}
         # token 引擎预编译
         self._delete = list(P.DELETE_EXACT)
@@ -338,11 +357,46 @@ class DeliveryBuilder:
             )
             self.report["actions"][path] = f"override（master 树无此文件，取自 {P.OVERRIDE_REF}）"
 
+    def _carry_remote(self, result: dict[str, BuildEntry]) -> None:
+        """把 CARRIED_FROM_REMOTE 里的文件从 CARRIED_REF 原样带进交付树。
+
+        与 override 的关键区别：**从不看主线**。这些文件只存在于已发布的交付仓，
+        主线里要么没有、要么是未脱敏的另一份（参赛材料就是后者）。
+        缺一个即 fail-closed —— 携带面语义是"不许丢"，不是"有则带上"。
+        """
+        for path in sorted(P.CARRIED_FROM_REMOTE):
+            entry = self.carried_src.get(path)
+            if entry is None:
+                self._fail(f"携带源缺失：{path} 在 {P.CARRIED_REF} 中不存在")
+                continue
+            self._scan_carried(entry[1], path)
+            result[path] = (entry[0], entry[1], "carried", None)
+            self.report["actions"][path] = f"carried（原样携带自 {P.CARRIED_REF}）"
+
+    def _scan_carried(self, sha: str, path: str) -> None:
+        """对携带文件按其**真实内容**做残扫与单号扫描。
+
+        携带条目的 content 字段是 blob sha（不是文本），scan_unknown_tickets 与
+        _rewrite_entry 都会跳过它。但"跳过"等于放过——本批 8 份参赛材料实测就有
+        28 处敏感词命中（研发云 / iwhalecloud / Singtel），全部靠 RESIDUAL_ALLOWLIST
+        逐条显式豁免才允许进包。所以这里必须真的读内容扫一遍：
+        **豁免的前提是扫过并且逐条登记，不是不扫**。
+        """
+        text = blob(P.CARRIED_REF, sha).decode("utf-8", errors="surrogateescape")
+        for problem in self._scan_residual(text, path):
+            self._fail(f"携带文件残扫越界：{problem}")
+        unknown_rx = re.compile(r"(?<![0-9])(11[0-9]{6})(?![0-9])")
+        known = set(P.TICKET_MAP) | P.SYNTHETIC_TICKETS
+        for m in unknown_rx.finditer(text):
+            if m.group(1) not in known:
+                self._fail(f"携带文件含未知真实单号 {m.group(1)}（{path}）")
+
     def build(self) -> dict[str, BuildEntry]:
         result: dict[str, BuildEntry] = {}
         for path, (mode, sha) in sorted(self.src.items()):
             self._one_file(result, path, mode, sha)
         self._backfill_overrides(result)
+        self._carry_remote(result)
         return result
 
     def scan_unknown_tickets(self, built: dict[str, BuildEntry]) -> None:
@@ -358,7 +412,11 @@ class DeliveryBuilder:
                     )
 
     # -- 产物 -----------------------------------------------------------------
-    _SHA_ACTIONS = ("override", "binary-verbatim")  # 这些 action 的 content 字段已是 blob sha
+    _SHA_ACTIONS = (
+        "override",
+        "binary-verbatim",
+        "carried",
+    )  # 这些 action 的 content 字段已是 blob sha
 
     def _resolve_sha(self, entry: BuildEntry, path: str = "") -> str:
         _mode, content, action, _counts = entry
@@ -519,16 +577,22 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _produce(args: argparse.Namespace) -> tuple[DeliveryBuilder, dict[str, BuildEntry], str]:
-    """跑完整构建链路：账本核对 → 构建 → 票号扫描 → 基线重生成。"""
+    """跑完整构建链路：账本核对 → 构建 → 票号扫描 → 基线重生成。
+
+    账本前提校验用 **ORACLE_REF**（"当前 oracle"语义），不用 ORACLE_PINNED_REF ——
+    后者是"上一次真实发布快照"，专供携带面；两者语义不同，不能混用。
+    详见 ORACLE_PINNED_REF 处注释里的实测反例。
+    """
     b = DeliveryBuilder(args.source)
     for problem in ledger_violations_against_oracle(set(b.oracle)):
         b._fail(problem)
     built = b.build()
     b.scan_unknown_tickets(built)
     b.regen_secrets_baseline(built)
-    missing = sorted(P.MUST_INCLUDE - set(built))
+    required = P.MUST_INCLUDE | P.CARRIED_FROM_REMOTE
+    missing = sorted(required - set(built))
     if missing:
-        b._fail(f"完整性违例：MUST_INCLUDE 缺失 {missing}")
+        b._fail(f"完整性违例：MUST_INCLUDE ∪ CARRIED_FROM_REMOTE 缺失 {missing}")
     return b, built, b.write_tree(built)
 
 

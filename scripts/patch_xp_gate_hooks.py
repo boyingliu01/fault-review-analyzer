@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import os
 import pathlib
+import re
 import sys
 from collections.abc import Callable
 
@@ -34,11 +35,18 @@ DEFAULT_HOOKS_DIR = pathlib.Path.home() / ".config" / "xp-gate" / "hooks"
 
 #: 装完之后必须还在的行为标记（`sync_xp_gate.py` 也用同一条复验）。
 #:
-#: ⚠️ 只匹配"没有 .coverage 数据"那条 fail-closed 消息。不要用泛化的
-#: `"BLOCKED - Could not determine Python coverage percentage"`——`coverage-tool-fail-closed`
-#: 补丁插的 `"coverage.py is not on PATH"` 消息里也含这句，用它当标记会让
-#: `coverage-cannot-determine-fail-closed` 误判成 already 而静默跳过（实测踩过）。
-GATE5_FAIL_CLOSED_MARKER = "no .coverage / coverage report found"
+#: ⚠️ 历史坑（两次踩过，都记在这里避免第三次）：
+#:   1. 不要用泛化的 `"BLOCKED - Could not determine Python coverage percentage"`：
+#:      `coverage-tool-fail-closed` 补丁插的消息里也含这句，会让本标记误判成
+#:      "上游修复仍在"而静默通过（0.31.1 时期踩过）。
+#:   2. 也不要钉死在**我们自己补丁**的文案 `"no .coverage / coverage report found"` 上：
+#:      那条补丁在 0.31.2 已删除（上游 #570 自行修好），上游的措辞是
+#:      `"❌ BLOCKED - Could not determine Python coverage percentage."` 后跟一行
+#:      `"   No .coverage / coverage report was produced, so the ${COVERAGE_THRESHOLD…}% floor"`
+#:      ⇒ 旧 marker 恒不命中，自校验把"上游修好了"报成"上游回退了"（0.31.2 升级时踩过）。
+#: 现在钉在上游 #570 修复里那句**独有**的说明上：它同时包含"未产出报告"与"地板无法核验"
+#: 两层语义，且不含 PATH 那条补丁的消息，不会被误命中。
+GATE5_FAIL_CLOSED_MARKER = "No .coverage / coverage report was produced"
 #: 修复后横幅按 `|` 切分的形态。
 BANNER_SPLIT_MARKER = "tr '|' '\\n'"
 #: 修复后覆盖率文案必须读阈值的形态（而非字面 80）。
@@ -223,65 +231,31 @@ _COVERAGE_TOOL_GUARD_NEW = """  if ! command -v coverage &> /dev/null; then
   fi
 """
 
-_COVERAGE_CANNOT_DETERMINE_OLD = """  else
-    echo "⚠️  Could not determine Python coverage percentage. Ensure pytest-cov or coverage.py data exists."
-  fi
-  return 0
-"""
-
-_COVERAGE_CANNOT_DETERMINE_NEW = """  else
-    # FAIL CLOSED（上游 #570 仍未修）。读不到覆盖率是一次**失败的**覆盖率检查，
-    # 不是一次宽容的检查。子集运行是唯一合法例外：它的全局百分比按定义无意义。
-    if [ "${PARTIAL_TEST_RUN:-false}" = "true" ]; then
-      echo "⚠️  Could not determine Python coverage percentage (subset run) — not blocking."
-      return 0
-    fi
-    echo "❌ BLOCKED - Could not determine Python coverage percentage: no .coverage / coverage report found, so the ${COVERAGE_THRESHOLD:-80}% floor cannot be verified. Run the full suite with --cov, or delete stale artefacts and re-run."
-    return 1
-  fi
-  return 0
-"""
-
-_COVERAGE_MESSAGE_OLD = """      echo "❌ BLOCKED - Python coverage ${COVERAGE_PERCENT}% below 80% threshold"
-      return 1
-    fi
-    echo "Python coverage: ${COVERAGE_PERCENT}% ✅ (≥ 80%)"
-"""
-
-_COVERAGE_MESSAGE_NEW = """      echo "❌ BLOCKED - Python coverage ${COVERAGE_PERCENT}% below ${COVERAGE_THRESHOLD:-80}% threshold"
-      return 1
-    fi
-    echo "Python coverage: ${COVERAGE_PERCENT}% ✅ (≥ ${COVERAGE_THRESHOLD:-80}%)"
-"""
+# ---------------------------------------------------------------------------
+# 2026-10-26（xp-gate 0.31.2）：本文件原有两条覆盖率补丁已被上游修好，已删除。
+#
+#   1. `_COVERAGE_CANNOT_DETERMINE_*`（判不出覆盖率时 fail-closed，对应上游 #570）
+#      → 0.31.2 的 coverage-total.sh 第 91-106 行已实现：
+#        「#570: reaching here means the gate produced NO measurement. That is a FAILED
+#          answer ... Warning and returning 0 made the gate fail-open」
+#        并以 `return 1` 阻断，子集运行仍豁免。我们的 OLD 锚点已不存在，NEW 也不需要。
+#
+#   2. `_COVERAGE_MESSAGE_*`（阻断文案读真实阈值，不再写死 80）
+#      → 0.31.2 的三处文案已全部改成 `${COVERAGE_THRESHOLD:-80}`
+#        （第 84/87/104 行），我们的 NEW 就是上游现状，补丁退化为 no-op。
+#
+# 保留 `_COVERAGE_TOOL_GUARD_*`：**上游 0.31.2 仍未修** —— 第 59-62 行在
+# `command -v coverage` 失败时依然只 echo 警告然后 `return 0`。缺工具 ≠ 判据不适用，
+# 它同样让"删掉/遮蔽 coverage 工具"成为一条免检通道。这条继续由本仓补丁兜住，
+# 上游修好后按上面的同样方式删除（构建/测试会转 XPASS 或 --check 报 already）。
+# ---------------------------------------------------------------------------
 
 
 def patch_coverage_tool_fail_closed(text: str) -> tuple[str, str]:
-    """没有 `coverage` 命令时 fail-closed（上游 fail-open）。"""
+    """没有 `coverage` 命令时 fail-closed（上游 0.31.2 仍 fail-open）。"""
     if "coverage.py is not on PATH" in text:
         return text, "already"
     return _replace_exactly(text, _COVERAGE_TOOL_GUARD_OLD, _COVERAGE_TOOL_GUARD_NEW), "applied"
-
-
-def patch_coverage_cannot_determine_fail_closed(text: str) -> tuple[str, str]:
-    """判不出覆盖率时 fail-closed（上游 #570 仍未修，见本仓 issue 面板）。"""
-    if GATE5_FAIL_CLOSED_MARKER in text:
-        return text, "already"
-    return (
-        _replace_exactly(text, _COVERAGE_CANNOT_DETERMINE_OLD, _COVERAGE_CANNOT_DETERMINE_NEW),
-        "applied",
-    )
-
-
-def patch_coverage_message_threshold(text: str) -> tuple[str, str]:
-    """阻断/成功文案必须报**真实**阈值，不写字面 80（上游 #555 只修了判据没修文案）。
-
-    实测（xp-gate 0.31.1）：`COVERAGE_THRESHOLD=95`、覆盖率 90% 时钩子打印
-    `❌ BLOCKED - Python coverage 90% below 80% threshold`——判据对了，文案错了。
-    一条说"你的 90% 低于 80%"的阻断消息会教人怀疑门禁，比含糊的更糟。
-    """
-    if COVERAGE_THRESHOLD_MARKER in text:
-        return text, "already"
-    return _replace_exactly(text, _COVERAGE_MESSAGE_OLD, _COVERAGE_MESSAGE_NEW), "applied"
 
 
 # ---------------------------------------------------------------------------
@@ -428,10 +402,18 @@ def patch_prepush_report_is_derived(text: str) -> tuple[str, str]:
 
     三个数字都与它所概括的门禁无关：6 道门跑过全绿与 12 道门跑过全绿印出同一行；
     一篇文档提交（12 道里只跑 3 道、全绿）也会印 `10.0/10, 1/8`。
+
+    ⚠️ 2026-10-26（xp-gate 0.31.2）：上游把评分整体抽到 `lib/prepush-score.py`，
+    pre-push 里的 `'gates_total': 8,` 字面量与内联 `_score()` 都已不存在 ⇒ 本函数
+    走下面第 2 个分支返回 "already"（**不是** bug：上游已从根上修掉，这正是本补丁
+    想要的结果）。保留本补丁是因为：若上游回退到 0.30.x 形态，它能立刻重新生效。
+    `_prepush_problems` 负责在"既不自算、也不调 scorer"时报红，兜住第三种形态。
     """
     if "'gates_total': len(_gates)" in text:
         return text, "already"
     if "'gates_total': 8," not in text:
+        # 上游 0.31.1 曾改成 len(_gates)（上面那条），0.31.2 起改成 None + scorer。
+        # 两种都不是"写死 8"的原始缺陷 ⇒ 无需打补丁。
         return text, "already"
     text = _replace_exactly(text, _GATES_OLD, _GATES_NEW)
     text = _replace_exactly(text, _OVERALL_OLD, _OVERALL_NEW)
@@ -478,12 +460,11 @@ PATCHES: tuple[tuple[str, str, PatchFn], ...] = (
     ("publish-warn-counts", "pre-commit", patch_publish_warn_counts),
     ("degraded-arm", "pre-commit", patch_degraded_arm),
     ("coverage-tool-fail-closed", "coverage-total.sh", patch_coverage_tool_fail_closed),
-    (
-        "coverage-cannot-determine-fail-closed",
-        "coverage-total.sh",
-        patch_coverage_cannot_determine_fail_closed,
-    ),
-    ("coverage-message-threshold", "coverage-total.sh", patch_coverage_message_threshold),
+    # 2026-10-26 删除两条（上游 0.31.2 已修，见 coverage 段顶部说明）：
+    #   ("coverage-cannot-determine-fail-closed", …)  ← 上游 #570 已 fail-closed
+    #   ("coverage-message-threshold", …)             ← 上游文案已读真实阈值
+    # 它们的 --check 现在会报"锚点 0 处"→ 判红，而实际情况是**修好了、不需要补丁**。
+    # 留着只会让每次升级都出现一条无法消除的红。
     ("banner-delimiter", "pre-push", patch_banner_delimiter),
     ("report-is-derived", "pre-push", patch_prepush_report_is_derived),
     ("alignment-reasons", "check-alignment-runner.cjs", patch_alignment_reasons),
@@ -539,12 +520,36 @@ def _precommit_problems(text: str) -> list[str]:
     return problems
 
 
+def _report_numbers_are_derived(text: str) -> list[str]:
+    """汇总数字是否"要么自算、要么交给 scorer"；不是则返回问题描述。
+
+    拆成小函数是为了把 `_prepush_problems` 的 CCN 压到门禁阈值（≤5）以下：
+    这里每个分支只回答一个问题，不再和横幅判据挤在一个函数里。
+    """
+    hardcoded = re.search(r"'gates_total':\s*\d+", text)
+    if hardcoded:
+        return [f"报告的 gates_total 仍是字面量：{hardcoded.group(0)!r}"]
+    if "prepush-score.py" in text or "'gates_total': len(_gates)" in text:
+        return []
+    return [
+        "报告既没自算 gates_total、也没调用 prepush-score.py ——"
+        "汇总数字无人填写（上游改了汇总方式？需人工复核本校验）"
+    ]
+
+
 def _prepush_problems(text: str) -> list[str]:
-    problems = []
-    if BANNER_SPLIT_MARKER not in text:
-        problems.append("横幅仍按逗号切分")
-    if "'gates_total': len(_gates)" not in text:
-        problems.append("报告的 gates_total 仍是字面量")
+    """pre-push 自校验：横幅分隔 + 汇总数字必须来自计算。
+
+    2026-10-26（xp-gate 0.31.2）改判据：上游把评分逻辑抽到了独立模块
+    `lib/prepush-score.py`，pre-push 里不再有 `'gates_total': len(_gates)` 这种
+    内联字面量。原来按那个字面量判"真的算了"会**恒假** —— 上游越改越对，
+    校验却说它错。现在改为检查**结构前提**：
+      · 报告里 `'gates_total'` 不许是数字字面量（应为 None，交给 scorer 填）；
+      · 且必须真的调用 scorer（prepush-score.py），否则那两个 None 就没人填。
+    这样无论上游把 scorer 放哪，只要"要么自算、要么交给 scorer"成立就通过。
+    """
+    problems = [] if BANNER_SPLIT_MARKER in text else ["横幅仍按逗号切分"]
+    problems += _report_numbers_are_derived(text)
     if "10.0/10' if" in text:
         problems.append("报告的 score 仍是二值三元表达式")
     return problems
@@ -560,13 +565,26 @@ def _alignment_problems(text: str) -> list[str]:
 
 
 def _coverage_total_problems(text: str) -> list[str]:
+    """自校验：既确认本仓补丁在位，也确认上游那两处修复**没有回退**。
+
+    2026-10-26（0.31.2）起分两类：
+      · 本仓仍要打的补丁：`coverage` 命令缺失时 fail-closed（上游依旧 fail-open）。
+      · 上游已修、本仓不再打补丁的两处（#570 判不出则阻断、文案读真实阈值）——
+        这里**反向**检查它们还在。上游若回退，本函数照样报红，提醒重新评估是否
+        需要把补丁加回来。这比"删掉检查"稳：删了就没人看着上游了。
+    """
     problems = []
-    if GATE5_FAIL_CLOSED_MARKER not in text:
-        problems.append("判不出覆盖率时仍 fail-open（只警告不 return 1）")
     if "coverage.py is not on PATH" not in text:
         problems.append("没有 coverage 命令时仍 fail-open")
+    if GATE5_FAIL_CLOSED_MARKER not in text:
+        problems.append(
+            "上游 #570 的 fail-closed 不在了（判不出覆盖率时只警告）——"
+            "上游回退？需把该补丁加回 PATCHES"
+        )
     if COVERAGE_THRESHOLD_MARKER not in text:
-        problems.append("阻断/成功文案仍写死 80（未读 COVERAGE_THRESHOLD）")
+        problems.append(
+            "上游文案不再读 COVERAGE_THRESHOLD（写死 80）——上游回退？需把该补丁加回 PATCHES"
+        )
     return problems
 
 

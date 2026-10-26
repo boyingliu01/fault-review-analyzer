@@ -4,6 +4,77 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [未发布]
+
+### 交付面 — 参赛材料改为"携带面"进包（用户裁定）
+
+**背景**：上一版按方案 A 重建交付树时，会删掉 gitea 交付仓里的 `docs/参赛材料/` 8 份。
+用户明确要求**保留**，故重新裁定为方案 ②（原样保留 + 豁免残扫）。
+
+- 新增 `delivery_policy.CARRIED_FROM_REMOTE` + `CARRIED_REF`，从**已发布的交付树**
+  原样携带这 8 份进新交付树；`build_delivery_tree` 新增 `carried` action。
+- 不复用 `OVERRIDE_FILES` 的原因：它绑定单一 ref，且对 no-op override fail-closed，
+  而本批 8 份里有 4 份与主线同名文件内容相同，会被自己的守卫拦下。
+- 内容源必须是 oracle 侧：主线同名的
+  `核心代码提交包脱敏清单.md`、`AI复盘与产品线复盘结论对比分析报告.md` **含真实单号**；
+  oracle 那份已脱敏。
+- 这 8 份实测有 28 处残扫命中（`研发云`×8、`iwhalecloud`×2、`Singtel`×1，其余同值重复）。
+  构建器原本因 content 是 blob sha 而跳过残扫，现改为**读出真实内容扫一遍**，
+  再靠 `RESIDUAL_ALLOWLIST` 按 (路径, 规则名, 值) 三元组逐条精确豁免。
+  签发理由与边界写在 `delivery_policy` 的豁免块与 `docs/研发云集成改造方案.md` 的 D-R3。
+
+### 修复 — oracle 自指与账本误判（都是我上一轮引入的）
+
+- **oracle 自指**：`ORACLE_REF` 是随 runbook 第 2 步移动的分支，上一轮被移到了自己的
+  产物 `dbfb4a9`，于是下次构建的"oracle"成了上一次构建自己 —— 实测 `diff 0`，
+  A1 把 `INTENTIONAL_DIFF` 里 148 条**全部判成"陈旧应清理"**，而一条都没失效。
+  新增 `ORACLE_PINNED_REF`（钉住的 tag）**只给携带面用**；账本前提校验仍用
+  `ORACLE_REF`（那三个面的语义就是"当前 oracle"）。
+- **误销一条账**：修上条时先把账本校验挂到了钉住快照上，
+  `.dev-workflow/config.yml` 因此被判"不在 oracle 树里"而销账 —— 错在用**发布快照**
+  回答**当前 oracle** 的问题：该路径在 `dd9e06c` 里存在（blob `8a5d3c8`），
+  只是从没进过已发布的 `c134fa6`。A2 报 `意外缺失` 才顶出错误，已恢复登记。
+- **A3 覆盖不到携带面**：携带文件主线无对等物，A1/A2 都不会报它们丢失。
+  已把 `CARRIED_FROM_REMOTE` 并进 A3 与构建器的完整性断言。
+- 新增 5 条测试锁（`test_delivery_policy_consistency.py`），目的都是让"豁免"不能被
+  悄悄扩大：携带路径不得被排除/改名、只允许 `docs/` 前缀、豁免只能指向参与构建或
+  在 git 索引里的路径、豁免三元组必须有名字和值、主线改名后不得与携带面撞车。
+
+### 适配 — xp-gate 0.31.1 → 0.31.2
+
+xp-gate 升级后 4 个契约测试转红，逐条查证后**全是上游修好、我们该收手**：
+三条补丁删除或收窄，两条测试判据按上游新实现重写。
+
+- **#570 上游已修**：判不出覆盖率时现在 `return 1` 阻断（`coverage-total.sh` L91-106）。
+  ⇒ 删除 `_COVERAGE_CANNOT_DETERMINE_*` 补丁。
+- **文案读真实阈值上游已修**：三处文案都改成 `${COVERAGE_THRESHOLD:-80}`。
+  ⇒ 删除 `_COVERAGE_MESSAGE_*` 补丁。
+- **#577 上游已修**：`lib/prepush-score.py` 新增 `if len(ran) * 2 <= total: return None`。
+  ⇒ 按 xfail 标记自身的训示移除标记（摘除说明写在用例 docstring 里），断言原样保留。
+- **#597 上游已改实现**：Python 主体从 `<<PY` heredoc 改成临时文件。
+  ⇒ heredoc 用例改为"没有 heredoc 则通过、有则仍查命令替换"，且**先剥注释**再找
+  （0.31.2 把 `python3 - <<PY` 写在了注释里描述修复历史，我第一版修订没剥就被自己坑了）。
+- **`_COVERAGE_TOOL_GUARD` 仍必要**：上游 0.31.2 在 `command -v coverage` 失败时
+  **依然只警告然后 `return 0`**。缺工具 ≠ 判据不适用，这条继续由本仓补丁兜住。
+- **自校验判据按上游新结构重写**：`_prepush_problems` 原按 `'gates_total': len(_gates)`
+  判"真的算了"，但 0.31.2 把评分抽到 scorer，该字面量不存在 ⇒ 校验**恒假**，
+  上游越改越对反而报错。改为结构判据：汇总数字不得是数字字面量，且必须
+  "自算或交给 scorer 二者其一"。`_coverage_total_problems` 同类修正。
+- **`GATE5_FAIL_CLOSED_MARKER` 两次踩坑记档**：不能再钉在我们自己补丁的文案上
+  （0.31.2 补丁删了，marker 恒不命中，把"上游修好了"报成"上游回退了"）。
+  现钉在上游 #570 那句独有说明 `No .coverage / coverage report was produced`。
+
+### 验证
+
+```
+build_delivery_tree.py → tree 1f98a5d, files 679, rc 0
+                         (equal 366, diff 148, T'-only 165, oracle-only 1)
+verify_delivery.py     → A1–A6 全 ✓, exit 0, "M1.2 验收：全部断言通过"
+test_xp_gate_hook_contracts.py → 16 passed
+test_delivery_policy_consistency.py → 23 passed（原 18 + 新增 5）
+patch_xp_gate_hooks.py --check → rc 0（4 个目标全部就位）
+```
+
 ## [0.11.0] - 2026-10-25
 
 ### 发版说明 — 项目质量门禁全量达标

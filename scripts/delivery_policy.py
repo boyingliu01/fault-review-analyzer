@@ -27,6 +27,10 @@ EXCLUDE_DIRS: tuple[str, ...] = (
     ".archlint-cache",  # 2 条：架构索引缓存（含二进制）
     ".claude",  # 1 条：AI 工具本地配置
     "参赛材料",  # 5 条：参赛文档本体随文档库单独提交，不入代码包（含真实单号）
+    # ⚠️ 2026-10-25 起：主线的 参赛材料/ 仍整目录排除。但**已发布过的交付仓里**有一份
+    #    脱敏后的 docs/参赛材料/（8 份），用户明确要求保留 ⇒ 由 CARRIED_FROM_REMOTE
+    #    从 oracle ref 原样携带，不经主线。两者不冲突：排除面管"主线的新增不进包"，
+    #    携带面管"已在包里的不能因重建而消失"。
     # 复盘数据归档族见 EXCLUDE_PATTERNS 的"复盘数据归档*"：归档目录带日期后缀，
     # 目录前缀匹配的"== 或 startswith(目录+'/')"两种判定都吃不到它。
     # docs/研发云API 不在此处：§6-8 裁定其以 docs/task-api-specs/* 改名留存（RENAME_DIRS），
@@ -403,6 +407,42 @@ RESIDUAL_PATTERNS: tuple[tuple[str, str], ...] = (  # (名称, 正则)
 RESIDUAL_ALLOWLIST: tuple[tuple[str, str, frozenset[str]], ...] = (
     ("scripts/sanitize_output.py", "真实单号", SYNTHETIC_TICKETS),
     ("tests/scripts/test_sanitize_output.py", "真实单号", SYNTHETIC_TICKETS),
+    # ---------------------------------------------------------------------
+    # 2026-10-25｜参赛材料 8 份的显式豁免（用户裁定方案 ②：原样保留）。
+    #
+    # 裁定链：用户要求"保留参赛材料、不因重建而消失" → 但它们实测有 28 处残扫命中
+    # （研发云 8 处、iwhalecloud 2 处、Singtel 1 处，其余为同值重复）→ 用户确认
+    # ①"原样保留 + 豁免残扫"、②"Singtel 在 gitea 内部可见范围内可接受"。
+    #
+    # 为什么可以豁免（不是"看着无害就放行"）：
+    #   1. 载体是 **gitea 内部开源仓**，仅公司内部可访问，不对外分发；
+    #   2. 这些词在参赛材料里是**叙述性提及**（赛题页链接、脱敏清单自身在列举
+    #      "哪些内容需要脱敏"、演示命令里的平台名），不是端点或凭据；
+    #   3. `批次明细数据_181单_脱敏版.json`（数据本体）**0 命中**，真实故障数据面是干净的；
+    #   4. 真实单号面 0 命中（已由 _scan_carried 的单号扫描单独验证）。
+    #
+    # ⚠️ 这不是把规则改松：allowlist 按 (路径, 规则名, 值) 三元组精确匹配，
+    # 只对这 8 个路径生效，且只放行下列字面值。任何**新增**的敏感词仍会 fail-closed。
+    # 新增/审视这批豁免时请对照 docs/研发云集成改造方案.md 的 D-R3。
+    # ---------------------------------------------------------------------
+    ("docs/参赛材料/AI复盘与产品线复盘结论对比分析报告.md", "品牌名", frozenset({"研发云"})),
+    (
+        "docs/参赛材料/参赛材料总清单.md",
+        "内网域名",
+        frozenset({"iwhalecloud"}),
+    ),
+    ("docs/参赛材料/参赛材料总清单.md", "品牌名", frozenset({"研发云"})),
+    ("docs/参赛材料/参赛陈述文档.md", "品牌名", frozenset({"研发云"})),
+    (
+        "docs/参赛材料/核心代码提交包脱敏清单.md",
+        "内网域名",
+        frozenset({"iwhalecloud"}),
+    ),
+    ("docs/参赛材料/核心代码提交包脱敏清单.md", "品牌名", frozenset({"研发云"})),
+    ("docs/参赛材料/核心代码提交包脱敏清单.md", "客户名", frozenset({"Singtel"})),
+    ("docs/参赛材料/演示环境与数据说明.md", "品牌名", frozenset({"研发云"})),
+    ("docs/参赛材料/视频提词稿.md", "品牌名", frozenset({"研发云"})),
+    ("docs/参赛材料/视频简介脚本.md", "品牌名", frozenset({"研发云"})),
 )
 
 # ---------------------------------------------------------------------------
@@ -441,6 +481,42 @@ MUST_INCLUDE: frozenset[str] = frozenset(
         # import 那些脚本。已移入 MAINLINE_DELETED，不再是"必须包含"面。
         # 新增（#34）：收编的 CLI 启动器，交付树需要它才能按仓库根载入 .env。
         "scripts/run_cli.py",
+    }
+)
+
+# ---------------------------------------------------------------------------
+# 从 oracle 原样携带进交付树的文件（2026-10-25 新增，D-R3）。
+#
+# 解决的问题：有一类文件**只存在于已发布的交付仓、主线里没有**，重建交付树会让它们
+# 无声消失。参赛材料正是这一类：主线的 参赛材料/ 是未脱敏原文（含真实单号），
+# 而交付仓里的 docs/参赛材料/ 是脱敏版且路径不同（docs/ 前缀）。
+#
+# 为什么不能复用 OVERRIDE_FILES：
+#   1. 它绑定单一 ref（OVERRIDE_REF = fix/pre-share-blockers），那 8 份不在该分支；
+#   2. 它对 no-op override **fail-closed**（源与主树内容相同即报错），而本批 8 份里
+#      有 4 份与主线同名文件内容相同 —— 用 override 会被自己的防冻结守卫拦下。
+#   而"携带"的语义恰恰相反：**不看主线，只看 oracle**，主线有没有同内容都无所谓。
+#
+# 内容源 = CARRIED_REF 指向的树（即上一次已发布的交付树）。取 blob sha 原样携带，
+# 不做任何改写 —— 这些文件**已经在交付仓里存在过**，再改写反而会引入新差异。
+# 缺一个即构建失败（fail-closed）：携带面是"不许丢"，不是"有则带上"。
+# ---------------------------------------------------------------------------
+
+CARRIED_REF = "delivery-oracle-v0.10.13"
+
+CARRIED_FROM_REMOTE: frozenset[str] = frozenset(
+    {
+        # 8 份参赛材料（用户裁定 2026-10-25：保留，不因重建而消失）。
+        # 内容为脱敏版：真实单号 0 命中（主线同名文件有命中，故只能取这一侧）。
+        # 文件名同时随主线 RENAME_DIRS 的约定落入 docs/ 前缀，与已发布路径一致。
+        "docs/参赛材料/AI复盘与产品线复盘结论对比分析报告.md",
+        "docs/参赛材料/参赛材料总清单.md",
+        "docs/参赛材料/参赛陈述文档.md",
+        "docs/参赛材料/批次明细数据_181单_脱敏版.json",
+        "docs/参赛材料/核心代码提交包脱敏清单.md",
+        "docs/参赛材料/演示环境与数据说明.md",
+        "docs/参赛材料/视频提词稿.md",
+        "docs/参赛材料/视频简介脚本.md",
     }
 )
 
@@ -632,8 +708,10 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
 ORACLE_ONLY_ALLOWED: frozenset[str] = frozenset(
     {
         # 2026-10-14 oracle 重基线：旧 4 条（AGENTS.md、review/*、sample_data/cache.db）
-        # 与新 oracle 0cb21b8 两侧皆无。本轮 o_only 实测 1 条（.dev-workflow/config.yml）
-        # 属主线删除 → 归 MAINLINE_DELETED，本面暂空。
+        # 与新 oracle 0cb21b8 两侧皆无。本面暂空。
+        # （.dev-workflow/config.yml 不在此面：它是"oracle 有、主线已删"，归
+        #  MAINLINE_DELETED。2026-10-26 曾因拿错 oracle 指针而误判为"两侧皆无"，
+        #  已恢复，经过见 MAINLINE_DELETED 的注释。）
     }
 )
 
@@ -650,6 +728,16 @@ MAINLINE_DELETED: frozenset[str] = frozenset(
         # 两侧皆无 → 销账。本轮 o_only 实测 1 条：.dev-workflow/config.yml（oracle 有、
         # master 已删——f32b57b 移除早期 dev-workflow 遗留配置，构建排除面不含它），
         # 归 MAINLINE_DELETED。其余以 git diff-tree -r 0cb21b8 f359942 实测差集重登。
+        #
+        # ⚠️ 2026-10-26 更正：本条曾被我误销账一次，已恢复。误判过程值得记下来 ——
+        # 当时核查用的是 `git cat-file -e internal-open-source:.dev-workflow/config.yml`，
+        # 而那一刻 internal-open-source 已被 runbook 第 2 步移到了我自己的产物
+        # `dbfb4a9`（不含本路径），于是"两侧皆无"的结论是**拿错了 oracle**得出的。
+        # 换回真正的基准 dd9e06c 后实测：
+        #   `git ls-tree -r internal-open-source -- .dev-workflow/`
+        #     → 100644 blob 8a5d3c8…  .dev-workflow/config.yml   ← oracle 确实有
+        # 教训：**核账前先确认 oracle 指针指向谁**。这与 ORACLE_PINNED_REF 的引入同源
+        # （见 build_delivery_tree 的注释）：可移动分支当基准会自指，也会骗人。
         ".dev-workflow/config.yml",
     }
 )
