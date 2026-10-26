@@ -691,6 +691,9 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         "tests/knowledge/test_standards_packaging.py",
         "tests/knowledge/test_standards_provenance.py",
         "tests/scripts/test_align_duplicate_conclusions.py",
+        # 2026-10-26（D-R3 携带面）：新增 5 条测试锁，交付树随包取主线新版。
+        # 裁定理据同上——「主线前进、交付清单没跟上」的是 oracle 旧版，取它是缺陷。
+        "tests/scripts/test_delivery_policy_consistency.py",
         "tests/scripts/test_regenerate_improvements.py",
         "tests/scripts/test_sync_xp_gate.py",
         "tests/test_broad_except_hygiene.py",
