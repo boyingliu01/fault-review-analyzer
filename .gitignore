@@ -43,6 +43,13 @@ output/*
 # 间歇性测试泄漏产物：某测试把 MagicMock 的 repr 当路径建目录（元凶未定，
 # 守卫插件三轮全量跑 0 命中未复现；见 output/test-pyramid-audit.md §四.4）
 MagicMock/
+
+# xp-gate 的 bypass 审计日志：钩子每次记录 UI 门禁/等 bypass 时**在工作区根**写一份，
+# 内含本机用户名（user 字段）与被绕过的理由。它不是项目产物、也不该进版本库，
+# 但此前从未被忽略 —— 于是每次 `XP_GATE_SKIP_UI_GATES=1` 的提交之后，工作区都会
+# 多出一个未跟踪文件，得手工 `git clean` 才干净（2026-10-26 交付批次实测）。
+.audit-log.jsonl
+.audit-log-*.jsonl
 *.xlsx
 !data/*.xlsx
 docs/*.pdf
