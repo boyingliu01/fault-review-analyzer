@@ -18,14 +18,21 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import pathlib
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 HOOKS = pathlib.Path.home() / ".config" / "xp-gate" / "hooks"
@@ -43,6 +50,56 @@ requires_hooks = pytest.mark.skipif(
 
 def _text(p: pathlib.Path) -> str:
     return p.read_bytes().decode("utf-8", errors="replace")
+
+
+@contextlib.contextmanager
+def _hook_write_lock() -> Iterator[None]:
+    """跨进程互斥：同一时刻只允许一条用例改写 `~/.config/xp-gate`。
+
+    `pytest-xdist --dist worksteal` 会把同一文件的不同用例拆到**不同进程**，
+    进程内的 `threading.Lock` 拦不住。这里用**操作系统级文件锁**：
+      · POSIX：`fcntl.flock`（xdist worker 都是本机进程，flock 跨进程有效）；
+      · Windows：`msvcrt.locking` 对同一文件描述符加排他锁。
+    锁文件放系统临时目录，不污染仓库；进程崩溃时锁由 OS 自动释放。
+    争用超时设 180s（`--apply` 单次实测量级 < 10s，留足余量）。
+    """
+    lock_path = pathlib.Path(tempfile.gettempdir()) / "xp_gate_hook_contracts.lock"
+    handle = lock_path.open("a+b")
+    deadline = time.monotonic() + 180.0
+    locked = False
+    try:
+        while not locked:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt
+
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.05)
+        yield
+    finally:
+        if locked:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt
+
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        handle.close()
 
 
 def _bash() -> str:
@@ -173,14 +230,31 @@ class TestHooksAreRunnable:
 
 @requires_hooks
 class TestPatchesAreReplayable:
+    """这一组会**写**用户级钩子目录，必须跨进程串行。
+
+    ⚠️ 2026-10-26 实测（xp-gate 0.31.4 升级后的全量跑）：
+    `pytest -n auto --dist worksteal` 下 `test_patch_script_reports_everything_present`
+    偶发红，而单独 `-n 0` 跑必绿。根因不是钩子有问题，是**本组两个用例互相踩**：
+      · `test_apply_is_idempotent` 调 `--apply`，会重写 `~/.config/xp-gate/hooks/*`；
+      · `test_patch_script_reports_everything_present` 调 `--check`，读同一个文件。
+    xdist 把两者分到不同 worker 并行执行时，前者写到一半、后者读到中间态，
+    于是 `--check` 报"缺少 N 处修复"。**假红的方向很坏**：它看起来像"xp-gate
+    升级抹掉了我们的补丁"，实际只是读到了未写完的文件。
+
+    这里**不能**用类内 autouse fixture 或模块级 threading.Lock：`--dist worksteal`
+    把同一文件的不同用例也拆到**不同进程**，进程内锁完全不起作用。必须跨进程互斥，
+    所以用文件锁（`_hook_write_lock`），锁文件落在系统临时目录而非仓库内。
+    """
+
     def test_patch_script_reports_everything_present(self) -> None:
-        result = subprocess.run(  # noqa: S603 - 仓库内固定脚本
-            [sys.executable, str(PATCH_SCRIPT), "--check"],
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=False,
-        )
+        with _hook_write_lock():
+            result = subprocess.run(  # noqa: S603 - 仓库内固定脚本
+                [sys.executable, str(PATCH_SCRIPT), "--check"],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
         assert result.returncode == 0, (
             "钩子上的修复缺失（xp-gate 升级/重装会静默抹掉它们）。\n"
             f"{result.stdout}\n"
@@ -188,16 +262,18 @@ class TestPatchesAreReplayable:
         )
 
     def test_apply_is_idempotent(self) -> None:
-        before = PRE_COMMIT.read_bytes()
-        result = subprocess.run(  # noqa: S603 - 仓库内固定脚本
-            [sys.executable, str(PATCH_SCRIPT), "--apply"],
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=False,
-        )
+        with _hook_write_lock():
+            before = PRE_COMMIT.read_bytes()
+            result = subprocess.run(  # noqa: S603 - 仓库内固定脚本
+                [sys.executable, str(PATCH_SCRIPT), "--apply"],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            after = PRE_COMMIT.read_bytes()
         assert result.returncode == 0, result.stdout + result.stderr
-        assert PRE_COMMIT.read_bytes() == before, "重复 --apply 改变了文件内容，不是幂等的"
+        assert after == before, "重复 --apply 改变了文件内容，不是幂等的"
 
 
 # ---------------------------------------------------------------------------
