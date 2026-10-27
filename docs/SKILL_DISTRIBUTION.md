@@ -8,13 +8,20 @@ Agent 或你自己的其他 Agent 会话），以及回答一个常见疑问：*
 
 ## TL;DR：skill 与程序是解耦的两层
 
-**skill 是纯文档壳，不携带程序。** `skills/fault-review/` 只有两个文件：
+**skill 是纯文档壳，不携带程序。** `skills/fault-review/` 只有三个文件：
 
 ```
 skills/fault-review/
 ├── SKILL.md          # 给 LLM Agent 读的调用契约（何时用、产物是什么）
+├── 安装指南.md        # 给人读：装/卸/验证/排障（**分发时重点交付这一份**）
 └── 使用说明.md        # 给人读的详细手册（安装/凭据/退出码/排障）
 ```
+
+> **2026-10-27 追加 `安装指南.md`**：首次在 5 个 Agent（WorkBuddy/Trae/Qoder/
+> OpenCode/DSH）上做完整装机验证，暴露了两类"文档没说清就会踩"的坑 ——
+> **装到哪个 Python 决定了谁能用**、**卸载是否干净**。这些属安装操作细节，
+> 写进 `SKILL.md` 会被 LLM 当成每次调用前要执行的步骤，故单独成文。
+> 分发时给同事的是这个文件，不是 `SKILL.md`。
 
 没有 `scripts/`、没有二进制、没有 `skill-dependencies.json`。它**故意**不内置脚本，因为
 真正干活的程序是独立的 Python 包：
