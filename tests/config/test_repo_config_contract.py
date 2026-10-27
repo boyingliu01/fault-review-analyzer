@@ -71,7 +71,13 @@ class TestRepoConfigContract:
 
         # 断言的是 config.yaml 里写死、且与 pydantic 默认值**不同**的项：
         # 只有这种差异才能区分"读到文件了"和"读到了个寂寞"。
-        assert config.llm.model == "local-deepseek-v4-flash"  # 默认 "gpt-4"
+        #
+        # ⚠️ llm.model 已从这条抽查里**移出**：2026-10-27 把 config.yaml 与
+        # pydantic 默认值都改成 local-qwen3.8-27b 后，二者相同 ⇒ 断言它无法再
+        # 区分"读到文件"与"用了默认值"，留着会变成一条永真的假测试。
+        # 改由下面两项承担同一个证明义务（均为实测确认与默认值不同者）：
+        assert config.llm.base_url == "https://lab.iwhalecloud.com/gpt-proxy"  # 默认 ""
+        assert config.embedding.provider == "whalecloud"  # 默认 "local"
         assert config.llm.temperature == 0.1  # 默认曾写 0.2
         assert config.clustering.min_cluster_size == 2  # 默认 5
         assert config.clustering.min_samples == 1  # 默认 3
