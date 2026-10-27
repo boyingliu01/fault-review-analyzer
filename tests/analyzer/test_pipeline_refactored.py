@@ -286,6 +286,89 @@ class TestAnalysisPipelineRefactored:
         assert result.degradations == []
         mock_generate_labels.assert_not_called()
 
+    @pytest.mark.asyncio
+    @patch("src.analyzer.pipeline.AnalysisPipeline._analyze_root_cause_deep")
+    @patch("src.analyzer.pipeline.AnalysisPipeline._analyze_root_cause")
+    async def test_empty_root_causes_register_degradation(
+        self,
+        mock_root_cause,
+        mock_deep,
+        config_manager,
+        sample_task_info,
+    ):
+        """根因为空必须登记降级——与空标签同构的**产物静默残缺**（2026-10-27 实测）。
+
+        现场（3 模型 × 6 单号端到端对比）：`12034581`(local-deepseek-v4-flash)
+        与 `12049314`(local-qwen3.8-flash) 都出现 `root_causes` 为空，而
+        `stage_status["analysis"]` 仍是 `success`、`degradations` 仍是空。
+
+        根因：`RootCauseGenerator._analyze_with_retry` 重试 2 次仍拿不到根因时
+        **不抛异常**、静默返回空结果；`_run_root_cause_chain` 原先只做赋值。
+        """
+        mock_root_cause.return_value = []
+        mock_deep.return_value = {}
+        pipeline = AnalysisPipeline(
+            config_manager, PipelineConfig(use_llm=True, analyze_root_cause=True)
+        )
+        result = PipelineResult(task_id=12345)
+
+        await pipeline._run_root_cause_chain(
+            sample_task_info.model_dump(), MagicMock(), result, "", None
+        )
+
+        assert result.root_causes == []
+        steps = [n.step for n in result.degradations]
+        assert "analysis.root_cause" in steps, (
+            f"根因为空却没登记降级 —— 产物会静默残缺；实际 steps={steps}"
+        )
+
+    @pytest.mark.asyncio
+    @patch("src.analyzer.pipeline.AnalysisPipeline._analyze_root_cause_deep")
+    @patch("src.analyzer.pipeline.AnalysisPipeline._analyze_root_cause")
+    async def test_non_empty_root_causes_register_no_degradation(
+        self,
+        mock_root_cause,
+        mock_deep,
+        config_manager,
+        sample_task_info,
+        sample_root_causes,
+    ):
+        """有根因时不得凭空登记降级。"""
+        mock_root_cause.return_value = sample_root_causes
+        mock_deep.return_value = {}
+        pipeline = AnalysisPipeline(
+            config_manager, PipelineConfig(use_llm=True, analyze_root_cause=True)
+        )
+        result = PipelineResult(task_id=12345)
+
+        await pipeline._run_root_cause_chain(
+            sample_task_info.model_dump(), MagicMock(), result, "", None
+        )
+
+        assert result.root_causes == sample_root_causes
+        assert [n.step for n in result.degradations] == []
+
+    @pytest.mark.asyncio
+    @patch("src.analyzer.pipeline.AnalysisPipeline._analyze_root_cause_deep")
+    @patch("src.analyzer.pipeline.AnalysisPipeline._analyze_root_cause")
+    async def test_root_cause_disabled_registers_no_degradation(
+        self, mock_root_cause, mock_deep, config_manager, sample_task_info
+    ):
+        """显式关掉根因分析时不算缺口（用户的选择，不是执行失败）。"""
+        mock_deep.return_value = {}
+        pipeline = AnalysisPipeline(
+            config_manager, PipelineConfig(use_llm=True, analyze_root_cause=False)
+        )
+        result = PipelineResult(task_id=12345)
+
+        await pipeline._run_root_cause_chain(
+            sample_task_info.model_dump(), MagicMock(), result, "", None
+        )
+
+        assert result.root_causes is None
+        assert [n.step for n in result.degradations] == []
+        mock_root_cause.assert_not_called()
+
     def test_check_and_generate_report_no_rules_no_report(self, config_manager, sample_task_info):
         """Test _check_and_generate_report with both checks disabled."""
         pipeline_config = PipelineConfig(check_rules=False, generate_report=False)
