@@ -219,6 +219,73 @@ class TestAnalysisPipelineRefactored:
         mock_root_cause.assert_called_once()
         mock_deep_root_cause.assert_called_once()
 
+    @pytest.mark.asyncio
+    @patch("src.analyzer.pipeline.AnalysisPipeline._generate_labels")
+    async def test_empty_labels_register_degradation(
+        self, mock_generate_labels, config_manager, sample_task_info
+    ):
+        """标签为空必须登记降级——2026-10-27 实测到的**产物静默残缺**。
+
+        现场：同一单号（12034581）连跑三次，标签数分别是 6 / 3 / 0，而三次产物
+        的 `stage_status["analysis"]` **全是 `success`**、`degradations` 全为空。
+
+        根因：`analysis` 阶段的 degraded/success 判定通道是"该阶段边界内是否
+        新增 degradations"，而 `_run_labeling` 原先只是 `result.labels = ...`。
+        `LabelGenerator._parse_failure` 在 LLM 返回空/格式坏时**不抛异常**、
+        返回 `labels=[]`，于是什么都没登记 ⇒ 阶段标 success。
+
+        危害：复盘会前拿到的材料看起来完整，实际标签是空的。空结果必须留下痕迹。
+        """
+        mock_generate_labels.return_value = []
+        pipeline = AnalysisPipeline(
+            config_manager, PipelineConfig(use_llm=True, generate_labels=True)
+        )
+        result = PipelineResult(task_id=12345)
+
+        await pipeline._run_labeling(sample_task_info.model_dump(), MagicMock(), result)
+
+        assert result.labels == []
+        assert len(result.degradations) == 1, (
+            "标签为空却没登记降级 —— 产物会静默残缺（阶段仍标 success）"
+        )
+        note = result.degradations[0]
+        assert note.step == "analysis.labeling"
+        assert "标签" in note.reason
+
+    @pytest.mark.asyncio
+    @patch("src.analyzer.pipeline.AnalysisPipeline._generate_labels")
+    async def test_non_empty_labels_register_no_degradation(
+        self, mock_generate_labels, config_manager, sample_task_info, sample_labels
+    ):
+        """有标签时不得凭空登记降级（否则每次复盘都挂一条无意义的缺口）。"""
+        mock_generate_labels.return_value = sample_labels
+        pipeline = AnalysisPipeline(
+            config_manager, PipelineConfig(use_llm=True, generate_labels=True)
+        )
+        result = PipelineResult(task_id=12345)
+
+        await pipeline._run_labeling(sample_task_info.model_dump(), MagicMock(), result)
+
+        assert result.labels == sample_labels
+        assert result.degradations == []
+
+    @pytest.mark.asyncio
+    @patch("src.analyzer.pipeline.AnalysisPipeline._generate_labels")
+    async def test_labeling_disabled_registers_no_degradation(
+        self, mock_generate_labels, config_manager, sample_task_info
+    ):
+        """显式关掉标签生成时不算缺口——那是用户的选择，不是执行失败。"""
+        pipeline = AnalysisPipeline(
+            config_manager, PipelineConfig(use_llm=True, generate_labels=False)
+        )
+        result = PipelineResult(task_id=12345)
+
+        await pipeline._run_labeling(sample_task_info.model_dump(), MagicMock(), result)
+
+        assert result.labels is None
+        assert result.degradations == []
+        mock_generate_labels.assert_not_called()
+
     def test_check_and_generate_report_no_rules_no_report(self, config_manager, sample_task_info):
         """Test _check_and_generate_report with both checks disabled."""
         pipeline_config = PipelineConfig(check_rules=False, generate_report=False)

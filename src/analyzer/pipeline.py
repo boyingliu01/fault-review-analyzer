@@ -1154,10 +1154,30 @@ class AnalysisPipeline:
     async def _run_labeling(
         self, task_dict: dict[str, Any], preprocessed: ProcessedTask, result: PipelineResult
     ) -> None:
-        """标签生成（可配置开关）。"""
+        """标签生成（可配置开关）。
+
+        **标签为空必须登记降级**（2026-10-27 实测缺陷）：`analysis` 阶段的
+        degraded/success 判定通道是"该阶段边界内是否新增 degradations"，
+        而这里原先只是 `result.labels = ...` —— LLM 偶发返回空标签/解析失败时
+        （`LabelGenerator` 的 `_parse_failure` 会返回 `labels=[]` 且**不抛异常**），
+        什么都没登记 ⇒ 阶段标 success、`degradations` 为空 ⇒ 产物看起来一切正常，
+        实际标签是空的。同一单号连跑三次得到 6/3/0 个标签，而三次都报 success。
+
+        产物静默残缺比报错更危险：复盘会前拿到的材料看起来完整，实际少了标签。
+        所以空标签一律登记缺口，让 `analysis` 落到 degraded、让 `degradations`
+        写明"本次没有标签"，与 sql_evidence / 代码变更等通道同一口径。
+        """
         if not self._pipeline_config.generate_labels:
             return
         result.labels = await self._generate_labels(task_dict, preprocessed)
+        if not result.labels:
+            result.degradations.append(
+                DegradationNote(
+                    step="analysis.labeling",
+                    reason="LLM 标签生成未产出任何标签（响应为空或格式无法解析）",
+                    impact="智能标签缺失，故障归因需人工补充",
+                )
+            )
 
     async def _run_root_cause_chain(
         self,
