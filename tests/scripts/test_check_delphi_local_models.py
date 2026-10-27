@@ -114,7 +114,12 @@ class TestLocalModelsPass:
 
 
 class TestOverseasModelsBlock:
-    """非本地模型必须判红——这是本检查存在的**全部理由**。"""
+    """海外贵模型族必须判红——这是本检查存在的**全部理由**。
+
+    ⚠️ 2026-10-27 用户裁定把席位从"固定本地"改成"固定云端"，判据相应从
+    "禁止一切非本地"改成"**禁止海外贵模型族**、放行国内 `s-*` 云端与本地 `local-*`"。
+    下面这些用例抓的始终是 2026-10-03 那次打穿配额的那一类，不受口径变更影响。
+    """
 
     def test_accident_config_is_blocked(self, checker: Any, tmp_path: Path) -> None:
         """复现 2026-10-03 真实事故配置：Claude Opus + GPT-5.5。"""
@@ -132,17 +137,19 @@ class TestOverseasModelsBlock:
         assert "b-claude-4.8-opus" in report, "报告要点名肇事模型"
         assert "gpt-5.5" in report
 
-    def test_cloud_pro_with_local_siblings_still_blocks(self, checker: Any, tmp_path: Path) -> None:
-        """两个本地 + 一个云端 pro：**不能**因为"多数是本地"就放行。
+    def test_cloud_pro_with_allowed_siblings_still_blocks(
+        self, checker: Any, tmp_path: Path
+    ) -> None:
+        """两个合法 + 一个 `g-` 云端 pro：**不能**因为"多数合法"就放行。
 
         `g-deepseek-v4-pro` 是最容易被误认为"反正也是 deepseek"的一个——
-        它没有 `local-` 前缀，走的是云端计费。
+        它既不是 `s-`（国内标准云端档）也不是 `local-`，属未知命名形态 ⇒ default deny。
         """
         cfg = _write_profile_config(
             tmp_path / ".delphi-config.json",
             {
-                "architecture": "local-qwen3.8-flash",
-                "technical": "local-deepseek-v4-flash",
+                "architecture": "s-deepseek-v4-flash",
+                "technical": "s-qwen3.8-flash",
                 "feasibility": "g-deepseek-v4-pro",
             },
         )
@@ -160,9 +167,10 @@ class TestOverseasModelsBlock:
             "b-claude-5-fable",
             "gemini-3.1-pro",
             "grok-4.7",
-            "g-deepseek-v4-pro",  # 云端 pro，无 local- 前缀
+            "o3-mini",
+            "g-deepseek-v4-pro",  # 云端 pro，但不在 s- 允许带内
             "g-qwen3.7-plus",
-            "doubao-seed-2.0-pro",
+            "doubao-seed-2.0-pro",  # 前缀不在允许带内 ⇒ default deny
         ],
     )
     def test_known_expensive_families_blocked(
@@ -170,14 +178,47 @@ class TestOverseasModelsBlock:
     ) -> None:
         """逐族锁：含黑名单抓不到的 `gpt-6-astra` / `b-claude-5-fable`。
 
-        这两条正是"为什么必须白名单而不是黑名单"的证据——它们的名字里
-        没有 `gpt-4`/`gpt-5`，黑名单会漏。白名单（default deny）能抓到。
+        这两条正是"为什么还必须保留允许带"的证据——它们的名字里
+        没有 `gpt-4`/`gpt-5`，纯命名形态判断之外要有族正则兜住。
         """
         cfg = _write_profile_config(
             tmp_path / ".delphi-config.json", {**LOCAL_THREE, "technical": model}
         )
         ok, _lines = checker.check_config(cfg)
         assert ok is False, f"{model} 必须判红"
+
+    @pytest.mark.parametrize(
+        "model",
+        [
+            "s-deepseek-v4-flash",
+            "s-qwen3.8-flash",
+            "s-qwen3.8-27b",
+            "local-deepseek-v4-flash",
+            "local-qwen3.8-27b",
+        ],
+    )
+    def test_domestic_cloud_and_local_both_allowed(
+        self, checker: Any, tmp_path: Path, model: str
+    ) -> None:
+        """2026-10-27 口径：国内 `s-*` 云端与 `local-*` 都放行。
+
+        这条锁住"用户裁定固定云端"这件事真的生效了——否则脚本会继续把所有
+        `s-*` 判红，而用户明确要求用它们。
+        """
+        cfg = _write_profile_config(
+            tmp_path / ".delphi-config.json", {**LOCAL_THREE, "technical": model}
+        )
+        ok, lines = checker.check_config(cfg)
+        assert ok is True, f"{model} 应放行：\n" + "\n".join(lines)
+
+    def test_overseas_is_checked_before_allow_band(self, checker: Any, tmp_path: Path) -> None:
+        """海外判定优先于允许带判定 —— 报错理由必须点出成本风险，不能是含糊的"未知形态"。
+
+        构造一个同时"看起来像 s- 前缀、又命中海外族正则"的值来验证顺序；
+        现实中不会出现，但它锁住 `_is_allowed` 里两道判断的先后关系。
+        """
+        assert checker._is_overseas("s-claude-proxy") is True
+        assert checker._is_allowed("s-claude-proxy") is False
 
     def test_malformed_json_blocks(self, checker: Any, tmp_path: Path) -> None:
         """解析不了 ⇒ 无法证明安全 ⇒ fail-closed（不给"读不动就跳过"的口子）。"""
@@ -194,19 +235,30 @@ class TestOverseasModelsBlock:
         assert ok is False
 
 
-class TestGlobalConfigIsLocal:
-    """全局配置必须是本地的——这条锁住"本批修复没被回退"。
+class TestGlobalConfigIsAllowed:
+    """全局配置必须全在允许带内——这条锁住"本批修复没被回退"。
 
     2026-10-16 起 Delphi 配置的**唯一事实源**是全局那一份
     （`~/.config/xp-gate/.delphi-config.json`）；子目录副本已按用户要求清理。
+    2026-10-27 用户裁定席位固定用云端，故断言从"全为本地"改为"全在允许带内"。
     """
 
-    def test_global_delphi_config_all_local(self, checker: Any) -> None:
+    def test_global_delphi_config_all_allowed(self, checker: Any) -> None:
         cfg = checker.GLOBAL_CONFIG
         if not cfg.exists():
             pytest.skip("本机无全局 .delphi-config.json（属本机文件，未纳入版本库）")
         ok, lines = checker.check_config(cfg)
-        assert ok is True, "全局 Delphi 席位必须全为本地模型：\n" + "\n".join(lines)
+        assert ok is True, "全局 Delphi 席位必须全在允许带内：\n" + "\n".join(lines)
+
+    def test_global_seats_are_distinct(self, checker: Any) -> None:
+        """三个席位必须互异 —— 实测网关对同模型同请求会返回同答案（Gate MW 的不变量）。"""
+        cfg = checker.GLOBAL_CONFIG
+        if not cfg.exists():
+            pytest.skip("本机无全局 .delphi-config.json")
+        raw = json.loads(cfg.read_text(encoding="utf-8"))
+        _shape, seats = checker._pick_seats(raw)
+        models = [m for _s, m in seats]
+        assert len(models) == len(set(models)), f"席位模型重复：{models}"
 
     def test_repo_root_should_not_have_local_config(self, checker: Any) -> None:
         """仓库根的 `.delphi-config.json` 不应存在（用户口径：子目录不该有配置）。

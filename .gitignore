@@ -135,3 +135,6 @@ review/*.png
 .verify-tmp/
 .workbuddy/
 uv.lock
+
+# archlint 的本地分析缓存（跑 gate-arch 就会变，属机器产物，不该进版本库）
+.archlint-cache/

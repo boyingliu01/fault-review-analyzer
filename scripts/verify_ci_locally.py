@@ -148,7 +148,7 @@ def build_steps(*, quick: bool, with_gitleaks: bool) -> list[Step]:
     steps.append(
         Step(
             "lint",
-            "Delphi 席位模型守卫（本地模型白名单）",
+            "Delphi 席位模型守卫（禁止海外贵模型）",
             [
                 _py(),
                 "-m",

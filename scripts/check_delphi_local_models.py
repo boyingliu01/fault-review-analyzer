@@ -1,5 +1,16 @@
 #!/usr/bin/env python3
-"""在提交/推送前检查 `.delphi-config.json` 的席位模型是否为**本地**模型（fail-closed）。
+"""在提交/推送前检查 `.delphi-config.json` 的席位模型是否落在**允许带**内（fail-closed）。
+
+⚠️ 判据在 2026-10-27 反转过一次，改之前先读这段
+==================================================
+
+本脚本原名 `check_delphi_local_models.py`、判据是"席位必须全是本地模型"。那个口径
+来自用户 2026-10-16 的硬要求"固定本地 + 免费"。**2026-10-27 用户裁定改为固定云端**：
+"本地模型有时不稳定，已经发生两次，所以后续都固定使用云端模型"。于是我方的取舍从
+"禁止一切非本地"变成"**禁止海外贵模型族**，放行国内 `s-` 云端与本地"。
+
+保留原文件名是为了不打断 `githooks/` 与 CI 里的调用（改名会让闸门静默失效 ——
+那正是本仓反复踩过的"门禁看着在跑，其实没跑"）。名字里的 `local` 现在是历史遗留。
 
 为什么需要这个检查
 ==================
@@ -17,18 +28,17 @@ feasibility 席位是 `gpt-5.5`。当日配额（100 元/天）被迅速打穿�
 DSH 侧的白名单只约束 **DSH 自己的 agent 调用**，对 Delphi 这条直连路径**无效**。
 两条路必须各管各的，本脚本补的就是 Delphi 这一侧缺失的那道闸。
 
-判据（default deny）
-====================
+判据（default deny，2026-10-27 起）
+===================================
 
 一个席位**通过**当且仅当它的 `model` 值满足：
 
-1. 匹配 `^local[-/]` 或 `^LOCAL/`（大小写不敏感）；**或**
-2. 在显式允许清单 `ALLOWED_LOCAL_MODELS` 中。
+1. 不在**海外贵模型族**黑名单内（`b-claude-*` / `gpt-*` / `gemini-*` / `grok-*` 等）；**且**
+2. 在**允许带**内 —— 国内云端（`^s-`）或本地（`^local[-/]` 或 `ALLOWED_LOCAL_MODELS`）。
 
-其余一律判红。**为什么用白名单而不是黑名单**：2026-10-16 实测该网关已有
-`gpt-6-astra` / `b-claude-5-fable` 等**不含** `gpt-4`/`gpt-5` 字样的新贵模型，
-黑名单会漏；白名单的失败形态是"不认识就拒绝"，方向正确（不可逆的配额损失
-宁可误拒也不能漏放）。
+**为什么仍然用允许带而不是纯黑名单**：2026-10-16 实测该网关有 `gpt-6-astra` /
+`b-claude-5-fable` 这类**不含** `gpt-4`/`gpt-5` 字样的新贵模型，纯黑名单会漏；
+允许带的失败形态是"不认识就拒绝"，方向正确（不可逆的配额损失宁可误拒也不能漏放）。
 
 两种配置形状都支持
 ==================
@@ -97,15 +107,43 @@ ALLOWED_LOCAL_MODELS = frozenset(
 #: 本地模型命名形态：`local-xxx` / `local/xxx` / `LOCAL/xxx`。
 _LOCAL_RE = re.compile(r"^(local[-/])", re.IGNORECASE)
 
+#: 国内云端模型命名形态：`s-xxx`（2026-10-27 用户裁定固定云端后新增）。
+#: 实测在用的三个：`s-deepseek-v4-flash` / `s-qwen3.8-flash` / `s-qwen3.8-27b`。
+_CLOUD_DOMESTIC_RE = re.compile(r"^s-", re.IGNORECASE)
+
+#: 海外贵模型族。**永远禁止**，不论用户对"本地 vs 云端"的口径怎么变 ——
+#: 这几个是 2026-10-03 打穿配额的直接元凶，且单价与国内 `s-` 系列差一个量级。
+#: 用正则族而不是穷举：网关持续上架新旗舰（`gpt-6-astra`、`b-claude-5-fable`）。
+_OVERSEAS_DENY_RE = re.compile(
+    r"claude|opus|sonnet|haiku|gpt-|gemini|grok|o1|o3|o4",
+    re.IGNORECASE,
+)
+
 #: 三个必需席位。
 SEATS = ("architecture", "technical", "feasibility")
 
 
-def _is_local(model: str) -> bool:
-    """`model` 是否属于本地模型面（白名单 + 命名形态）。"""
+def _is_overseas(model: str) -> bool:
+    """是否属于永远禁止的海外贵模型族。"""
+    return bool(_OVERSEAS_DENY_RE.search(model))
+
+
+def _is_allowed(model: str) -> bool:
+    """`model` 是否落在允许带内（国内云端或本地），且不属于海外贵模型族。
+
+    ⚠️ 两道判断**顺序不能反**：先判海外黑名单。否则像 `b-claude-4.8-opus` 这种
+    既不含 `s-` 也不含 `local-` 的值会走到"不认识就拒绝"，虽然结果也是拒绝，
+    但报错理由会变成含糊的"未知命名形态"，掩盖真正的成本风险。
+    """
+    if _is_overseas(model):
+        return False
     if model in ALLOWED_LOCAL_MODELS:
         return True
-    return bool(_LOCAL_RE.match(model))
+    return bool(_LOCAL_RE.match(model) or _CLOUD_DOMESTIC_RE.match(model))
+
+
+#: 兼容旧名（githooks / 测试里可能直接引用）。语义已从"是本地模型"变成"在允许带内"。
+_is_local = _is_allowed
 
 
 def _active_profile_block(raw: dict) -> dict | None:
@@ -225,12 +263,13 @@ _SHAPE_FAIL_NOTE = "   （注：即使席位模型全是本地，这种配置也
 
 _NON_LOCAL_NOTE = [
     "",
-    "   非本地模型会走网关的云端计费（2026-10-03 曾因 Claude Opus + GPT-5.5",
-    "   打穿 100 元/天配额，导致全平台无模型可用）。",
-    "   改为本地模型后重试，例如：",
-    "     architecture -> local-qwen3.8-flash",
-    "     technical    -> local-deepseek-v4-flash",
-    "     feasibility  -> local-qwen3.8-27b",
+    "   席位必须落在允许带内（国内云端 `s-*` 或本地 `local-*`），且不得属于海外贵模型族。",
+    "   2026-10-03 曾因 b-claude-4.8-opus + gpt-5.5 跑 78 次调用打穿 100 元/天配额，",
+    "   导致全平台无模型可用。国内 `s-` 系列单价低得多，但**不是免费**，长评审仍要留意次数。",
+    "   可用的国内云端模型例：",
+    "     architecture -> s-deepseek-v4-flash",
+    "     technical    -> s-qwen3.8-flash",
+    "     feasibility  -> s-qwen3.8-27b",
 ]
 
 
@@ -260,7 +299,7 @@ def _seat_lines(seats: list[tuple[str, str]]) -> list[str]:
 
 
 def _offender_lines(offenders: list[tuple[str, str]]) -> list[str]:
-    lines = ["", f"❌ 有 {len(offenders)} 个席位指向非本地模型："]
+    lines = ["", f"❌ 有 {len(offenders)} 个席位指向不在允许带内："]
     lines += [f"     · {s} -> {m}{_cost_hint(m)}" for s, m in offenders]
     return lines + _NON_LOCAL_NOTE
 
@@ -291,7 +330,7 @@ def _render_seats(path: Path, shape: str, seats: list[tuple[str, str]]) -> tuple
     offenders = [(s, m) for s, m in seats if not _is_local(m)]
     if offenders:
         return False, lines + _offender_lines(offenders)
-    lines.append(f"✅ {len(seats)} 个席位全部为本地模型")
+    lines.append(f"✅ {len(seats)} 个席位全部在允许带内")
     return True, lines
 
 
@@ -358,7 +397,7 @@ def _check_paths(paths: list[Path]) -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="检查 Delphi 席位模型是否全为本地模型（fail-closed）。",
+        description="检查 Delphi 席位模型是否全在允许带内（fail-closed）。",
     )
     parser.add_argument(
         "--config",
@@ -374,9 +413,9 @@ def main(argv: list[str] | None = None) -> int:
 
     print()
     if all_ok:
-        print("✅ PASSED - Delphi 席位模型检查（全部本地）")
+        print("✅ PASSED - Delphi 席位模型检查（全部在允许带内）")
         return 0
-    print("❌ BLOCKED - Delphi 席位模型检查（存在非本地模型）")
+    print("❌ BLOCKED - Delphi 席位模型检查（存在禁止的模型）")
     return 1
 
 
