@@ -1187,7 +1187,17 @@ class AnalysisPipeline:
         introduce_diff: str,
         incident_context: dict[str, Any] | None,
     ) -> None:
-        """普通根因 → 深度根因（两条链各自可配开关，深度链依赖普通链的结论）。"""
+        """普通根因 → 深度根因（两条链各自可配开关，深度链依赖普通链的结论）。
+
+        **根因为空必须登记降级**（与 `_run_labeling` 同一缺陷形态，2026-10-27
+        端到端对比时实测到）：`RootCauseGenerator._analyze_with_retry` 重试 2 次后
+        仍拿不到 root_causes 时**不抛异常**，静默返回空结果；这里原先只做
+        `result.root_causes = ...`，什么都没登记 ⇒ `analysis` 标 success、
+        degradations 为空 ⇒ 产物看起来正常，实际一条根因都没有。
+
+        实测现场（3 模型 × 6 单号端到端）：`12034581`(deepseek) 与
+        `12049314`(qwen3.8-flash) 都出现根因=0 而 stage_status.analysis=success。
+        """
         if self._pipeline_config.analyze_root_cause:
             result.root_causes = await self._analyze_root_cause(
                 task_dict,
@@ -1195,6 +1205,14 @@ class AnalysisPipeline:
                 introduce_task_diff=introduce_diff,
                 incident_context=incident_context,
             )
+            if not result.root_causes:
+                result.degradations.append(
+                    DegradationNote(
+                        step="analysis.root_cause",
+                        reason="LLM 根因分析未产出任何根因（响应为空或格式无法解析，已重试仍失败）",
+                        impact="根因结论缺失，复盘需人工补充",
+                    )
+                )
         await self._run_deep_root_cause(task_dict, result, introduce_diff, incident_context)
 
     async def _run_deep_root_cause(
