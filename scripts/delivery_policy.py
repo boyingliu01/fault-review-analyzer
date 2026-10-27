@@ -547,6 +547,34 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         # 旧 39 条相对 38937d0 登记，但当前 oracle 树是 0cb21b8，两侧皆无 → 销账。
         # 本面重登为实测差集（git diff-tree -r 0cb21b8 f359942，30 条，与 verify diff 一致）。
         # 裁定沿用：T' 随包取主线新版（master@5342aec），敏感面由构建器残扫兜底。
+        # ---- 2026-10-27 技术债清理：测试代码 CCN 重构（17 条） ----
+        # 起因：修好 CCN 看板（它曾因 `-C 5` 不产生 Warnings 区块而恒报 0）后，全仓实测
+        # 38 个 CCN > 5 的函数，全部位于 tests/（生产代码 0 个）。按 xp-gate Gate 3 的
+        # ≤5 要求，把这 38 个重构降到阈值内（把条件链/循环内多分支/推导式 if 移进有名字
+        # 的辅助函数），**断言与期望值一字未改**，改动前后同为 2898 passed / 3 skipped。
+        # 下列 17 条即重构过的测试文件，故 T' 相对 oracle(dd9e06c) blob 不等。
+        # 裁定：T' 取主线新版（重构后的版本显然优于旧版）。
+        # 敏感面已实测：这 17 个文件在 T' 里 `iwhalecloud|whalecloud|浩鲸|研发云|git-nj`
+        # 零命中（2026-10-27 逐个 `git cat-file -p <tree>:<path>` 验证），非脱敏遗漏。
+        # 另注：`tests/integration/test_sprint_gate.py` 也重构过，但它本就在下方清单内，
+        # 不重复登记（frozenset 重复无意义，且会让"计数现算"失真）。
+        "tests/analysis/test_violation_detector.py",
+        "tests/analyzer/test_pipeline_delegation.py",
+        "tests/api/test_file_parsers.py",
+        "tests/api/test_job_runner.py",
+        "tests/api/test_route_shadowing.py",
+        "tests/config/test_validator_silence.py",
+        "tests/e2e/pipeline/test_business_rules.py",
+        "tests/e2e/run_e2e_tests.py",
+        "tests/feedback/test_recurrence_order_invariance.py",
+        "tests/knowledge/test_standards_data_contract.py",
+        "tests/rules/test_security001_regression.py",
+        "tests/scripts/test_run_e2e_tests.py",
+        "tests/test_api_client.py",
+        "tests/test_exceptions.py",
+        "tests/test_scripts_type_scope.py",
+        "tests/test_tdd_gap_coverage.py",
+        "tests/utils/test_logger.py",
         ".env.example",
         ".secrets.baseline",
         "README.md",
