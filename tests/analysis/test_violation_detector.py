@@ -6,6 +6,15 @@ from src.analysis.violation_detector import ViolationDetector
 from src.core.models import ViolationDetection
 
 
+def _details_of_rule(rule_details, rule_id):
+    """按 rule_id 过滤 rule_details（helper 只为让多规则用例读起来是断言而非推导式）。
+
+    原实现是带 `if` 的列表推导式，与同一用例里另外两条断言混在一起时，
+    判读成本高于被测规则本身；抽出来后"取某条规则的详情"变成有名字的动作。
+    """
+    return [d for d in rule_details if d["rule_id"] == rule_id]
+
+
 class TestViolationDetector:
     """违规检测器测试套件"""
 
@@ -186,7 +195,7 @@ class TestViolationDetectorRuleDetails:
         assert result.is_violation is True
         labels = [d["rule_label"] for d in result.rule_details]
         assert sorted(labels) == sorted(result.violated_rules)
-        sec = [d for d in result.rule_details if d["rule_id"] == "SEC-J00033"]
+        sec = _details_of_rule(result.rule_details, "SEC-J00033")
         assert sec and sec[0]["description"] == "日志中输出敏感信息（SEC-J00033）"
         assert any("password" in line for line in sec[0]["evidence"])
 

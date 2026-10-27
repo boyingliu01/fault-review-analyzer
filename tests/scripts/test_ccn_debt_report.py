@@ -189,6 +189,32 @@ class TestScopeIsGitTrackedFilesOnly:
         assert report._tracked_py(["scripts/__no_such_file__.py"]) == []
 
 
+class TestArchivedSprintScriptsAreExcludedFromTheDefaultFace:
+    """xp-gate 的 sprint 归档目录不计入技术债口径。
+
+    `.sprint-state/verify_batch.py` 与 `.sprint-history/sprint-*/verify_batch.py` 是
+    某一次 sprint 的**一次性验证脚本**，被 `phase-outputs/*.md` 与
+    `verification-events.jsonl` 逐条引用作为验收取证。它们 `main` 的 CCN 是 11，
+    但删不得改不得（改了就断了溯源）。所以口径上排除，并在这里锁住，
+    防止哪天悄悄漏回默认扫描面、把"债务 0"这个数字污染成 2。
+    """
+
+    def test_default_targets_do_not_include_archive_dirs(self):
+        default = report._build_parser().get_default("target")
+        assert default == ["scripts", "src"], f"默认扫描面被改了：{default}"
+
+    def test_archive_dirs_are_not_in_default_face(self):
+        for target in report._build_parser().get_default("target"):
+            assert not target.startswith(".sprint-"), f"{target} 不该进默认扫描面"
+
+    def test_archive_files_are_still_tracked_so_exclusion_is_deliberate(self):
+        """排除的是"统计口径"，不是"文件不存在" —— 这两个文件仍然在库里。"""
+        tracked = report._git_ls_files([".sprint-state", ".sprint-history"]) or []
+        assert any("verify_batch.py" in f for f in tracked), (
+            "归档脚本已不在库里，那条排除说明可以销账了（不是缺陷，但注释该更新）"
+        )
+
+
 def _run(args: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(SCRIPT), *args],

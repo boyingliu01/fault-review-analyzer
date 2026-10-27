@@ -55,6 +55,27 @@ def _pair(cmd: list[str], flag: str) -> str | None:
     return None
 
 
+def _collect_only_cmd(cmd: list[str]) -> list[str]:
+    """把命令改成 `--collect-only -q` 形式（只为量收集数，不执行用例）。
+
+    `-v` 必须剔掉：pytest 的 verbosity = (-v 次数) - (-q 次数)，留着它就是 0，
+    `--collect-only` 会输出 `<Function ...>` 树而非一行一条 nodeid，判据就没法解析。
+    """
+    kept = [tok for tok in cmd if tok != "-v"]
+    # 前 3 个 token 是 [python, "-m", "pytest"]；插在它们之后 = pytest 自己的参数位。
+    return kept[:3] + ["--collect-only", "-q"] + kept[3:]
+
+
+def _node_ids(stdout: str) -> list[str]:
+    """从 `--collect-only -q` 输出里取出 nodeid 行（含 `::` 的那些）。"""
+    return [line for line in stdout.splitlines() if "::" in line]
+
+
+def _has_path_fragment(lines: list[str], fragment: str) -> bool:
+    """是否有任一行（统一成 `/` 分隔后）含该路径片段。"""
+    return any(fragment in line.replace("\\", "/") for line in lines)
+
+
 class TestAddoptsReset:
     """M2：四支都必须自己就是命令的完整事实源。"""
 
@@ -137,10 +158,7 @@ class TestCollectCountIsReal:
 
     # @test #53
     def test_ui_branch_collects_ui_tests(self):
-        # `-v` 必须剔掉：pytest 的 verbosity = (-v 次数) - (-q 次数)，留着它就是 0，
-        # `--collect-only` 会输出 `<Function ...>` 树而非一行一条 nodeid，判据就没法解析。
-        cmd = [tok for tok in MODULE.build_cmd(_args(ui=True)) if tok != "-v"]
-        cmd = cmd[:3] + ["--collect-only", "-q"] + cmd[3:]
+        cmd = _collect_only_cmd(MODULE.build_cmd(_args(ui=True)))
         result = subprocess.run(
             cmd,
             cwd=REPO_ROOT,
@@ -149,8 +167,8 @@ class TestCollectCountIsReal:
             encoding="utf-8",
             errors="replace",
         )
-        collected = [line for line in result.stdout.splitlines() if "::" in line]
+        collected = _node_ids(result.stdout)
         assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
         assert collected, f"UI 支收集 0 条：{result.stdout[-2000:]}"
-        assert any("e2e/ui" in line.replace("\\", "/") for line in collected), collected[:5]
-        assert not any("e2e/cli" in line.replace("\\", "/") for line in collected), collected[:5]
+        assert _has_path_fragment(collected, "e2e/ui"), collected[:5]
+        assert not _has_path_fragment(collected, "e2e/cli"), collected[:5]

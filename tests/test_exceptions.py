@@ -35,6 +35,27 @@ DELETED_CLASSES = (
 )
 
 
+def _is_public_exception_class(obj: object) -> bool:
+    """判定 obj 是否为"对外可见的异常类"（类型 + Exception 子类 + 非下划线开头）。"""
+    return isinstance(obj, type) and issubclass(obj, Exception)
+
+
+def _exported_exception_names(module: object) -> set[str]:
+    """收集模块命名空间里对外暴露的异常类名。
+
+    摊平成显式循环而不是一条叠了三个 `if` 的集合推导：推导式里的每个 `if`
+    各算 1 点 CCN，叠起来会把调用方测试顶过 Gate 3 的 5 点上限。
+    """
+    names: set[str] = set()
+    for name, obj in vars(module).items():
+        if not _is_public_exception_class(obj):
+            continue
+        if name.startswith("_"):
+            continue
+        names.add(name)
+    return names
+
+
 class TestFaultAnalyzerError:
     """Test base exception class."""
 
@@ -173,14 +194,10 @@ class TestDeletedDecorationClasses:
         """模块里的异常类集合必须**恰好**是保留的那 5 个（不多不少）。"""
         import src.core.exceptions as module
 
-        defined = {
-            name
-            for name, obj in vars(module).items()
-            if isinstance(obj, type) and issubclass(obj, Exception) and not name.startswith("_")
-        }
+        defined = _exported_exception_names(module)
         assert defined == {cls.__name__ for cls in RETAINED_CLASSES}, (
             f"异常类集合与 #30 决断不符：多出 {sorted(defined - {c.__name__ for c in RETAINED_CLASSES})}，"
-            f"缺少 {sorted({c.__name__ for c in RETAINED_CLASSES} - defined)}"
+            f"缺少 {sorted({cls.__name__ for cls in RETAINED_CLASSES} - defined)}"
         )
 
 

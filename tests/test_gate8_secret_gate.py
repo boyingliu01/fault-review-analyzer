@@ -41,6 +41,19 @@ source ./gate-8.sh
 _INVOCATION_RE = re.compile(r"(?:\$GITLEAKS_CMD|\bgitleaks\b)\s+git\s")
 
 
+def _is_rule_line(line: str) -> bool:
+    """判定该行是否承载一条规则（命名字段或 regex 字段）。
+
+    抽成 helper：把 `or` 条件链移出测试函数体，否则它给测试再添 1 点 CCN（Gate 3 上限 5）。
+    """
+    return "openai-prefix-key" in line or "regex" in line.lower()
+
+
+def _non_comment_lines(text: str) -> list[str]:
+    """只保留非注释行（`#` 开头的行在文本锁里是允许解释禁用旗标的）。"""
+    return [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+
+
 def _bash() -> str:
     git_bash = Path(os.environ.get("PROGRAMFILES", "")) / "Git" / "bin" / "bash.exe"
     if git_bash.exists():
@@ -153,11 +166,7 @@ def test_gate_8_scans_the_staged_diff_not_the_working_diff() -> None:
     `--pre-commit` 扫的是未暂存 diff，在 pre-commit 时刻恒为 0 字节（注释里允许提到它，
     所以先剔掉注释行）。
     """
-    code_lines = [
-        line
-        for line in GATE_8.read_text(encoding="utf-8").splitlines()
-        if not line.lstrip().startswith("#")
-    ]
+    code_lines = _non_comment_lines(GATE_8.read_text(encoding="utf-8"))
     invocations = [line for line in code_lines if _INVOCATION_RE.search(line)]
 
     assert invocations, "gate-8.sh 里找不到 gitleaks 调用行"
@@ -385,13 +394,13 @@ class TestOpenAIPrefixKeyRule:
         """文本锁：新增规则不得把 `T3BlbkFJ` 用作必需片段（那正是 #40 的病灶）。"""
         text = GITLEAKS_CONFIG.read_text(encoding="utf-8")
         # 注释里允许解释这个标记（本文件确实解释了原因），故只看非注释行。
-        code_lines = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
-        for line in code_lines:
-            if "openai-prefix-key" in line or "regex" in line.lower():
-                assert "T3BlbkFJ" not in line, (
-                    f"规则里出现了 legacy 标记 T3BlbkFJ：{line!r}；"
-                    "现代 sk-proj- 密钥不含它，依赖它即结构性漏检（#40 根因）"
-                )
+        offenders = [
+            line for line in _non_comment_lines(text) if "T3BlbkFJ" in line and _is_rule_line(line)
+        ]
+        assert not offenders, (
+            f"规则里出现了 legacy 标记 T3BlbkFJ：{offenders[0]!r}；"
+            "现代 sk-proj- 密钥不含它，依赖它即结构性漏检（#40 根因）"
+        )
         assert "openai-prefix-key" in text, "openai-prefix-key 规则消失，#40 裸 key 面失效"
 
 

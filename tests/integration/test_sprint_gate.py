@@ -51,9 +51,17 @@ def _isolate_path(path_value: str | None) -> str:
 
     置顶而不是追加：追加时 `python3` 仍可能先命中 WindowsApps 的存根（探测顺序取决于宿主）。
     """
-    parts = [p for p in (path_value or "").split(os.pathsep) if p]
-    kept = [p for p in parts if _WINDOWS_APPS_HINT not in p and Path(p) != Path(_interpreter_dir())]
-    return os.pathsep.join([_interpreter_dir(), *kept])
+    interpreter = _interpreter_dir()
+    parts = (path_value or "").split(os.pathsep)
+    kept = [_p for _p in parts if _is_usable_entry(_p, interpreter)]
+    return os.pathsep.join([interpreter, *kept])
+
+
+def _is_usable_entry(part: str, interpreter: str) -> bool:
+    """该 PATH 条目是否应保留（非空、不是 Store 存根、不是解释器目录本身）。"""
+    if not part:
+        return False
+    return _WINDOWS_APPS_HINT not in part and Path(part) != Path(interpreter)
 
 
 def _clean_git_env() -> dict[str, str]:
@@ -93,6 +101,55 @@ def _gate_bash() -> str:
     return str(git_bash) if git_bash.exists() else (shutil.which("bash") or "")
 
 
+def _dir_has_python(directory: Path) -> bool:
+    """该目录里有没有可执行的 python（按**文件是否存在**判，不按目录名猜）。"""
+    return (directory / "python.exe").exists() or (directory / "python3.exe").exists()
+
+
+def _path_entries(path_value: str | None) -> list[Path]:
+    """把 PATH 字符串拆成"真实存在的目录"列表，保留顺序。
+
+    分两步写（先拆、再过滤为空、再筛存在）而不是一行里叠三个 `if`：
+    后者被 lizard 判 CCN 6，而本仓要求测试代码也 ≤ 5（xp-gate#634 之前的现状）。
+    """
+    raw = (path_value or "").split(os.pathsep)
+    entries = [Path(item) for item in raw]
+    return [entry for entry in entries if _is_existing_dir(entry)]
+
+
+def _is_existing_dir(entry: Path) -> bool:
+    """空串会被 `Path("")` 变成 `.`（当前目录），必须显式排除。"""
+    return bool(entry.name or str(entry) not in ("", ".")) and entry.is_dir()
+
+
+def _python_free_entries(env_path: str | None, must_keep: set[str]) -> list[str]:
+    """从 PATH 里挑出"不含 python、也不是必须保留目录"的条目。
+
+    拆出来是为了让主函数留在 CCN ≤ 5（原先三个 `continue` 分支叠在一个 for 里）。
+    """
+    kept: list[str] = []
+    for directory in _path_entries(env_path):
+        if _dir_has_python(directory):
+            continue
+        resolved = str(directory.resolve())
+        if resolved in must_keep or resolved == _interpreter_dir():
+            continue
+        kept.append(resolved)
+    return kept
+
+
+def _must_keep_dirs(git_path: str | None, bash: str) -> list[str]:
+    """git 与 bash 所在目录必须保留（否则门禁脚本连 git 都调不到）。"""
+    parents: list[str] = []
+    for part in (git_path, bash):
+        if not part:
+            continue
+        parent = str(Path(part).resolve().parent)
+        if parent not in parents:
+            parents.append(parent)
+    return parents
+
+
 def _env_without_any_python() -> dict[str, str] | None:
     """反向判据用的环境：保留 git 与 bash，但 PATH 上**任何**可执行的 python 都不留。
 
@@ -105,44 +162,102 @@ def _env_without_any_python() -> dict[str, str] | None:
     的子进程有效；Windows Git Bash 启动时会**重置 PATH**（把自己的 `/usr/bin` 塞回），
     若那个 bash 恰好自带 `/usr/bin/python3`（如 WorkBuddy 内置 PortableGit），门禁脚本仍会
     找到 python 而静默放行。所以必须用 `_run_gate` 将要用的那个 bash 实跑探测，探到就 skip。
+
+    本函数原先 CCN 17（三段 `continue` 分支 + 两处 `or` 探测 + 两处早退）。
+    现拆出 `_dir_has_python` / `_path_entries` / `_python_free_entries` / `_must_keep_dirs`，
+    主函数只留编排逻辑。
     """
     env = _clean_git_env()
-    git_path = shutil.which("git")
     bash = _gate_bash()
+    git_path = shutil.which("git")
     if git_path is None or not bash:
         return None
-    kept: list[str] = []
-    for part in (git_path, bash):
-        parent = str(Path(part).resolve().parent)
-        if parent not in kept:
-            kept.append(parent)
-    stripped = {str(Path(p).resolve()) for p in kept}
-    for entry in (env.get("PATH") or "").split(os.pathsep):
-        if not entry:
-            continue
-        resolved = Path(entry)
-        if not resolved.is_dir():
-            continue
-        if (resolved / "python.exe").exists() or (resolved / "python3.exe").exists():
-            continue
-        if str(resolved) in stripped:
-            continue
-        if str(resolved) != _interpreter_dir():
-            kept.append(str(resolved))
+    kept = _must_keep_dirs(git_path, bash)
+    kept.extend(_python_free_entries(env.get("PATH"), set(kept)))
     env["PATH"] = os.pathsep.join(kept)
-    if shutil.which("python", path=env["PATH"]) or shutil.which("python3", path=env["PATH"]):
+    if _path_has_python(env["PATH"]):
         return None
     # bash 启动会重置 PATH——用实际执行门禁的同一个 bash 实跑探测，仍能探到 python 就组不出
     # 这样的环境，必须 skip，否则断言会因 bash 自带解释器而假红。
+    if _bash_finds_python(bash, env):
+        return None
+    return env
+
+
+def _path_has_python(path_value: str) -> bool:
+    """PATH 上还能否找到 python / python3。"""
+    return bool(shutil.which("python", path=path_value) or shutil.which("python3", path=path_value))
+
+
+def _bash_finds_python(bash: str, env: dict[str, str]) -> bool:
+    """用**实际执行门禁的那个 bash** 探测一次 PATH 上能否找到 python。"""
     probe = subprocess.run(
         [bash, "-c", "command -v python3 || command -v python || true"],
         env=env,
         capture_output=True,
         text=True,
     )
-    if probe.stdout.strip():
-        return None
-    return env
+    return bool(probe.stdout.strip())
+
+
+def _make_gate_repo(tmp_path: Path, include_alignment_script: bool) -> tuple[Path, Path]:
+    """搭出临时仓库骨架（githooks/ 与 .sprint-state/），返回 (repo, state_dir)。"""
+    repo = tmp_path / "repo"
+    state_dir = repo / ".sprint-state"
+    hooks_dir = repo / "githooks"
+    state_dir.mkdir(parents=True)
+    hooks_dir.mkdir()
+
+    source_gate = _REPO_ROOT / "githooks" / "sprint-gate.sh"
+    gate = hooks_dir / "sprint-gate.sh"
+    gate.write_text(source_gate.read_text(encoding="utf-8"), encoding="utf-8")
+    # Check 4 调的是仓库里的核对脚本；夹具必须把它一并带进临时仓库，否则
+    # "脚本缺失"那条分支会替主分支说话（门禁看着跑了，其实没跑）。
+    scripts_dir = repo / "scripts"
+    scripts_dir.mkdir()
+    if include_alignment_script:
+        shutil.copy(_REPO_ROOT / "scripts" / "check_alignment_evidence.py", scripts_dir)
+    return repo, state_dir
+
+
+def _write_sprint_state(
+    state_dir: Path, branch: str, merged: Any, include_merged: bool, completed_phases: int
+) -> None:
+    """写 `sprint-state.json`：`phase_history` 的条数由 `completed_phases` 决定。"""
+    isolation: dict[str, Any] = {"branch": branch}
+    if include_merged:
+        isolation["merged"] = merged
+    history = [
+        {"phase": i, "phase_name": f"P{i}", "status": "completed"}
+        for i in range(1, completed_phases + 1)
+    ]
+    (state_dir / "sprint-state.json").write_text(
+        json.dumps(
+            {
+                "isolation": isolation,
+                "phase": 6,
+                "status": "user_acceptance_pending",
+                "phase_history": history,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def _init_fixture_repo(repo: Path, env: dict[str, str]) -> None:
+    """初始化临时 git 仓库并提交夹具内容。"""
+    (repo / ".no-hooks").mkdir()
+    setup_commands: list[list[str]] = [
+        ["git", "init", "-q"],
+        ["git", "checkout", "-q", "-b", "chore/handoff"],
+        ["git", "config", "core.hooksPath", ".no-hooks"],
+        ["git", "config", "user.email", "test@example.com"],
+        ["git", "config", "user.name", "Test"],
+        ["git", "add", "."],
+        ["git", "commit", "-q", "-m", "test fixture"],
+    ]
+    for cmd in setup_commands:
+        subprocess.run(cmd, cwd=repo, check=True, env=env)
 
 
 def _run_gate(
@@ -163,88 +278,65 @@ def _run_gate(
     `completed_phases` 决定 `phase_history` 里写几条 completed（#57 的 Check 4 只在
     >= 4 时触发）。`fresh_alignment_evidence` 则顺手把一份**属于本临时仓库**的对齐证据
     摆好（spec_hash 与 head_commit 都对得上），用来验"新鲜证据不报警"的反向判据。
+
+    夹具搭建已拆成 `_make_gate_repo` / `_write_sprint_state` / `_init_fixture_repo` /
+    `_write_alignment_evidence`，本函数只负责按顺序调用并返回门禁进程结果（CCN 9 → ≤5）。
     """
     bash = _gate_bash()
     if not bash:
         pytest.skip("bash is required for sprint gate tests")
 
-    if env is None:
-        env = _clean_git_env()
+    env = _clean_git_env() if env is None else env
 
-    repo = tmp_path / "repo"
-    state_dir = repo / ".sprint-state"
-    hooks_dir = repo / "githooks"
-    state_dir.mkdir(parents=True)
-    hooks_dir.mkdir()
+    repo, state_dir = _make_gate_repo(tmp_path, include_alignment_script)
+    _write_sprint_state(state_dir, branch, merged, include_merged, completed_phases)
+    if fresh_alignment_evidence:
+        (state_dir / "specification.yaml").write_text("requirements: []\n", encoding="utf-8")
 
-    source_gate = _REPO_ROOT / "githooks" / "sprint-gate.sh"
-    gate = hooks_dir / "sprint-gate.sh"
-    gate.write_text(source_gate.read_text(encoding="utf-8"), encoding="utf-8")
-    # Check 4 调的是仓库里的核对脚本；夹具必须把它一并带进临时仓库，否则
-    # "脚本缺失"那条分支会替主分支说话（门禁看着跑了，其实没跑）。
-    scripts_dir = repo / "scripts"
-    scripts_dir.mkdir()
-    if include_alignment_script:
-        shutil.copy(_REPO_ROOT / "scripts" / "check_alignment_evidence.py", scripts_dir)
-    isolation: dict[str, Any] = {"branch": branch}
-    if include_merged:
-        isolation["merged"] = merged
+    _init_fixture_repo(repo, env)
 
-    (state_dir / "sprint-state.json").write_text(
+    if fresh_alignment_evidence:
+        _write_alignment_evidence(repo, state_dir, env)
+
+    return _invoke_gate(repo, bash, env, fresh_alignment_evidence)
+
+
+def _write_alignment_evidence(repo: Path, state_dir: Path, env: dict[str, str]) -> None:
+    """摆一份**属于本临时仓库**的对齐证据（spec_hash 与 head_commit 都对得上）。
+
+    这份证据必须由本仓库自己的 HEAD 与 spec 算出，否则验的是"随便一份报告"，
+    而不是"新鲜证据不报警"这个反向判据。
+    """
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    ).stdout.strip()
+    spec_bytes = (state_dir / "specification.yaml").read_bytes()
+    out = state_dir / "phase-outputs"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "test-alignment-report.json").write_text(
         json.dumps(
             {
-                "isolation": isolation,
-                "phase": 6,
-                "status": "user_acceptance_pending",
-                "phase_history": [
-                    {"phase": i, "phase_name": f"P{i}", "status": "completed"}
-                    for i in range(1, completed_phases + 1)
-                ],
+                "alignment_status": "PASS",
+                "score": 100.0,
+                "head_commit": head,
+                "spec_hash": hashlib.sha256(spec_bytes).hexdigest(),
+                "misaligned_tests": [],
             }
         ),
         encoding="utf-8",
     )
-    if fresh_alignment_evidence:
-        (state_dir / "specification.yaml").write_text("requirements: []\n", encoding="utf-8")
 
-    (repo / ".no-hooks").mkdir()
-    setup_commands: list[list[str]] = [
-        ["git", "init", "-q"],
-        ["git", "checkout", "-q", "-b", "chore/handoff"],
-        ["git", "config", "core.hooksPath", ".no-hooks"],
-        ["git", "config", "user.email", "test@example.com"],
-        ["git", "config", "user.name", "Test"],
-        ["git", "add", "."],
-        ["git", "commit", "-q", "-m", "test fixture"],
-    ]
-    for cmd in setup_commands:
-        subprocess.run(cmd, cwd=repo, check=True, env=env)
 
-    if fresh_alignment_evidence:
-        head = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=repo,
-            check=True,
-            capture_output=True,
-            text=True,
-            env=env,
-        ).stdout.strip()
-        spec_bytes = (state_dir / "specification.yaml").read_bytes()
-        out = state_dir / "phase-outputs"
-        out.mkdir(parents=True, exist_ok=True)
-        (out / "test-alignment-report.json").write_text(
-            json.dumps(
-                {
-                    "alignment_status": "PASS",
-                    "score": 100.0,
-                    "head_commit": head,
-                    "spec_hash": hashlib.sha256(spec_bytes).hexdigest(),
-                    "misaligned_tests": [],
-                }
-            ),
-            encoding="utf-8",
-        )
-
+def _invoke_gate(
+    repo: Path, bash: str, env: dict[str, str], fresh_alignment_evidence: bool
+) -> subprocess.CompletedProcess[str]:
+    """真正调起 `sprint-gate.sh --pre-push` 并返回进程结果。"""
+    gate = repo / "githooks" / "sprint-gate.sh"
     return subprocess.run(
         [bash, str(gate), "--pre-push"],
         cwd=repo,

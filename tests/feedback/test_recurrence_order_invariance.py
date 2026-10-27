@@ -85,6 +85,68 @@ def _shuffle(tasks: list[dict], seed: int) -> list[dict]:
     return shuffled
 
 
+def _cluster_indices_sorted(clusters: list[dict], relocate=None) -> list[tuple[int, ...]]:
+    """把 `_cluster_by_similarity` 的成簇结果化成"排序后的下标元组列表"。
+
+    `relocate` 把簇内下标映射回原输入的下标（打乱后比较要用），
+    这样"各簇成员、簇间顺序都可比"这件事只写一遍。
+    """
+    to_source = relocate or (lambda i: i)
+    return sorted(tuple(sorted(to_source(i) for i in c["indices"])) for c in clusters)
+
+
+def _cluster_layout(detector: RecurrenceDetector, features: list[str]) -> list[tuple[int, ...]]:
+    """直接喂字符串列表给 `_cluster_by_similarity`，返回规范化后的成簇结构。"""
+    return _cluster_indices_sorted(detector._cluster_by_similarity(features))
+
+
+def _shuffled_cluster_layout(
+    detector: RecurrenceDetector, features: list[str], perm: tuple[int, ...]
+) -> list[tuple[int, ...]]:
+    """按 `perm` 重排输入后再成簇，返回**映射回原下标**的成簇结构。"""
+    shuffled = [features[i] for i in perm]
+    return _cluster_indices_sorted(detector._cluster_by_similarity(shuffled), lambda i: perm[i])
+
+
+def _names_by_member_set(patterns: list) -> dict[frozenset[str], set[str]]:
+    """把一批模式按"成员集合"归并成 {成员集合: {出现过的 name}}。
+
+    只看 name 是否随输入顺序漂移，故用集合收集、不必保序。
+    """
+    names_by_pair: dict[frozenset[str], set[str]] = {}
+    for pattern in patterns:
+        names_by_pair.setdefault(frozenset(pattern.task_ids), set()).add(pattern.name)
+    return names_by_pair
+
+
+def _has_occurrence_tie(patterns: list) -> bool:
+    """是否存在"并列"——即两个模式的出现次数相同（counts 里有重复值）。
+
+    这条判据原本是循环体里的一个 `if`：抽出来既让"并列"的定义有名字，
+    也把穷举循环的分支数降下来（测试逻辑一字未改）。
+    """
+    counts = [p.occurrence_count for p in patterns]
+    return len(set(counts)) != len(counts)
+
+
+def _collect_tied_orders(detector: RecurrenceDetector, corpus: list[dict]) -> tuple[int, set]:
+    """穷举排列，收集"出现次数存在并列"的那些排列下的模式列表顺序。
+
+    返回 `(并列排列数, 顺序集合)`：前者的用途是**先断言前提成立**，
+    避免"全部排列都无并列 ⇒ 顺序集合为空 ⇒ 误报为红"（第一版踩过的坑）。
+    """
+    orders: set[tuple[tuple[str, ...], ...]] = set()
+    ties_seen = 0
+    for perm in itertools.permutations(corpus):
+        patterns = detector.detect(list(perm))
+        # 少于两个模式、或出现次数互不相同 ⇒ 本排列不构成本测试的判据
+        if len(patterns) < 2 or not _has_occurrence_tie(patterns):
+            continue
+        ties_seen += 1
+        orders.add(tuple(tuple(p.task_ids) for p in patterns))
+    return ties_seen, orders
+
+
 class TestOrderInvariance:
     """**AC 核心**：打乱输入必须给出相同的共现对（修复前必红）。"""
 
@@ -111,15 +173,9 @@ class TestOrderInvariance:
         """同上，但用**字符串列表**直接走 `_cluster_by_similarity`（更贴实现层）。"""
         detector = RecurrenceDetector(similarity_threshold=ORDER_SENSITIVE_THRESHOLD)
         features = [t["title"] for t in ORDER_SENSITIVE_CORPUS]
-        baseline = sorted(
-            tuple(sorted(c["indices"])) for c in detector._cluster_by_similarity(features)
-        )
+        baseline = _cluster_layout(detector, features)
         for perm in itertools.permutations(range(len(features))):
-            shuffled = [features[i] for i in perm]
-            got = sorted(
-                tuple(sorted(perm[i] for i in c["indices"]))
-                for c in detector._cluster_by_similarity(shuffled)
-            )
+            got = _shuffled_cluster_layout(detector, features, perm)
             assert got == baseline, f"排列 {perm} 下成簇结果变了：{baseline} -> {got}"
 
     @pytest.mark.parametrize("threshold", [0.4, 0.5, 0.7])
@@ -188,9 +244,7 @@ class TestStablePatternIdentity:
         detector = RecurrenceDetector(similarity_threshold=0.5)
         names_by_pair: dict[frozenset[str], set[str]] = {}
         for seed in range(10):
-            for pattern in detector.detect(_shuffle(CORPUS, seed)):
-                key = frozenset(pattern.task_ids)
-                names_by_pair.setdefault(key, set()).add(pattern.name)
+            names_by_pair.update(_names_by_member_set(detector.detect(_shuffle(CORPUS, seed))))
         unstable = {k: v for k, v in names_by_pair.items() if len(v) > 1}
         assert not unstable, (
             "同一个复发族的 name 随输入顺序变化（name 不能作去重键，issue #38 第 2 条）：\n"
@@ -299,19 +353,7 @@ class TestStablePatternIdentity:
         改为**先断言前提成立**再比较，避免空集合造成的假红。）
         """
         detector = RecurrenceDetector(similarity_threshold=0.5)
-        orders: set[tuple[tuple[str, ...], ...]] = set()
-        ties_seen = 0
-
-        for perm in itertools.permutations(CORPUS):
-            patterns = detector.detect(list(perm))
-            if len(patterns) < 2:
-                continue
-            counts = [p.occurrence_count for p in patterns]
-            # 并列 = 存在两个模式出现次数相同（即 counts 里有重复值）。
-            if len(set(counts)) == len(counts):
-                continue  # 本排列下无并列，不构成本测试的判据
-            ties_seen += 1
-            orders.add(tuple(tuple(p.task_ids) for p in patterns))
+        ties_seen, orders = _collect_tied_orders(detector, CORPUS)
 
         assert ties_seen > 0, (
             "语料在任何排列下都没有出现次数并列——本测试的前提不成立，"

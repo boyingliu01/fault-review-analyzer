@@ -187,19 +187,31 @@ class TestPipelineDelegatesToHandlers:
         assert handler_method in source, f"{pipeline_method} 未转发到 {handler_method}"
 
 
+def _is_docstring_statement(node: object) -> bool:
+    """该语句是否只有一条字符串常量（即 docstring 占位语句）。"""
+    return (
+        isinstance(node, ast.Expr)
+        and isinstance(node.value, ast.Constant)
+        and isinstance(node.value.value, str)
+    )
+
+
+def _strip_docstring(body: list[ast.stmt]) -> list[ast.stmt]:
+    """去掉函数体首条 docstring 语句（不含 docstring 时原样返回）。"""
+    if body and _is_docstring_statement(body[0]):
+        return body[1:]
+    return body
+
+
 def _code_line_count(source: str) -> int:
-    """统计方法体里的代码行数（不含签名、docstring 与注释）。"""
+    """统计方法体里的代码行数（不含签名、docstring 与注释）。
+
+    首条语句是否为 docstring、以及空函数体这两个判断原先压在同一个函数里，
+    抽出 _is_docstring_statement / _strip_docstring 之后这里只剩"解析 → 去 docstring → 数行"。
+    """
     fn = ast.parse(textwrap.dedent(source)).body[0]
     assert isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
-    body = list(fn.body)
-    is_docstring = (
-        body
-        and isinstance(body[0], ast.Expr)
-        and isinstance(body[0].value, ast.Constant)
-        and isinstance(body[0].value.value, str)
-    )
-    if is_docstring:
-        body.pop(0)  # docstring
+    body = _strip_docstring(list(fn.body))
     if not body:
         return 0
     return sum(max(node.end_lineno or 0, node.lineno) - node.lineno + 1 for node in body)

@@ -408,27 +408,50 @@ class TestSingleAssemblyPoint:
                 files.append(path)
         return sorted(files)
 
+    @staticmethod
+    def _field_owner(node: ast.AST) -> ast.Name | None:
+        """`obj.attr` 里的 `obj`，前提它是裸名；其余形态返回 None（不计入判据）。"""
+        if not isinstance(node, ast.Attribute):
+            return None
+        receiver = node.value
+        return receiver if isinstance(receiver, ast.Name) else None
+
+    @classmethod
+    def _called_name(cls, node: ast.AST) -> str | None:
+        """把一次调用还原成"被调用的名字"（`foo` 或 `logger.remove`）。
+
+        单独抽出来是因为"一个调用表达式该算成哪个名字"有两套规则（裸名 / 绑定到 logger 的
+        属性），把它们和"扫全树找命中"的循环揉在一起就没人看得懂判据到底是什么。
+        """
+        if not isinstance(node, ast.Call):
+            return None
+        func = node.func
+        if isinstance(func, ast.Name):
+            return func.id
+        receiver = cls._field_owner(func)
+        if receiver is None:
+            return None
+        # `logger.remove()` 这类属性调用：要求接收者是 loguru 的 logger，避免把
+        # 任意对象的 .add()（如 set.add、list.append 语义的自定义容器）也算进来
+        return f"{receiver.id}.{func.attr}" if receiver.id == "logger" else None
+
+    @classmethod
+    def _calls_any(cls, tree: ast.AST, names: frozenset[str] | set[str]) -> bool:
+        """该语法树里是否出现过对 `names` 的调用（命中即停）。"""
+        for node in ast.walk(tree):
+            called = cls._called_name(node)
+            if called is not None and called in names:
+                return True
+        return False
+
     @classmethod
     def _files_calling(cls, names: frozenset[str] | set[str]) -> set[str]:
         """返回"调用了这些名字之一"的生产文件（相对路径）集合。"""
-        hits: set[str] = set()
-        for path in cls._production_files():
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call):
-                    continue
-                func = node.func
-                called: str | None = None
-                if isinstance(func, ast.Name):
-                    called = func.id
-                elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-                    # `logger.remove()` 这类属性调用：要求接收者是 loguru 的 logger，避免把
-                    # 任意对象的 .add()（如 set.add、list.append 语义的自定义容器）也算进来
-                    called = f"{func.value.id}.{func.attr}" if func.value.id == "logger" else None
-                if called and called in names:
-                    hits.add(path.relative_to(REPO_ROOT).as_posix())
-                    break
-        return hits
+        return {
+            path.relative_to(REPO_ROOT).as_posix()
+            for path in cls._production_files()
+            if cls._calls_any(ast.parse(path.read_text(encoding="utf-8")), names)
+        }
 
     def test_only_logger_module_touches_loguru_handlers(self) -> None:
         names = {f"logger.{method}" for method in self._HANDLER_METHODS}
@@ -437,27 +460,33 @@ class TestSingleAssemblyPoint:
     def test_only_the_two_process_entrypoints_assemble_logging(self) -> None:
         assert self._files_calling({"setup_logging"}) == self._ASSEMBLY_ENTRYPOINTS
 
+    @staticmethod
+    def _symbol_name(node: ast.AST) -> str | None:
+        """把 AST 节点还原成"代码里用到的符号名"，非符号节点返回 None。
+
+        只取名字、不看文档字符串/注释：历史名字出现在解释"为什么删"的文字里是应该的，
+        不能算成复活。这条判据此前埋在两层循环里，抽出来才看得见它到底取了哪几类节点。
+        """
+        if isinstance(node, ast.Name):
+            return node.id
+        if isinstance(node, ast.Attribute):
+            return node.attr
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.alias)):
+            return node.name
+        return None
+
+    @classmethod
+    def _used_symbols(cls, tree: ast.AST) -> set[str]:
+        """该语法树里出现过的全部符号名。"""
+        names = (cls._symbol_name(node) for node in ast.walk(tree))
+        return {name for name in names if name is not None}
+
     def test_removed_shims_do_not_come_back(self) -> None:
         """`setup_logger` / `get_logger` / `StructuredLogger` / `get_correlation_id` 已删；
         复活任意一个就是回到"同一职责两种答案"。"""
-        hits: set[str] = set()
-        for path in self._production_files():
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            used: set[str] = set()
-            for node in ast.walk(tree):
-                # 只取"代码里用到的符号名"：文档字符串/注释里提到历史名字是应该的
-                # （本模块 docstring 就得写清删了什么、为什么删），不能算成复活。
-                name: str | None
-                if isinstance(node, ast.Name):
-                    name = node.id
-                elif isinstance(node, ast.Attribute):
-                    name = node.attr
-                elif isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.alias)):
-                    name = node.name
-                else:
-                    name = None
-                if name is not None:
-                    used.add(name)
-            if used & self._REMOVED_SHIMS:
-                hits.add(path.relative_to(REPO_ROOT).as_posix())
+        hits = {
+            path.relative_to(REPO_ROOT).as_posix()
+            for path in self._production_files()
+            if self._used_symbols(ast.parse(path.read_text(encoding="utf-8"))) & self._REMOVED_SHIMS
+        }
         assert hits == set()

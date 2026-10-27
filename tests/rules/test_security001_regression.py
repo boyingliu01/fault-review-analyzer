@@ -9,6 +9,15 @@
 from src.rules.engine import RulesEngine
 
 
+def _evidence_contains(evidence_lines, needle: str) -> bool:
+    """evidence 里是否有任一行包含 `needle`（逐条凭证断言的公共判据）。
+
+    抽成模块级 helper 是为了把 `any(... for ... in ...)` 推导式从测试函数体里移出：
+    每条凭证各占一个推导式，叠起来让 CCN 超门禁，而它们表达的其实是同一个判据。
+    """
+    return any(needle in line for line in evidence_lines)
+
+
 class TestSecurity001Regex:
     def _check(self, code: str):
         engine = RulesEngine()
@@ -170,9 +179,9 @@ class TestSecurity001Recheck202609:
         sec = [v for v in violations if v.rule_id == "security-001"]
         assert len(sec) == 1
         evidence_lines = sec[0].evidence
-        assert any("sk-abcdef1234567890" in line for line in evidence_lines)
-        assert any("SuperSecret123" in line for line in evidence_lines)
-        assert any("ghp_16C7e42F292c6912E7710c838347Ae178B4a" in line for line in evidence_lines)
+        assert _evidence_contains(evidence_lines, "sk-abcdef1234567890")
+        assert _evidence_contains(evidence_lines, "SuperSecret123")
+        assert _evidence_contains(evidence_lines, "ghp_16C7e42F292c6912E7710c838347Ae178B4a")
 
     def test_value_exclude_options_wired(self):
         """security-001 的 value_exclude 选项已装配到规则"""

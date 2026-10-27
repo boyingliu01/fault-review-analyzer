@@ -387,6 +387,35 @@ class TestRegistryIsFailClosed:
         assert "逐字节相同" in capsys.readouterr().out
 
 
+def _claims_unverifiable_verification(reason: object) -> bool:
+    """理由是否**为空**——空理由等于替一条复现不出的规则不作任何交代。
+
+    单独成一个判据（而不是与"声称已核实"合并成"不合格"）是为了让违规说明能区分
+    "你什么都没写"与"你写了不该写的话"：两者修法不同，合并后会把信息抹平。
+    """
+    return not str(reason).strip()
+
+
+def _claims_content_verified(reason: object) -> bool:
+    """理由是否**声称核实过内容**——对本批 id 这是能主张的上限之外的谎话。
+
+    源 PDF 未入库、文本层交错 ⇒ 能主张的上限只有"id 字面串对得上"。
+    """
+    text = str(reason)
+    return "内容已核实" in text or "已逐字核对" in text
+
+
+def _reason_offences(name: str, entry: dict[str, Any]) -> list[str]:
+    """逐条理由判"有没有越权声称核实"，返回违规描述（空列表 = 全部合格）。"""
+    offenders: list[str] = []
+    for rid, reason in sorted(entry["shipped_only"].items()):
+        if _claims_unverifiable_verification(reason):
+            offenders.append(f"{name}/{rid}: 理由为空")
+        elif _claims_content_verified(reason):
+            offenders.append(f"{name}/{rid}: 理由声称已核实内容")
+    return offenders
+
+
 class TestUnaccountedRegistryIsLive:
     """登记表本身的健康度：不许有陈旧条目（替已经不存在的差异作证）。"""
 
@@ -410,10 +439,5 @@ class TestUnaccountedRegistryIsLive:
         """
         offenders: list[str] = []
         for name, entry in sorted(provenance["files"].items()):
-            for rid, reason in sorted(entry["shipped_only"].items()):
-                text = str(reason)
-                if not text.strip():
-                    offenders.append(f"{name}/{rid}: 理由为空")
-                elif "内容已核实" in text or "已逐字核对" in text:
-                    offenders.append(f"{name}/{rid}: 理由声称已核实内容")
+            offenders.extend(_reason_offences(name, entry))
         assert not offenders, "\n".join(offenders)

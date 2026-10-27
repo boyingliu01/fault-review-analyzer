@@ -27,6 +27,29 @@ if TYPE_CHECKING:
 
 _REL = ".secrets.baseline"
 
+#: oracle 侧三面台账（MAINLINE_DELETED / ORACLE_ONLY_ALLOWED / INTENTIONAL_DIFF）。
+#: 上一行的常量与 `test_faces_covered_are_exactly_the_three_oracle_side_ledgers` 的断言
+#: 复述同一份名单；改面名必须两边一起改，否则该测试当场判红。
+_ORACLE_SIDE_LEDGER_FACES = ("MAINLINE_DELETED", "ORACLE_ONLY_ALLOWED", "INTENTIONAL_DIFF")
+
+
+def _oracle_side_paths() -> set[str]:
+    """三条 oracle 侧台账面的路径并集（`test_*` 里比对前的"前提树"）。"""
+    return {p for face in _ORACLE_SIDE_LEDGER_FACES for p in getattr(P, face)}
+
+
+def _first_entry_per_nonempty_face() -> dict[str, str]:
+    """每面抽一条代表路径，空面跳过并返回 `{}` 语义。
+
+    抽成 helper 是因为"面 × 判空 × 取首条"三层结构叠在一个字典推导式里，
+    让宿主测试的 CCN 超门禁；这里只需表达"非空面各抽一条"这一件事。
+    """
+    return {
+        face: sorted(getattr(P, face))[0]
+        for face in _ORACLE_SIDE_LEDGER_FACES
+        if getattr(P, face)  # 空面（合法销账）无条目可抽
+    }
+
 
 def _bare_builder() -> bt.DeliveryBuilder:
     """绕过 __init__（它要连 git refs），只装 report 容器。"""
@@ -195,16 +218,8 @@ class TestLedgerAgainstOracle:
         任一面对 oracle 合法销账后可为空（2026-10-13 ORACLE_ONLY_ALLOWED 重基线后即空）；
         空面无可抽条目，跳过该面，剩余非空面仍须各自点名。
         """
-        oracle = {
-            p
-            for face in ("MAINLINE_DELETED", "ORACLE_ONLY_ALLOWED", "INTENTIONAL_DIFF")
-            for p in getattr(P, face)
-        }
-        dropped = {
-            face: sorted(getattr(P, face))[0]
-            for face in ("MAINLINE_DELETED", "ORACLE_ONLY_ALLOWED", "INTENTIONAL_DIFF")
-            if getattr(P, face)  # 空面（合法销账）无条目可抽
-        }
+        oracle = _oracle_side_paths()
+        dropped = _first_entry_per_nonempty_face()
         assert dropped, "三条 oracle 侧台账面全部为空，测试失去比对前提"
         problems = bt.ledger_violations_against_oracle(oracle - set(dropped.values()))
 

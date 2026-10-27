@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Any, Final
 import pytest
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from types import ModuleType
 
 # 3.10 上整模块 skip（见模块 docstring）
@@ -72,6 +73,24 @@ def _scripts_ignore_errors_modules(pyproject: dict[str, Any]) -> list[str]:
     return modules
 
 
+def _modules_without_glob_chars_violations(modules: list[str]) -> list[str]:
+    """豁免面里带通配符（`*?[`）的条目，按字典序返回。
+
+    从 `test_exempt_modules_are_flat` 抽出：原处是一条双重推导式
+    （`any(ch in name for ch in ...)` 套外层 `if`），CCN 叠了两级；
+    这里把它变成一个命名谓词，测试只留一个断言。
+    """
+    return sorted(name for name in modules if any(ch in name for ch in "*?["))
+
+
+def _nested_exempt_modules(modules: list[str]) -> list[str]:
+    """去掉 `scripts.` 前缀后仍含点号（即嵌套包）的豁免条目，按字典序返回。
+
+    抽出来的理由同上：原处是带 `if` 的推导式，且切片逻辑本身值得单独命名。
+    """
+    return sorted(name for name in modules if "." in name[len(_SCRIPTS_PREFIX) :])
+
+
 def _ruff_exclude(pyproject: dict[str, Any]) -> set[str]:
     return {str(item) for item in pyproject["tool"]["ruff"].get("exclude", [])}
 
@@ -92,11 +111,11 @@ class TestScriptsTypeExemptionBoundary:
         "指向不存在的 scripts/*.py" 的误导性报错顺带拦下（反证实测）。
         """
         modules = _scripts_ignore_errors_modules(pyproject)
-        wildcards = sorted(name for name in modules if any(ch in name for ch in "*?["))
+        wildcards = _modules_without_glob_chars_violations(modules)
         assert not wildcards, (
             f"豁免面出现通配条目 {wildcards}；`scripts.*` 会把整个 scripts/ 退出 CI type job"
         )
-        nested = sorted(name for name in modules if "." in name[len(_SCRIPTS_PREFIX) :])
+        nested = _nested_exempt_modules(modules)
         assert not nested, f"豁免面出现嵌套模块 {nested}；`scripts.*` 式整域豁免会让 type job 失效"
 
     def test_exempt_module_count_does_not_grow(self, pyproject: dict[str, Any]) -> None:
@@ -296,17 +315,30 @@ def _undeclared_modules(modules: list[str]) -> list[str]:
     installed = importlib.metadata.packages_distributions()
     orphans: list[str] = []
     for module in modules:
-        alias = _IMPORT_TO_DISTRIBUTION.get(module)
-        if alias is not None and _normalize(alias) in declared:
-            continue
-        providers = {_normalize(name) for name in installed.get(module, [])}
-        if declared & providers:
-            continue
-        # 模块名本身就直接等于某个声明的发行版名（`httpx`、`watchdog` 这类）
-        if _normalize(module) in declared:
-            continue
-        orphans.append(module)
+        if not _is_covered_by_declaration(module, declared, installed):
+            orphans.append(module)
     return sorted(orphans)
+
+
+def _is_covered_by_declaration(
+    module: str, declared: set[str], installed: dict[str, list[str]]
+) -> bool:
+    """该 import 名是否已被 pyproject 声明面覆盖（三条判据，任一命中即算）。
+
+    从 `_undeclared_modules` 抽出：原处循环体里连着三个 `if ... continue`，
+    使主体函数 CCN 达到 7；这里把三条判据按 docstring 里的 ①/②/③ 排成显式分支，
+    主循环只剩一次谓词调用。
+    """
+    alias = _IMPORT_TO_DISTRIBUTION.get(module)
+    # ① 别名表里映射到的发行版名在声明面内
+    if alias is not None and _normalize(alias) in declared:
+        return True
+    providers = {_normalize(name) for name in installed.get(module, [])}
+    # ② `packages_distributions()` 报的任一提供方在声明面内
+    if declared & providers:
+        return True
+    # ③ 模块名本身就直接等于某个声明的发行版名（`httpx`、`watchdog` 这类）
+    return _normalize(module) in declared
 
 
 def _third_party_imports(paths: list[str]) -> set[str]:
@@ -315,15 +347,49 @@ def _third_party_imports(paths: list[str]) -> set[str]:
     for rel in paths:
         tree = ast.parse((REPO_ROOT / rel).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
-            names: list[str] = []
-            if isinstance(node, ast.Import):
-                names = [str(alias.name) for alias in node.names]
-            elif isinstance(node, ast.ImportFrom) and not node.level:
-                names = [str(node.module or "")]
-            modules.update(name.split(".")[0] for name in names if name)
-    return {
-        m for m in modules if m not in sys.stdlib_module_names and m not in _FIRST_PARTY_MODULES
-    }
+            modules.update(_imported_root_names(node))
+    return {module for module in modules if _is_third_party_module(module)}
+
+
+def _imported_root_names(node: ast.AST) -> set[str]:
+    """单条 AST 节点贡献的顶层 import 名（`Import` / 绝对 `ImportFrom`），否则空集。
+
+    从 `_third_party_imports` 抽出：原处循环体里是 `if Import / elif ImportFrom`
+    三分支再套一层带 `if` 的推导式，两处叠起来把 CCN 顶到 13。
+    相对导入（`node.level` 非 0）不算第三方，故单独一个分支处理。
+    """
+    if isinstance(node, ast.Import):
+        return _root_names(str(alias.name) for alias in node.names)
+    return _absolute_import_root_names(node)
+
+
+def _absolute_import_root_names(node: ast.AST) -> set[str]:
+    """`ImportFrom` 且是**绝对**导入时贡献的顶层名；相对导入与其它节点都是空集。
+
+    从中拆出来是因为原函数里"是不是 ImportFrom"和"层级是否非 0"两个条件
+    连同三元表达式把 CCN 推到 6；这里各自独立成早返回。
+    """
+    if not isinstance(node, ast.ImportFrom):
+        return set()
+    if node.level:
+        return set()
+    return _root_names([str(node.module or "")])
+
+
+def _root_names(dotted_names: Iterable[str]) -> set[str]:
+    """取每个点分模块名的首段；空串（`from . import x` 之类的残留）直接跳过。"""
+    return {name.split(".")[0] for name in dotted_names if name}
+
+
+def _is_third_party_module(module: str) -> bool:
+    """既不是标准库、也不是一等包（`src` / `scripts` / `__future__`）的 import 名。
+
+    单独成函数是为了把 `and` 条件链从集合推导式里移出主函数；
+    这里再用早返回拆一次，避免两个 `and` 仍把 CCN 顶到 3 以上。
+    """
+    if module in sys.stdlib_module_names:
+        return False
+    return module not in _FIRST_PARTY_MODULES
 
 
 _FIRST_PARTY_MODULES: Final = frozenset({"src", "scripts", "__future__"})
@@ -350,6 +416,15 @@ def _tracked_python(patterns: list[str], *, label: str) -> list[str]:
     )
     assert result.returncode == 0, result.stderr
     listed = {line.strip() for line in result.stdout.splitlines() if line.strip()}
+    return _report_missing_tracked(listed, label=label)
+
+
+def _report_missing_tracked(listed: set[str], *, label: str) -> list[str]:
+    """把 tracked 集合按工作区存在性拆成"存在（返回）"与"缺失（打印）"。
+
+    从 `_tracked_python` 抽出：原处两次带 `if` 的推导式 + 一个 `if missing`
+    占了三个分支；这段"索引 ∩ 工作区"的过滤逻辑本身可独立读懂，故单独命名。
+    """
     present = sorted(rel for rel in listed if (REPO_ROOT / rel).is_file())
     missing = sorted(listed - set(present))
     if missing:
