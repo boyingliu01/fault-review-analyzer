@@ -82,19 +82,35 @@ def _env_map_keys() -> set[str]:
     """
     tree = ast.parse((REPO_ROOT / "src" / "config" / "manager.py").read_text(encoding="utf-8"))
     for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Assign)
-            and any(isinstance(t, ast.Name) and t.id == "env_prefix_map" for t in node.targets)
-            and isinstance(node.value, ast.Dict)
-        ):
+        if _is_env_prefix_map_assignment(node):
             # 只收 str 键：`ast.Constant.value` 的类型是"任何字面量"，直接收集会把
             # 集合元素类型污染成 `set[str | int | ...]`（mypy 在 tests 面是实跑的）。
-            keys: set[str] = set()
-            for const in node.value.keys:
-                if isinstance(const, ast.Constant) and isinstance(const.value, str):
-                    keys.add(const.value)
-            return keys
+            return {const.value for const in node.value.keys if _is_str_constant_key(const)}
     pytest.fail("manager.py 里找不到 env_prefix_map，映射表改名了？同步改本锁")
+
+
+def _is_env_prefix_map_assignment(node: ast.AST) -> bool:
+    """该节点是否是 `env_prefix_map = {...}` 这条赋值（名字 + 值类型两重约束）。
+
+    从 `_env_map_keys` 抽出：原处条件里叠了 `isinstance(Assign)` + 两个 `and`，
+    再加一层"只收 str 键"的推导式 `if`，主函数 CCN 到 10。
+    拆开后本谓词只负责"长什么样"，取值逻辑留在主函数。
+    """
+    if not isinstance(node, ast.Assign):
+        return False
+    targets_map_name = any(
+        isinstance(target, ast.Name) and target.id == "env_prefix_map" for target in node.targets
+    )
+    return targets_map_name and isinstance(node.value, ast.Dict)
+
+
+def _is_str_constant_key(const: ast.AST) -> bool:
+    """`env_prefix_map` 的键是否是可当环境的字符串字面量。
+
+    单独命名是为把 `and` 条件链搬出推导式（见 `_env_map_keys`
+    里 `ast.Constant.value` 类型污染的注释）。
+    """
+    return isinstance(const, ast.Constant) and isinstance(const.value, str)
 
 
 def _src_environ_reads() -> set[str]:
@@ -124,16 +140,39 @@ def _entry_exit_codes() -> set[int]:
     tree = ast.parse((REPO_ROOT / "src" / "cli" / "review_entry.py").read_text(encoding="utf-8"))
     codes: set[int] = set()
     for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "Exit"
-            and node.args
-            and isinstance(node.args[0], ast.Constant)
-            and isinstance(node.args[0].value, int)
-        ):
-            codes.add(node.args[0].value)
+        code = _literal_exit_code(node)
+        if code is not None:
+            codes.add(code)
     return codes
+
+
+def _literal_exit_code(node: ast.AST) -> int | None:
+    """该节点若是 `*.Exit(<整数字面量>)` 调用，返回那个退出码，否则 `None`。
+
+    从 `_entry_exit_codes` 抽出：原处一个 `if` 里叠了 6 个 `and`，单是这一条判定
+    就把 CCN 顶到 8。拆成"取调用 / 取首参 / 取字面量值"三级早返回后逐级可读。
+    """
+    if not _is_exit_call(node):
+        return None
+    arg = node.args[0]
+    if not isinstance(arg, ast.Constant):
+        return None
+    if not isinstance(arg.value, int):
+        return None
+    return arg.value
+
+
+def _is_exit_call(node: ast.AST) -> bool:
+    """该节点是否是带至少一个位置参数的 `X.Exit(...)` 属性调用。
+
+    与 `_literal_exit_code` 分两层，是为了让"是不是 Exit 调用"能单独读；
+    `ast.Call.func` 为 `Attribute` 时 mypy 才能收窄 `node.args`。
+    """
+    if not isinstance(node, ast.Call):
+        return False
+    if not isinstance(node.func, ast.Attribute):
+        return False
+    return node.func.attr == "Exit" and bool(node.args)
 
 
 def _fenced_yaml(text: str, *, must_contain: str) -> str:

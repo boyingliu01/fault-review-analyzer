@@ -16,6 +16,25 @@ from src.api.exceptions import (
 )
 from src.api.models import CommitInfo, DevelopmentInfo, ProductionInfo, TaskInfo
 
+# 代码变更类子资源的 URL 关键字。
+_CHANGE_URL_MARKERS = ("changes/content", "commit-range", "task-branch")
+# 可选的"空字典"子资源关键字。
+_EMPTY_OBJECT_URL_MARKERS = ("production", "inter-analysis")
+
+
+def _is_commit_url(url: str) -> bool:
+    """判定 url 是否落在代码变更类子资源（commit-range / task-branch / changes/content）。
+
+    抽成模块级 helper 而不是写在 mock 里：两处打桩要判同一组 URL，
+    条件链留在函数体内会把 mock_request 的 CCN 顶过 5（Gate 3）。
+    """
+    return any(marker in url for marker in _CHANGE_URL_MARKERS)
+
+
+def _is_empty_object_url(url: str) -> bool:
+    """判定 url 是否属于"允许返回空字典"的可选子资源。"""
+    return any(marker in url for marker in _EMPTY_OBJECT_URL_MARKERS)
+
 
 class TestAPIClient:
     @pytest.fixture
@@ -523,12 +542,10 @@ class TestAPIClientExtended:
         }
 
         async def mock_request(method, url, **kwargs):
-            if "changes/content" in url or "commit-range" in url or "task-branch" in url:
+            if _is_commit_url(url):
                 # 真实研发云对未关联代码分支的返回形态
                 raise APIError("单号[11748712]还未关联代码分支！")
-            if "production" in url:
-                return {}
-            if "inter-analysis" in url:
+            if _is_empty_object_url(url):
                 return {}
             return {"data": {"apiTask": mock_task_response}}
 
@@ -578,9 +595,9 @@ class TestAPIClientExtended:
         }
 
         async def mock_request(method, url, **kwargs):
-            if "task-branch" in url or "changes/content" in url or "commit-range" in url:
+            if _is_commit_url(url):
                 raise exc
-            if "production" in url or "inter-analysis" in url:
+            if _is_empty_object_url(url):
                 return {}
             return {"data": {"apiTask": mock_task_response}}
 

@@ -442,6 +442,17 @@ try {
         finally:
             await pipeline.close()
 
+    @staticmethod
+    def _has_standard_rule_id_prefix(rule_ids: list[str]) -> bool:
+        """任一 rule_id 带标准前缀（security / SEC- / J）即视为格式合法。
+
+        抽出来是为了让断言保持单行 `any(...)`，条件链不再计入测试函数的 CCN。
+        """
+        return any(
+            rid.startswith("security") or rid.startswith("SEC-") or rid.startswith("J")
+            for rid in rule_ids
+        )
+
     @pytest.mark.asyncio
     async def test_violation_rule_id_format(
         self,
@@ -470,14 +481,31 @@ try {
 
             # 至少有一个违规项的 rule_id 是有效格式
             rule_ids = [v["rule_id"] for v in result.violations]
-            valid_format = any(
-                rid.startswith("security") or rid.startswith("SEC-") or rid.startswith("J")
-                for rid in rule_ids
-            )
+            valid_format = self._has_standard_rule_id_prefix(rule_ids)
             assert valid_format, f"No valid rule_id format found in {rule_ids}"
 
         finally:
             await pipeline.close()
+
+    @staticmethod
+    def _mentions_any_field(violations: list[dict], field: str, report: str) -> bool:
+        """报告正文里是否出现了任一违规项的 `field` 值（空值项跳过）。
+
+        两个"任一命中"推导式叠了 3 个 `if`，抽成辅助函数后测试函数只剩组合断言。
+        """
+        return any(v.get(field, "") in report for v in violations if v.get(field))
+
+    def _report_references_any_rule(self, violations: list[dict], report: str) -> bool:
+        """报告是否引用了任一违规项的 rule_id 或 rule_name。
+
+        "无违规项时免判"这个短路也属于同一条判据，放在这里一并表达，
+        测试函数因此只剩一条单行断言（CCN 不再随条件个数叠加）。
+        """
+        if not violations:
+            return True
+        return self._mentions_any_field(violations, "rule_id", report) or self._mentions_any_field(
+            violations, "rule_name", report
+        )
 
     @pytest.mark.asyncio
     async def test_report_contains_rule_id_reference(
@@ -506,22 +534,12 @@ try {
             assert result.report
 
             # 报告中应包含违规信息（规则 ID 或规则名称）
-            violations = result.violations
-            if violations:
-                has_rule_ref = any(
-                    v.get("rule_id", "") in (result.report or "")
-                    for v in violations
-                    if v.get("rule_id")
-                )
-                has_rule_name = any(
-                    v.get("rule_name", "") in (result.report or "")
-                    for v in violations
-                    if v.get("rule_name")
-                )
-                assert has_rule_ref or has_rule_name, (
-                    "Report does not reference any rule ID or name: "
-                    f"{[v.get('rule_id') for v in violations]}"
-                )
+            violations = result.violations or []
+            # 无违规项时本测试无从判定，故整体视为通过——与原先"仅在 violations 非空时断言"同义
+            assert self._report_references_any_rule(violations, result.report or ""), (
+                "Report does not reference any rule ID or name: "
+                f"{[v.get('rule_id') for v in violations]}"
+            )
 
         finally:
             await pipeline.close()

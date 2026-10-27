@@ -40,6 +40,37 @@ def _load(name: str, path: Path) -> Any:
     return module
 
 
+#: `test_lint_step_runs_ruff_on_all_three_dirs` 要求每个 ruff 步骤都点到的目录。
+RUFF_TARGET_DIRS = ("src/", "tests/", "scripts/")
+
+
+def _missing_ruff_targets(cmd: list[str]) -> list[str]:
+    """返回该步骤命令里没点到的 ruff 目标目录（空列表 = 三个目录都在）。
+
+    抽成 helper 是为了把"步骤 × 目录"的双层循环从测试函数体移出：
+    循环体内只剩一条断言，判据不变，宿主测试的 CCN 因此回到门禁内。
+    """
+    return [target for target in RUFF_TARGET_DIRS if target not in cmd]
+
+
+def _smoke_run_scripts(ci: Any) -> list[str]:
+    """从解析后的 `ci.yml` 结构里取出 smoke job 各步骤的 `run` 字符串。
+
+    只保留 `run` 是字符串的步骤：YAML 里可能混入 `uses:` 步骤或空步骤，
+    它们不是断言载体。抽出来是因为"过滤 + 取值"两层推导式叠在宿主测试里让 CCN 超标。
+    """
+    return [
+        step["run"]
+        for step in ci["jobs"]["smoke"]["steps"]
+        if isinstance(step, dict) and isinstance(step.get("run"), str)
+    ]
+
+
+def _grepped_literals(runs: list[str]) -> list[str]:
+    """取出各步骤里 `grep -F "<字面串>"` 的实参（判据锚在 CI 断言什么，而非文件排版）。"""
+    return [m.group(1) for run in runs for m in re.finditer(r'grep\s+-F\s+"([^"]+)"', run)]
+
+
 @pytest.fixture(scope="module")
 def vci() -> Any:
     return _load("verify_ci_locally", VERIFY_CI)
@@ -83,8 +114,8 @@ class TestStepCommandsMatchCi:
         lint = [s for s in steps if s.job == "lint" and "ruff" in " ".join(s.cmd)]
         assert lint, "lint job 里没有 ruff 步骤"
         for step in lint:
-            for target in ("src/", "tests/", "scripts/"):
-                assert target in step.cmd, f"{step.name} 漏了 {target}"
+            missing = _missing_ruff_targets(step.cmd)
+            assert not missing, f"{step.name} 漏了 {missing[0]}"
 
     def test_type_step_checks_both_scopes(self, vci: Any) -> None:
         """CI 的 type job 跑 `mypy src/` 与 `mypy scripts/` —— 两个作用域都要在。"""
@@ -124,14 +155,10 @@ class TestSmokeAssertionIsContentBased:
         yaml = pytest.importorskip("yaml")
         ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
 
-        runs = [
-            step["run"]
-            for step in ci["jobs"]["smoke"]["steps"]
-            if isinstance(step, dict) and isinstance(step.get("run"), str)
-        ]
+        runs = _smoke_run_scripts(ci)
         assert runs, "smoke job 里没有 run 步骤 —— ci.yml 结构变了，本测试需更新"
 
-        grepped = [m.group(1) for run in runs for m in re.finditer(r'grep\s+-F\s+"([^"]+)"', run)]
+        grepped = _grepped_literals(runs)
         assert grepped, 'smoke job 里找不到 `grep -F "..."` 断言'
         assert module.EXPECTED_LINE in grepped, (
             f"ci.yml 的 smoke 断言是 {grepped}，但脚本硬编码的是 "

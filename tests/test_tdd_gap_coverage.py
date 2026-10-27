@@ -22,6 +22,19 @@ from src.api.models import CommitInfo, DevelopmentInfo, TaskInfo
 from src.preprocessor.processor import DataPreprocessor
 
 
+def _commit_segments(result) -> list:
+    """取出处理结果中类型为 commit 的分段。
+
+    抽成 helper：这个"循环 + if + and"的内联写法给测试加 3 点 CCN（Gate 3 上限 5）。
+    """
+    return [segment for segment in result.segments if segment.type == "commit"]
+
+
+def _mentions_code_change(segment) -> bool:
+    """判定该分段内容是否包含"代码变更"字样（预处理器为 diff 生成的摘要标记）。"""
+    return "代码变更" in segment.content
+
+
 # ---------------------------------------------------------------------------
 # P0: analyze_diff() 边界用例
 # ---------------------------------------------------------------------------
@@ -510,10 +523,10 @@ class TestProcessBatchErrorIsolation:
         results = preprocessor.process_batch(tasks)
         assert len(results) == 2
         # 第一个任务有 diff
-        commit_segs_1 = [s for s in results[0].segments if s.type == "commit"]
-        assert any("代码变更" in s.content for s in commit_segs_1)
+        commit_segs_1 = _commit_segments(results[0])
+        assert any(_mentions_code_change(s) for s in commit_segs_1)
         # 第二个任务无 diff
-        commit_segs_2 = [s for s in results[1].segments if s.type == "commit"]
+        commit_segs_2 = _commit_segments(results[1])
         assert len(commit_segs_2) == 0  # 没有 commit 数据
 
 

@@ -22,6 +22,20 @@ from src.api.file_parsers import (
 )
 
 
+def _add_sheet(wb: Workbook, name: str, matrix: list[list[Any]]) -> None:
+    """新建一个 sheet 并按行写入矩阵。"""
+    ws = wb.create_sheet(title=name)
+    for row in matrix:
+        ws.append(row)
+
+
+def _apply_merges(wb: Workbook, name: str, ranges: list[tuple[int, int, int, int]]) -> None:
+    """对指定 sheet 应用合并区域（历史用例里 merges 常缺省，故此处可传空列表）。"""
+    ws = wb[name]
+    for rng in ranges:
+        ws.merge_cells(start_row=rng[0], start_column=rng[1], end_row=rng[2], end_column=rng[3])
+
+
 def _write_workbook(
     path: Path,
     sheets: dict[str, list[list[Any]]],
@@ -29,14 +43,12 @@ def _write_workbook(
     merge_ranges: dict[str, list[tuple[int, int, int, int]]] | None = None,
 ) -> Path:
     """构造 xlsx：sheets 为 {sheet_name: 矩阵}；merge_ranges 为 {(min_row,min_col,max_row,max_col)}。"""
+    merges = merge_ranges or {}
     wb = Workbook()
     wb.remove(wb.active)
     for name, matrix in sheets.items():
-        ws = wb.create_sheet(title=name)
-        for row in matrix:
-            ws.append(row)
-        for rng in (merge_ranges or {}).get(name, ()) or ():
-            ws.merge_cells(start_row=rng[0], start_column=rng[1], end_row=rng[2], end_column=rng[3])
+        _add_sheet(wb, name, matrix)
+        _apply_merges(wb, name, merges.get(name) or [])
     wb.save(path)
     return path
 

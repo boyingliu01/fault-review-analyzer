@@ -52,6 +52,47 @@ def _param_pattern(route: Any) -> re.Pattern[str] | None:
     return re.compile(path_regex.pattern) if path_regex is not None else None
 
 
+def _same_method(earlier: Any, later: Any) -> bool:
+    """两条路由是否至少共享一个 HTTP 方法（方法不相交就不构成遮蔽）。"""
+    return bool(set(earlier.methods or set()) & set(later.methods or set()))
+
+
+def _shadowed_by(later: Any, earlier: Any) -> bool:
+    """`earlier` 是否会抢先吞掉 `later`：参数化正则整串匹配且方法有交集。
+
+    抽成独立谓词是因为这里同时叠了"是否参数化""是否匹配""方法是否相交"
+    三层判断，留在测试主体里会让遮蔽规则的判读成本高于规则本身。
+    """
+    pattern = _param_pattern(earlier)
+    if pattern is None or not pattern.fullmatch(later.path_format):
+        return False
+    return _same_method(earlier, later)
+
+
+def _first_shadowing_route(later: Any, earlier_routes: list[Any]) -> Any | None:
+    """按注册顺序找第一条吞掉 `later` 的路由；没有则返回 None。
+
+    按声明顺序取第一条是有意义的：匹配是首个命中即返回，只报元凶，
+    不像"全量两两比对"那样给同一条路径刷出一堆噪声（原实现也是 break 的语义）。
+    """
+    for earlier in earlier_routes:
+        if _shadowed_by(later, earlier):
+            return earlier
+    return None
+
+
+def _collect_shadowings(routes: list[Any]) -> list[str]:
+    """遍历全部路由，收集"后续静态路由被先前参数化路由遮蔽"的描述。"""
+    violations: list[str] = []
+    for index, later in enumerate(routes):
+        if _param_pattern(later) is not None:
+            continue
+        culprit = _first_shadowing_route(later, routes[:index])
+        if culprit is not None:
+            violations.append(f"{later.path_format} 被先注册的 {culprit.path_format} 吞掉")
+    return violations
+
+
 def test_no_static_route_is_shadowed_by_earlier_parameterized_route() -> None:
     """每条静态路径必须落在它自己的处理函数上，而不是被 `/{xxx}` 提前截走。"""
     app = create_app(valid_tokens={"t"})
@@ -60,17 +101,7 @@ def test_no_static_route_is_shadowed_by_earlier_parameterized_route() -> None:
         f"只展开了 {len(routes)} 条路由，守护测试可能在空转，先修 flatten_routes"
     )
 
-    violations: list[str] = []
-    for index, later in enumerate(routes):
-        if _param_pattern(later) is not None:
-            continue
-        for earlier in routes[:index]:
-            pattern = _param_pattern(earlier)
-            if pattern is None or not pattern.fullmatch(later.path_format):
-                continue
-            if set(earlier.methods or set()) & set(later.methods or set()):
-                violations.append(f"{later.path_format} 被先注册的 {earlier.path_format} 吞掉")
-                break
+    violations = _collect_shadowings(routes)
 
     assert not violations, "参数化路由遮蔽了后续静态路由：\n" + "\n".join(sorted(set(violations)))
 

@@ -119,6 +119,39 @@ def _load_module(path: Path, name: str) -> Any:
     return module
 
 
+def _single_field_offences(label: str, field: str, rule: dict[str, Any]) -> list[str]:
+    """判单条规则的单个必需字段，返回违规描述（空列表 = 该字段合格）。
+
+    字段只有三种形态：`examples` 只判类型（允许空列表）、其余必须是非空字符串、
+    缺失单独成一类。拆出本函数是为了让 `_rule_offences` 只遍历字段、不承载分支，
+    契约的每一层判断都能一眼读完。
+    """
+    if field not in rule:
+        return [f"{label} 缺字段 {field!r}"]
+    value = rule[field]
+    if field == "examples":
+        # `examples` 允许为空列表（见测试 docstring），只判类型不判非空
+        assert isinstance(value, list), f"{label} 的 examples 不是列表"
+        return []
+    if not isinstance(value, str) or not value.strip():
+        return [f"{label} 的 {field!r} 为空/非字符串：{value!r}"]
+    return []
+
+
+def _rule_offences(name: str, index: int, rule: dict[str, Any]) -> list[str]:
+    """逐字段判一条规则是否破了必备字段契约（返回违规描述，空列表 = 合格）。
+
+    抽成独立函数是因为"缺字段 → 跳过 / `examples` 只判类型 / 其余必须是非空字符串"
+    是三层嵌套判断；留在测试里会让读取用的 `if` 与判红的 `if` 混在一处，
+    CCN 也随之堆叠。这里只负责遍历字段并把单字段判据交给 `_single_field_offences`。
+    """
+    label = f"{name}[{index}] id={rule.get('id')!r}"
+    offenders: list[str] = []
+    for field in REQUIRED_FIELDS:
+        offenders.extend(_single_field_offences(label, field, rule))
+    return offenders
+
+
 def _git_ls_files(pattern: str) -> list[str]:
     proc = subprocess.run(  # noqa: S603
         ["git", "ls-files", pattern],
@@ -230,17 +263,7 @@ class TestProductionDataContract:
         offenders: list[str] = []
         for name, data in standards_files.items():
             for i, rule in enumerate(data["rules"]):
-                label = f"{name}[{i}] id={rule.get('id')!r}"
-                for field in REQUIRED_FIELDS:
-                    if field not in rule:
-                        offenders.append(f"{label} 缺字段 {field!r}")
-                        continue
-                    value = rule[field]
-                    if field == "examples":
-                        assert isinstance(value, list), f"{label} 的 examples 不是列表"
-                        continue
-                    if not isinstance(value, str) or not value.strip():
-                        offenders.append(f"{label} 的 {field!r} 为空/非字符串：{value!r}")
+                offenders.extend(_rule_offences(name, i, rule))
         assert not offenders, "production 规范数据契约破损：\n" + "\n".join(offenders[:40])
 
     def test_level_is_in_whitelist(self, standards_files: dict[str, dict[str, Any]]) -> None:
@@ -285,6 +308,20 @@ class TestProductionDataContract:
             assert not bad_sub, f"{name} 里 subcategory 为空的规则：{bad_sub[:10]}"
 
 
+def _disk_rule_ids() -> set[str]:
+    """磁盘上那批 production JSON 里的全部规则 id（= 装载面应当被比对的真值）。
+
+    用两层推导式展平会各带一个 `if` 语境的嵌套，抽成显式循环后
+    "逐文件读 → 逐规则取 id" 一眼可读，也让测试本体只剩断言。
+    """
+    ids: set[str] = set()
+    for p in _production_files():
+        data = json.loads(p.read_text(encoding="utf-8"))
+        for rule in data["rules"]:
+            ids.add(rule["id"])
+    return ids
+
+
 class TestCommittedDataIsWhatTheChainActuallyLoads:
     """AC4：**读入库那份**（而不是 fixture 复刻品）才能真正锁住这条链路。"""
 
@@ -309,13 +346,10 @@ class TestCommittedDataIsWhatTheChainActuallyLoads:
             "说明装载链路没有真的读入库文件"
         )
         # 逐条与磁盘 JSON 对齐（不是与 fixture 对齐）
-        on_disk = {
-            r["id"]
-            for p in _production_files()
-            for r in json.loads(p.read_text(encoding="utf-8"))["rules"]
-        }
-        loaded = {r.id for r in manager.get_all_categories()[0].rules}
-        for category in manager.get_all_categories():
+        on_disk = _disk_rule_ids()
+        categories = manager.get_all_categories()
+        loaded: set[str] = set()
+        for category in categories:
             loaded |= {r.id for r in category.rules}
         assert loaded == on_disk, (
             "StandardsManager 实际装载的 id 集合与磁盘 JSON 不一致："

@@ -73,27 +73,43 @@ class FakePipeline:
         self.inflight = 0
         self.peak_inflight = 0
 
+    def _enter_inflight(self) -> None:
+        """登记一次在飞调用并刷新并发峰值（峰值统计是这个 fake 的存在意义之一）。"""
+        self.inflight += 1
+        self.peak_inflight = max(self.peak_inflight, self.inflight)
+
+    def _leave_inflight(self) -> None:
+        """退掉在飞计数；共享计数器只当它被显式传入时才联动。"""
+        self.inflight -= 1
+        if self.shared_counter is not None:
+            self.shared_counter.exit()
+
     async def run_single(
         self, task_id: int, *, incident_context: dict[str, Any] | None = None
     ) -> PipelineResult:
         self.calls.append(task_id)
         self.incident_contexts[task_id] = incident_context
-        self.inflight += 1
-        self.peak_inflight = max(self.peak_inflight, self.inflight)
+        self._enter_inflight()
         if self.shared_counter is not None:
             self.shared_counter.enter()
         try:
-            if self.gate is not None:
-                await self.gate.wait()
-            if self.delay:
-                await asyncio.sleep(self.delay)
-            if task_id in self.raise_for:
-                raise RuntimeError(f"boom {task_id}")
+            await self._simulate_work(task_id)
             return self.results.get(task_id, _ok_result(task_id))
         finally:
-            self.inflight -= 1
-            if self.shared_counter is not None:
-                self.shared_counter.exit()
+            self._leave_inflight()
+
+    async def _simulate_work(self, task_id: int) -> None:
+        """可选的延迟 / 闸门 / 抛错开关，按 task_id 决定本次调用的"作业形态"。
+
+        抽成 helper 是为了让 `run_single` 只保留"记账 → 干活 → 归还"的骨架：
+        三条开关判断属于被控 fake 的可配置行为，不是调用约定本身。
+        """
+        if self.gate is not None:
+            await self.gate.wait()
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if task_id in self.raise_for:
+            raise RuntimeError(f"boom {task_id}")
 
     async def close(self) -> None:
         self.close_calls += 1

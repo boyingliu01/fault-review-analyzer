@@ -105,25 +105,40 @@ class TestValidatorIsSilent:
         assert errors == []
         assert captured.messages == []
 
-    def test_validator_source_has_no_logger_calls(self):
-        """结构锁：`validator.py` 里不该再出现 loguru。
 
-        行为锁（上面两条）只覆盖"这次没打"；这条覆盖"这个模块没有日志能力"——
-        有人加回来一条 `logger.warning` 会在任何一条路径上立刻被抓住，
-        而不是等某个特定配置组合触发。
-        """
+class TestValidatorSourceHasNoLogger:
+    """结构锁：`validator.py` 里不该再出现 loguru。
+
+    行为锁（上面两条）只覆盖"这次没打"；这条覆盖"这个模块没有日志能力"——
+    有人加回来一条 `logger.warning` 会在任何一条路径上立刻被抓住，
+    而不是等某个特定配置组合触发。
+    """
+
+    def test_validator_source_has_no_logger_calls(self):
+        """validator.py 的源码里不出现 logger（含注释外的一切代码行）。"""
         from pathlib import Path
 
         import src.config.validator as validator_module
 
         source = Path(validator_module.__file__).read_text(encoding="utf-8")
-        code_lines = [
-            line
-            for line in source.splitlines()
-            if line.strip() and not line.strip().startswith("#")
-        ]
-        offenders = [line for line in code_lines if "logger" in line]
+        offenders = _logger_offenders(source)
         assert offenders == [], f"validator.py 不应引用 logger：{offenders}"
+
+
+def _is_code_line(line: str) -> bool:
+    """是否非空且不是纯注释行（注释里提 logger 不构成日志能力）。"""
+    if not line.strip():
+        return False
+    return not line.strip().startswith("#")
+
+
+def _logger_offenders(source: str) -> list[str]:
+    """源码里引用 logger 的代码行。
+
+    两段过滤（非空、非注释）各带一次判断，抽成 helper 让用例主体只剩
+    "取源码 → 断言无命中"，而不是先读一段筛选逻辑再读断言。
+    """
+    return [line for line in source.splitlines() if _is_code_line(line) and "logger" in line]
 
 
 class TestErrorInformationSurvivesWithoutLogging:

@@ -52,6 +52,51 @@ def _text(p: pathlib.Path) -> str:
     return p.read_bytes().decode("utf-8", errors="replace")
 
 
+def _lock_acquire(handle: object) -> None:
+    """在非阻塞模式给锁文件加排他锁；拿不到锁由调用方重试。
+
+    POSIX / Windows 两套 API 分叉放在这里：它们是"怎么加锁"的实现细节，混在重试循环里
+    会让"争用超时后要不要抛"这条判据读不出来。
+    """
+    if sys.platform == "win32":
+        import msvcrt
+
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _lock_release(handle: object) -> None:
+    """释放 `_lock_acquire` 加上的排他锁（失败静默：解锁失败不该盖住用例本身的异常）。"""
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+def _wait_for_lock(handle: object, deadline: float) -> None:
+    """轮询直到拿到锁；超过 `deadline` 仍被占用就原样抛出最后一次的 OSError。"""
+    while True:
+        try:
+            _lock_acquire(handle)
+            return
+        except OSError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
+
+
 @contextlib.contextmanager
 def _hook_write_lock() -> Iterator[None]:
     """跨进程互斥：同一时刻只允许一条用例改写 `~/.config/xp-gate`。
@@ -65,40 +110,14 @@ def _hook_write_lock() -> Iterator[None]:
     """
     lock_path = pathlib.Path(tempfile.gettempdir()) / "xp_gate_hook_contracts.lock"
     handle = lock_path.open("a+b")
-    deadline = time.monotonic() + 180.0
     locked = False
     try:
-        while not locked:
-            try:
-                if sys.platform == "win32":
-                    import msvcrt
-
-                    handle.seek(0)
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                locked = True
-            except OSError:
-                if time.monotonic() > deadline:
-                    raise
-                time.sleep(0.05)
+        _wait_for_lock(handle, time.monotonic() + 180.0)
+        locked = True
         yield
     finally:
         if locked:
-            try:
-                if sys.platform == "win32":
-                    import msvcrt
-
-                    handle.seek(0)
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    import fcntl
-
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-            except OSError:
-                pass
+            _lock_release(handle)
         handle.close()
 
 

@@ -18,6 +18,45 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).parent.parent.parent
 
 
+def _branch_ignore_args(args) -> list[str]:
+    """返回所选分支的 `-m` 与 `--ignore` 参数（不含 `-m e2e` 之后的可选开关）。
+
+    CCN ≤ 5 的门禁：这里集中了 cli/pipeline/ui/全部 四条分支 + 各级的 `and`/`or`，
+    单独成函数后 `build_cmd` 只剩线性拼装，分支表本身仍是命令的唯一事实源。
+    """
+    common = ["-m", "e2e", "--ignore=tests/e2e/ui/"]
+    if args.cli:
+        return ["-m", "e2e", "--ignore=tests/e2e/ui/", "--ignore=tests/e2e/pipeline/"]
+    elif args.pipeline:
+        return ["-m", "e2e", "--ignore=tests/e2e/cli/", "--ignore=tests/e2e/ui/"]
+    elif args.ui:
+        # Base cmd already carries `tests/e2e/` as the positional; appending
+        # `tests/e2e/ui/` makes pytest run the UNION (all e2e), not just UI.
+        # Narrow with ignores instead, matching the cli/pipeline branches.
+        return ["-m", "e2e", "--ignore=tests/e2e/cli/", "--ignore=tests/e2e/pipeline/"]
+    # 运行所有 E2E 测试（UI 支需要真实浏览器，未显式要求时不进入）
+    return common
+
+
+def _optional_flag_args(args) -> list[str]:
+    """返回 headed/报告/并行三类可选开关拼出的参数（无开关时为空列表）。
+
+    抽出来的原因同上：三个独立的 `if` 让 `build_cmd` 的 CCN 超出门禁，
+    这里只负责"按开关加尾巴"，不参与分支选择。
+    """
+    extra: list[str] = []
+    # headed 模式
+    if args.headed:
+        extra.append("--headed")
+    # 报告
+    if args.html:
+        extra.extend(["--html=playwright-report.html", "--self-contained-html"])
+    # 并行
+    if args.parallel:
+        extra.extend(["-n", "auto"])
+    return extra
+
+
 def build_cmd(args) -> list[str]:
     """构造 pytest 命令（抽成纯函数是为了能被测试逐分支断言，见 tests/scripts/test_run_e2e_tests.py）。
 
@@ -34,30 +73,8 @@ def build_cmd(args) -> list[str]:
 
     # 每条分支都必须显式传 -m e2e：pyproject 的 addopts 默认 `-m "not e2e"`（离线门禁），
     # 命令行 -m 会覆盖它；漏传会让本脚本收集到 0 条测试而"全绿"。
-    if args.cli:
-        cmd.extend(["-m", "e2e", "--ignore=tests/e2e/ui/", "--ignore=tests/e2e/pipeline/"])
-    elif args.pipeline:
-        cmd.extend(["-m", "e2e", "--ignore=tests/e2e/cli/", "--ignore=tests/e2e/ui/"])
-    elif args.ui:
-        # Base cmd already carries `tests/e2e/` as the positional; appending
-        # `tests/e2e/ui/` makes pytest run the UNION (all e2e), not just UI.
-        # Narrow with ignores instead, matching the cli/pipeline branches.
-        cmd.extend(["-m", "e2e", "--ignore=tests/e2e/cli/", "--ignore=tests/e2e/pipeline/"])
-    else:
-        # 运行所有 E2E 测试（UI 支需要真实浏览器，未显式要求时不进入）
-        cmd.extend(["-m", "e2e", "--ignore=tests/e2e/ui/"])
-
-    # headed 模式
-    if args.headed:
-        cmd.append("--headed")
-
-    # 报告
-    if args.html:
-        cmd.extend(["--html=playwright-report.html", "--self-contained-html"])
-
-    # 并行
-    if args.parallel:
-        cmd.extend(["-n", "auto"])
+    cmd.extend(_branch_ignore_args(args))
+    cmd.extend(_optional_flag_args(args))
 
     return cmd
 
