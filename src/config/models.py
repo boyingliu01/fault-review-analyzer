@@ -73,7 +73,10 @@ class LLMConfig(BaseModel):
     届时连同真实分发一起加回来，并有"配置取值 ↔ 实际行为"的测试钉住。
     """
 
-    model: str = Field(default="local-deepseek-v4-flash", description="模型名称")
+    # 默认取 local-qwen3.8-27b（2026-10-27 三模型端到端实测裁定：6/6 全正常、
+    # 零静默缺口、保留根因最多；deepseek-v4-flash 有 1 次标签全空，qwen3.8-flash
+    # 有 3 次结论被复审全撤）。理由与复测方法见 config/config.yaml 的 llm.model 注释。
+    model: str = Field(default="local-qwen3.8-27b", description="模型名称")
     api_key: str = Field(default="", description="API密钥")
     # 默认 0.1：AGENTS.md / .env.example / config.yaml / llm_provider.py 四处口径
     # 一致，只有这里曾写 0.2——不配 llm 段时静默用高一度（0.7 曾导致 11757372

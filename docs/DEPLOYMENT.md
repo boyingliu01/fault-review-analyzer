@@ -150,7 +150,7 @@ pip install -e ".[dev]"                          # 开发态（含全部）
 
 | 变量名 | 目标字段 | 默认值 | 说明 |
 |-------|---------|-------|------|
-| `LLM_MODEL` | `llm.model` | `local-deepseek-v4-flash` | 模型名（whalecloud 内网 local 模型） |
+| `LLM_MODEL` | `llm.model` | `local-qwen3.8-27b` | 模型名（whalecloud 内网 local 模型）。默认取 27b：2026-10-27 三模型端到端实测 6/6 全正常、零静默缺口；`local-deepseek-v4-flash` 约快 4 倍但有 1 次标签全空。**本变量优先级高于 `config.yaml`** |
 | `LLM_API_KEY` | `llm.api_key` | - | LLM 密钥（条件必需） |
 | `LLM_TEMPERATURE` | `llm.temperature` | `0.1` | 复盘结论类调用须 **< 0.2**（抑制脑补），默认 0.1，勿调高 |
 | `LLM_MAX_TOKENS` | `llm.max_tokens` | `4096` | 最大生成 token |

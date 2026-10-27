@@ -93,8 +93,10 @@ cp .env.example .env
 - `LLM_BASE_URL`: LLM 端点（填了 `LLM_API_KEY` 就必须填，否则拒绝启动——防止内部故障数据被静默送往公网）
 - `EMBEDDING_PROVIDER`: Embedding服务提供商（**真参与分发**：按 provider 选客户端实现）
 
-> **默认已锁内网 whalecloud**：`config/config.yaml` 把 LLM 默认到 `local-deepseek-v4-flash`、
+> **默认已锁内网 whalecloud**：`config/config.yaml` 把 LLM 默认到 `local-qwen3.8-27b`、
 > embedding 默认到 `whalecloud`/`local-bge-m3`（均为内网 vLLM 网关，不接任何外部 provider）。
+> 模型选型来自 2026-10-27 三模型端到端实测（27b 6/6 全正常、零静默缺口；理由与复测方法见
+> `config/config.yaml` 里 `llm.model` 的注释）。
 > 所以通常只需在 `.env` 填 `DEVCLOUD_TOKEN` 与 `LLM_API_KEY`，`LLM_BASE_URL` 会自动落到
 > 内网默认；显式设置 `LLM_BASE_URL` 时才覆盖。
 >

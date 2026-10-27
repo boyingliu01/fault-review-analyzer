@@ -66,7 +66,8 @@ class TestConfigModels:
 
     def test_llm_config_defaults(self):
         config = LLMConfig()
-        assert config.model == "local-deepseek-v4-flash"
+        # 27b：2026-10-27 三模型端到端实测裁定（6/6 全正常、零静默缺口）
+        assert config.model == "local-qwen3.8-27b"
         # 0.1 而非 0.2：与 AGENTS.md / .env.example / config.yaml / llm_provider.py
         # 对齐（见 models.LLMConfig.temperature 注释）
         assert config.temperature == 0.1
@@ -268,7 +269,8 @@ api:
         manager = ConfigManager(config_path=nonexistent_file)
         config = manager.load(validate=False)
 
-        assert config.llm.model == "local-deepseek-v4-flash"
+        # 无 config.yaml 时落到 pydantic 默认值（2026-10-27 起为 27b）
+        assert config.llm.model == "local-qwen3.8-27b"
         assert config.cache.enabled is True
 
     def test_config_property(self, temp_dir):
