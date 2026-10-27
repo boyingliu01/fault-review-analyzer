@@ -166,6 +166,78 @@ class TestProbeLlmClassification:
         review_check._probe_llm_endpoint("https://gw.example.invalid", "key")  # 不抛即通过
 
 
+class TestProbeUrlHasV1Prefix:
+    """探测 URL 必须补 `/v1`——这是 2026-10-27 实测到的**静默缺陷**。
+
+    `LLM_BASE_URL` 用的是 OpenAI SDK 的 base_url 语义（不含 `/v1`，由 SDK 自己接
+    `/chat/completions`）。此前探测拼的是 `base_url + "/models"`，实测：
+
+        https://lab.iwhalecloud.com/gpt-proxy/models      -> 404
+        https://lab.iwhalecloud.com/gpt-proxy/v1/models   -> 200 JSON
+
+    而 404 被 `_raise_on_bad_llm_status` 判为"连通成功"（那条宽容规则本身是对的：
+    部分网关不暴露 /models）。两个正确设计叠加，结果就是这个 URL 错误**永久隐身**：
+    探测永远不失败，也就永远没人发现它探测的是一个不存在的路径。
+    所以这里不测"探测通过与否"，直接测**拼出来的 URL 是什么**。
+    """
+
+    def test_url_contains_v1_segment(self) -> None:
+        url, _headers = review_check._models_url_and_headers("https://gw.example.invalid", "k")
+        assert url == "https://gw.example.invalid/v1/models", (
+            f"探测 URL 必须补 /v1（实测 /models 是 404），当前是 {url}"
+        )
+
+    def test_trailing_slash_is_normalized(self) -> None:
+        """`base_url` 带尾斜杠时不得拼出双斜杠（`//v1/models` 会被网关当不同路由）。"""
+        url, _headers = review_check._models_url_and_headers("https://gw.example.invalid/", "k")
+        assert url == "https://gw.example.invalid/v1/models"
+
+    def test_path_prefix_is_preserved(self) -> None:
+        """网关前缀（如 `/gpt-proxy`）必须保留——本仓真实配置就是这个形态。"""
+        url, _headers = review_check._models_url_and_headers(
+            "https://lab.example.com/gpt-proxy", "k"
+        )
+        assert url == "https://lab.example.com/gpt-proxy/v1/models", url
+
+
+class TestProbeIgnoresSystemProxy:
+    """探测必须 `trust_env=False` 直连——这也是 2026-10-27 实测出来的。
+
+    Windows 上系统级代理（注册表 `ProxyServer`，实测 `http://10.10.192.97:7891`）
+    会被 httpx 的 `trust_env`（默认 True）读进 `get_environment_proxies()`，
+    **即便 `HTTP_PROXY`/`HTTPS_PROXY` 环境变量是空的**。该代理转发不了内网网关，
+    表现是 `ConnectError: [SSL: UNEXPECTED_EOF_WHILE_READING]` —— 看起来像"内网不可达"，
+    实际是代理插在中间。同一 URL 加 `trust_env=False` 直连即 200。
+
+    这个缺陷的危害是把人**指向错误方向**：报错说"端点不可达"，于是去查 VPN/内网，
+    而真正该查的是系统代理设置。
+    """
+
+    def test_llm_probe_passes_trust_env_false(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        captured: dict[str, Any] = {}
+
+        def _get(_url: str, **kwargs: Any) -> httpx.Response:
+            captured.update(kwargs)
+            return httpx.Response(status_code=200, request=httpx.Request("GET", "http://x"))
+
+        monkeypatch.setattr(review_check.httpx, "get", _get)
+        review_check._probe_llm_endpoint("https://gw.example.invalid", "key")
+        assert captured.get("trust_env") is False, (
+            "探测必须绕过系统代理，否则内网直连会被代理拦成 ConnectError（见 docstring）"
+        )
+
+    def test_embedding_probe_passes_trust_env_false(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        captured: dict[str, Any] = {}
+
+        def _get(_url: str, **kwargs: Any) -> httpx.Response:
+            captured.update(kwargs)
+            return httpx.Response(status_code=200, request=httpx.Request("GET", "http://x"))
+
+        monkeypatch.setattr(review_check.httpx, "get", _get)
+        review_check._probe_embedding_endpoint("https://gw.example.invalid", "key")
+        assert captured.get("trust_env") is False, "embedding 探测同样必须绕过系统代理"
+
+
 # ---------- check() 的集成契约：行格式、分类、退出码 ----------
 
 

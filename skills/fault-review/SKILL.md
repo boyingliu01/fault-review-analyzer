@@ -22,6 +22,23 @@ description: 单个故障复盘分析。输入一个研发云故障单号，产�
 
 凭据缺哪一项，命令会在启动时逐项报出来（fail-closed，避免内部故障数据被静默送往公网）。
 
+### 开始之前：先确认命令真的存在
+
+调用前先跑一次自检。**不要跳过**——最常见的失败不是分析出错，而是
+`fault-review` 根本没装到当前 Agent 能找到的那个 Python 里（装在项目 venv 里、
+而 Agent 用系统 Python，就会 command not found）。
+
+```bash
+fault-review-check
+```
+
+三项（`token` / `llm-connect` / `embedding`）全 `ok` 才往下走：
+`token` 或 `llm-connect` 失败 ⇒ 停止并如实报告，不要重试性地瞎跑；
+`embedding` 只是 `WARN` ⇒ 可以继续（规范匹配会退化为关键词+LLM 通道）。
+
+若命令不存在或自检有失败项，**安装/排障步骤见同目录的 `安装指南.md`**
+（那里区分了"工具误报"与"真的内网不可达"，2026-10-27 实测两种误报都已修复）。
+
 ## 用法
 
 ```bash

@@ -68,12 +68,34 @@ class _ProbeFailure(Exception):
 
 
 def _models_url_and_headers(base_url: str, api_key: str) -> tuple[str, dict[str, str]]:
-    """`/models` 探测的 URL 与鉴权头（两个探测共用同一拼接口径）。"""
-    return base_url.rstrip("/") + "/models", {"Authorization": f"Bearer {api_key}"}
+    """`/models` 探测的 URL 与鉴权头（两个探测共用同一拼接口径）。
+
+    ⚠️ 必须补 `/v1`。`LLM_BASE_URL` 用的是 **OpenAI SDK 的 base_url 语义** ——
+    SDK 自己在后面接 `/chat/completions`、`/embeddings` 等，所以配置里**不含** `/v1`
+    （本仓 `.env.example` 实测值：`https://lab.iwhalecloud.com/gpt-proxy`）。
+    此前这里拼的是 `base_url + "/models"` ⇒ 实际请求 `/gpt-proxy/models` ⇒ 网关回 404
+    （且 404 被 `_raise_on_bad_llm_status` 判为"连通成功"，所以**自检长期假绿/假红）
+    —— 2026-10-27 实测：`/gpt-proxy/models` = 404、`/gpt-proxy/v1/models` = 200 JSON。
+    """
+    return base_url.rstrip("/") + "/v1/models", {"Authorization": f"Bearer {api_key}"}
+
+
+#: 探测时**不走系统代理**。
+#:
+#: ⚠️ 这一条是实测踩出来的：Windows 上系统级代理（注册表 `ProxyServer`，本机实测
+#: `http://10.10.192.97:7891`）会被 httpx 的 `trust_env`（默认 True）读进
+#: `get_environment_proxies()`，即便 `HTTP_PROXY`/`HTTPS_PROXY` 环境变量是**空的**。
+#: 那个代理转发不了内网网关 ⇒ 表现为 `ConnectError: [SSL: UNEXPECTED_EOF_WHILE_READING]`，
+#: 看起来像"内网不可达"，实际是代理插在中间。同一个 URL 加 `trust_env=False` 直连即 200。
+#:
+#: 为什么探测要直连而不是"尊重系统代理"：探测的目的是回答"**本机能不能直接够到网关**"。
+#: 走代理时成功了也说明不了内网可达（代理可能绕公网），失败了更是把人指向错误方向
+#: （去查 VPN，其实该查代理配置）。业务请求是否走代理由各 SDK 自己决定，这里不改它们。
+_PROBE_KWARGS: dict[str, object] = {"trust_env": False}
 
 
 def _probe_llm_endpoint(base_url: str, api_key: str) -> None:
-    """OpenAI 兼容网关轻量连通探测：GET {base_url}/models。
+    """OpenAI 兼容网关轻量连通探测：GET {base_url}/v1/models。
 
     判定口径：2xx/3xx = 网关可达且凭据有效；401/403 = 凭据类失败；
     5xx / 连接失败 / 超时 = 连通类失败；**404 算连通成功**——部分网关不暴露
@@ -81,7 +103,12 @@ def _probe_llm_endpoint(base_url: str, api_key: str) -> None:
     """
     url, headers = _models_url_and_headers(base_url, api_key)
     try:
-        resp = httpx.get(url, headers=headers, timeout=PROBE_TIMEOUT_SECONDS)
+        resp = httpx.get(
+            url,
+            headers=headers,
+            timeout=PROBE_TIMEOUT_SECONDS,
+            **_PROBE_KWARGS,  # type: ignore[arg-type]
+        )
     except httpx.ConnectError as error:
         raise _ProbeFailure("连通", f"端点不可达（{type(error).__name__}）") from error
     except httpx.TimeoutException as error:
@@ -109,7 +136,12 @@ def _probe_embedding_endpoint(base_url: str, api_key: str) -> None:
     """
     url, headers = _models_url_and_headers(base_url, api_key)
     try:
-        resp = httpx.get(url, headers=headers, timeout=PROBE_TIMEOUT_SECONDS)
+        resp = httpx.get(
+            url,
+            headers=headers,
+            timeout=PROBE_TIMEOUT_SECONDS,
+            **_PROBE_KWARGS,  # type: ignore[arg-type]
+        )
     except httpx.HTTPError as error:
         raise _ProbeFailure("连通", f"端点不可达（{type(error).__name__}）") from error
     if resp.status_code >= 500:
