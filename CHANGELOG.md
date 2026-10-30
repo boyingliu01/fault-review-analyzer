@@ -4,6 +4,68 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [未发布]
+
+### 质量门禁 — xp-gate 0.32.1 全量核查：无不符合项，Gate 4 的 18 项 warning 登记为技术债
+
+**背景**：xp-gate 升到 0.32.1（含本项目上报并已修的 #624 / #634）后，重新核对本仓对
+全套质量门禁的符合度。结论：**阻断项全部通过，没有任何不符合项**，因此本轮**不做重构**。
+
+**核查结果是可判假的，不是"看着绿"**：用一次真实提交跑完整 13 道门禁，落盘报告为
+`.xp-gate/reports/pre-commit/2026-10-30-*.json`，`overall = 9/12 ran, 0 failed, score 10, verdict PARTIAL`
+（PARTIAL 来自 3 项按设计 SKIP，见下表）。
+
+| 门禁 | 状态 | 依据 |
+|---|---|---|
+| Gate 1 代码质量 | PASS | ruff / mypy 全绿 |
+| Gate 2 重复代码 | PASS | 仅报告信息，不阻断 |
+| Gate 3 复杂度 | PASS | **全仓 CCN>5 的函数数 = 0**（自筛明细表口径，非看 Warnings 区块） |
+| Gate 4 Clean Code + SOLID | PASS（18 warning / 0 error） | 见下 |
+| Gate 5 测试 + 覆盖率 | PASS | 2920 passed / 3 skipped / 92.71%（阈值 82%） |
+| Gate 6 架构 + Boy Scout | SKIP | `architecture_not_configured`（本仓无架构配置） |
+| Gate 7 IaC | SKIP | 无 IaC 文件 |
+| Gate 8 密钥扫描 | PASS | 90 处 finding 全在基线内 |
+| Gate 9 SAST / Gate 10 构建 | PASS / SKIP | 按语言与文件类型 |
+| Gate 11 Sprint / Gate 12 文件卫生 / Gate 13 编译严格度 | PASS | — |
+
+**Gate 4 的 18 项为什么登记而不是重构**：全部是 `severity: warning`、**0 个 error**，
+而 `gate-4.sh` 只在 `ERROR_COUNT > 0` 时 BLOCKED。已用真实提交验证：改动含 warning 的文件
+提交成功，报告记 `Gate 4: PASS (warnings: 2)`。**它们不构成"不符合质量要求"。**
+
+清单（阈值：large-file 1150 行 / srp 15 方法 / many-exports 10 个）。行数一律取**门禁报告口径**
+（`xp-gate principles --format json`；它比 `wc -l` 多 1，因计入末行，复现时勿混用）：
+
+- **超大文件 4 个** — `src/analyzer/pipeline.py`（1983 行）、`src/report/generator.py`（1738）、
+  `src/ui/streamlit_app.py`（1421）、`src/api/client.py`（1224）
+- **超大类 7 个** — `CodeAnalysisHandler`（22 方法）、`ClusterHandler`（20）、`DuplicateDetector`（19）、
+  `ConfigManager` / `RulesEngine`（各 18）、`APIClient`（17）、`CircuitBreaker`（16）
+  ⚠️ `APIClient` 的真实方法数是 **52**（AST 实测），门禁报 17 是其统计口径只计部分方法 ——
+  **门禁数字偏低，实际债更大**
+- **导出过多 6 个** — `src/api/server_models.py`（23）、`src/core/models.py`（20）、
+  `src/ui/review_data.py`（13）、`src/api/models.py` / `src/config/models.py` / `src/report/generator.py`（各 12）、
+  `src/feedback/models.py`（11）。这类多数是**数据模型文件的合理聚合**，拆分收益有限
+
+**为什么这次不顺手重构**：拆分 4 个 1700+ 行的文件与 7 个核心类属于架构级手术，
+会牵连大量 import、测试与快照，风险和收益不成比例；而它们当前**不阻断任何提交**。
+按"修问题、不加功能、不做无谓大改"的口径，登记为技术债，等有具体触发场景时再动。
+
+### 上游反馈 — 新发现并上报 xp-gate #665
+
+核查过程本身暴露了一个 xp-gate 的**报告可信度缺陷**，已提
+[#665](https://github.com/boyingliu01/xp-gate/issues/665)：Gate 5 在子集运行（智能测试选择）下，
+判定逻辑正确地豁免了全局覆盖率阈值，但落盘报告写成
+`actual.coverage=28` 与 `thresholds.lines=82` 并列、`status=PASS`、`reason=""` ——
+**数字自相矛盾且不记豁免原因**，读报告的人无法区分"真的只有 28% 却放行"和"子集运行按设计豁免"。
+判定分支本身没问题（`PARTIAL_TEST_RUN=true` → 警告 + `return 0`；`=false` → BLOCKED，两种都实测过），
+问题在豁免路径没把"这是豁免"交回报告层。
+
+另在 [#658](https://github.com/boyingliu01/xp-gate/issues/658) 追加了 0.32.1 的实测证据：
+`npm pack` 后 `tar -tzf | grep -c '^package/gates/'` = **0**，`files` 字段仍缺 `gates/`，
+`python-health` / `test-layers` / `pbt` 三个 gate 在发布形态下依然不可用。并补充了第二个发现：
+**即使模块能加载，`test-layers` 与 `pbt-detect` 的识别表也全是 JS/TS 专属**
+（`.test.ts` / `.spec.ts`），对本仓 221 个 `tests/**/test_*.py` 恒定输出 `Tests: 0 total`，
+且 `0/0` 直接印成 `100%` —— 与 #634 同类，属"没检查却算通过"。
+
 ## [0.11.1] - 2026-10-30
 
 ### 技术债 — CCN 看板修复 + 测试代码复杂度清零
