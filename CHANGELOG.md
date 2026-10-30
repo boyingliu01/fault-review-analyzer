@@ -4,7 +4,7 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [未发布]
+## [0.11.1] - 2026-10-30
 
 ### 技术债 — CCN 看板修复 + 测试代码复杂度清零
 
@@ -31,6 +31,13 @@
 Gate 3 的测试文件排除规则只认 `_test.py` / `__tests__/` / `*.test.*`，
 认不出 pytest 默认的 `tests/test_*.py`，导致整个测试套件被按生产代码卡 CCN。
 本文这一次清理正是被那个规则波及的结果。
+
+**已在上游修复（0.32.1.0，2026-10-30）**：xp-gate 补了 `(^|/)(tests?)/` 目录锚点与
+`(^|/)test_[^/]*\.py$` 文件名锚点，并同步了 `scripts/ccn-report.cjs` 的 `TEST_PATH`
+（两处不一致会让基线写入面与门禁判定面漂移）。同一批还修了
+[#624](https://github.com/boyingliu01/xp-gate/issues/624)（Gate 0 的
+`[skip-version-check]` bypass 结构性失效 + `has_real_source` 算了不用）。
+两个 issue 均已关闭。本机全局层仍是 0.31.4，需重新安装后才会生效。
 
 ### 交付面 — 参赛材料改为"携带面"进包（用户裁定）
 
