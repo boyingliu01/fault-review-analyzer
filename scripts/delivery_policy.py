@@ -730,6 +730,17 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         "tests/test_gate_alignment_cli.py",
         "tests/test_utils.py",
         "tests/visualization/test_cluster_scatter.py",
+        # ---- 2026-10-30（v0.11.2 交付）：产物静默残缺修复 + 自检误报修复（2 条） ----
+        # 起因：v0.11.1 之后的两笔修复改了这两个测试文件——`66859a8` / `c124a83`
+        # 修「空标签 / 空根因不登记降级，产物静默残缺」，`bf1c223` 修 self-check 的
+        # 两处静默误报（探测 URL 少 `/v1`、被系统代理劫持）。oracle 侧仍是它们的旧版。
+        # 定性：与上方各条同型——oracle 落后于主线，取旧版是缺陷，T' 随包取主线新版。
+        # 敏感面已实测：两者在本轮 T'（tree d8a7bbb）里对
+        # `iw[h]alecloud|w[h]alecloud|浩[鲸]|研[发]云|(?<!\d)11\d{6}(?!\d)` 均 **0 命中**；
+        # 且构建报告 `actions` 对这两条无任何动作（原样收录，非脱敏遗漏），
+        # 构建器 fail-closed 残扫亦已放行（verify A4 ✓）。
+        "tests/analyzer/test_pipeline_refactored.py",
+        "tests/cli/test_review_check.py",
     }
 )
 
