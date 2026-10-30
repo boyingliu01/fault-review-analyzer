@@ -4,7 +4,7 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [未发布]
+## [0.11.2] - 2026-10-30
 
 ### 质量门禁 — xp-gate 0.32.1 全量核查：无不符合项，Gate 4 的 18 项 warning 登记为技术债
 
