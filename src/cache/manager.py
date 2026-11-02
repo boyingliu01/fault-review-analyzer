@@ -34,6 +34,11 @@ class CacheManager:
         with self._lock:
             self._connection.execute("PRAGMA busy_timeout = 5000")
             self._connection.execute("PRAGMA journal_mode=WAL")
+            # WAL 下同步模式留给宿主默认值（FULL）时，每次 save_task 的隐式事务都要
+            # fsync 一次；Windows + Defender 实测 100 次写入 3.4s（NORMAL 下 0.005s）。
+            # 缓存内容都可从研发云重新拉取，掉电丢最后几条事务可接受；NORMAL 在 WAL
+            # 下仍保证库不被写坏，因此这里只降持久性、不降一致性。
+            self._connection.execute("PRAGMA synchronous=NORMAL")
             self._connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS cache (

@@ -42,6 +42,11 @@ class TestCacheManagerTask22:
         with CacheManager(db_path=temp_cache_path, ttl=3600) as cache:
             yield cache
 
+    def test_wal_uses_normal_synchronous(self, cache_manager):
+        """WAL 下必须用 NORMAL：FULL 让每次提交都 fsync（本机 100 写 3.4s）。"""
+        mode = cache_manager._connection.execute("PRAGMA synchronous").fetchone()[0]
+        assert mode == 1, "缓存库应使用 synchronous=NORMAL（1），否则写入性能受 fsync 支配"
+
     def test_ttl_precise_expiration(self, tmp_path):
         """测试精确的 TTL 过期机制"""
         # 使用非常短的 TTL
