@@ -410,3 +410,145 @@ class TestRunnerExecutableShape:
         """扁平形状同样不得误报（`delphi-run.ps1` 用它）。"""
         raw = {"experts": {seat: {"model": model} for seat, model in LOCAL_THREE.items()}}
         assert checker._shape_problem(raw) is None
+
+
+class TestNativeChannelGuard:
+    """锁 2026-11-02 的"升级后复发"面（上游 xp-gate #711）。
+
+    `channels: ["external"]` 只是偏好，不是物理关闭：实测
+    `xp-gate delphi-setup --model` 不看它，会无条件把三个 native agent 写回。
+    本仓库的硬约束是三席真实互异 ⇒ agent 文件只要存在就判红。
+
+    所有用例都把 `GLOBAL_CONFIG` / `NATIVE_AGENT_DIRS` 指到 tmp_path，
+    **不读调用者本机状态**（否则又是一条依赖环境的假门禁）。
+    """
+
+    @pytest.fixture
+    def isolated(
+        self, checker: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> dict[str, Path]:
+        home_agents = tmp_path / "home-agents"
+        project_agents = tmp_path / "project-agents"
+        home_agents.mkdir()
+        project_agents.mkdir()
+        global_cfg = tmp_path / "global" / ".delphi-config.json"
+        monkeypatch.setattr(checker, "GLOBAL_CONFIG", global_cfg)
+        monkeypatch.setattr(checker, "NATIVE_AGENT_DIRS", (home_agents, project_agents))
+        return {
+            "home_agents": home_agents,
+            "project_agents": project_agents,
+            "global": global_cfg,
+        }
+
+    @staticmethod
+    def _write_config(path: Path, payload: object) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def test_external_only_without_agents_passes(
+        self, checker: Any, isolated: dict[str, Path]
+    ) -> None:
+        self._write_config(isolated["global"], {"channels": ["external"]})
+        ok, lines = checker.check_native_channel()
+        assert ok is True, "\n".join(lines)
+        assert "已关闭" in "\n".join(lines)
+
+    def test_native_agents_block_even_with_external_preference(
+        self, checker: Any, isolated: dict[str, Path]
+    ) -> None:
+        """偏好是 external 也必须判红：delphi-setup 写回的文件会让 native 复活。"""
+        self._write_config(isolated["global"], {"channels": ["external"]})
+        agent = isolated["home_agents"] / "delphi-architecture.md"
+        agent.write_text("# stub\n", encoding="utf-8")
+        ok, lines = checker.check_native_channel()
+        joined = "\n".join(lines)
+        assert ok is False, joined
+        assert str(agent) in joined, "没有点名残留的 agent 文件"
+        assert "--uninstall" in joined, "没有给出移除命令"
+
+    def test_project_scope_agents_also_block(self, checker: Any, isolated: dict[str, Path]) -> None:
+        """项目级 `.qoder/agents` 同样能让 native 可派发（#414 的项目作用域）。"""
+        self._write_config(isolated["global"], {"channels": ["external"]})
+        (isolated["project_agents"] / "delphi-technical.md").write_text(
+            "# stub\n", encoding="utf-8"
+        )
+        ok, _lines = checker.check_native_channel()
+        assert ok is False
+
+    def test_agents_without_preference_block_and_name_channels(
+        self, checker: Any, isolated: dict[str, Path]
+    ) -> None:
+        (isolated["home_agents"] / "delphi-feasibility.md").write_text("# stub\n", encoding="utf-8")
+        ok, lines = checker.check_native_channel()
+        joined = "\n".join(lines)
+        assert ok is False
+        assert "channels" in joined and "未配置" in joined
+
+    def test_no_agents_without_preference_only_warns(
+        self, checker: Any, isolated: dict[str, Path]
+    ) -> None:
+        """无 agent 时 native 物理不可用 ⇒ 不判红（否则没有机器级配置的 CI 恒红）。"""
+        ok, lines = checker.check_native_channel()
+        joined = "\n".join(lines)
+        assert ok is True, joined
+        assert "xp-gate init" in joined
+
+    def test_channel_only_global_passes_safety_net(
+        self, checker: Any, isolated: dict[str, Path]
+    ) -> None:
+        """`{"channels": ["external"]}` 是 xp-gate 文档里的合法机器级形态，不得判红。"""
+        self._write_config(isolated["global"], {"channels": ["external"]})
+        assert checker._check_global_safety_net() is True
+
+    def test_fix_writes_external_only_and_preserves_fields(
+        self, checker: Any, isolated: dict[str, Path]
+    ) -> None:
+        self._write_config(
+            isolated["global"], {"active_profile": "keep-me", "channels": ["native"]}
+        )
+        assert checker._apply_fix() is True
+        raw = json.loads(isolated["global"].read_text(encoding="utf-8"))
+        assert raw["channels"] == ["external"]
+        assert raw["active_profile"] == "keep-me", "重写配置时丢了其他字段"
+
+    def test_fix_creates_missing_config(self, checker: Any, isolated: dict[str, Path]) -> None:
+        assert checker._apply_fix() is True
+        raw = json.loads(isolated["global"].read_text(encoding="utf-8"))
+        assert raw == {"channels": ["external"]}
+
+    def test_fix_refuses_unparseable_config(self, checker: Any, isolated: dict[str, Path]) -> None:
+        """读不动的配置不能覆盖（fail-closed）：否则一次 --fix 会抹掉用户配置。"""
+        isolated["global"].parent.mkdir(parents=True, exist_ok=True)
+        isolated["global"].write_text("{ not json", encoding="utf-8")
+        assert checker._apply_fix() is False
+        assert isolated["global"].read_text(encoding="utf-8") == "{ not json"
+
+    def test_main_fix_then_passes(
+        self,
+        checker: Any,
+        isolated: dict[str, Path],
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        project = _write_profile_config(tmp_path / "project.json", LOCAL_THREE)
+        monkeypatch.setattr(checker, "PROJECT_CONFIG", project)
+        monkeypatch.setattr(checker, "DEFAULT_CONFIGS", (project,))
+        assert checker.main(["--fix"]) == 0
+        raw = json.loads(isolated["global"].read_text(encoding="utf-8"))
+        assert raw["channels"] == ["external"]
+
+    def test_main_blocks_on_leftover_agent_even_after_fix(
+        self,
+        checker: Any,
+        isolated: dict[str, Path],
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        project = _write_profile_config(tmp_path / "project.json", LOCAL_THREE)
+        monkeypatch.setattr(checker, "PROJECT_CONFIG", project)
+        monkeypatch.setattr(checker, "DEFAULT_CONFIGS", (project,))
+        (isolated["home_agents"] / "delphi-architecture.md").write_text(
+            "# stub\n", encoding="utf-8"
+        )
+        assert checker.main(["--fix"]) == 1

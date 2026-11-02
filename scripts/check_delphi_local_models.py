@@ -67,9 +67,22 @@ DSH 侧的白名单只约束 **DSH 自己的 agent 调用**，对 Delphi 这条�
 
 用法::
 
-    python scripts/check_delphi_local_models.py
+    python scripts/check_delphi_local_models.py            # 项目配置 + native 通道守卫
+    python scripts/check_delphi_local_models.py --fix      # 固化机器级 channels=external
     python scripts/check_delphi_local_models.py --config .delphi-config.json
     python scripts/check_delphi_local_models.py --config a.json --config b.json
+
+native 通道守卫（2026-11-02，xp-gate #711）
+==========================================
+
+"机器级 `channels: ["external"]`" 只是**偏好**，不是物理关闭：实测
+`xp-gate delphi-setup --model` 不读它、会无条件把三个 native agent 写回
+（上游 #711 第 1 条），而 `doctor` 在 external-only 下只打 SKIP、看不见这些
+残留文件（第 2 条）。本仓库的硬约束是三席真实互异，因此只要用户级或项目级
+`delphi-*.md` 存在就判红 —— 那是"升级后跑一次修复命令就复发"的唯一入口。
+
+没有 agent 文件时不判红（native 物理不可派发），只提示偏好尚未固化：CI 上
+没有机器级配置，判红会让 CI 恒红。`--fix` 只写机器级配置，不删除用户文件。
 """
 
 from __future__ import annotations
@@ -111,6 +124,11 @@ GLOBAL_CONFIG = Path.home() / ".config" / "xp-gate" / ".delphi-config.json"
 
 #: 默认只检查项目配置。项目配置缺失即判红（"固定"不能靠"不存在就跳过"）。
 DEFAULT_CONFIGS = (PROJECT_CONFIG,)
+
+#: Qoder native Delphi agent 的落点（用户级 + 项目级）。只要有一个存活，native 通道
+#: 就能被派发；而 Qoder 的 subagent 派发会丢弃 model 绑定（xp-gate #646 实测），
+#: 三席会跑成同一个会话模型，评审结果不构成多模型交叉验证。
+NATIVE_AGENT_DIRS = (Path.home() / ".qoder" / "agents", REPO_ROOT / ".qoder" / "agents")
 
 #: 本地模型的显式允许清单。`local-*` / `LOCAL/*` 之外，若还有别的本地型号命名，
 #: 在此登记。2026-10-16 实测网关本地席位解析：
@@ -478,9 +496,26 @@ def _check_paths(paths: list[Path], *, require_exact: bool = False) -> bool:
     return all_ok
 
 
+def _is_channel_only(raw: dict) -> bool:
+    """只声明通道偏好、不含席位面的机器级配置（xp-gate 文档给出的合法形态）。"""
+    return "channels" in raw and "experts" not in raw and "profiles" not in raw
+
+
 def _check_global_safety_net() -> bool:
-    """机器级配置只做安全网：存在时不得含海外贵模型/坏形状。"""
+    """机器级配置只做安全网：存在时不得含海外贵模型/坏形状。
+
+    允许"只写 channels"的形态：那是 xp-gate 文档里的通道偏好文件，
+    不含席位（本项目席位由仓库根配置决定）。
+    """
     if not GLOBAL_CONFIG.exists():
+        return True
+    raw, error = _load_config(GLOBAL_CONFIG)
+    if raw is None:
+        print("\n".join(error))
+        return False
+    if _is_channel_only(raw):
+        print(f"📋 {GLOBAL_CONFIG}  [channel-only]")
+        print("✅ 只声明通道偏好、无席位（席位以项目配置为准）")
         return True
     ok, lines = check_config(GLOBAL_CONFIG)
     print("\n".join(lines))
@@ -500,8 +535,94 @@ def _missing_project_lines() -> list[str]:
     ]
 
 
+def _native_agent_files() -> list[Path]:
+    """会让 native 通道可被派发的 agent 文件（用户级 + 项目级）。"""
+    return [
+        directory / f"delphi-{seat}.md"
+        for directory in NATIVE_AGENT_DIRS
+        for seat in REQUIRED_SEAT_MODELS
+        if (directory / f"delphi-{seat}.md").is_file()
+    ]
+
+
+def _machine_channel_list() -> list[str] | None:
+    """机器级配置里的 channels；文件缺失或没写该字段返回 None。"""
+    raw, _ = _load_config(GLOBAL_CONFIG)
+    if raw is None:
+        return None
+    values = raw.get("channels")
+    if not isinstance(values, list):
+        return None
+    return [value for value in values if isinstance(value, str)]
+
+
+def _external_only_configured(channels: list[str] | None) -> bool:
+    if channels is None:
+        return False
+    return "external" in channels and "native" not in channels
+
+
+def _native_channel_problem_lines(channels: list[str] | None, agents: list[Path]) -> list[str]:
+    lines = ["", "❌ native Delphi 通道没有被真正关闭："]
+    lines += [f"     · agent 文件仍在：{agent}" for agent in agents]
+    if not _external_only_configured(channels):
+        shown = "未配置" if channels is None else ", ".join(channels)
+        lines.append(f'     · 机器级 channels = {shown}（需要且仅需要 "external"）')
+    lines += [
+        "",
+        "   为什么判红：Qoder 原生 subagent 派发会丢弃 model 绑定，",
+        "   三席会跑成同一个会话模型 —— 评审不构成多模型交叉验证。",
+        "   修复：python scripts/check_delphi_local_models.py --fix",
+        "         xp-gate delphi-setup --uninstall",
+        "   （--fix 只改机器级配置；agent 文件由 xp-gate 的官方命令移除。）",
+    ]
+    return lines
+
+
+#: 没有 agent 文件时 native 物理不可派发，但偏好未固化 ⇒ 下次 init 会装回来。
+_NATIVE_ABSENT_NOTE = [
+    "⚠️  native 通道当前不可派发（无 agent 文件），但机器级 channels 未声明仅 external；",
+    "   下次 `xp-gate init` 会把三个 agent 装回来。建议先跑 `--fix` 固化偏好。",
+]
+
+
+def check_native_channel() -> tuple[bool, list[str]]:
+    """native 通道回归守卫（xp-gate #711 的缺口都收敛到这里）。
+
+    **为什么不能只看 channels 偏好**：`delphi-setup --model` 不读它、会无条件
+    写回三个 agent（上游 #711 第 1 条）。所以"偏好已关闭"不等于"通道已关闭"，
+    必须同时确认 agent 文件不在——否则升级后跑一次修复命令就静默复发。
+
+    没有 agent 文件时**不判红**：native 物理不可派发，且 CI 上没有机器级配置
+    （判红会让 CI 恒红）。此时只提示偏好尚未固化。
+    """
+    channels = _machine_channel_list()
+    agents = _native_agent_files()
+    if agents:
+        return False, _native_channel_problem_lines(channels, agents)
+    if _external_only_configured(channels):
+        return True, ["✅ native 通道已关闭：无 agent 文件，机器级 channels 仅 external"]
+    return True, list(_NATIVE_ABSENT_NOTE)
+
+
+def _apply_fix() -> bool:
+    """把机器级配置写成只开 external（保留其他字段）；不删用户文件。"""
+    raw: dict = {}
+    if GLOBAL_CONFIG.exists():
+        loaded, error = _load_config(GLOBAL_CONFIG)
+        if loaded is None:
+            print("\n".join(error))
+            return False
+        raw = loaded
+    raw["channels"] = ["external"]
+    GLOBAL_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    GLOBAL_CONFIG.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f'✅ 已写入 {GLOBAL_CONFIG}：channels = ["external"]')
+    return True
+
+
 def _check_default_targets() -> bool | None:
-    """默认检查面：项目配置逐席精确 + 全局安全网 + 漂移提示。
+    """默认检查面：项目配置逐席精确 + 全局安全网 + 漂移提示 + native 守卫。
 
     项目配置缺失时打印清单并返回 None（**不是**"不存在就跳过"，调用方直接判红）。
     """
@@ -511,10 +632,19 @@ def _check_default_targets() -> bool | None:
     all_ok = _check_paths(list(DEFAULT_CONFIGS), require_exact=True)
     all_ok = _check_global_safety_net() and all_ok
     _warn_global_drift()
-    return all_ok
+    native_ok, native_lines = check_native_channel()
+    print("\n".join(native_lines))
+    return native_ok and all_ok
+
+
+def _fix_if_requested(args: argparse.Namespace) -> bool:
+    """`--fix` 先固化机器级偏好；读不动配置时不覆盖并中止。"""
+    return not args.fix or _apply_fix()
 
 
 def _run_check(args: argparse.Namespace) -> bool:
+    if not _fix_if_requested(args):
+        return False
     if args.config:
         return _check_paths([Path(p) for p in args.config])
     result = _check_default_targets()
@@ -531,6 +661,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="要检查的配置文件（可重复）；默认检查仓库根的 .delphi-config.json",
     )
+    parser.add_argument(
+        "--fix",
+        action="store_true",
+        help="把机器级 channels 写成仅 external（不删 agent 文件）",
+    )
     return parser
 
 
@@ -540,9 +675,9 @@ def main(argv: list[str] | None = None) -> int:
 
     print()
     if all_ok:
-        print("✅ PASSED - Delphi 席位模型检查（项目三席与固定本地模型一致）")
+        print("✅ PASSED - Delphi 席位模型检查（项目三席与固定本地模型一致，native 通道已关闭）")
         return 0
-    print("❌ BLOCKED - Delphi 席位模型检查（存在禁止或与项目固定值不符的模型）")
+    print("❌ BLOCKED - Delphi 席位模型检查（存在禁止/不符的模型，或 native 通道未关闭）")
     return 1
 
 

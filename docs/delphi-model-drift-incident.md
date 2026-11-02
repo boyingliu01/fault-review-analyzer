@@ -165,9 +165,39 @@ xp-gate doctor delphi                           # 应报 native disabled (channe
 `[project: D:\projects\故障复盘\.delphi-config.json]`，native 行为 SKIP（带理由），
 `Delphi local-model guard (#574)` 通过；仅剩与本议题无关的 DSH 检查 FAIL（本机未装 DSH）。
 
+### 4.4 2026-11-02（追加）：升级后不再复发的判据
+
+`channels: ["external"]` 是 #646 引入的**偏好**，不是物理关闭。实测两条复发路径：
+
+| 路径 | 实测行为 | 结果 |
+|---|---|---|
+| `xp-gate delphi-setup --model …` | 不读 `channels`，无条件写回三个 `~/.qoder/agents/delphi-*.md` | native 复活 |
+| `xp-gate doctor delphi`（external-only） | native 检查整段 SKIP，不报告残留文件 | 复发不可见 |
+
+项目级配置里的 `channels` 字段同样被忽略（`delphi-channel.js` 只读机器级）。
+
+**已提上游**：<https://github.com/boyingliu01/xp-gate/issues/711>（含可判假的四条 AC）。
+
+**本仓防线**（与上游是否修复无关，升级后照样生效）：`check_native_channel()` 把
+"用户级/项目级 `delphi-*.md` 存在"本身判红 —— #711 的复发路径必须先过这一关；
+`--fix` 只写机器级 `channels: ["external"]`（保留其他字段，不删用户文件）。
+无 agent 文件时只提示偏好未固化：CI 上没有机器级配置，判红会让 CI 恒红。
+
+复验：
+
+```bash
+python scripts/check_delphi_local_models.py     # 末行应为 "native 通道已关闭"
+ls ~/.qoder/agents/delphi-*.md 2>/dev/null      # 应无输出
+```
+
 ---
 
 ## 五、向上游提缺陷（待办）
+
+> **2026-11-02 更新**：以下 4 条是 DSH 插件时代的问题，后续版本已按 #541 / #646
+> 处理（全局回退、模型守卫、doctor 回显均已落地）。**当前仍开的上游缺陷是
+> [#711](https://github.com/boyingliu01/xp-gate/issues/711)**（见 §4.4）；
+> 下面保留为历史记录，不代表现在仍未修。
 
 **仓库**：`@boyingliu01/xp-gate`（本机 v0.20.0）
 **位置**：`plugins/dsh/src/delphi-config.ts:193-212` + `plugins/dsh/src/index.ts:171`

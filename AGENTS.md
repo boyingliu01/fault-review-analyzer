@@ -217,9 +217,16 @@ output/               # 生成报告 (可安全清理)
   模型），只有 `scripts/delphi-external-review.cjs` 会把配置里的 `model` 原样发出。
   机器级 `~/.config/xp-gate/.delphi-config.json` 已置 `"channels": ["external"]`，
   native agent 已卸载；`xp-gate init` 不会再装回。
+- **升级后的复发面（上游 [xp-gate#711](https://github.com/boyingliu01/xp-gate/issues/711)）**：
+  `channels: ["external"]` 只是偏好，不是物理关闭——实测 `xp-gate delphi-setup --model`
+  不读它，会无条件把三个 `~/.qoder/agents/delphi-*.md` 写回；`doctor` 在 external-only
+  下只打 SKIP，看不见这些残留。本仓因此把"agent 文件存在"本身判红：
+  升级或跑过修复命令后，先跑判据；红则 `xp-gate delphi-setup --uninstall`，
+  偏好缺失时 `python scripts/check_delphi_local_models.py --fix`。
 - **判据（只读）**：`python scripts/check_delphi_local_models.py`。项目配置按**逐席
-  精确相等**判红（换成其他 `local-*` 或 `s-*` 云端也红），缺配置也红；全局配置只做
-  海外模型安全网。CI 的 `lint` job 已跑同一条命令。
+  精确相等**判红（换成其他 `local-*` 或 `s-*` 云端也红），缺配置也红；native agent
+  残留也红（无 agent 时只提示偏好未固化，避免 CI 恒红）；全局配置只做海外模型安全网。
+  CI 的 `lint` job 已跑同一条命令。
 - **密钥**：配置文件只写 `${OPENCODE_WHALECLOUD_API_KEY}`，严禁写入明文。
 
 ## Build, Test, and Development Commands
