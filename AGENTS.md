@@ -223,6 +223,11 @@ output/               # 生成报告 (可安全清理)
   下只打 SKIP，看不见这些残留。本仓因此把"agent 文件存在"本身判红：
   升级或跑过修复命令后，先跑判据；红则 `xp-gate delphi-setup --uninstall`，
   偏好缺失时 `python scripts/check_delphi_local_models.py --fix`。
+- **守卫在安装时没有执行点（上游 [xp-gate#712](https://github.com/boyingliu01/xp-gate/issues/712)）**：
+  `xp-gate install` = `init` + `doctor --fix`，而 Delphi 那条链只有 `xp-gate doctor delphi`
+  才会跑 ⇒ 装完/升完无人核对。#712 同时请求让项目配置声明固定席位（`pinned_models`）。
+  **在该项落地前，本仓的逐席精确校验 + native 残留判红不能删**；落地后按
+  `docs/delphi-model-drift-incident.md` §4.4 的撤销清单迁移（先证明 `doctor delphi` 真的在跑）。
 - **判据（只读）**：`python scripts/check_delphi_local_models.py`。项目配置按**逐席
   精确相等**判红（换成其他 `local-*` 或 `s-*` 云端也红），缺配置也红；native agent
   残留也红（无 agent 时只提示偏好未固化，避免 CI 恒红）；全局配置只做海外模型安全网。

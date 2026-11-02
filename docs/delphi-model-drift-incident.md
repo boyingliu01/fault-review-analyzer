@@ -176,9 +176,18 @@ xp-gate doctor delphi                           # 应报 native disabled (channe
 
 项目级配置里的 `channels` 字段同样被忽略（`delphi-channel.js` 只读机器级）。
 
-**已提上游**：<https://github.com/boyingliu01/xp-gate/issues/711>（含可判假的四条 AC）。
+**已提上游**：
 
-**本仓防线**（与上游是否修复无关，升级后照样生效）：`check_native_channel()` 把
+- [#711](https://github.com/boyingliu01/xp-gate/issues/711)——`channels: ["external"]` 覆盖不全（`delphi-setup --model` 无视偏好写回 agent；doctor 对残留只 SKIP；项目级 `channels` 被忽略）。
+- [#712](https://github.com/boyingliu01/xp-gate/issues/712)——守卫在**安装链路没有执行点**（`install` = `init` + `doctor --fix`，而 `doctorDelphi()` 只有 `xp-gate doctor delphi` 会调用）、项目无法声明"固定席位"（建议项目配置加 `pinned_models`，由 doctor 判 FAIL），以及 doctor #574 的修复提示写着 `python scripts/check_delphi_local_models.py --probe`（包外脚本 + 本机实测**无此旗标**，照做必失败）。
+
+**上游落地后本仓要撤销什么**（不要提前删）：#712 的 B 项实现后，把固定值从脚本常量
+`REQUIRED_SEAT_MODELS` 迁进项目配置的 `pinned_models`，`check_native_channel()` 与
+逐席精确校验都可删——那时安装/升级当场就会执行这条守卫；本脚本退化为
+`--fix`（写机器级偏好）与历史 `--config` 入口。撤销动作必须与实际生效的
+`xp-gate` 版本一起提交，并用 `xp-gate doctor delphi` 先证明它真的在跑。
+
+本仓防线（与上游是否修复无关，升级后照样生效）：`check_native_channel()` 把
 "用户级/项目级 `delphi-*.md` 存在"本身判红 —— #711 的复发路径必须先过这一关；
 `--fix` 只写机器级 `channels: ["external"]`（保留其他字段，不删用户文件）。
 无 agent 文件时只提示偏好未固化：CI 上没有机器级配置，判红会让 CI 恒红。
