@@ -1,7 +1,7 @@
 """`fault-review-check` 独立自检入口（issue #26 REQ-4）的功能测试。
 
 口径：全程离线——config 段用假的 ConfigManager 替身（避免真实读档 + 校验对
-DEVCLOUD_TOKEN 的必填要求），三类端点探测要么 monkeypatch 探针函数、要么
+DEVCLOUD_ACCESS_TOKEN 的必填要求），三类端点探测要么 monkeypatch 探针函数、要么
 monkeypatch `httpx.get` 打桩。锁的是**分类语义与退出码契约**：
 
 - 401/403 → 凭据类；5xx/连接失败/超时 → 连通类（404 算连通成功）；
@@ -27,7 +27,7 @@ from src.cli.review_check import EXIT_OK, EXIT_REQUIRED_FAILED, _ProbeFailure, a
 from src.config import ConfigManager
 
 if TYPE_CHECKING:
-    from click.testing import Result
+    from typer.testing import Result
 
 WHALECLOUD_BASE_URL = "https://lab.iwhalecloud.com/gpt-proxy"
 
@@ -333,7 +333,14 @@ class TestCheckCommand:
 # ---------- REQ-5：whalecloud 预设（skill_profile.yaml 的 llm.base_url） ----------
 
 
-_ENV_KEYS = ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "DEVCLOUD_TOKEN", "EMBEDDING_API_KEY")
+_ENV_KEYS = (
+    "LLM_BASE_URL",
+    "LLM_API_KEY",
+    "LLM_MODEL",
+    "DEVCLOUD_TOKEN",
+    "DEVCLOUD_ACCESS_TOKEN",
+    "EMBEDDING_API_KEY",
+)
 
 
 @pytest.fixture

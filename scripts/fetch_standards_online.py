@@ -16,8 +16,9 @@
 
 ## 依赖
 
-- 凭据：环境变量 `DEVCLOUD_TOKEN`（= `Bearer ...`，研发云开放平台令牌）。
-  脚本优先读环境变量，读不到才回落读仓库根 `.env` 的 `DEVCLOUD_TOKEN=` 行。
+- 凭据：环境变量 `DEVCLOUD_ACCESS_TOKEN`（= `Bearer ...`，研发云开放平台令牌；
+  旧名 `DEVCLOUD_TOKEN` 仍兼容）。脚本优先读环境变量，读不到才回落读仓库根
+  `.env` 的令牌行。
 - 网络：需要能访问研发云文档中心 API（内网）。
 
 ## 用法
@@ -44,23 +45,29 @@ DOCS_DIR = SRC_DIR / "docs"
 DIRECTORY_FILE = SRC_DIR / "directory.json"
 
 
-_TOKEN_KEY = "DEVCLOUD_TOKEN="
+#: 平台名优先；历史名保留兼容（与 ConfigManager._apply_env_overrides 同口径）。
+_TOKEN_KEYS = ("DEVCLOUD_ACCESS_TOKEN=", "DEVCLOUD_TOKEN=")
 
 
 def _token_from_env() -> str | None:
-    """环境变量里的令牌（空白视为没有）。"""
-    env = os.environ.get("DEVCLOUD_TOKEN")
-    return env.strip() if env and env.strip() else None
+    """环境变量里的令牌（新名优先，空白视为没有）。"""
+    for key in ("DEVCLOUD_ACCESS_TOKEN", "DEVCLOUD_TOKEN"):
+        env = os.environ.get(key)
+        if env and env.strip():
+            return env.strip()
+    return None
 
 
 def _token_from_file(env_file: Path) -> str | None:
-    """.env 里 `DEVCLOUD_TOKEN=` 那一行的值（取第一个值为真的）。"""
-    for line in env_file.read_text(encoding="utf-8").splitlines():
-        if not line.startswith(_TOKEN_KEY):
-            continue
-        val = line.split("=", 1)[1].strip()
-        if val:
-            return val
+    """.env 里令牌行的值（新名优先；取第一个值为真的）。"""
+    lines = env_file.read_text(encoding="utf-8").splitlines()
+    for token_key in _TOKEN_KEYS:
+        for line in lines:
+            if not line.startswith(token_key):
+                continue
+            val = line.split("=", 1)[1].strip()
+            if val:
+                return val
     return None
 
 
@@ -74,7 +81,7 @@ def _load_token() -> str:
     if token:
         return token
     raise RuntimeError(
-        "缺少 DEVCLOUD_TOKEN（环境变量或仓库根 .env）。"
+        "缺少 DEVCLOUD_ACCESS_TOKEN（环境变量或仓库根 .env；旧名 DEVCLOUD_TOKEN 仍兼容）。"
         "研发云文档中心 API 用 Bearer 令牌鉴权，见 docs/研发云API/。"
     )
 

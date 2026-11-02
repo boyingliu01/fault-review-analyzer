@@ -173,7 +173,7 @@ force-include = { "data/standards/production/android_coding_standards.json" = "s
 testpaths = ["tests"]
 asyncio_mode = "auto"
 # `-m "not e2e"` 放在这里而不是各调用点重复传：门禁钩子跑的是裸 `pytest --cov`，
-# 而 tests/e2e/* 需要内网可达 + 真实 DEVCLOUD_TOKEN（tests/e2e/conftest.py 自动打标）。
+# 而 tests/e2e/* 需要内网可达 + 真实 DEVCLOUD_ACCESS_TOKEN（tests/e2e/conftest.py 自动打标）。
 # 不在默认集合里排除，离线机器上 Gate 5 就会被两条网络失败恒拦（2026-09-30 实测
 # getaddrinfo failed ×2 → exit 1）。命令行传 `-m e2e` 会覆盖此默认值，CI 的显式
 # `-m "not e2e"` 同样幂等。
@@ -252,7 +252,7 @@ exclude_lines = [
 # 再往前：2026-09-30 裸 `pytest --cov` = 88.99%（2258 passed / 93 deselected）；
 # 2026-09-14 `pytest tests/ -m "not e2e" --cov=src` = 86.45%
 # （8823 stmts / 993 miss / 2524 branch / 347 partial，1892 passed）。
-# 取 82 而非贴近 86：CI 上 e2e 因无 DEVCLOUD_TOKEN 全部 skip，86.45% 是下界而非
+# 取 82 而非贴近 86：CI 上 e2e 因无 DEVCLOUD_ACCESS_TOKEN 全部 skip，86.45% 是下界而非
 # 上界，此处留出后续重构批次的波动余量；提高阈值时请同步改写此处基线。
 fail_under = 82
 

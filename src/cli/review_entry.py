@@ -31,12 +31,17 @@ from src.cli.config_entry import load_config_or_exit
 from src.core.models import DegradationNote
 from src.knowledge.manager import StandardsManager
 from src.report.generator import REPORT_FILE_EXTENSIONS, REVIEW_DISCLAIMER, ReportFormat
+from src.utils.console import configure_utf8_stdio
 from src.utils.logger import use_correlation_id
 
 if TYPE_CHECKING:
     from src.analyzer.pipeline import PipelineResult
     from src.config import ConfigManager
     from src.config.models import AppConfig, EmbeddingConfig
+
+# 单命令 Typer 没有 callback 可挂（加 callback 会把它翻成命令组），故在导入时切换
+# 标准流编码：console script 与 `python -m src.cli.review_entry` 都经过本模块。
+configure_utf8_stdio()
 
 app = typer.Typer(
     name="fault-review",
@@ -175,7 +180,7 @@ def delphi_was_skipped(config: AppConfig, *, use_llm: bool, delphi: bool | None)
 def _preflight_or_exit(manager: ConfigManager, *, use_llm: bool, delphi: bool | None) -> None:
     """跑分析前拦下"必然白跑一趟"的配置组合。
 
-    `ConfigManager.load(validate=True)` 已经保证了 api.base_url / DEVCLOUD_TOKEN
+    `ConfigManager.load(validate=True)` 已经保证了 api.base_url / DEVCLOUD_ACCESS_TOKEN
     非空，以及"有 LLM key 却没配 base_url"拒绝启动（fail-closed，防内部故障载荷
     静默外发）。这里补的是它管不到的一种：**开了 LLM 却没配 key**。校验器把
     "key 为空"当作"显式不使用 LLM"（那对主程序是正确的降级语义），但 skill 的

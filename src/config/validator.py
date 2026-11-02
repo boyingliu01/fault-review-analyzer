@@ -110,7 +110,8 @@ class ConfigValidator:
 
         if _blank(api_config.get("api_key", "")):
             errors.append(
-                "API key is required (设置 DEVCLOUD_TOKEN 环境变量，不配则无法访问研发云)"
+                "API key is required (设置 DEVCLOUD_ACCESS_TOKEN 环境变量，"
+                "兼容旧名 DEVCLOUD_TOKEN；不配则无法访问研发云)"
             )
 
         errors.extend(

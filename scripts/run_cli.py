@@ -3,7 +3,7 @@
 
 #34 从仓库根 `run_cli.py` 收编而来。收编理由：它是 18 个根目录一次性脚本里**唯一
 有真实用途**的那个——`fault-analyzer` 装好后的入口不读 `.env`，直接跑会因为拿不到
-`DEVCLOUD_TOKEN` 而被 fail-closed 校验拒绝（见 AGENTS.md 的"配置口径"），于是
+`DEVCLOUD_ACCESS_TOKEN` 而被 fail-closed 校验拒绝（见 AGENTS.md 的"配置口径"），于是
 "改本机 `.env` 再跑一次"这件事缺一个入口。其余 17 个已按 #34 逐条处置（删/留）。
 
 与原版的差异（都不是行为倒退）：

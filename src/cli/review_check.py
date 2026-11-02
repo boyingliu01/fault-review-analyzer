@@ -8,7 +8,7 @@ review_entry，review_entry 也不 import 本模块。
 
 检测项（设计定稿）：
 1. `config`：配置档 + 环境变量可加载、可通过校验（必需）；
-2. `token`：DEVCLOUD_TOKEN 可拉数——复用 `APIClient.verify_token()` 的轻量探测，
+2. `token`：DEVCLOUD_ACCESS_TOKEN 可拉数——复用 `APIClient.verify_token()` 的轻量探测，
    其抛出的 `AuthenticationError`（凭据类）与 `APIConnectionError`/`ServerError`
    （连通类）天然给出子因分类（必需）；
 3. `llm-connect`：仅当 LLM_API_KEY 已配置才探测 OpenAI 兼容网关连通性（必需）；
@@ -35,6 +35,10 @@ from src.api.client import APIClient
 from src.api.exceptions import APIConnectionError, AuthenticationError, ServerError
 from src.cli.review_entry import DEFAULT_PROFILE_PATH
 from src.config import ConfigManager, ConfigValidationError
+from src.utils.console import configure_utf8_stdio
+
+# 同 review_entry：单命令 app 没有可挂的 callback，导入即切换标准流编码。
+configure_utf8_stdio()
 
 app = typer.Typer(
     name="fault-review-check", help="复盘 skill 前置自检：凭据与连通性探测", add_completion=False
@@ -54,7 +58,7 @@ _LLM_REJECTED_STATUSES = frozenset({401, 403})
 _TROUBLESHOOT_HINT = (
     "排查指引：确认公司内网可达（VPN/内网 DNS）；"
     "研发云 API 与 LLM 网关地址见使用说明 §2；"
-    "凭据过期时 DEVCLOUD_TOKEN 需在研发云重新申请，LLM API_KEY 找平台管理员重发"
+    "凭据过期时 DEVCLOUD_ACCESS_TOKEN 需在研发云重新申请，LLM API_KEY 找平台管理员重发"
 )
 
 
@@ -194,7 +198,7 @@ def _check_token(cfg: Any) -> tuple[list[str], bool]:
     """token 检测项：研发云令牌可拉数（必需）。返回 `(lines, required_failed)`。"""
     token = cfg.api.api_key
     if not token:
-        return ["FAIL token 凭据类 DEVCLOUD_TOKEN 未配置"], True
+        return ["FAIL token 凭据类 DEVCLOUD_ACCESS_TOKEN 未配置"], True
     try:
         asyncio.run(_probe_token(cfg.api.base_url, token))
     except AuthenticationError as error:

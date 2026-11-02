@@ -58,6 +58,13 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+# Windows 中文环境的默认 stdio 编码是 cp936；本脚本会打印 ✅/❌/emoji，
+# 不切 UTF-8 会在打印处 UnicodeEncodeError（与用哪个 shell 无关）。
+for _std_stream in (sys.stdout, sys.stderr):
+    _reconfigure = getattr(_std_stream, "reconfigure", None)
+    if _reconfigure is not None:
+        _reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = "standards-provenance-v1"
 GENERATOR = "scripts/gen_standards_provenance.py"

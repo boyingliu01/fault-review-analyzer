@@ -101,7 +101,7 @@ fault-review --help     # 应看到 Usage: fault-review [OPTIONS] TASK_ID
 
 3. **配置凭据**：在**运行 Agent 的工作目录**建 `.env`，至少填：
    ```bash
-   DEVCLOUD_TOKEN=<研发云令牌>          # 必填，缺失时命令拒绝启动
+   DEVCLOUD_ACCESS_TOKEN=<研发云令牌>          # 必填，缺失时命令拒绝启动
    LLM_API_KEY=<你的key>                # 走 LLM 必填
    # LLM_BASE_URL 通常不用填：config/skill_profile.yaml 已写死内网 whalecloud 网关
    ```
@@ -129,7 +129,7 @@ v0.8.0 起规范库**已随 wheel 分发**（`pyproject` force-include 打进
 `src/data/standards/production/`），源码检出与 pip 安装都会自动探测到，**一般不会触发**。
 若确报空，用 `STANDARDS_DATA_DIR` 指向含 `*_standards.json` 的目录。
 
-### 3. 缺 `DEVCLOUD_TOKEN` / 有 `LLM_API_KEY` 没 `LLM_BASE_URL`
+### 3. 缺 `DEVCLOUD_ACCESS_TOKEN` / 有 `LLM_API_KEY` 没 `LLM_BASE_URL`
 
 fail-closed 设计，拒绝启动（退出码 1/2）。在运行目录的 `.env` 补齐即可；`LLM_BASE_URL`
 默认落到内网 whalecloud 网关，通常无需手填。

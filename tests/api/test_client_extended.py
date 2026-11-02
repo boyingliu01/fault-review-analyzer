@@ -30,6 +30,27 @@ class TestAPIClientBoundary:
         assert client.token == "test-token"
 
 
+class TestAuthorizationHeader:
+    """令牌可能被整段复制成 `Bearer xxx`，头里只能出现一个 Bearer。"""
+
+    def _auth(self, token: str) -> str:
+        client = APIClient(base_url="https://api.example.com", api_key=token)
+        return client._get_headers()["Authorization"]
+
+    def test_plain_token_gets_bearer_prefix(self):
+        assert self._auth("abc123") == "Bearer abc123"
+
+    def test_bearer_prefix_is_not_duplicated(self):
+        assert self._auth("Bearer abc123") == "Bearer abc123"
+
+    def test_bearer_prefix_is_case_insensitive_and_trimmed(self):
+        assert self._auth("  bEaReR   abc123  ") == "Bearer abc123"
+
+    def test_empty_token_emits_no_header(self):
+        client = APIClient(base_url="https://api.example.com", api_key="  ")
+        assert "Authorization" not in client._get_headers()
+
+
 class TestAPIExceptionsBoundary:
     """API 异常边界测试"""
 

@@ -5,6 +5,7 @@ from rich.console import Console
 
 from src import __version__
 from src.cli.commands import analyze, cache, config, fetch, recurrence, report
+from src.utils.console import configure_utf8_stdio
 
 app = typer.Typer(
     name="fault-analyzer",
@@ -39,6 +40,7 @@ def main(
     但它单独用永远不可用（2026-10-03 实测，`CliRunner` 与真 CLI 均复现）。
     加了之后 `--version` 无需子命令即可生效；同时无参调用仍走 help（见下方 `ctx`）。
     """
+    configure_utf8_stdio()
     if version:
         console.print(f"[bold green]fault-analyzer[/bold green] version: {__version__}")
         raise typer.Exit()

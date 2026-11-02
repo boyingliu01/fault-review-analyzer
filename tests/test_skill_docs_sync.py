@@ -15,7 +15,7 @@ import ast
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 import pytest
 import typer
@@ -82,35 +82,33 @@ def _env_map_keys() -> set[str]:
     """
     tree = ast.parse((REPO_ROOT / "src" / "config" / "manager.py").read_text(encoding="utf-8"))
     for node in ast.walk(tree):
-        if _is_env_prefix_map_assignment(node):
-            # 只收 str 键：`ast.Constant.value` 的类型是"任何字面量"，直接收集会把
-            # 集合元素类型污染成 `set[str | int | ...]`（mypy 在 tests 面是实跑的）。
-            return {const.value for const in node.value.keys if _is_str_constant_key(const)}
+        env_map = _env_map_dict(node)
+        if env_map is not None:
+            # 只收 str 键：`ast.Constant.value` 的静态类型是所有字面量的并集，
+            # 不在这里收窄会把集合元素类型污染成 `set[str | int | ...]`
+            # （mypy 在 tests 面是实跑的）。
+            keys: set[str] = set()
+            for key in env_map.keys:
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    keys.add(key.value)
+            return keys
     pytest.fail("manager.py 里找不到 env_prefix_map，映射表改名了？同步改本锁")
 
 
-def _is_env_prefix_map_assignment(node: ast.AST) -> bool:
-    """该节点是否是 `env_prefix_map = {...}` 这条赋值（名字 + 值类型两重约束）。
+def _env_map_dict(node: ast.AST) -> ast.Dict | None:
+    """该节点若是 `env_prefix_map = {...}`，返回那个 dict 字面量，否则 None。
 
-    从 `_env_map_keys` 抽出：原处条件里叠了 `isinstance(Assign)` + 两个 `and`，
-    再加一层"只收 str 键"的推导式 `if`，主函数 CCN 到 10。
-    拆开后本谓词只负责"长什么样"，取值逻辑留在主函数。
+    返回 dict（而不是 bool）是为了让调用方拿到 `ast.Dict` 的窄化类型：
+    仅靠 `TypeGuard[ast.Assign]` 仍无法让 mypy 相信 `node.value` 是 Dict。
     """
     if not isinstance(node, ast.Assign):
-        return False
+        return None
     targets_map_name = any(
         isinstance(target, ast.Name) and target.id == "env_prefix_map" for target in node.targets
     )
-    return targets_map_name and isinstance(node.value, ast.Dict)
-
-
-def _is_str_constant_key(const: ast.AST) -> bool:
-    """`env_prefix_map` 的键是否是可当环境的字符串字面量。
-
-    单独命名是为把 `and` 条件链搬出推导式（见 `_env_map_keys`
-    里 `ast.Constant.value` 类型污染的注释）。
-    """
-    return isinstance(const, ast.Constant) and isinstance(const.value, str)
+    if not targets_map_name or not isinstance(node.value, ast.Dict):
+        return None
+    return node.value
 
 
 def _src_environ_reads() -> set[str]:
@@ -162,7 +160,7 @@ def _literal_exit_code(node: ast.AST) -> int | None:
     return arg.value
 
 
-def _is_exit_call(node: ast.AST) -> bool:
+def _is_exit_call(node: ast.AST) -> TypeGuard[ast.Call]:
     """该节点是否是带至少一个位置参数的 `X.Exit(...)` 属性调用。
 
     与 `_literal_exit_code` 分两层，是为了让"是不是 Exit 调用"能单独读；
@@ -314,7 +312,7 @@ class TestDocumentedEnvVarsAreReal:
 
     def test_required_credentials_are_documented(self) -> None:
         section = _h2_section(_read(MANUAL_MD), "2. 凭据与环境变量")
-        for var in ("API_BASE_URL", "DEVCLOUD_TOKEN", "LLM_API_KEY", "LLM_BASE_URL"):
+        for var in ("API_BASE_URL", "DEVCLOUD_ACCESS_TOKEN", "LLM_API_KEY", "LLM_BASE_URL"):
             assert var in section, f"§2 凭据章节没写 {var}"
         # 成对这条是 fail-closed 的用户可见面，漏写就会有人只填 key 然后被启动拦下
         assert "fail-closed" in section

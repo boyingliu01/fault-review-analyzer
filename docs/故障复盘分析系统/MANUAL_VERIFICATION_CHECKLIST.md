@@ -672,7 +672,7 @@ streamlit run src/ui/streamlit_app.py
 
 | 问题 | 可能原因 | 解决方法 |
 |------|----------|----------|
-| API连接失败 | Token无效或过期 | 检查.env中的DEVCLOUD_TOKEN |
+| API连接失败 | Token无效或过期 | 检查.env中的DEVCLOUD_ACCESS_TOKEN |
 | LLM分析无输出 | LLM API Key未配置 | 检查.env中的LLM_API_KEY |
 | 聚类全为噪声 | min_cluster_size过大 | 减小--min-size参数 |
 | Embedding失败 | Embedding服务异常 | 检查网络或更换provider |

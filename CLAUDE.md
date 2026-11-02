@@ -124,7 +124,7 @@ variable overrides（环境变量赢过文件，`.env` 同样从仓库根解析�
 
 ```bash
 # 研发云平台认证
-DEVCLOUD_TOKEN=<devcloud-access-token>
+DEVCLOUD_ACCESS_TOKEN=<devcloud-access-token>
 
 # LLM configuration
 # 无 LLM_PROVIDER：该配置项已删除（#28），端点完全由 LLM_BASE_URL 决定
@@ -140,7 +140,7 @@ EMBEDDING_BASE_URL=https://ark.cn-beijing.volces.com/api/v3
 ```
 
 Key config sections:
-- `api.api_key` — 研发云访问令牌 (DEVCLOUD_TOKEN)
+- `api.api_key` — 研发云访问令牌 (DEVCLOUD_ACCESS_TOKEN)
 - `llm.model` / `llm.base_url` — LLM 模型与端点（**无 `llm.provider`**：该字段已按 #28 删除，
   它从不影响行为，端点只由 `base_url` 决定）
 - `embedding.provider` / `embedding.model` — Embedding provider and model（**真分发**，与上面相反）
@@ -234,7 +234,7 @@ Prefix: /portal/ai-gateway/devspace
 
 **研发云文档中心 (docs.iwhalecloud.com)**：
 - 独立于研发管理 API 的文档系统
-- 需要 Bearer Token 认证（已配置在 `.env` 的 `DEVCLOUD_TOKEN`）
+- 需要 Bearer Token 认证（已配置在 `.env` 的 `DEVCLOUD_ACCESS_TOKEN`）
 - 返回 HTML 需要 JS 渲染后才能获取实际内容
 - 无法通过 API 直接获取文档内容（需模拟浏览器渲染）
 
@@ -406,5 +406,5 @@ pytest tests/ -v --cov=src # 自己跑这条命令时读 pyproject 的 fail_unde
 
 - Never commit API keys or tokens to version control
 - Use `.env` file for sensitive configuration
-- The `APIConfig.api_key` field is set via `DEVCLOUD_TOKEN` environment variable
+- The `APIConfig.api_key` field is set via `DEVCLOUD_ACCESS_TOKEN` environment variable
 - Async tests run under `asyncio_mode = "auto"` — no `@pytest.mark.asyncio` needed

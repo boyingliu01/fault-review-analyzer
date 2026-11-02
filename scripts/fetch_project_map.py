@@ -95,7 +95,7 @@ def _init_base_url() -> None:
 
 def _auth_headers() -> dict[str, str]:
     """鉴权头；token 已带 `Bearer ` 前缀就原样用，否则补上。"""
-    token = os.getenv("DEVCLOUD_TOKEN", "")
+    token = os.getenv("DEVCLOUD_ACCESS_TOKEN") or os.getenv("DEVCLOUD_TOKEN") or ""
     return {
         "Content-Type": "application/json",
         "Accept": "application/json",

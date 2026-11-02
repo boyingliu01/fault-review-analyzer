@@ -1,7 +1,7 @@
 """E2E smoke test — full pipeline: fetch → analyze → report.
 
 REQ-8, Issue #2 — Validates the complete analysis chain with real API data.
-Skipped automatically when DEVCLOUD_TOKEN is not configured.
+Skipped automatically when DEVCLOUD_ACCESS_TOKEN is not configured.
 """
 
 from __future__ import annotations
@@ -20,16 +20,16 @@ from src.config.manager import ConfigManager
 load_dotenv()
 
 API_BASE_URL = os.getenv("API_BASE_URL", "https://dev.iwhalecloud.com")
-DEVCLOUD_TOKEN = os.getenv("DEVCLOUD_TOKEN", "")
+DEVCLOUD_TOKEN = os.getenv("DEVCLOUD_ACCESS_TOKEN") or os.getenv("DEVCLOUD_TOKEN") or ""
 API_PATH_PREFIX = os.getenv("API_PATH_PREFIX", "/portal/ai-gateway/devspace/rpc/v3/work-item")
 
 TEST_DATA_FILE = Path(__file__).parent.parent.parent / "data" / "测试用故障单号列表.xlsx"
 
 
 def _skip_if_no_token():
-    """Skip test if DEVCLOUD_TOKEN is not set."""
+    """Skip test if DEVCLOUD_ACCESS_TOKEN is not set."""
     if not DEVCLOUD_TOKEN:
-        pytest.skip("DEVCLOUD_TOKEN not configured")
+        pytest.skip("DEVCLOUD_ACCESS_TOKEN not configured")
 
 
 def _get_test_task_id() -> int:

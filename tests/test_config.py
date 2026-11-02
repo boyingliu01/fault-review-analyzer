@@ -20,6 +20,7 @@ _CONFIG_ENV_VARS = [
     "API_TIMEOUT",
     "API_RETRY",
     "DEVCLOUD_TOKEN",
+    "DEVCLOUD_ACCESS_TOKEN",
     # 无 LLM_PROVIDER（#28）：LLMConfig.provider 已删。
     "LLM_MODEL",
     "LLM_API_KEY",
@@ -169,7 +170,8 @@ llm:
   api_key: "default-key"
   # 有 key 必须同时有 base_url，否则 M5-3 的跨字段检查会拦（防静默回落公网 OpenAI）
   base_url: "https://llm.example.com"
-"""
+""",
+            encoding="utf-8",
         )
 
         with patch.dict(

@@ -5,7 +5,7 @@
 M5-3 把 fail-closed 接到了 CLI（`ConfigManager.load()` 默认 `validate=True`），
 但 API 服务面一直是缺口：本模块的 `get_config_manager()` 只 `return ConfigManager()`，
 从不 `load()`；路由与 `_create_pipeline` 都只用 `manager.get_config()`（走 pydantic
-构造，**不经** `ConfigValidator`）。后果是缺 `DEVCLOUD_TOKEN` 时服务照常起来，
+构造，**不经** `ConfigValidator`）。后果是缺 `DEVCLOUD_ACCESS_TOKEN` 时服务照常起来，
 问题要到首个请求真正用到 `api.api_key` 才以某个下游异常的形状暴露出来。
 
 ⚠️ **缺口的性质是"错误暴露太晚 + 各入口口径不一致"，不是数据外泄**：外送公网那条
@@ -54,7 +54,7 @@ def get_config_manager() -> ConfigManager:
 
     `validate=False` 是刻意的：`/health`、`/clusters`、`/reports` 语义上都不该要求
     研发云凭据（它们读本地缓存与已落盘结果）。这里**不能**改成 `load()`——那会把
-    缺 `DEVCLOUD_TOKEN` 的服务变成"连健康检查都 500"，且失败形态是 500 而不是
+    缺 `DEVCLOUD_ACCESS_TOKEN` 的服务变成"连健康检查都 500"，且失败形态是 500 而不是
     拒绝启动，正是 #27 明确否掉的方案 ②。
 
     需要云凭据的端点请改用 `get_cloud_config_manager()`。
@@ -122,7 +122,7 @@ def _reject_cloud_config(errors: list[str]) -> NoReturn:
 #: 校验错误文本 → 该错误对应的环境变量名。用于把"缺什么"直接告诉调用方/运维，
 #: 而不是让人从一句 "API key is required" 去猜是哪个变量。
 _ERROR_TO_ENV: tuple[tuple[str, str], ...] = (
-    ("API key is required", "DEVCLOUD_TOKEN"),
+    ("API key is required", "DEVCLOUD_ACCESS_TOKEN"),
     ("API base URL is required", "API_BASE_URL"),
     ("API path prefix is required", "API_PATH_PREFIX"),
     ("LLM base URL is required", "LLM_BASE_URL"),

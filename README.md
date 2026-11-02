@@ -71,7 +71,7 @@ fault-analyzer analyze batch --output ./reports/
 根因 → Delphi 复审 → 规范匹配 → 违规初筛 → 复审 → 代码变更 → 改进建议）：
 
 ```bash
-# 配置好 .env（DEVCLOUD_TOKEN + LLM_API_KEY + LLM_BASE_URL）后
+# 配置好 .env（DEVCLOUD_ACCESS_TOKEN + LLM_API_KEY + LLM_BASE_URL）后
 fault-review <urId>
 fault-review <urId> --no-llm   # 只要规则初筛
 ```
@@ -88,7 +88,7 @@ cp .env.example .env
 
 主要配置项：
 - `API_BASE_URL`: 研发管理系统API地址
-- `DEVCLOUD_TOKEN`: 研发云访问令牌（**必填**，缺失时 `fetch` / `analyze` 直接拒绝启动）
+- `DEVCLOUD_ACCESS_TOKEN`: 研发云访问令牌（**必填**，缺失时 `fetch` / `analyze` 直接拒绝启动；旧名 `DEVCLOUD_TOKEN` 仍兼容，两者同时存在时新名优先）
 - `LLM_API_KEY`: LLM API密钥
 - `LLM_BASE_URL`: LLM 端点（填了 `LLM_API_KEY` 就必须填，否则拒绝启动——防止内部故障数据被静默送往公网）
 - `EMBEDDING_PROVIDER`: Embedding服务提供商（**真参与分发**：按 provider 选客户端实现）
@@ -97,7 +97,7 @@ cp .env.example .env
 > embedding 默认到 `whalecloud`/`local-bge-m3`（均为内网 vLLM 网关，不接任何外部 provider）。
 > 模型选型来自 2026-10-27 三模型端到端实测（27b 6/6 全正常、零静默缺口；理由与复测方法见
 > `config/config.yaml` 里 `llm.model` 的注释）。
-> 所以通常只需在 `.env` 填 `DEVCLOUD_TOKEN` 与 `LLM_API_KEY`，`LLM_BASE_URL` 会自动落到
+> 所以通常只需在 `.env` 填 `DEVCLOUD_ACCESS_TOKEN` 与 `LLM_API_KEY`，`LLM_BASE_URL` 会自动落到
 > 内网默认；显式设置 `LLM_BASE_URL` 时才覆盖。
 >
 > 无 `LLM_PROVIDER`：该配置项已删除（#28）。它曾经存在但从不影响行为——`create_llm_provider()`

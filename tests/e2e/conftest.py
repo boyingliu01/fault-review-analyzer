@@ -33,9 +33,9 @@ def pytest_collection_modifyitems(
 @pytest.fixture(scope="session")
 def api_key() -> str:
     """获取 API 密钥"""
-    key = os.getenv("DEVCLOUD_TOKEN", "")
+    key = os.getenv("DEVCLOUD_ACCESS_TOKEN") or os.getenv("DEVCLOUD_TOKEN", "")
     if not key:
-        pytest.skip("未配置 DEVCLOUD_TOKEN 环境变量")
+        pytest.skip("未配置 DEVCLOUD_ACCESS_TOKEN 环境变量（旧名 DEVCLOUD_TOKEN 兼容）")
     return key
 
 

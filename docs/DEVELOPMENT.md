@@ -162,7 +162,7 @@ pre-commit install
 cp .env.example .env
 
 # 编辑 .env 文件，填入必要的配置
-# 必填项：API_BASE_URL、DEVCLOUD_TOKEN、LLM_API_KEY、EMBEDDING_API_KEY
+# 必填项：API_BASE_URL、DEVCLOUD_ACCESS_TOKEN、LLM_API_KEY、EMBEDDING_API_KEY
 ```
 
 ### 5. 创建必要的目录
@@ -598,7 +598,7 @@ with patch("httpx.AsyncClient.request", side_effect=mock_api_response):
 ### Q: 如何处理 API 调用失败？
 
 A:
-1. 检查 API 配置是否正确（API_BASE_URL 和 DEVCLOUD_TOKEN）
+1. 检查 API 配置是否正确（API_BASE_URL 和 DEVCLOUD_ACCESS_TOKEN）
 2. 检查网络连接是否正常
 3. 检查 API 服务是否可用
 4. 查看日志以获取更多信息

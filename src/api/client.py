@@ -507,11 +507,13 @@ class APIClient:
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
-        if self.token:
-            if self.token.startswith("Bearer "):
-                headers["Authorization"] = self.token
-            else:
-                headers["Authorization"] = f"Bearer {self.token}"
+        token = (self.token or "").strip()
+        if token:
+            # 平台令牌可能被整段复制成 `Bearer xxx`；先剥前缀再统一补，避免
+            # `Bearer Bearer xxx`。大小写与前导空白都归一化，令牌本体不变。
+            if token.lower().startswith("bearer "):
+                token = token[7:].strip()
+            headers["Authorization"] = f"Bearer {token}"
         return headers
 
     def _raise_for_status(self, response: httpx.Response) -> dict[str, Any]:
@@ -694,8 +696,9 @@ class APIClient:
         """令牌为空时立刻抛（附可执行的设置指引）。"""
         if not self.token:
             raise AuthenticationError(
-                "No API token configured. Set DEVCLOUD_TOKEN environment "
-                "variable or pass token to APIClient()."
+                "No API token configured. Set DEVCLOUD_ACCESS_TOKEN "
+                "(or legacy DEVCLOUD_TOKEN) environment variable or pass token "
+                "to APIClient()."
             )
 
     async def _probe_detail(self) -> httpx.Response:
@@ -727,7 +730,8 @@ class APIClient:
         """
         if response.status_code == 401:
             raise AuthenticationError(
-                "API token is expired or invalid. Please refresh your DEVCLOUD_TOKEN and try again."
+                "API token is expired or invalid. Please refresh your "
+                "DEVCLOUD_ACCESS_TOKEN (or legacy DEVCLOUD_TOKEN) and try again."
             )
         if response.status_code >= 500:
             raise ServerError(f"Server error during token verification: {response.status_code}")

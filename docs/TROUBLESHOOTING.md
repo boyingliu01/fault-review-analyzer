@@ -130,7 +130,7 @@ cat .env.example
 
 # 确保所有必需的配置项都已设置
 # API_BASE_URL
-# DEVCLOUD_TOKEN
+# DEVCLOUD_ACCESS_TOKEN
 # LLM_PROVIDER
 # LLM_MODEL
 # LLM_API_KEY
@@ -145,12 +145,12 @@ cat .env.example
 
 **症状**：调用 API 时出现 401 Unauthorized 错误。
 
-**原因**：DEVCLOUD_TOKEN 无效或过期。
+**原因**：DEVCLOUD_ACCESS_TOKEN 无效或过期。
 
 **解决方案**：
 ```bash
-# 检查 DEVCLOUD_TOKEN 配置
-echo $DEVCLOUD_TOKEN
+# 检查 DEVCLOUD_ACCESS_TOKEN 配置
+echo $DEVCLOUD_ACCESS_TOKEN
 
 # 确保 Token 有效且未过期
 # 如果 Token 过期，重新获取并更新 .env 文件

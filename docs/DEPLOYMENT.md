@@ -34,9 +34,9 @@
 
 | 形态 | 入口 | 用途 | 需要 |
 | --- | --- | --- | --- |
-| **本地 CLI 全量** | `fault-analyzer` | 单/批量复盘、聚类、报告、缓存管理 | `DEVCLOUD_TOKEN`；走 LLM 再加 `LLM_API_KEY`+`LLM_BASE_URL` |
-| **单故障复盘（skill 分发面）** | `fault-review` | 一条命令复盘单个故障单，产出 JSON+HTML | `DEVCLOUD_TOKEN`；走 LLM 再加 `LLM_API_KEY`+`LLM_BASE_URL` |
-| **REST API 服务** | `fault-analyzer-api` | 以服务形式暴露分析能力 | `DEVCLOUD_TOKEN`；`API_VALID_TOKENS` 认证开关 |
+| **本地 CLI 全量** | `fault-analyzer` | 单/批量复盘、聚类、报告、缓存管理 | `DEVCLOUD_ACCESS_TOKEN`；走 LLM 再加 `LLM_API_KEY`+`LLM_BASE_URL` |
+| **单故障复盘（skill 分发面）** | `fault-review` | 一条命令复盘单个故障单，产出 JSON+HTML | `DEVCLOUD_ACCESS_TOKEN`；走 LLM 再加 `LLM_API_KEY`+`LLM_BASE_URL` |
+| **REST API 服务** | `fault-analyzer-api` | 以服务形式暴露分析能力 | `DEVCLOUD_ACCESS_TOKEN`；`API_VALID_TOKENS` 认证开关 |
 
 三者共用同一套配置解析（`.env` + 环境变量 + `config/config.yaml`）与同一套分析链路。
 
@@ -76,7 +76,7 @@ pip install -e ".[dev]"
 
 # 配置
 cp .env.example .env
-# 编辑 .env，至少填 DEVCLOUD_TOKEN；走 LLM 再填 LLM_API_KEY + LLM_BASE_URL
+# 编辑 .env，至少填 DEVCLOUD_ACCESS_TOKEN；走 LLM 再填 LLM_API_KEY + LLM_BASE_URL
 ```
 
 > ⚠️ **改动源码/升级后必须重跑一次安装**：console 脚本（`fault-review`、`fault-analyzer`、
@@ -125,7 +125,7 @@ pip install -e ".[dev]"                          # 开发态（含全部）
 
 | 变量 | 必需性 | 说明 |
 | --- | --- | --- |
-| `DEVCLOUD_TOKEN` | **必需** | 研发云访问令牌。缺失时 `fetch` / `analyze` / `fault-review` 直接拒绝启动（退出码 1/2） |
+| `DEVCLOUD_ACCESS_TOKEN` | **必需** | 研发云访问令牌。缺失时 `fetch` / `analyze` / `fault-review` 直接拒绝启动（退出码 1/2）。旧名 `DEVCLOUD_TOKEN` 仍兼容，两者同时存在时新名优先 |
 | `LLM_API_KEY` | 条件必需 | 填了就必须同时填 `LLM_BASE_URL`，否则**拒绝启动**（fail-closed：防止内部故障载荷被静默送往公网） |
 | `LLM_BASE_URL` | 条件必需 | LLM 端点；`config/config.yaml` 与 skill 档已写死内网 whalecloud 网关 `https://lab.iwhalecloud.com/gpt-proxy`，`LLM_BASE_URL` 未设时用它，显式设置时覆盖 |
 | `EMBEDDING_API_KEY` | 可选 | 缺失时规范召回退化为关键词重叠（并在产物 `degradations` 中标注） |
@@ -142,7 +142,7 @@ pip install -e ".[dev]"                          # 开发态（含全部）
 | 变量名 | 目标字段 | 默认值 | 说明 |
 |-------|---------|-------|------|
 | `API_BASE_URL` | `api.base_url` | `https://dev.iwhalecloud.com` | 研发管理系统 API 地址 |
-| `DEVCLOUD_TOKEN` | `api.api_key` | - | 研发云令牌，**必需** |
+| `DEVCLOUD_ACCESS_TOKEN` | `api.api_key` | - | 研发云令牌，**必需**（`DEVCLOUD_TOKEN` 为兼容旧名） |
 | `API_TIMEOUT` | `api.timeout` | `30` | API 请求超时（秒） |
 | `API_RETRY` | `api.retry` | `3` | 重试次数 |
 
@@ -373,9 +373,9 @@ export LOG_FILE=./logs/app.log  # 可选文件 sink：10MB 轮转、保留 7 天
 console 脚本在 `pip install` 那一刻注册。源码改了要重跑 `pip install -e . --no-deps`；
 已有 venv 升级后同理。
 
-### Q: 启动报"缺 DEVCLOUD_TOKEN"？
+### Q: 启动报"缺 DEVCLOUD_ACCESS_TOKEN"？
 
-`DEVCLOUD_TOKEN` 是必填。在**当前工作目录**的 `.env` 填它（`_load_env_file()` 从当前目录
+`DEVCLOUD_ACCESS_TOKEN` 是必填。在**当前工作目录**的 `.env` 填它（`_load_env_file()` 从当前目录
 加载 `.env`；也可直接导出环境变量）。`fetch` / `analyze` / `fault-review` 在缺失时会
 fail-closed 拒绝启动，不产出缺凭据的假产物。
 

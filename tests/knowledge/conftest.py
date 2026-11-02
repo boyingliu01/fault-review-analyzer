@@ -58,11 +58,13 @@ def standards_data_dir(tmp_path):
         ],
     }
 
+    # 显式 UTF-8：产品侧读规范库固定 encoding="utf-8"，夹具按默认 locale（中文
+    # Windows 是 cp936）写会造出"生产者 GBK、消费者 UTF-8"的假红。
     (standards_dir / "java_coding_standards.json").write_text(
-        json.dumps(java_standards, ensure_ascii=False)
+        json.dumps(java_standards, ensure_ascii=False), encoding="utf-8"
     )
     (standards_dir / "database_standards.json").write_text(
-        json.dumps(database_standards, ensure_ascii=False)
+        json.dumps(database_standards, ensure_ascii=False), encoding="utf-8"
     )
 
     return standards_dir

@@ -24,6 +24,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Windows 中文环境的默认 stdio 编码是 cp936；本脚本会打印 ✅/❌/emoji，
+# 不切 UTF-8 会在打印处 UnicodeEncodeError（与用哪个 shell 无关）。
+for _std_stream in (sys.stdout, sys.stderr):
+    _reconfigure = getattr(_std_stream, "reconfigure", None)
+    if _reconfigure is not None:
+        _reconfigure(encoding="utf-8", errors="replace")
+
 # 仓库里可信的那一份 → 全局层里按文件名找到的所有副本
 TRACKED_FILES: dict[str, Path] = {
     "gate-8.sh": Path("githooks/gate-8.sh"),

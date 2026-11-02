@@ -1,8 +1,39 @@
 import gc
 import os
+import subprocess
 from datetime import datetime
+from typing import Any
 
 import pytest
+
+from src.api.models import CommitInfo, DevelopmentInfo, ProductionInfo, TaskInfo
+from src.config.manager import ConfigManager
+from src.preprocessor.processor import DataPreprocessor
+
+# --- 子进程文本编码（Windows 中文环境可移植性，2026-11-02）---
+# 本测试集会大量起 `python scripts/...` 子进程，并读取它们的中文/emoji 输出。
+# Windows 中文环境的默认文本编码是 cp936（与**用哪个 shell 无关**，是 Python
+# 解释器按 locale 选的 stdio 编码）：子进程 print('✅') 会当场 UnicodeEncodeError，
+# 父进程 `text=True` 又会按 cp936 解 UTF-8 输出 ⇒ 同一套用例只在中文 Windows 红。
+# CI 跑的是 ubuntu-latest，所以这条面长期没有判据。这里统一两件事：
+#   1. 子进程默认开 UTF-8 模式（setdefault 不覆盖显式设置，CI/Linux 不受影响）；
+#   2. 调用方只写了 `text=True` 时补上 UTF-8 解码（等价于显式 `encoding="utf-8"`）。
+# 新增子进程调用仍建议显式写 encoding；这一层只兜住"忘了写"的跨平台默认值。
+os.environ.setdefault("PYTHONUTF8", "1")
+os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+
+_ORIGINAL_SUBPROCESS_RUN = subprocess.run
+
+
+def _utf8_text_subprocess_run(*args: Any, **kwargs: Any) -> Any:
+    wants_text = kwargs.get("text") or kwargs.get("universal_newlines")
+    if wants_text and "encoding" not in kwargs:
+        kwargs["encoding"] = "utf-8"
+        kwargs.setdefault("errors", "replace")
+    return _ORIGINAL_SUBPROCESS_RUN(*args, **kwargs)
+
+
+setattr(subprocess, "run", _utf8_text_subprocess_run)  # noqa: B010 - 需绕过 subprocess.run 的重载签名
 
 # --- mock 路径守卫（常驻化，2026-10-10）---
 # CI 上自动启用，本机可用 MOCK_PATH_GUARD=1 显式开启（见 tests/mock_path_guard.py）。
@@ -13,10 +44,6 @@ if os.environ.get("CI") or os.environ.get("MOCK_PATH_GUARD") == "1":
     from tests.mock_path_guard import install as _install_mock_path_guard
 
     _install_mock_path_guard()
-
-from src.api.models import CommitInfo, DevelopmentInfo, ProductionInfo, TaskInfo
-from src.config.manager import ConfigManager
-from src.preprocessor.processor import DataPreprocessor
 
 # Disable .env file loading globally for all tests to prevent env leakage.
 # Production code leaves LOAD_ENV_FILE=True; tests flip it off.
@@ -34,6 +61,7 @@ _CONFIG_ENV_VARS = [
     "API_TIMEOUT",
     "API_RETRY",
     "DEVCLOUD_TOKEN",
+    "DEVCLOUD_ACCESS_TOKEN",
     # 无 LLM_PROVIDER（#28）：LLMConfig.provider 已删，_apply_env_overrides 不再读它。
     # 从本清单移除是必要的——留着会让人以为"这个 env 还有人读"。
     "LLM_MODEL",

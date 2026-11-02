@@ -64,7 +64,7 @@ def _detail_envelope(error: HTTPException) -> dict[str, Any]:
 
 
 #: 会让 `api` 段校验失败的环境（清空 base_url / api_key / path_prefix 的来源）。
-_CREDENTIALLESS = ("DEVCLOUD_TOKEN", "API_BASE_URL")
+_CREDENTIALLESS = ("DEVCLOUD_ACCESS_TOKEN", "DEVCLOUD_TOKEN", "API_BASE_URL")
 
 
 @pytest.fixture
@@ -158,7 +158,7 @@ class TestDependencyTiering:
         detail = _detail_envelope(exc.value)
         assert detail["error"] == CLOUD_CONFIG_ERROR
         # AC③：写明缺哪个变量——不能只给一句"配置错误"
-        assert "DEVCLOUD_TOKEN" in detail["required_env"]
+        assert "DEVCLOUD_ACCESS_TOKEN" in detail["required_env"]
 
     def test_cloud_dependency_passes_when_configured(self, credentialed):
         """反向：配置齐备就必须放行，否则这条依赖只是"永远拒绝"。"""
@@ -170,15 +170,16 @@ class TestDependencyTiering:
         """错误文本 → 环境变量名的映射（AC③"写明缺哪个变量"的落点）。"""
         assert _required_env_from_errors(
             [
-                "API key is required (设置 DEVCLOUD_TOKEN 环境变量，不配则无法访问研发云)",
+                "API key is required (设置 DEVCLOUD_ACCESS_TOKEN 环境变量，"
+                "兼容旧名 DEVCLOUD_TOKEN；不配则无法访问研发云)",
                 "API base URL is required (设置 API_BASE_URL 环境变量或 config.yaml 的 api.base_url)",
             ]
-        ) == ["DEVCLOUD_TOKEN", "API_BASE_URL"]
+        ) == ["DEVCLOUD_ACCESS_TOKEN", "API_BASE_URL"]
 
     def test_error_to_env_mapping_dedupes_and_preserves_order(self):
         assert _required_env_from_errors(
             ["API key is required", "API key is required", "API base URL is required"]
-        ) == ["DEVCLOUD_TOKEN", "API_BASE_URL"]
+        ) == ["DEVCLOUD_ACCESS_TOKEN", "API_BASE_URL"]
 
     def test_unknown_error_yields_empty_env_list(self):
         """映射不上时不该瞎猜——返回空列表，`errors` 里仍有原始文本。"""
@@ -197,7 +198,7 @@ class TestAnalyzeEndpointsFailClosed:
         assert response.status_code == 503
         body = response.json()["detail"]
         assert body["error"] == CLOUD_CONFIG_ERROR
-        assert "DEVCLOUD_TOKEN" in body["required_env"]
+        assert "DEVCLOUD_ACCESS_TOKEN" in body["required_env"]
         assert body["errors"], "待修清单必须原样带给调用方"
 
     def test_analyze_batch_returns_503(self, no_cloud_credentials):
@@ -332,7 +333,7 @@ class TestDeploymentDeclaration:
 
         message = str(exc.value)
         assert "拒绝启动" in message
-        assert "DEVCLOUD_TOKEN" in message
+        assert "DEVCLOUD_ACCESS_TOKEN" in message
 
     def test_startup_validation_passes_when_configured(self, credentialed):
         """反向：配置齐备时声明 True 必须能正常启动（否则它只是个"起不来"开关）。"""

@@ -542,7 +542,11 @@ def main() -> None:
     import uvicorn
 
     from src.config.manager import ConfigManager
+    from src.utils.console import configure_utf8_stdio
     from src.utils.logger import setup_logging
+
+    # 启动横幅与访问日志都可能带中文/emoji；中文 Windows 的 cp936 会让 print 直接崩。
+    configure_utf8_stdio()
 
     # M5-3：先把 .env 注入进程环境，再读下面这组 API_* 开关。
     # 它们不在 AppConfig 里（是服务自身的绑定/认证/限流参数），而写这条注释时本入口根本不构造
@@ -594,7 +598,7 @@ def main() -> None:
         job_max_concurrency=int(os.getenv("API_JOB_MAX_CONCURRENCY", "10")),
         callback_url_whitelist=parse_environment_list("API_CALLBACK_WHITELIST"),
         job_output_root=os.getenv("API_JOB_OUTPUT_ROOT") or None,
-        # #27：生产入口显式声明"本进程需要研发云凭据"，于是缺 DEVCLOUD_TOKEN 时
+        # #27：生产入口显式声明"本进程需要研发云凭据"，于是缺 DEVCLOUD_ACCESS_TOKEN 时
         # 服务**拒绝启动**（而不是起来了、每个 /analyze 都失败）。只读部署可以
         # 自己调 create_app(validate_config=False) 起一个不要求云凭据的实例。
         validate_config=True,

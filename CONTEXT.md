@@ -24,18 +24,18 @@
 | 取舍原则 | 复盘准确性是最终目标；LLM 多调用、耗时长可接受——不在研发交付主链路上 |
 | 明确不做 | 批量复盘与 HDBSCAN 聚类（skill 只提供单任务能力，弱于主程序可接受）；独立部署+研发云集成（M3）延后 |
 | 模型接入 | 复用 OpenAI 兼容 provider；whalecloud 默认公司本地大模型（`local_` 前缀模型名） |
-| 凭据 | 每人安装时自行指定：① LLM API_KEY ② DEVCLOUD_TOKEN，两项必须写进使用手册 |
+| 凭据 | 每人安装时自行指定：① LLM API_KEY ② DEVCLOUD_ACCESS_TOKEN，两项必须写进使用手册 |
 
 **预研实测事实（2026-09-14，sys.modules 实测，落地直接依赖）**：
 1. 单任务链路不需要向量化/聚类；唯一牵连是 `_match_standards` 的 StandardsMatcher 在 `EMBEDDING_API_KEY` 非空时走向量通道，不配则自动退化关键词+LLM
 2. `whalecloud`/`local_` 全仓 0 命中——需新增默认预设（非新协议适配）
 3. 依赖瘦身：langchain/langchain-openai 在 src/ 零引用可直接删；`from src.analyzer import AnalysisPipeline` 拉起 hdbscan+sklearn+numpy+pandas；真实传导边是 `src/analysis/__init__.py:3 from .clustering import ClusteringAnalyzer`（eager re-export）——**修包 __init__ 的 eager re-export，不是 pipeline.py:35**；sklearn 被 clustering.py:10 直接 import 但 pyproject 未声明（靠传递依赖侥幸可用）
 4. 现有 ReportFormat.JSON（generator.py:391）与 HTML 分支（:388）只吃 5 参数（task_data/segments/labels/root_causes/suggestions）——不含违规检测、代码变更分析、规范匹配、Delphi 复核，**直接发出去信息比手工 markdown 更少，这是封装核心实做项**
-5. 硬前置：DEVCLOUD_TOKEN 有效性（issue #1 记其已过期）
+5. 硬前置：DEVCLOUD_ACCESS_TOKEN 有效性（issue #1 记其已过期）
 
 **验收要点（Round 1 需求评审后修订，全量可程序化判定）**：
 
-- AC1: 新团队按手册从零安装：pip install + 填 2 个凭据即可跑通；手册写明环境前置（Python ≥3.10、公司内网可达研发云 API 与 LLM_BASE_URL）与两类凭据的获取渠道（DEVCLOUD_TOKEN=研发云个人令牌申请路径；LLM API_KEY=平台管理员下发）
+- AC1: 新团队按手册从零安装：pip install + 填 2 个凭据即可跑通；手册写明环境前置（Python ≥3.10、公司内网可达研发云 API 与 LLM_BASE_URL）与两类凭据的获取渠道（DEVCLOUD_ACCESS_TOKEN=研发云个人令牌申请路径；LLM API_KEY=平台管理员下发）
 - AC2（字段级断言，取代"内容不少于手工 markdown"的主观比较）: 输入真实任务单号，产出 JSON+HTML；JSON 必含 4 组内容——①原 5 字段（task_data/segments/labels/root_causes/suggestions）②违规检测与复核结果 ③代码变更 diff 分析 ④规范匹配结果 + Delphi 复核结论；并含数据完整性元信息（各阶段成功/无素材/失败状态）；HTML 对应章节存在且非空
 - AC3: 依赖集不含 torch/hdbscan/umap/langchain
 - AC4: 手册写明"程序结论仅供参考、以人工复盘为准"边界，且不携带 LLM 自评置信度（指单次生成 self-reported confidence 字段；Delphi 复核的过程性指标如轮次/一致性不在排除之列）
@@ -43,7 +43,7 @@
 
 **失败与降级语义（Round 1 评审补全）**：
 - **fail-fast 原则**：凭据失效、单号不存在、无权限、LLM 不可达 → 非零退出码（0=成功产出，1=错误），stderr 给出可定位原因（哪个凭据/哪个阶段/网络），**不产出任何可被误读为结论的空产物**
-- **自检子命令**（如 `--check`）：前置校验 DEVCLOUD_TOKEN 可拉数、LLM 端点可连通，供 Agent/人工安装后首次验证
+- **自检子命令**（如 `--check`）：前置校验 DEVCLOUD_ACCESS_TOKEN 可拉数、LLM 端点可连通，供 Agent/人工安装后首次验证
 - **无素材 ≠ 无问题**：单号无图片证据/无代码变更/规范库无命中 → 对应阶段在产物中显式标注"无素材"，不静默留空
 - **嵌入服务故障**：已配 EMBEDDING_API_KEY 但服务不可达 → 与未配 KEY 同路径降级关键词+LLM，产物中标注降级状态
 - **可观测性**：六阶段各阶段完成/降级/跳过输出日志行（不约束耗时，只约束可见性）

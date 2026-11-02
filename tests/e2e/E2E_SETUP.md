@@ -6,7 +6,7 @@
 
 ```bash
 # 1. 检查环境变量
-python -c "import os; print('DEVCLOUD_TOKEN:', '已设置' if os.getenv('DEVCLOUD_TOKEN') else '未设置')"
+python -c "import os; print('DEVCLOUD_ACCESS_TOKEN:', '已设置' if os.getenv('DEVCLOUD_ACCESS_TOKEN') else '未设置')"
 
 # 2. 检查测试数据文件
 ls -la data/测试用故障单号列表.xlsx
@@ -27,7 +27,7 @@ pytest tests/e2e/cli/test_fetch.py::TestCLIFetch::test_fetch_help -v
 ```bash
 # API 配置（研发云平台）
 API_BASE_URL=https://dev.iwhalecloud.com
-DEVCLOUD_TOKEN=your-devcloud-token-here  # 研发云访问令牌
+DEVCLOUD_ACCESS_TOKEN=your-devcloud-token-here  # 研发云访问令牌
 API_TIMEOUT=30
 API_RETRY=3
 
@@ -41,7 +41,7 @@ LLM_TEMPERATURE=0.1
 LLM_MAX_TOKENS=4096
 ```
 
-**获取 DEVCLOUD_TOKEN：**
+**获取 DEVCLOUD_ACCESS_TOKEN：**
 1. 登录研发云平台
 2. 进入个人设置 → API 令牌
 3. 生成新的访问令牌
@@ -152,14 +152,14 @@ pytest tests/e2e/ui/ -v --browser firefox
 
 ## 故障排除
 
-### 1. DEVCLOUD_TOKEN 无效
+### 1. DEVCLOUD_ACCESS_TOKEN 无效
 
 **症状：** 测试跳过或 API 返回 401
 
 **解决：**
 ```bash
 # 验证令牌
-curl -H "Authorization: Bearer $DEVCLOUD_TOKEN" \
+curl -H "Authorization: Bearer $DEVCLOUD_ACCESS_TOKEN" \
   https://dev.iwhalecloud.com/portal/ai-gateway/devspace/rpc/v3/work-item/11745664/detail
 ```
 
@@ -230,7 +230,7 @@ jobs:
 
       - name: Run E2E tests
         env:
-          DEVCLOUD_TOKEN: ${{ secrets.DEVCLOUD_TOKEN }}
+          DEVCLOUD_ACCESS_TOKEN: ${{ secrets.DEVCLOUD_ACCESS_TOKEN }}
         run: |
           pytest tests/e2e/ -v -m "not ui"
 ```

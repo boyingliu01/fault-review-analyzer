@@ -56,7 +56,7 @@ def set_config(
     # 路径都不解析，save() 静默不写、命令却回显"已设置"（一个假的确认）。
     if key.split(".")[-1].lower().endswith("api_key"):
         env_var = {
-            "api.api_key": "DEVCLOUD_TOKEN",
+            "api.api_key": "DEVCLOUD_ACCESS_TOKEN",
             "llm.api_key": "LLM_API_KEY",
             "embedding.api_key": "EMBEDDING_API_KEY",
         }.get(key, "对应的 *_API_KEY 环境变量")

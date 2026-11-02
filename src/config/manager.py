@@ -305,7 +305,11 @@ class ConfigManager:
             "API_BASE_URL": ("api", "base_url"),
             "API_TIMEOUT": ("api", "timeout"),
             "API_RETRY": ("api", "retry"),
+            # 研发云令牌：`DEVCLOUD_ACCESS_TOKEN` 是平台文档里的名字，优先于历史名
+            # `DEVCLOUD_TOKEN`（dict 后写覆盖前写）。两个都保留是因为旧部署/文档
+            # 仍在用后者，静默失效会让"配了却仍被拒"重现。
             "DEVCLOUD_TOKEN": ("api", "api_key"),
+            "DEVCLOUD_ACCESS_TOKEN": ("api", "api_key"),
             # 无 LLM_PROVIDER（#28）：LLMConfig.provider 已删——它从不被
             # create_llm_provider() 读，端点只由 LLM_BASE_URL 决定。留着这条映射
             # 会把值塞进一个不存在（或已删）的字段，反而让"配了不生效"继续。
@@ -377,7 +381,7 @@ class ConfigManager:
         `validate=True`（默认）走两层校验，任一不过即抛 `ConfigValidationError`
         并列出**全部**错误（不是只报第一条）：
         1. `ConfigValidator` —— pydantic 表达不了的必填项与跨字段一致性
-           （缺 `DEVCLOUD_TOKEN`、有 `llm.api_key` 却无 `llm.base_url` 等）；
+           （缺 `DEVCLOUD_ACCESS_TOKEN`、有 `llm.api_key` 却无 `llm.base_url` 等）；
         2. `AppConfig` 构造 —— 区间、枚举白名单、类型。
         这是改造方案 M5-3 "把 validator 接进 `ConfigManager.load()`" 的落点：
         接进来之前 `load()` 只做第 2 层，第 1 层校验器是零引用的死代码，
@@ -436,7 +440,7 @@ class ConfigManager:
         `AppConfig` 里，而是直接 `os.getenv`（它们是服务自身的绑定/认证/限流参数）。
         `LOG_*` 曾也在这一组里旁路读取，#12 起改由 `AppConfig.logging` 承载——
         旁路读取正是"config.yaml 里的 logging 段永不被读"的成因。
-        `.env.example` 把它们与 `DEVCLOUD_TOKEN` 文档化成同一份配置，但 dotenv 过去只在
+        `.env.example` 把它们与 `DEVCLOUD_ACCESS_TOKEN` 文档化成同一份配置，但 dotenv 过去只在
         `_apply_env_overrides` 里触发——于是不走配置管理器的入口就静默忽略 .env，
         只有 CLI 命令才会吃到。仍受 `LOAD_ENV_FILE` 门控，测试据此与真实 .env 隔离。
         """

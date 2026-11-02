@@ -115,7 +115,7 @@ jobs:
         gitleaks version
 
     - name: Run tests
-      # -m "not e2e"：e2e 需要真实 DEVCLOUD_TOKEN（tests/e2e 全域 92 条，实测
+      # -m "not e2e"：e2e 需要真实 DEVCLOUD_ACCESS_TOKEN（tests/e2e 全域 92 条，实测
       # 全部带 e2e 标记）。不排除时它们在 CI 上只是 skip，但会参与收集与网络预检，
       # 显式排除让「CI 跑的是哪一批」写在命令里而不是写在 skip 里。
       #

@@ -1,6 +1,6 @@
 api:
   base_url: "https://dev.iwhalecloud.com"
-  api_key: ""  # Set via DEVCLOUD_TOKEN env var
+  api_key: ""  # Set via DEVCLOUD_ACCESS_TOKEN env var
   timeout: 30
   retry: 3
   api_path_prefix: "/portal/ai-gateway/devspace/rpc/v3/work-item"
