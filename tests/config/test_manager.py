@@ -404,6 +404,17 @@ llm:
         assert result.api.base_url == "https://override.example.com"
         assert result.api.timeout == 60
 
+    def test_cos_endpoint_and_vision_model_env_overrides(self, monkeypatch):
+        """#83：截图端点与视觉模型都必须有真实可用的 env 映射（不是只写在 .env.example）。"""
+        monkeypatch.setenv("RDEV_COS_ENDPOINT", "https://cos.example.com")
+        monkeypatch.setenv("VISION_MODEL", "vision-x")
+        manager = ConfigManager(config={"api": {"base_url": "https://api.example.com"}})
+
+        result = manager.load(validate=False)
+
+        assert result.api.cos_endpoint == "https://cos.example.com"
+        assert result.llm.vision_model == "vision-x"
+
     def test_parse_env_value_boolean(self, monkeypatch):
         """Test parsing boolean values from environment."""
         monkeypatch.setenv("CACHE_ENABLED", "true")

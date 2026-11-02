@@ -39,12 +39,26 @@ class APIConfig(BaseModel):
     api_path_prefix: str = Field(
         default="/portal/ai-gateway/devspace/rpc/v3/work-item", description="API路径前缀"
     )
+    cos_endpoint: str = Field(
+        default="",
+        description=(
+            "故障单截图的 ${tenantCosEndpoint} 真实地址（如 https://host）；为空时取"
+            " base_url 的 origin，两者都为空则跳过占位符截图（不向示例域名发请求）"
+        ),
+    )
 
     @field_validator("base_url")
     @classmethod
     def validate_base_url(cls, v: str) -> str:
         if v and not v.startswith(("http://", "https://")):
             raise ValueError("base_url must start with http:// or https://")
+        return v
+
+    @field_validator("cos_endpoint")
+    @classmethod
+    def validate_cos_endpoint(cls, v: str) -> str:
+        if v and not v.startswith(("http://", "https://")):
+            raise ValueError("cos_endpoint must start with http:// or https://")
         return v
 
     @field_validator("timeout")
@@ -86,6 +100,10 @@ class LLMConfig(BaseModel):
     temperature: float = Field(default=0.1, ge=0.0, le=1.0, description="温度参数")
     max_tokens: int = Field(default=4096, ge=1, le=128000, description="最大token数")
     base_url: str = Field(default="", description="API基础URL(可选)")
+    vision_model: str = Field(
+        default="local-qwen3.8-27b",
+        description="视觉读图模型（故障单截图）；与主分析模型分开配置，可用 VISION_MODEL 覆盖",
+    )
 
     @field_validator("temperature")
     @classmethod

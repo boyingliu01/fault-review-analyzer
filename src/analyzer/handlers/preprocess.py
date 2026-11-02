@@ -130,14 +130,17 @@ class PreprocessHandler:
                 调用方不收集——既有直接调用本方法的路径行为不变。
         """
         try:
+            gap_reasons: list[str] = []
             evidence = await self._image_evidence_extractor.get_image_evidence(
-                task_data.model_dump()
+                task_data.model_dump(), gap_reasons=gap_reasons
             )
             if not evidence:
-                # 提取器无异常返回空：要么本单没有占位符图片（输入事实，不登记），
-                # 要么图在但逐图读取失败被内部吞掉（证据缺口，登记）。
+                # 提取器无异常返回空：要么本单没有图片（输入事实，不登记），
+                # 要么图在但没读到（证据缺口，登记）。
                 # 判据取"单上到底有没有图片",避免把"没传截图"误报成降级。
-                if self._has_image_placeholders(task_data):
+                if gap_reasons:
+                    self._note_evidence_gap(degradations, reason=gap_reasons[0])
+                elif self._has_image_placeholders(task_data):
                     self._note_evidence_gap(
                         degradations,
                         reason="故障单截图存在，但读图通道未返回任何证据（逐图提取失败）",

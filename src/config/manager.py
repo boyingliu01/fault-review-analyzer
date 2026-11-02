@@ -303,6 +303,7 @@ class ConfigManager:
 
         env_prefix_map = {
             "API_BASE_URL": ("api", "base_url"),
+            "RDEV_COS_ENDPOINT": ("api", "cos_endpoint"),
             "API_TIMEOUT": ("api", "timeout"),
             "API_RETRY": ("api", "retry"),
             "DEVCLOUD_TOKEN": ("api", "api_key"),
@@ -311,6 +312,7 @@ class ConfigManager:
             # 会把值塞进一个不存在（或已删）的字段，反而让"配了不生效"继续。
             # 对照组 EMBEDDING_PROVIDER 是真分发，保留。
             "LLM_MODEL": ("llm", "model"),
+            "VISION_MODEL": ("llm", "vision_model"),
             "LLM_API_KEY": ("llm", "api_key"),
             "LLM_TEMPERATURE": ("llm", "temperature"),
             "LLM_MAX_TOKENS": ("llm", "max_tokens"),
