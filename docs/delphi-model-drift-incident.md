@@ -95,6 +95,10 @@ gemini-3-flash, gemini-3.1-pro, gemini-3.5-flash, grok-4.6, grok-4.7, ...
 
 用户口径："子目录不该有 Delphi config，统一读全局这一份。"
 
+> ⚠️ **2026-11-02 更新**：用户要求"开发环境固定使用这三个本地模型"，事实源改回
+> **仓库根的项目级配置**（`D:\projects\故障复盘\.delphi-config.json`，已入库）；
+> 机器级全局配置降级为安全网。详见 §4.3。
+
 | 动作 | 文件 |
 |---|---|
 | **新建全局**（唯一事实源） | `C:\Users\think\.config\xp-gate\.delphi-config.json` |
@@ -119,16 +123,47 @@ gemini-3-flash, gemini-3.1-pro, gemini-3.5-flash, grok-4.6, grok-4.7, ...
 
 `scripts/check_delphi_local_models.py`（+ 21 条行为锁测试）：
 
-- **判据**：席位 `model` 必须匹配 `^local[-/]` 或在显式允许清单里；否则 **exit 1**。
+- **判据**：项目配置的席位 `model` 必须与固定值**逐一相等**（2026-11-02 起）；
+  `--config` 检查其他配置时仍按允许带（`^local[-/]` 或 `^s-`，海外族永远拒绝），
+  否则 **exit 1**。
 - **为什么白名单**：见 §3.3——黑名单会漏 `gpt-6-astra`/`b-claude-5-fable`。
-- **默认检查全局配置**；`--config` 可指定。
+- **默认检查仓库根项目配置**（2026-11-02 起；此前查全局），缺失即判红；
+  全局配置存在时只做安全网检查。
 - **形状兼容**：profile 形状与 flat 形状都认（两种在野实测并存）。
 - **fail-closed**：JSON 解析失败、无席位、顶层非对象，一律判红。
-- **子目录副本提示**：发现仓库根有 `.delphi-config.json` 时告警（不判红，理由见脚本注释）。
 - **已验证**：用 10-03 的事故配置（`b-claude-4.8-opus` + `gpt-5.5`）跑，正确判红并点名。
 
 **与 Gate MW 互补**：Gate MW 只校验证据文件的**结构不变量**（三个 distinct 模型等），
 **不校验模型是不是本地的**——它不关心花了多少钱。
+
+### 4.3 2026-11-02：项目级固化 + 关闭 native 通道
+
+用户要求："config 在 code 里面总是不能正常使用……希望自己在开发环境里用的时候，
+能够固定使用这三个本地模型。" 处置如下：
+
+| 动作 | 内容 |
+|---|---|
+| **项目配置入库** | `D:\projects\故障复盘\.delphi-config.json`，`.gitignore` 加 `!/.delphi-config.json` 仅放行仓库根这一份 |
+| **三席固定值** | architecture=`local-qwen3.8-flash`、technical=`local-deepseek-v4-flash`、feasibility=`local-qwen3.8-27b` |
+| **检查脚本加严** | 项目配置逐席**精确相等**；换成其他 `local-*` 或 `s-*` 云端同样判红。缺项目配置也判红 |
+| **关闭 native** | 机器级配置置 `"channels": ["external"]`；`xp-gate delphi-setup --uninstall --global` 移除三个 native agent |
+
+**为什么必须关 native**：Qoder 原生 subagent 派发会采纳 agent 提示词、**丢弃 model
+绑定**（三席永远跑会话模型）。native 只能算"同模型三角色自查"，不构成多模型证据；
+只有 `scripts/delphi-external-review.cjs` 会把 `.delphi-config.json` 里的 `model`
+原样发给网关。
+
+**复验判据（只读）**：
+
+```bash
+python scripts/check_delphi_local_models.py     # 项目三席逐一相等 + 全局安全网
+xp-gate doctor delphi                           # 应报 native disabled (channels=external via config)
+                                                # 且 config 行显示 [project: ...\.delphi-config.json]
+```
+
+实测 2026-11-02：doctor 的 config 行已从 `[global: ...]` 变为
+`[project: D:\projects\故障复盘\.delphi-config.json]`，native 行为 SKIP（带理由），
+`Delphi local-model guard (#574)` 通过；仅剩与本议题无关的 DSH 检查 FAIL（本机未装 DSH）。
 
 ---
 

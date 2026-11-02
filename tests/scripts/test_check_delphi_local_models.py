@@ -11,7 +11,8 @@
 零白名单校验。DSH 的模型面（用户已清理到 141 个、海外族 0）只约束 DSH 自己的
 agent 调用，对这条直连路径无效。
 
-所以本模块锁的是"**配置文件里出现非本地模型必须判红**"这条可判假的契约。
+所以本模块锁的是"**配置文件里出现非本地模型必须判红**"这条可判假的契约，
+外加 2026-11-02 起的"**项目配置三席必须精确等于三个本地模型**"。
 这里的每一条断言都能在改坏检查脚本时当场变红，不依赖任何本机状态。
 """
 
@@ -107,7 +108,7 @@ class TestLocalModelsPass:
         assert ok is True, "\n".join(lines)
 
     def test_absent_config_is_not_a_failure(self, checker: Any, tmp_path: Path) -> None:
-        """`.delphi-config.json` 被 gitignore 覆盖、是本机文件 ⇒ 不存在是合法状态。"""
+        """任意可选路径不存在是合法状态（项目配置的"必须存在"由 main 判红）。"""
         ok, lines = checker.check_config(tmp_path / "nope.json")
         assert ok is True, "\n".join(lines)
         assert "不存在" in "\n".join(lines)
@@ -236,11 +237,10 @@ class TestOverseasModelsBlock:
 
 
 class TestGlobalConfigIsAllowed:
-    """全局配置必须全在允许带内——这条锁住"本批修复没被回退"。
+    """机器级配置只做安全网：存在时不得含海外贵模型。
 
-    2026-10-16 起 Delphi 配置的**唯一事实源**是全局那一份
-    （`~/.config/xp-gate/.delphi-config.json`）；子目录副本已按用户要求清理。
-    2026-10-27 用户裁定席位固定用云端，故断言从"全为本地"改为"全在允许带内"。
+    2026-11-02 起本项目的事实源是仓库根 `.delphi-config.json`（见
+    `TestProjectConfigIsPinned`）；机器级那份不再决定本仓库的 external 席位。
     """
 
     def test_global_delphi_config_all_allowed(self, checker: Any) -> None:
@@ -260,17 +260,57 @@ class TestGlobalConfigIsAllowed:
         models = [m for _s, m in seats]
         assert len(models) == len(set(models)), f"席位模型重复：{models}"
 
-    def test_repo_root_should_not_have_local_config(self, checker: Any) -> None:
-        """仓库根的 `.delphi-config.json` 不应存在（用户口径：子目录不该有配置）。
 
-        这条是**提示性**的：脚本对它的存在只告警不判红（理由见脚本
-        `LEGACY_LOCAL_CONFIG` 的注释）。但清理已完成，这里锁住"没长回来"。
-        """
-        legacy = checker.LEGACY_LOCAL_CONFIG
-        assert not legacy.exists(), (
-            f"{legacy} 又出现了。Delphi 配置的唯一事实源是 {checker.GLOBAL_CONFIG}；"
-            "子目录副本会随 cwd 切换而改变席位模型（xp-gate 的 DSH 插件按会话 cwd 找配置）。"
+class TestProjectConfigIsPinned:
+    """项目配置必须**逐席精确等于**三个本地模型（2026-11-02 用户要求）。
+
+    "在允许带内"不够：允许带会放行其他 `local-*` 与 `s-*` 云端，而用户要的是
+    "在开发环境里固定使用这三个本地模型"。这里锁住"换回别的合法型号也判红"。
+    """
+
+    def test_project_config_exists(self, checker: Any) -> None:
+        assert checker.PROJECT_CONFIG.exists(), (
+            f"缺少 {checker.PROJECT_CONFIG}。项目级配置必须入库，否则换机/被改写后席位会静默漂移。"
         )
+
+    def test_project_config_matches_required_seats(self, checker: Any) -> None:
+        raw = json.loads(checker.PROJECT_CONFIG.read_text(encoding="utf-8"))
+        _shape, seats = checker._pick_seats(raw)
+        assert dict(seats) == checker.REQUIRED_SEAT_MODELS, (
+            f"项目席位 {dict(seats)} 与固定值 {checker.REQUIRED_SEAT_MODELS} 不一致"
+        )
+
+    def test_project_config_passes_exact_check(self, checker: Any) -> None:
+        ok, lines = checker.check_config(checker.PROJECT_CONFIG, require_exact=True)
+        assert ok is True, "\n".join(lines)
+
+    def test_another_allowed_local_still_blocks(self, checker: Any, tmp_path: Path) -> None:
+        """换成另一个允许带内的 `local-*` 也必须判红——这就是"固定"的含义。"""
+        models = {**LOCAL_THREE, "technical": "local-qwen3.5-122b-a10b"}
+        cfg = _write_profile_config(tmp_path / ".delphi-config.json", models)
+        ok, lines = checker.check_config(cfg, require_exact=True)
+        assert ok is False, "\n".join(lines)
+        assert "local-qwen3.5-122b-a10b" in "\n".join(lines)
+
+    def test_domestic_cloud_still_blocks_in_project_config(
+        self, checker: Any, tmp_path: Path
+    ) -> None:
+        """`s-*` 云端在允许带内，但不是本项目固定的三个本地模型 ⇒ 判红。"""
+        models = {**LOCAL_THREE, "technical": "s-qwen3.8-flash"}
+        cfg = _write_profile_config(tmp_path / ".delphi-config.json", models)
+        ok, lines = checker.check_config(cfg, require_exact=True)
+        assert ok is False, "\n".join(lines)
+        assert "s-qwen3.8-flash" in "\n".join(lines)
+
+    def test_main_fails_when_project_config_missing(
+        self, checker: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """默认入口找不到项目配置 ⇒ exit 1（不能"不存在就跳过"）。"""
+        missing = tmp_path / "missing.json"
+        monkeypatch.setattr(checker, "PROJECT_CONFIG", missing)
+        monkeypatch.setattr(checker, "DEFAULT_CONFIGS", (missing,))
+        monkeypatch.setattr(checker, "GLOBAL_CONFIG", tmp_path / "global.json")
+        assert checker.main([]) == 1
 
 
 class TestMainExitCodes:

@@ -101,10 +101,11 @@ config.yaml
 # 工具生成物/临时文件
 .xp-gate/
 .code-walkthrough-result.json
-# Delphi 评审的本机配置与输入：配置里虽只写 ${ENV_VAR} 引用（无明文密钥），
-# 但它描述的是「本机用哪个网关/哪三个模型」，属环境事实而非仓库事实，
-# 各人一份、不应随仓库分发；评审输入是当场生成的 diff，更不该入库。
+# Delphi 评审本机输入：当场生成的 diff 与专家回执，不入库。
+# 席位配置例外：**仓库根**的 `.delphi-config.json` 是本项目固定三席（无明文密钥）
+# 的项目级事实源，必须随仓库分发；子目录副本仍忽略，防止按 cwd 切换配置。
 .delphi-config.json
+!/.delphi-config.json
 .delphi-input.*
 .delphi-expert-*.json
 .quality-history.jsonl

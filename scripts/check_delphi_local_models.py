@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""在提交/推送前检查 `.delphi-config.json` 的席位模型是否落在**允许带**内（fail-closed）。
+"""在提交/推送前检查 Delphi 席位模型（fail-closed）。
+
+**2026-11-02 起：仓库根 `.delphi-config.json` 是本项目的事实源，三席必须精确等于
+三个本地模型**（architecture=local-qwen3.8-flash / technical=local-deepseek-v4-flash /
+feasibility=local-qwen3.8-27b）。用户的原话是"希望自己在开发环境里用的时候，
+能够固定使用这三个本地模型"；只查"在允许带内"挡不住换回别的 local / `s-` 型号。
 
 ⚠️ 判据在 2026-10-27 反转过一次，改之前先读这段
 ==================================================
@@ -8,6 +13,13 @@
 来自用户 2026-10-16 的硬要求"固定本地 + 免费"。**2026-10-27 用户裁定改为固定云端**：
 "本地模型有时不稳定，已经发生两次，所以后续都固定使用云端模型"。于是我方的取舍从
 "禁止一切非本地"变成"**禁止海外贵模型族**，放行国内 `s-` 云端与本地"。
+
+**2026-11-02 用户再次明确**：开发环境要"固定使用这三个本地模型"，并吐槽
+"config 在 code 里面总是不能正常使用"。因此：
+- 仓库根的配置文件**纳入版本库**、成为项目事实源（过去它被 .gitignore 覆盖，
+  只能靠机器级 `~/.config/xp-gate/.delphi-config.json`，换机/被别人改写就漂移）；
+- 对本项目这份配置做**席位逐一精确相等**校验（不是"在允许带内"就算过）；
+- 允许带仍保留，作为 `--config` 检查其他配置时的安全下界（海外族永远拒绝）。
 
 保留原文件名是为了不打断 `githooks/` 与 CI 里的调用（改名会让闸门静默失效 ——
 那正是本仓反复踩过的"门禁看着在跑，其实没跑"）。名字里的 `local` 现在是历史遗留。
@@ -68,26 +80,37 @@ import re
 import sys
 from pathlib import Path
 
+# Windows 中文环境的默认 stdio 编码是 cp936；本脚本会打印 ✅/❌/emoji，
+# 不切 UTF-8 会在打印处 UnicodeEncodeError（与用哪个 shell 无关）。
+for _std_stream in (sys.stdout, sys.stderr):
+    _reconfigure = getattr(_std_stream, "reconfigure", None)
+    if _reconfigure is not None:
+        _reconfigure(encoding="utf-8", errors="replace")
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-#: 全局 Delphi 配置（**唯一事实源**）。
+#: 本项目固定席位（2026-11-02 用户要求）。顺序/型号即事实源，改动需用户确认。
+REQUIRED_SEAT_MODELS: dict[str, str] = {
+    "architecture": "local-qwen3.8-flash",
+    "technical": "local-deepseek-v4-flash",
+    "feasibility": "local-qwen3.8-27b",
+}
+
+#: 项目级配置：**纳入版本库**的唯一事实源。
 #:
-#: 2026-10-16 用户要求"子目录不该有 Delphi config，统一读全局这一份"，两个项目的
-#: 子目录副本已删除并改为只保留这一份。为什么必须全局：xp-gate 的 DSH 插件按
-#: **会话 cwd** 找配置（`plugins/dsh/src/index.ts:171` → `delphi-config.ts:198`
-#: `resolve(cwd, '.delphi-config.json')`），每个项目各带一份 ⇒ 换目录就换一份配置，
-#: 这正是 2026-10-03 事故（某项目配置里是 b-claude-4.8-opus / gpt-5.5，78 次调用
-#: 打穿 100 元/天配额）的温床。
+#: 过去这里是"不应该存在"的 `LEGACY_LOCAL_CONFIG`，理由是 2026-10-16 用户要求
+#: "子目录不该有 Delphi config，统一读全局"。实测后果是配置只能靠机器级文件，
+#: 换机或被外部进程改写就静默漂移（2026-10-03 的配额事故、2026-10-17 的数组形状
+#: 事故都发生在那份全局文件上）。2026-11-02 用户要求"在开发环境里固定这三个本地
+#: 模型"，因此项目根这份配置重新入库，并由本脚本逐席精确校验。
+PROJECT_CONFIG = REPO_ROOT / ".delphi-config.json"
+
+#: 机器级配置。仅作为**安全网**检查（存在且含海外贵模型即判红）；席位以项目
+#: 配置为准，避免"本机全局被改写 ⇒ 本仓库评审换模型"。
 GLOBAL_CONFIG = Path.home() / ".config" / "xp-gate" / ".delphi-config.json"
 
-#: 默认检查路径。只查全局这一份——子目录副本已被清理，且"存在即违规"
-#: 由 `--forbid-local` 显式检查（见 main 的说明）。
-DEFAULT_CONFIGS = (GLOBAL_CONFIG,)
-
-#: 仓库根的 `.delphi-config.json`：**不应该存在**。存在即提示（用户口径：
-#: 子目录不该有配置）。不判红——因为本机历史遗留可能尚未清完，且该文件被
-#: .gitignore 覆盖、不会进版本库，硬判红会挡住与本议题无关的正常提交。
-LEGACY_LOCAL_CONFIG = REPO_ROOT / ".delphi-config.json"
+#: 默认只检查项目配置。项目配置缺失即判红（"固定"不能靠"不存在就跳过"）。
+DEFAULT_CONFIGS = (PROJECT_CONFIG,)
 
 #: 本地模型的显式允许清单。`local-*` / `LOCAL/*` 之外，若还有别的本地型号命名，
 #: 在此登记。2026-10-16 实测网关本地席位解析：
@@ -324,21 +347,65 @@ def _seats_or_problem(path: Path, raw: dict) -> tuple[str, list[tuple[str, str]]
     return shape, seats, None
 
 
-def _render_seats(path: Path, shape: str, seats: list[tuple[str, str]]) -> tuple[bool, list[str]]:
-    """渲染席位清单；有非本地模型即判 False。"""
+def _exact_mismatch_lines(mismatches: list[tuple[str, str, str]]) -> list[str]:
+    """项目配置与固定席位不一致的失败行。"""
+    lines = ["", f"❌ 有 {len(mismatches)} 个席位与项目固定值不一致："]
+    lines += [
+        f"     · {seat}: 配置 {model} ≠ 要求 {required}" for seat, model, required in mismatches
+    ]
+    lines += [
+        "",
+        "   本项目要求三席固定为以下本地模型（2026-11-02 用户要求）：",
+        *[f"     {seat:13s} {model}" for seat, model in REQUIRED_SEAT_MODELS.items()],
+        "   Qoder 原生 subagent 派发会丢弃 model 绑定；只有 external 通道能把这三席真正发出去。",
+    ]
+    return lines
+
+
+def _offenders(seats: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    return [(s, m) for s, m in seats if not _is_local(m)]
+
+
+def _exact_mismatches(seats: list[tuple[str, str]]) -> list[tuple[str, str, str]]:
+    return [
+        (seat, model, REQUIRED_SEAT_MODELS[seat])
+        for seat, model in seats
+        if REQUIRED_SEAT_MODELS.get(seat) != model
+    ]
+
+
+def _render_exact(lines: list[str], seats: list[tuple[str, str]]) -> tuple[bool, list[str]]:
+    """项目配置的逐席精确判据（调用方已确认没有禁止模型）。"""
+    mismatches = _exact_mismatches(seats)
+    if mismatches:
+        return False, lines + _exact_mismatch_lines(mismatches)
+    lines.append(f"✅ {len(seats)} 个席位与项目固定值逐一相等（三个本地模型）")
+    return True, lines
+
+
+def _render_seats(
+    path: Path, shape: str, seats: list[tuple[str, str]], *, require_exact: bool = False
+) -> tuple[bool, list[str]]:
+    """渲染席位清单；有禁止模型（或要求精确相等时型号不符）即判 False。"""
     lines = [f"📋 {path}  [{shape}]"] + _seat_lines(seats)
-    offenders = [(s, m) for s, m in seats if not _is_local(m)]
+    offenders = _offenders(seats)
     if offenders:
         return False, lines + _offender_lines(offenders)
+    if require_exact:
+        return _render_exact(lines, seats)
     lines.append(f"✅ {len(seats)} 个席位全部在允许带内")
     return True, lines
 
 
-def check_config(path: Path) -> tuple[bool, list[str]]:
+def check_config(path: Path, *, require_exact: bool = False) -> tuple[bool, list[str]]:
     """检查单个配置文件。
 
-    返回 ``(ok, lines)``：``ok`` 为 True 表示全部席位都是本地模型；
-    ``lines`` 是要打印的报告行（调用方负责输出）。
+    ``require_exact=True`` 时（用于仓库根的项目配置）还要求每个席位的 model
+    与 :data:`REQUIRED_SEAT_MODELS` **逐一相等**；默认只要求落在允许带内。
+
+    返回 ``(ok, lines)``；``lines`` 是要打印的报告行（调用方负责输出）。
+    文件不存在返回 True（供可选的机器级配置复用）；项目配置的"必须存在"
+    由 :func:`main` 单独判红。
     """
     if not path.exists():
         return True, [f"⏭️  {path} 不存在 —— 跳过（本机文件可选）"]
@@ -353,7 +420,7 @@ def check_config(path: Path) -> tuple[bool, list[str]]:
     shape, seats, failure = _seats_or_problem(path, raw)
     if failure is not None:
         return False, failure
-    return _render_seats(path, shape, seats)
+    return _render_seats(path, shape, seats, require_exact=require_exact)
 
 
 _ANTHROPIC_MARKERS = ("claude", "opus", "sonnet", "haiku")
@@ -370,34 +437,93 @@ def _cost_hint(model: str) -> str:
     return ""
 
 
-def _warn_legacy_local_config(explicit_config: bool) -> None:
-    """子目录副本提示（用户口径：子目录不该有 Delphi config，统一读全局）。
+def _seat_map(path: Path) -> dict[str, str] | None:
+    """取席位的 {seat: model}；读不动返回 None。"""
+    raw, _ = _load_config(path)
+    if raw is None:
+        return None
+    return dict(_pick_seats(raw)[1])
 
-    只在用默认路径检查时才提，显式 --config 时说明调用方就是冲着它去的。
-    """
-    if explicit_config or not LEGACY_LOCAL_CONFIG.exists():
+
+def _global_drift() -> tuple[dict[str, str], dict[str, str]] | None:
+    """(项目席位, 全局席位)，两者一致或读不到时返回 None。"""
+    project_seats = _seat_map(PROJECT_CONFIG)
+    global_seats = _seat_map(GLOBAL_CONFIG)
+    if project_seats is None or global_seats is None or project_seats == global_seats:
+        return None
+    return project_seats, global_seats
+
+
+def _warn_global_drift() -> None:
+    """机器级配置与本项目固定值不一致时提示（不判红；本仓库以项目配置为准）。"""
+    drift = _global_drift()
+    if drift is None:
         return
+    project_seats, global_seats = drift
     print()
-    print(f"⚠️  发现子目录 Delphi 配置：{LEGACY_LOCAL_CONFIG}")
-    print("   按全局唯一事实源口径，这份**不应存在**（配置应读")
-    print(f"   {GLOBAL_CONFIG}）。")
-    print("   xp-gate 的 DSH 插件按会话 cwd 找配置 ⇒ 子目录副本会随目录切换而改变")
-    print("   席位模型，是 2026-10-03 配额事故的温床。请删除或改用全局那份。")
+    print(f"⚠️  机器级配置与项目固定值不同：{GLOBAL_CONFIG}")
+    print(f"   项目：{project_seats}")
+    print(f"   全局：{global_seats}")
+    print("   本仓库的 external 评审读项目配置，不会用到全局这份；")
+    print("   但 Qoder native 与其他目录仍可能读它，建议同步为项目配置。")
 
 
-def _check_paths(paths: list[Path]) -> bool:
+def _check_paths(paths: list[Path], *, require_exact: bool = False) -> bool:
     """逐个检查并打印报告行；全部通过返回 True。"""
     all_ok = True
     for path in paths:
-        ok, lines = check_config(path)
+        ok, lines = check_config(path, require_exact=require_exact)
         print("\n".join(lines))
         all_ok = all_ok and ok
     return all_ok
 
 
-def main(argv: list[str] | None = None) -> int:
+def _check_global_safety_net() -> bool:
+    """机器级配置只做安全网：存在时不得含海外贵模型/坏形状。"""
+    if not GLOBAL_CONFIG.exists():
+        return True
+    ok, lines = check_config(GLOBAL_CONFIG)
+    print("\n".join(lines))
+    if ok:
+        print("   （安全网：本仓库的 external 评审以项目配置为准，全局这份不覆盖它。）")
+    return ok
+
+
+def _missing_project_lines() -> list[str]:
+    return [
+        f"❌ 缺少项目级 Delphi 配置：{PROJECT_CONFIG}",
+        "",
+        "   本项目要求三席固定为以下本地模型（2026-11-02 用户要求）：",
+        *[f"     {seat:13s} {model}" for seat, model in REQUIRED_SEAT_MODELS.items()],
+        "",
+        "   配置文件必须纳入版本库；缺失时评审无法保证实际执行的模型。",
+    ]
+
+
+def _check_default_targets() -> bool | None:
+    """默认检查面：项目配置逐席精确 + 全局安全网 + 漂移提示。
+
+    项目配置缺失时打印清单并返回 None（**不是**"不存在就跳过"，调用方直接判红）。
+    """
+    if not PROJECT_CONFIG.exists():
+        print("\n".join(_missing_project_lines()))
+        return None
+    all_ok = _check_paths(list(DEFAULT_CONFIGS), require_exact=True)
+    all_ok = _check_global_safety_net() and all_ok
+    _warn_global_drift()
+    return all_ok
+
+
+def _run_check(args: argparse.Namespace) -> bool:
+    if args.config:
+        return _check_paths([Path(p) for p in args.config])
+    result = _check_default_targets()
+    return result if result is not None else False
+
+
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="检查 Delphi 席位模型是否全在允许带内（fail-closed）。",
+        description="检查 Delphi 席位模型（项目配置逐席精确，其他配置按允许带）。",
     )
     parser.add_argument(
         "--config",
@@ -405,17 +531,18 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="要检查的配置文件（可重复）；默认检查仓库根的 .delphi-config.json",
     )
-    args = parser.parse_args(argv)
+    return parser
 
-    paths = [Path(p) for p in args.config] if args.config else list(DEFAULT_CONFIGS)
-    all_ok = _check_paths(paths)
-    _warn_legacy_local_config(args.config is None)
+
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    all_ok = _run_check(args)
 
     print()
     if all_ok:
-        print("✅ PASSED - Delphi 席位模型检查（全部在允许带内）")
+        print("✅ PASSED - Delphi 席位模型检查（项目三席与固定本地模型一致）")
         return 0
-    print("❌ BLOCKED - Delphi 席位模型检查（存在禁止的模型）")
+    print("❌ BLOCKED - Delphi 席位模型检查（存在禁止或与项目固定值不符的模型）")
     return 1
 
 

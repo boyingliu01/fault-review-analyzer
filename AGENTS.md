@@ -55,7 +55,7 @@ output/               # 生成报告 (可安全清理)
   - 无参 `ConfigManager()` 现在会读到仓库根 `config/config.yaml`（过去 `DEFAULT_CONFIG_PATH` 零读者，
     那套策展配置从未生效）。`tests/conftest.py` 用 `LOAD_DEFAULT_CONFIG = False` 关掉这条兜底以保持隔离。
   - `ConfigManager.load()` 默认 fail-closed 校验（`ConfigValidator` 必填/跨字段 + pydantic 区间/枚举，
-    一次报全）。**缺 `DEVCLOUD_TOKEN` 会直接拒绝**；确实不访问研发云的命令（`report`、`cache` 子命令）
+    一次报全）。**缺 `DEVCLOUD_ACCESS_TOKEN` 会直接拒绝**；确实不访问研发云的命令（`report`、`cache` 子命令）
     必须显式传 `validate=False`，新增此类入口时同理，否则会被 api 段必填检查误伤。
   - 数值区间与枚举**只写在 `src/config/models.py`**，`ConfigValidator` 不重复实现（避免 `fail_under` 式
     双写漂移，有契约测试 `TestRangeChecksDelegateToPydantic` 钉住）。
@@ -131,7 +131,7 @@ output/               # 生成报告 (可安全清理)
     打印裸数字且 exit 0；故意删掉 `.coverage` 后门禁必须 `❌ BLOCKED` 且 exit 1。
     注：同一份钩子里 Go/TS/Flutter/PowerShell 分支的 80 是各自语言的**真实**阈值（非本次病灶），未改动。
   - ⚠️ **裸 `pytest` 曾经必须先连内网**（2026-09-30 实测，Gate 5 第二条假红）：钩子跑的是
-    `pytest --cov`（不带 `-m`），而 `tests/e2e/*` 需内网可达 + 真实 `DEVCLOUD_TOKEN`，离线机器上
+    `pytest --cov`（不带 `-m`），而 `tests/e2e/*` 需内网可达 + 真实 `DEVCLOUD_ACCESS_TOKEN`，离线机器上
     `tests/e2e/cli/test_fetch.py` 两条 `getaddrinfo failed` ⇒ 套件全绿也 exit 1。
     现已把 `-m "not e2e"` 收进 `pyproject [tool.pytest.ini_options] addopts`（单一事实源，命令行
     `-m e2e` 会覆盖它），`tests/e2e/run_e2e_tests.py` 各分支相应补显式 `-m e2e`（否则默认排除后
@@ -139,7 +139,7 @@ output/               # 生成报告 (可安全清理)
     `@pytest.mark.e2e`，`tests/e2e/conftest.py` 会给该目录自动打标。**
     **默认排除不等于永不运行**——以下三种情况必须显式 `pytest -m e2e`（或
     `python tests/e2e/run_e2e_tests.py --cli|--pipeline|--ui`）跑一遍，且在内网 + 真实
-    `DEVCLOUD_TOKEN` 的环境下跑：① 改过 `tests/e2e/` 任何文件；② 改过 `src/api/`、`src/cache/`
+    `DEVCLOUD_ACCESS_TOKEN` 的环境下跑：① 改过 `tests/e2e/` 任何文件；② 改过 `src/api/`、`src/cache/`
     或研发云契约（这批改动的真实效果只有联网才可见）；③ 发版前（CI 五个 job 全是 `-m "not e2e"`，
     它们绿了不代表集成面绿）。漏跑不会有任何报警：默认集合里压根没有它们。
   - 🟢 **#45 的本机处置（2026-09-30，用户授权）**：已把仓库口径的 `gate-8.sh` 与 `adapters/python.sh`
@@ -208,6 +208,20 @@ output/               # 生成报告 (可安全清理)
     `python scripts/sync_xp_gate.py --check`（全局层与仓库口径一致）。
   - ⚠️ **不要运行 `pre-commit install`** —— 它会覆盖 xp-gate 的 `.git/hooks/pre-commit`，导致全部质量/安全门禁（含 Gate 8 密钥扫描）失效。`.pre-commit-config.yaml` 当前为 INACTIVE 备用参考。
 
+## Delphi 评审配置（开发环境，2026-11-02 固化）
+
+- **事实源 = 仓库根 [`.delphi-config.json`](.delphi-config.json)**（已入库，`.gitignore`
+  用 `!/.delphi-config.json` 仅放行根目录这一份）。三席固定为
+  `local-qwen3.8-flash` / `local-deepseek-v4-flash` / `local-qwen3.8-27b`。
+- **只走 external 通道**：Qoder 原生 subagent 派发会丢弃 `model` 绑定（三席永远跑会话
+  模型），只有 `scripts/delphi-external-review.cjs` 会把配置里的 `model` 原样发出。
+  机器级 `~/.config/xp-gate/.delphi-config.json` 已置 `"channels": ["external"]`，
+  native agent 已卸载；`xp-gate init` 不会再装回。
+- **判据（只读）**：`python scripts/check_delphi_local_models.py`。项目配置按**逐席
+  精确相等**判红（换成其他 `local-*` 或 `s-*` 云端也红），缺配置也红；全局配置只做
+  海外模型安全网。CI 的 `lint` job 已跑同一条命令。
+- **密钥**：配置文件只写 `${OPENCODE_WHALECLOUD_API_KEY}`，严禁写入明文。
+
 ## Build, Test, and Development Commands
 
 ### CLI Commands
@@ -237,7 +251,7 @@ pytest tests/test_pipeline.py::TestAnalysisPipeline::test_pipeline_init -v
 
 # 按标记运行
 pytest -v                               # 默认已排除 e2e：-m "not e2e" 在 pyproject addopts 里
-pytest -m "e2e" -v                      # 仅 e2e（需内网可达 + 真实 DEVCLOUD_TOKEN）
+pytest -m "e2e" -v                      # 仅 e2e（需内网可达 + 真实 DEVCLOUD_ACCESS_TOKEN）
 
 # 覆盖率检查 (阈值见下方 Coverage Requirements；勿在命令行重复传 --cov-fail-under)
 pytest -v --cov=src --cov-report=term-missing

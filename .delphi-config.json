@@ -1,0 +1,44 @@
+{
+  "$comment": [
+    "本项目 Delphi 评审的席位配置（纳入版本库，项目级事实源）。",
+    "三席固定为本地模型：Qoder 原生 subagent 派发会丢弃 model 绑定，",
+    "只有 external 通道（scripts/delphi-external-review.cjs）能保证实际执行的模型。",
+    "本文件不含密钥：api_key 从环境变量 OPENCODE_WHALECLOUD_API_KEY 读取。",
+    "判据：python scripts/check_delphi_local_models.py（三席必须与固定值逐一相等）。"
+  ],
+  "active_profile": "dev-local",
+  "channels": ["external"],
+  "profiles": {
+    "dev-local": {
+      "providers": {
+        "whalecloud": {
+          "base_url": "https://lab.iwhalecloud.com/gpt-proxy",
+          "api_key_env": "OPENCODE_WHALECLOUD_API_KEY",
+          "api_key": "${OPENCODE_WHALECLOUD_API_KEY}"
+        }
+      },
+      "experts": {
+        "architecture": {
+          "provider": "whalecloud",
+          "model": "local-qwen3.8-flash",
+          "expected_echo": "Qwen3_8-flash-next"
+        },
+        "technical": {
+          "provider": "whalecloud",
+          "model": "local-deepseek-v4-flash",
+          "expected_echo": "DeepSeek-V4-Flash-0731"
+        },
+        "feasibility": {
+          "provider": "whalecloud",
+          "model": "local-qwen3.8-27b",
+          "expected_echo": "Qwen3_8-27B"
+        }
+      }
+    }
+  },
+  "consensus": {
+    "threshold_percent": 90,
+    "max_review_rounds": 5,
+    "distinct_models_required": true
+  }
+}
