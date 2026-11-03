@@ -30,7 +30,7 @@ import pytest
 
 from src.analyzer.handlers.code_analysis import CodeAnalysisHandler
 from src.analyzer.pipeline import AnalysisPipeline, PipelineConfig, PipelineResult
-from src.api.models import CommitInfo, DevelopmentInfo, TaskInfo
+from src.api.models import CodeChange, CommitInfo, DevelopmentInfo, TaskInfo
 
 PURE_DELETION_DIFF = "@@ -1,4 +1,2 @@\n- if (order == null) {\n-     throw new NPE();\n- }\n ctx"
 MIXED_DIFF = "@@ -1,2 +1,3 @@\n- old\n+ new\n+ extra"
@@ -189,6 +189,38 @@ class TestLlmGateDoesNotWiden:
 
         assert mock_llm.await_count == 0
         assert mock_detect.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_all_unreliable_diff_skips_llm_and_records_degradation(self) -> None:
+        """#84：全部 diff 不可信 → 不叫 LLM，并留下可审计的 degradation 记录。
+
+        "没有 diff"与"有 diff 但已被排除"必须在产物里分得开：前者是这单没代码
+        变更，后者是服务端缺数据——混为一谈会让根因分析误以为"代码没动过"。
+        """
+        task = _task("")
+        commit = task.development.commits[0]  # type: ignore[union-attr]
+        commit.diff_unreliable = True
+        commit.code_changes = [
+            CodeChange(
+                file_path="A.java",
+                change_type="modify",
+                diff_unreliable=True,
+                diff_unreliable_reason="operType=modify 但 latestContent 为空",
+            )
+        ]
+        pipeline = _make_pipeline(use_llm=True)
+        result = PipelineResult(task_id=12345)
+
+        with (
+            patch.object(pipeline, "_get_code_change_analyzer", return_value=_analyzer()),
+            patch.object(pipeline, "_llm_analyze_code_diff", new_callable=AsyncMock) as mock_llm,
+            patch.object(pipeline, "_detect_violations") as mock_detect,
+        ):
+            await pipeline._analyze_code_changes(task, result)
+
+        assert mock_llm.await_count == 0, "不可信 diff 不得作为 LLM 的根因证据"
+        assert mock_detect.call_count == 0
+        assert "code_analysis.diff_unreliable" in [note.step for note in result.degradations]
 
     @pytest.mark.asyncio
     async def test_pure_deletion_skips_violation_screening(self) -> None:

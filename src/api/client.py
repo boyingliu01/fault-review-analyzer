@@ -250,12 +250,19 @@ def _build_code_change(fd: dict[str, Any], *, with_content: bool) -> tuple[CodeC
         diff_unreliable=bool(reason),
         diff_unreliable_reason=reason,
     )
-    return change, _collect_diff(diff_content, wanted=with_content)
+    return change, _collect_diff(
+        diff_content, wanted=with_content, unreliable=change.diff_unreliable
+    )
 
 
-def _collect_diff(diff_content: str, *, wanted: bool) -> str:
-    """该文件的 diff 是否计入合并 diff：仅在轻量模式关闭且原文非空时计入。"""
-    if wanted and diff_content:
+def _collect_diff(diff_content: str, *, wanted: bool, unreliable: bool) -> str:
+    """该文件的 diff 是否计入合并 diff。
+
+    仅在轻量模式关闭、原文非空、且**可信**时计入：`latestContent` 为空时服务端
+    给的 `diffContent` 已是"整文件删除"（#52/#84），把它拼进 commit.diff 会让
+    `diff_stats`、模式检测与 LLM 语义分析一起把"服务端缺数据"当成"删了整个文件"。
+    """
+    if wanted and diff_content and not unreliable:
         return diff_content
     return ""
 

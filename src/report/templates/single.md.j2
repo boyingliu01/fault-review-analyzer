@@ -62,7 +62,7 @@
 {{ code_change_analysis.analysis_text }}
 {% endif %}
 {% if code_change_analysis.diff_unreliable %}
-> ⚠️ **本次 diff 口径不可靠**{% if code_change_analysis.diff_scope %}（scope: {{ code_change_analysis.diff_scope }}）{% endif %}{% if code_change_analysis.diff_unreliable_reason %}：{{ code_change_analysis.diff_unreliable_reason }}{% endif %}。基于该 diff 的代码结论请人工核对。
+> ⚠️ **本次 diff 口径不可靠**{% if code_change_analysis.diff_scope %}（scope: {{ code_change_analysis.diff_scope }}）{% endif %}{% if code_change_analysis.diff_unreliable_reason %}：{{ code_change_analysis.diff_unreliable_reason }}{% endif %}。{% if code_change_analysis.diff_unreliable_files %}不可信文件（{{ code_change_analysis.diff_unreliable_files | join('、') }}）已从代码分析中排除，不参与 diff 统计、模式检测与 LLM 分析；{% endif %}其余代码结论请人工核对。
 {% elif code_change_analysis.diff_scope %}
 - diff 口径: {{ code_change_analysis.diff_scope }}
 {% endif %}

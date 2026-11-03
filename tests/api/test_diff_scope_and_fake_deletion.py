@@ -23,6 +23,8 @@ from unittest.mock import patch
 
 import pytest
 
+from src.analysis.code_change_analyzer import CodeChangeAnalyzer
+from src.analyzer.handlers.code_analysis import to_analysis_commits
 from src.api.client import APIClient
 
 TASK_NO = 900118028
@@ -46,6 +48,24 @@ FAKE_DELETION_FILE: dict[str, Any] = {
         "-}\n"
     ),
 }
+
+
+def _healthy_modify(**overrides: Any) -> dict[str, Any]:
+    """正常的 modify：有 latestContent，diff 可信。"""
+    return {
+        "filePath": "src/OrderService.java",
+        "operType": "modify",
+        "headContent": "class OrderService {}\n",
+        "latestContent": "class OrderService { void fix() {} }\n",
+        "diffContent": (
+            "--- a/src/OrderService.java (head)\n"
+            "+++ b/src/OrderService.java (latest)\n"
+            "@@ -1,1 +1,1 @@\n"
+            "-class OrderService {}\n"
+            "+class OrderService { void fix() {} }\n"
+        ),
+        **overrides,
+    }
 
 
 def _branch_payload(*files: dict[str, Any]) -> dict[str, Any]:
@@ -164,6 +184,49 @@ class TestFakeDeletionIsNotSilent:
         assert lean[0].diff_unreliable is False, (
             "with_content=False 是显式请求轻量形态，不该报成证据缺口"
         )
+
+
+class TestFakeDiffIsExcludedFromAnalysis:
+    """#84：不可信 diff 必须在**数据层**排除，而不是只打标记后照样送进分析链路。
+
+    只在报告里写"不可信"不够：`diff_stats`、模式检测与 LLM 输入都读 `commit.diff`，
+    假删除一旦拼进去，就会被当成"删了 1573 行"当成根因证据。
+    """
+
+    async def test_fake_deletion_diff_is_dropped_from_commit(self, client: APIClient) -> None:
+        commits = await _commits(client, _branch_payload(FAKE_DELETION_FILE))
+        commit = commits[0]
+
+        assert commit.diff == "", "假删除 diff 不得进入 commit.diff（分析链路的唯一入口）"
+        assert commit.code_changes[0].diff_unreliable is True, (
+            "文件仍要可见，否则读的人不知道缺了什么"
+        )
+        assert commit.changes == [FAKE_DELETION_FILE["filePath"]]
+
+    async def test_reliable_neighbour_is_kept(self, client: APIClient) -> None:
+        """混合场景：只排除不可信文件，别把同分支的可信 diff 一起丢掉。"""
+        healthy = _healthy_modify()
+        commits = await _commits(client, _branch_payload(FAKE_DELETION_FILE, healthy))
+
+        assert healthy["diffContent"] in commits[0].diff
+        assert "@@ -3,1572 +2,0 @@" not in commits[0].diff
+        assert "VoucherCouponServiceImpl" not in commits[0].diff
+        assert commits[0].diff_unreliable is True, "commit 级仍要标出本次含不可信文件"
+
+    async def test_fake_deletion_does_not_reach_diff_stats(self, client: APIClient) -> None:
+        """端到端数据层判据：走真实分析器，假删除不得贡献任何行数/模式。"""
+        commits = await _commits(client, _branch_payload(FAKE_DELETION_FILE))
+        result = CodeChangeAnalyzer().analyze_code_changes(to_analysis_commits(commits))
+
+        assert result["diff_stats"] == {"total_added": 0, "total_removed": 0}
+        assert result["detected_patterns"] == []
+
+    async def test_reliable_diff_still_reaches_diff_stats(self, client: APIClient) -> None:
+        """反向判据：可信 diff 的统计不变，否则修复会把正常代码证据一起吞掉。"""
+        commits = await _commits(client, _branch_payload(_healthy_modify()))
+        result = CodeChangeAnalyzer().analyze_code_changes(to_analysis_commits(commits))
+
+        assert result["diff_stats"] == {"total_added": 1, "total_removed": 1}
 
 
 class TestDiffScopeAlwaysStatesTheBaseline:

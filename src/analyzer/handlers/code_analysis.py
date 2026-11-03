@@ -176,6 +176,25 @@ class CodeAnalysisHandler:
         return list(seen)
 
     @staticmethod
+    def _unreliable_paths(commit: dict[str, Any]) -> list[str]:
+        """单个 commit 里被排除的文件名（无文件名时忽略）。"""
+        return [
+            path
+            for change in commit.get("code_changes") or []
+            if change.get("diff_unreliable") and (path := change.get("file_path"))
+        ]
+
+    @classmethod
+    def unreliable_diff_files(cls, commits_data: list[dict[str, Any]]) -> list[str]:
+        """被排除出分析链路的文件（`diff_unreliable=true` 的 code_changes 文件名）。
+
+        去重保序：同一文件在多个 commit 里出现只列一次。
+        """
+        return list(
+            dict.fromkeys(path for commit in commits_data for path in cls._unreliable_paths(commit))
+        )
+
+    @staticmethod
     def diff_provenance(commits_data: list[dict[str, Any]]) -> dict[str, Any]:
         """diff 的**来源口径 + 可信度**（#52 AC2/AC3 的数据侧）。
 
@@ -186,12 +205,19 @@ class CodeAnalysisHandler:
         - `diff_unreliable` / `diff_unreliable_reason`：含 `operType=modify` 而
           `latestContent` 为空的文件时置真，说明 `diff_stats` 里的删除行数**不是事实**
           （实测 11802887：真实 3 插入 1 删除，产物 0 插入 1573 删除）。
+        - `diff_unreliable_files`：这些文件已从 `commit.diff`（即 diff_stats、模式检测、
+          违规初筛与 LLM 输入）中排除，产物需要让人知道排除了哪些文件（#84）。
 
-        没有 commit 时返回空 scope 与 False——"没代码变更"与"有变更但不可信"
+        没有 commit 时返回空 scope、False 与空列表——"没代码变更"与"有变更但不可信"
         必须分得开。
         """
         if not commits_data:
-            return {"diff_scope": "", "diff_unreliable": False, "diff_unreliable_reason": ""}
+            return {
+                "diff_scope": "",
+                "diff_unreliable": False,
+                "diff_unreliable_reason": "",
+                "diff_unreliable_files": [],
+            }
         unreliable_commits = [c for c in commits_data if c.get("diff_unreliable")]
         return {
             "diff_scope": CodeAnalysisHandler._first_scope(commits_data),
@@ -199,6 +225,7 @@ class CodeAnalysisHandler:
             "diff_unreliable_reason": "; ".join(
                 CodeAnalysisHandler._unreliable_reasons(unreliable_commits)
             ),
+            "diff_unreliable_files": CodeAnalysisHandler.unreliable_diff_files(commits_data),
         }
 
     def _detector_or_raise(self) -> Any:

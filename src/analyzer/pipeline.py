@@ -1337,6 +1337,18 @@ class AnalysisPipeline:
         if not self._pipeline_config.use_llm:
             return ""
         if not handler.has_raw_diff(commits_data):
+            unreliable_files = handler.unreliable_diff_files(commits_data)
+            if unreliable_files:
+                result.degradations.append(
+                    DegradationNote(
+                        step="code_analysis.diff_unreliable",
+                        reason=(
+                            f"{len(unreliable_files)} 个文件 diff 不可信"
+                            "（operType=modify 但 latestContent 为空），未进入 LLM 分析"
+                        ),
+                        impact="LLM 未查看代码变更，避免把服务端缺数据造成的整文件删除当作根因证据",
+                    )
+                )
             return ""
         return await self._llm_analyze_code_diff(commits_data, result.degradations)
 

@@ -40,7 +40,10 @@ def _commit(*, scope: str, unreliable: bool) -> CommitInfo:
         message="[900118028] 5227a690..a429a38e",
         time=datetime(2026, 9, 22),
         changes=["A.java"],
-        diff="@@ -1,1 +1,0 @@\n-package com.example;\n",
+        # #84 之后 client 已把不可信文件的 diff 排除，这里复刻真实形态
+        diff=""
+        if unreliable
+        else "@@ -1,1 +1,2 @@\n-package com.example;\n+package com.example.v2;\n",
         diff_scope=scope,
         diff_unreliable=unreliable,
         code_changes=[
@@ -105,13 +108,19 @@ class TestBuildAnalysisExposesProvenance:
         assert product["diff_unreliable"] is False
         assert product["diff_unreliable_reason"] == ""
 
-    def test_diff_stats_still_reported_alongside_the_marker(self) -> None:
-        """失真数字**不隐藏**，但要与"不可信"标记同在——藏起来反而更难核对。"""
+    def test_excluded_files_are_named_in_the_product(self) -> None:
+        """#84：只说"不可信"不够——读的人要知道究竟哪些文件没进分析。"""
         view = to_analysis_commits([_commit(scope="s", unreliable=True)])
         product = self._build(view)
 
-        assert product["diff_stats"]["total_removed"] == 1573
+        assert product["diff_unreliable_files"] == ["A.java"]
         assert product["diff_unreliable"] is True
+
+    def test_reliable_product_has_no_excluded_files(self) -> None:
+        view = to_analysis_commits([_commit(scope="s", unreliable=False)])
+        product = self._build(view)
+
+        assert product["diff_unreliable_files"] == []
 
     def test_no_commits_yields_empty_scope(self) -> None:
         """ "没代码变更"与"有变更但不可信"必须分得开。"""
@@ -119,6 +128,7 @@ class TestBuildAnalysisExposesProvenance:
 
         assert product["diff_scope"] == ""
         assert product["diff_unreliable"] is False
+        assert product["diff_unreliable_files"] == []
 
     def test_all_views_reliable_yields_false(self) -> None:
         view = to_analysis_commits(
@@ -158,3 +168,16 @@ class TestProvenanceHelperDirect:
             [{"diff_unreliable": False, "code_changes": []}]
         )
         assert provenance["diff_unreliable"] is False
+
+    def test_excluded_files_are_deduplicated_and_ordered(self) -> None:
+        commits = [
+            {
+                "code_changes": [
+                    {"file_path": "B.java", "diff_unreliable": True},
+                    {"file_path": "A.java", "diff_unreliable": True},
+                    {"file_path": "C.java", "diff_unreliable": False},
+                ]
+            },
+            {"code_changes": [{"file_path": "B.java", "diff_unreliable": True}]},
+        ]
+        assert CodeAnalysisHandler.unreliable_diff_files(commits) == ["B.java", "A.java"]

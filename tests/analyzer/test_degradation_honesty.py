@@ -480,6 +480,7 @@ class TestDiffUnreliableIsShown:
         "diff_scope": "branch-aggregate abcd1234..ef567890",
         "diff_unreliable": True,
         "diff_unreliable_reason": "只能取到分支聚合范围，可能含非本单提交",
+        "diff_unreliable_files": ["src/main/java/VoucherCouponServiceImpl.java"],
     }
 
     def test_json_carries_the_keys_verbatim(self) -> None:
@@ -501,11 +502,14 @@ class TestDiffUnreliableIsShown:
         assert "diff 口径不可靠" in out
         assert self._CCA["diff_scope"] in out
         assert self._CCA["diff_unreliable_reason"] in out
+        # #84：读的人要知道哪些文件被排除，而不是只看到"不可信"三个字
+        assert self._CCA["diff_unreliable_files"][0] in out
+        assert "已从代码分析中排除" in out
 
     @pytest.mark.parametrize("fmt", [ReportFormat.HTML, ReportFormat.MARKDOWN])
     def test_reliable_scope_shows_scope_without_alarm(self, fmt: ReportFormat) -> None:
         """可靠时也报出口径，但**不许**打"不可靠"——否则标记会因常见而失去意义。"""
-        cca = {**self._CCA, "diff_unreliable": False}
+        cca = {**self._CCA, "diff_unreliable": False, "diff_unreliable_files": []}
         cca.pop("diff_unreliable_reason", None)
         out = ReportGenerator().generate_single(
             {"task_id": 1, "title": "t"}, format=fmt, code_change_analysis=cca
