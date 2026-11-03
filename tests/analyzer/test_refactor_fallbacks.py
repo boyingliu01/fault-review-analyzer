@@ -251,6 +251,7 @@ class TestDiffProvenanceDegradation:
             "diff_scope": "",
             "diff_unreliable": False,
             "diff_unreliable_reason": "",
+            "diff_unreliable_files": [],
         }
 
     def test_first_scope_picks_first_non_empty(self) -> None:

@@ -1336,21 +1336,37 @@ class AnalysisPipeline:
         """
         if not self._pipeline_config.use_llm:
             return ""
-        if not handler.has_raw_diff(commits_data):
-            unreliable_files = handler.unreliable_diff_files(commits_data)
-            if unreliable_files:
-                result.degradations.append(
-                    DegradationNote(
-                        step="code_analysis.diff_unreliable",
-                        reason=(
-                            f"{len(unreliable_files)} 个文件 diff 不可信"
-                            "（operType=modify 但 latestContent 为空），未进入 LLM 分析"
-                        ),
-                        impact="LLM 未查看代码变更，避免把服务端缺数据造成的整文件删除当作根因证据",
-                    )
-                )
+        unreliable_files = handler.unreliable_diff_files(commits_data)
+        has_diff = handler.has_raw_diff(commits_data)
+        if unreliable_files:
+            self._note_unreliable_diff(result, unreliable_files, has_diff=has_diff)
+        if not has_diff:
             return ""
         return await self._llm_analyze_code_diff(commits_data, result.degradations)
+
+    @staticmethod
+    def _note_unreliable_diff(result: PipelineResult, files: list[str], *, has_diff: bool) -> None:
+        """登记被排除的不可信文件（全部排除与部分排除都要留痕）。
+
+        只在"全部排除"时登记，会让混合场景的结构化产物看不出证据缺口——
+        报告模板会显示文件清单，但 JSON 消费方只读 degradations。
+        """
+        step = "code_analysis.diff_unreliable"
+        if any(note.step == step for note in result.degradations):
+            return
+        if has_diff:
+            reason = (
+                f"{len(files)} 个文件 diff 不可信（operType=modify 但 latestContent 为空），"
+                "已排除，LLM 仅分析其余可信 diff"
+            )
+            impact = "根因结论可能缺少这些文件的变更证据，需人工补充核对"
+        else:
+            reason = (
+                f"{len(files)} 个文件 diff 不可信（operType=modify 但 latestContent 为空），"
+                "未进入 LLM 分析"
+            )
+            impact = "LLM 未查看代码变更，避免把服务端缺数据造成的整文件删除当作根因证据"
+        result.degradations.append(DegradationNote(step=step, reason=reason, impact=impact))
 
     def _merge_violations(
         self, all_diff_content: str, task_data: TaskInfo, result: PipelineResult

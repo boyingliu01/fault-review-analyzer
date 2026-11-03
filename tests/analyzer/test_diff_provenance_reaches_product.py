@@ -169,6 +169,38 @@ class TestProvenanceHelperDirect:
         )
         assert provenance["diff_unreliable"] is False
 
+    def test_file_level_flag_drives_the_product_when_commit_flag_is_stale(self) -> None:
+        """commit 级标记与文件级不一致时，以"确实排除了谁"为准（#84 走查 MC-03）。"""
+        provenance = CodeAnalysisHandler.diff_provenance(
+            [
+                {
+                    "diff_unreliable": False,
+                    "code_changes": [
+                        {"file_path": "A.java", "diff_unreliable": True},
+                    ],
+                }
+            ]
+        )
+        assert provenance["diff_unreliable"] is True
+        assert provenance["diff_unreliable_files"] == ["A.java"]
+
+    def test_non_dict_code_changes_do_not_raise(self) -> None:
+        """异常结构只跳过，不得让整份产物因一条脏数据崩掉。"""
+        provenance = CodeAnalysisHandler.diff_provenance(
+            [
+                {
+                    "diff_unreliable": True,
+                    "code_changes": [
+                        None,
+                        "x",
+                        1,
+                        {"file_path": "A.java", "diff_unreliable": True},
+                    ],
+                }
+            ]
+        )
+        assert provenance["diff_unreliable_files"] == ["A.java"]
+
     def test_excluded_files_are_deduplicated_and_ordered(self) -> None:
         commits = [
             {

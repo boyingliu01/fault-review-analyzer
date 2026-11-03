@@ -518,6 +518,17 @@ class TestDiffUnreliableIsShown:
         assert cca["diff_scope"] in out
 
     @pytest.mark.parametrize("fmt", [ReportFormat.HTML, ReportFormat.MARKDOWN])
+    def test_unreliable_without_file_list_uses_generic_wording(self, fmt: ReportFormat) -> None:
+        """没有文件清单时不许写出"其余结论"这种指代不明的句子。"""
+        cca = {**self._CCA, "diff_unreliable_files": []}
+        out = ReportGenerator().generate_single(
+            {"task_id": 1, "title": "t"}, format=fmt, code_change_analysis=cca
+        )
+        assert "diff 口径不可靠" in out
+        assert "基于该 diff 的代码结论请人工核对" in out
+        assert "已从代码分析中排除" not in out
+
+    @pytest.mark.parametrize("fmt", [ReportFormat.HTML, ReportFormat.MARKDOWN])
     def test_absent_keys_render_nothing(self, fmt: ReportFormat) -> None:
         """老产物/旧调用点没有这两个键时不许渲染空提示。"""
         cca = {k: v for k, v in self._CCA.items() if not k.startswith("diff_")}

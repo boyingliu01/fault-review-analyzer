@@ -223,6 +223,43 @@ class TestLlmGateDoesNotWiden:
         assert "code_analysis.diff_unreliable" in [note.step for note in result.degradations]
 
     @pytest.mark.asyncio
+    async def test_mixed_diff_records_partial_exclusion_degradation(self) -> None:
+        """混合场景：LLM 仍分析可信 diff，但结构化产物必须登记被排除的文件。"""
+        task = _task(MIXED_DIFF)
+        task.development.commits.append(  # type: ignore[union-attr]
+            CommitInfo(
+                commit_id="def456",
+                message="fix: 另一处修改",
+                time=datetime(2026, 8, 23),
+                diff="",
+                diff_unreliable=True,
+                code_changes=[
+                    CodeChange(
+                        file_path="B.java",
+                        change_type="modify",
+                        diff_unreliable=True,
+                        diff_unreliable_reason="operType=modify 但 latestContent 为空",
+                    )
+                ],
+            )
+        )
+        pipeline = _make_pipeline(use_llm=True)
+        result = PipelineResult(task_id=12345)
+
+        with (
+            patch.object(pipeline, "_get_code_change_analyzer", return_value=_analyzer()),
+            patch.object(pipeline, "_llm_analyze_code_diff", new_callable=AsyncMock) as mock_llm,
+            patch.object(pipeline, "_detect_violations"),
+        ):
+            mock_llm.return_value = "结论"
+            await pipeline._analyze_code_changes(task, result)
+
+        assert mock_llm.await_count == 1, "可信 diff 仍要进入 LLM"
+        notes = [n for n in result.degradations if n.step == "code_analysis.diff_unreliable"]
+        assert len(notes) == 1
+        assert "仅分析其余可信 diff" in notes[0].reason
+
+    @pytest.mark.asyncio
     async def test_pure_deletion_skips_violation_screening(self) -> None:
         """AC④ 本轮复述锁：初筛门槛 `if all_diff_content:` **不能放宽**。
 
