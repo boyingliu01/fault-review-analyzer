@@ -241,6 +241,36 @@ class TestImageSourceExtraction:
         sources, _ = _image_sources("![x](https://192.168.1.10/a.png)", "")
         assert sources == []
 
+    def test_private_absolute_cos_url_is_rejected_not_counted_as_endpoint_gap(self) -> None:
+        """绝对 cos URL 同样来自描述（不可信），必须过公网校验且不能误报"未配置端点"。"""
+        desc = "![x](https://192.168.1.5/cos-devspace/task/default_add/u/f.png)"
+        sources, skipped = _image_sources(desc, "")
+        assert sources == []
+        assert skipped == 0
+
+    def test_markdown_title_is_tolerated(self) -> None:
+        desc = '![x](https://static.dingtalk.com/a.png "screenshot")'
+        sources, _ = _image_sources(desc, "")
+        assert [(s.url, s.filename) for s in sources] == [
+            ("https://static.dingtalk.com/a.png", "a.png")
+        ]
+
+    def test_resolve_url_endpoint_defaults_to_empty(self) -> None:
+        assert resolve_url("default_add", "u", "f.png") == ""
+
+    def test_endpoint_whitespace_falls_back_to_api_origin(self) -> None:
+        assert (
+            ImageEvidenceExtractor._resolve_cos_endpoint("   ", "https://api.example.com/base")
+            == "https://api.example.com"
+        )
+
+    def test_structurally_invalid_endpoint_is_ignored(self) -> None:
+        assert ImageEvidenceExtractor._resolve_cos_endpoint("ftp://cos.example.com", "") == ""
+
+    def test_image_dest_keeps_only_known_image_suffixes(self, tmp_path: Path) -> None:
+        assert ImageEvidenceExtractor._image_dest(tmp_path, 1, "a.PNG").name == "image_1.png"
+        assert ImageEvidenceExtractor._image_dest(tmp_path, 2, "a.html").name == "image_2.img"
+
 
 def test_unconfigured_endpoint_reports_gap_reason(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -257,6 +287,30 @@ def test_unconfigured_endpoint_reports_gap_reason(
     assert result == ""
     assert len(reasons) == 1
     assert "未配置图片服务地址" in reasons[0]
+
+
+def test_config_load_failure_degrades_to_injected_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """读配置失败不能拖垮复盘：用注入值/默认值继续，并把原因登记为证据缺口。"""
+    from src.analyzer.image_evidence import DEFAULT_VISION_MODEL
+    from src.config.manager import ConfigManager
+
+    def _boom(self: ConfigManager, **kwargs: object) -> object:
+        raise RuntimeError("config broken")
+
+    monkeypatch.setattr(ConfigManager, "load", _boom)
+    ext = ImageEvidenceExtractor(out_dir=tmp_path, cos_endpoint="https://cos.example.com")
+
+    async def _no_download(_urid: int, _dir: Path, _sources: object) -> list[Path]:
+        return []
+
+    monkeypatch.setattr(ext, "_download_sources", _no_download)
+    reasons: list[str] = []
+    asyncio_run(ext.download_images(1, DESC_WITH_IMAGES, gap_reasons=reasons))
+
+    assert ext._load_runtime_config() == ("", "", DEFAULT_VISION_MODEL, "https://cos.example.com")
+    assert any("读取运行时配置失败" in reason for reason in reasons)
 
 
 def test_vision_model_is_configurable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -286,9 +340,12 @@ class _FakeStreamResponse:
         status: int = 200,
         content_type: str = "image/png",
         chunks: tuple[bytes, ...] = (b"img",),
+        location: str = "",
     ) -> None:
         self.status_code = status
         self.headers = {"content-type": content_type}
+        if location:
+            self.headers["location"] = location
         self._chunks = chunks
 
     async def __aenter__(self) -> _FakeStreamResponse:
@@ -317,6 +374,30 @@ def _patch_httpx(monkeypatch: pytest.MonkeyPatch, response: _FakeStreamResponse)
             return response
 
     monkeypatch.setattr("httpx.AsyncClient", _FakeClient)
+
+
+def _patch_httpx_sequence(
+    monkeypatch: pytest.MonkeyPatch, responses: dict[str, _FakeStreamResponse]
+) -> list[str]:
+    """按 URL 返回响应并记录请求顺序（重定向测试用）。"""
+    seen: list[str] = []
+
+    class _FakeClient:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        async def __aenter__(self) -> _FakeClient:
+            return self
+
+        async def __aexit__(self, *args: object) -> bool:
+            return False
+
+        def stream(self, method: str, url: str) -> _FakeStreamResponse:
+            seen.append(url)
+            return responses[url]
+
+    monkeypatch.setattr("httpx.AsyncClient", _FakeClient)
+    return seen
 
 
 class TestDownloadGuards:
@@ -349,3 +430,63 @@ class TestDownloadGuards:
 
         assert not asyncio_run(ext._download_one("https://static.dingtalk.com/a.png", dest, 1))
         assert not dest.exists()
+
+    def test_empty_response_is_rejected(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch_httpx(monkeypatch, _FakeStreamResponse(chunks=()))
+        ext = ImageEvidenceExtractor(out_dir=tmp_path)
+        dest = tmp_path / "a.png"
+
+        assert not asyncio_run(ext._download_one("https://static.dingtalk.com/a.png", dest, 1))
+        assert not dest.exists()
+
+    def test_public_https_redirect_is_followed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        start = "https://static.dingtalk.com/a.png"
+        real = "https://cdn.example.com/real.png"
+        seen = _patch_httpx_sequence(
+            monkeypatch,
+            {
+                start: _FakeStreamResponse(status=302, location=real),
+                real: _FakeStreamResponse(chunks=(b"real-bytes",)),
+            },
+        )
+        ext = ImageEvidenceExtractor(out_dir=tmp_path)
+        dest = tmp_path / "a.png"
+
+        assert asyncio_run(ext._download_one(start, dest, 1))
+        assert dest.read_bytes() == b"real-bytes"
+        assert seen == [start, real]
+
+    def test_redirect_to_private_host_is_rejected(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        start = "https://static.dingtalk.com/a.png"
+        seen = _patch_httpx_sequence(
+            monkeypatch,
+            {start: _FakeStreamResponse(status=302, location="https://127.0.0.1/a.png")},
+        )
+        ext = ImageEvidenceExtractor(out_dir=tmp_path)
+        dest = tmp_path / "a.png"
+
+        assert not asyncio_run(ext._download_one(start, dest, 1))
+        assert not dest.exists()
+        assert seen == [start], "拒绝后不得再向私网地址发请求"
+
+    def test_redirect_chain_is_capped(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        urls = [f"https://static.dingtalk.com/{i}.png" for i in range(6)]
+        responses = {
+            url: _FakeStreamResponse(status=302, location=urls[i + 1])
+            for i, url in enumerate(urls[:5])
+        }
+        seen = _patch_httpx_sequence(monkeypatch, responses)
+        ext = ImageEvidenceExtractor(out_dir=tmp_path)
+        dest = tmp_path / "a.png"
+
+        assert not asyncio_run(ext._download_one(urls[0], dest, 1))
+        assert not dest.exists()
+        assert len(seen) == 4, "最多跟随 3 跳（首发 + 3 次重定向），不得无限跟随"

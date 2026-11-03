@@ -27,7 +27,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import SplitResult, urljoin, urlsplit
 
 from loguru import logger
 
@@ -49,8 +49,18 @@ _COS_REF_RE = re.compile(
     r"/cos-devspace/task/(?P<task>[^/\s]+)/(?P<uuid>[^/\s]+)/(?P<name>[^)\s]+)"
 )
 
-#: markdown 图片语法中的绝对 https URL（钉钉等公共图床）。
-_MD_HTTPS_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(\s*(?P<url>https://[^)\s]+)\s*\)")
+#: markdown 图片语法中的绝对 https URL（钉钉等公共图床），兼容可选 title。
+_MD_HTTPS_IMAGE_RE = re.compile(
+    r"!\[[^\]]*\]\(\s*(?P<url>https://[^)\s]+)(?:\s+[\"'][^\"']*[\"'])?\s*\)"
+)
+
+#: 落盘扩展名白名单：文件名来自故障单描述，不能把 `.html` 之类当图片后缀写出去。
+_IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"})
+
+_REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
+
+#: 最多跟随的重定向跳数：图片 URL 正常不重定向，超过说明是异常链路。
+_MAX_REDIRECTS = 3
 
 # 默认输出目录: <repo>/output/cos_images
 _OUT_DIR = Path(__file__).parent.parent.parent / "output" / "cos_images"
@@ -82,7 +92,7 @@ def extract_image_refs(description: str) -> list[tuple[str, str, str]]:
     ]
 
 
-def resolve_url(taskpath: str, uuid: str, filename: str, endpoint: str) -> str:
+def resolve_url(taskpath: str, uuid: str, filename: str, endpoint: str = "") -> str:
     """把 cos-devspace 引用解析为可访问 URL；端点为空时返回空串。"""
     base = (endpoint or "").strip().rstrip("/")
     if not base:
@@ -136,6 +146,22 @@ def _is_public_https_url(url: str) -> bool:
     return not _is_disallowed_literal_host(host.strip("[]").lower())
 
 
+def _is_http_url(url: str) -> bool:
+    """是否具备 http(s) 下载所需的最小结构。
+
+    只校验 scheme/主机/无 userinfo，不拦私网地址：`RDEV_COS_ENDPOINT` 是运维配置
+    （受信输入），内网 http 端点可能是刻意配置；来自故障单描述的 URL 另走
+    `_is_public_https_url`。
+    """
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    return not any((parsed.username, parsed.password))
+
+
 def _filename_from_url(url: str) -> str:
     """从 URL 路径取文件名；取不到时给一个稳定的兜底名。"""
     name = Path(urlsplit(url).path).name
@@ -143,8 +169,12 @@ def _filename_from_url(url: str) -> str:
 
 
 def _first(*values: str | None) -> str:
-    """第一个非空字符串；全空时返回空串（配置优先级用）。"""
-    return next((value for value in values if value), "")
+    """第一个非空白字符串（去首尾空白）；全空时返回空串（配置优先级用）。"""
+    for value in values:
+        text = (value or "").strip()
+        if text:
+            return text
+    return ""
 
 
 def _origin(url: str) -> str:
@@ -158,12 +188,21 @@ def _origin(url: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
-def _cos_source(match: re.Match[str], endpoint: str) -> _ImageSource | None:
-    """单个 cos 引用 → 图片源；占位符且端点为空时返回 None。"""
-    if match.group("base") != "${tenantCosEndpoint}":
-        return _ImageSource(match.group(0), match.group("name"))
-    url = resolve_url(match.group("task"), match.group("uuid"), match.group("name"), endpoint)
-    return _ImageSource(url, match.group("name")) if url else None
+def _cos_source(match: re.Match[str], endpoint: str) -> tuple[_ImageSource | None, bool]:
+    """单个 cos 引用 → (图片源, 是否因未配置端点而跳过)。
+
+    绝对 URL 分支来自故障单描述（不可信输入），必须过 `_is_public_https_url`；
+    占位符分支的端点是运维配置（受信输入），只校验 URL 结构。
+    """
+    name = match.group("name")
+    if match.group("base") == "${tenantCosEndpoint}":
+        url = resolve_url(match.group("task"), match.group("uuid"), name, endpoint)
+        return (_ImageSource(url, name), False) if url else (None, True)
+    url = match.group(0)
+    if not _is_public_https_url(url):
+        logger.warning("[图片证据] 跳过不安全的 cos 图片 URL: {url}", url=url[:120])
+        return None, False
+    return _ImageSource(url, name), False
 
 
 def _collect_cos_sources(text: str, endpoint: str) -> tuple[list[tuple[int, _ImageSource]], int]:
@@ -171,9 +210,9 @@ def _collect_cos_sources(text: str, endpoint: str) -> tuple[list[tuple[int, _Ima
     candidates: list[tuple[int, _ImageSource]] = []
     skipped = 0
     for match in _COS_REF_RE.finditer(text):
-        source = _cos_source(match, endpoint)
+        source, skipped_for_endpoint = _cos_source(match, endpoint)
         if source is None:
-            skipped += 1
+            skipped += int(skipped_for_endpoint)
             continue
         candidates.append((match.start(), source))
     return candidates, skipped
@@ -253,27 +292,47 @@ class ImageEvidenceExtractor:
         self._vision_model = vision_model
         self._timeout = timeout
         self._cos_endpoint = cos_endpoint
+        self._runtime_config: tuple[str, str, str, str] | None = None
+        self._config_error = ""
 
     # ------------------------------------------------------------------
     # 配置
     # ------------------------------------------------------------------
     @staticmethod
     def _resolve_cos_endpoint(configured: str, base_url: str) -> str:
-        """cos 端点：显式配置 > API origin；都没有时为空串。"""
-        endpoint = configured or _origin(base_url)
-        return endpoint.strip().rstrip("/")
+        """cos 端点：显式配置 > API origin；都没有或结构非法时为空串。"""
+        endpoint = (_first(configured) or _origin(base_url)).rstrip("/")
+        if endpoint and not _is_http_url(endpoint):
+            logger.warning("[图片证据] 图片服务地址结构非法，已忽略: {endpoint}", endpoint=endpoint)
+            return ""
+        return endpoint
 
-    def _load_runtime_config(self) -> tuple[str, str, str, str]:
-        """读取 (视觉 api_key, base_url, 视觉模型, cos 端点)。
-
-        全部字段都来自同一份 `ConfigManager` 视图；构造参数只用于测试注入。
-        """
+    @staticmethod
+    def _read_config() -> Any | None:
+        """读取配置对象；失败返回 None（读配置失败不应让整单复盘失败）。"""
         from src.config.manager import ConfigManager
 
-        # validate=False：这里只是取 llm/api 段的几个字段，整套 api 段凭据检查不该由
-        # 一个子组件触发——否则"缺 DEVCLOUD_TOKEN"会报在这里，而报错的组件根本不碰
-        # 研发云。凭据校验归入口（CLI 走 load_config_or_exit；API 侧尚未接，见 issue #27）。
-        config = ConfigManager().load(validate=False)
+        try:
+            # validate=False：这里只是取 llm/api 段的几个字段，整套 api 段凭据检查不该由
+            # 一个子组件触发——否则"缺 DEVCLOUD_TOKEN"会报在这里，而报错的组件根本不碰
+            # 研发云。凭据校验归入口（CLI 走 load_config_or_exit；API 侧尚未接，见 issue #27）。
+            return ConfigManager().load(validate=False)
+        except Exception as e:  # noqa: BLE001 配置损坏/依赖缺失只让图片证据退化为缺失，不能拖垮复盘
+            logger.warning(
+                "[图片证据] 读取运行时配置失败，退化为注入值/默认值: {err}",
+                err=f"{type(e).__name__}: {e}"[:120],
+            )
+            return None
+
+    def _config_values(self, config: Any) -> tuple[str, str, str, str]:
+        """从配置对象组装 (视觉 api_key, base_url, 视觉模型, cos 端点)。"""
+        if config is None:
+            return (
+                _first(self._api_key),
+                _first(self._base_url),
+                _first(self._vision_model, DEFAULT_VISION_MODEL),
+                self._resolve_cos_endpoint(_first(self._cos_endpoint), ""),
+            )
         return (
             _first(self._api_key, config.llm.api_key),
             _first(self._base_url, config.llm.base_url),
@@ -282,6 +341,19 @@ class ImageEvidenceExtractor:
                 _first(self._cos_endpoint, config.api.cos_endpoint), config.api.base_url
             ),
         )
+
+    def _load_runtime_config(self) -> tuple[str, str, str, str]:
+        """读取 (视觉 api_key, base_url, 视觉模型, cos 端点)，结果按实例缓存。
+
+        一次复盘会为每张图调 `_vision_read`，重复 `ConfigManager.load` 既慢又会把
+        同一次配置读取失败放大成 N 条日志；缓存后只在首次读取。
+        """
+        if self._runtime_config is None:
+            config = self._read_config()
+            if config is None:
+                self._config_error = "读取运行时配置失败，无法确定图片服务地址与视觉模型"
+            self._runtime_config = self._config_values(config)
+        return self._runtime_config
 
     # ------------------------------------------------------------------
     # 图片下载
@@ -304,8 +376,8 @@ class ImageEvidenceExtractor:
         return f"Content-Type={content_type}"
 
     @staticmethod
-    async def _read_body(response: Any, urid: int) -> bytes:
-        """流式读取响应体；超过大小上限时记日志并返回空串。"""
+    async def _read_body(response: Any, urid: int) -> bytes | None:
+        """流式读取响应体；超过大小上限时记日志并返回 None（空响应返回 b""）。"""
         chunks: list[bytes] = []
         total = 0
         async for chunk in response.aiter_bytes():
@@ -316,9 +388,59 @@ class ImageEvidenceExtractor:
                     urid=urid,
                     limit=MAX_IMAGE_BYTES,
                 )
-                return b""
+                return None
             chunks.append(chunk)
         return b"".join(chunks)
+
+    @staticmethod
+    def _redirect_target(url: str, response: Any, urid: int) -> str:
+        """重定向的下一跳；缺失或目标不安全时返回空串。"""
+        location = str(response.headers.get("location") or "")
+        if not location:
+            logger.warning("[图片证据] {urid} 图片重定向缺少 Location", urid=urid)
+            return ""
+        target = urljoin(url, location)
+        if not _is_public_https_url(target):
+            logger.warning(
+                "[图片证据] {urid} 拒绝重定向到非公网 https 地址: {target}",
+                urid=urid,
+                target=target[:120],
+            )
+            return ""
+        return target
+
+    async def _fetch_body(self, client: Any, url: str, urid: int) -> bytes | None:
+        """请求图片并逐跳跟随重定向，返回响应体（None 表示超限/失败）。
+
+        不能用 `follow_redirects=True`：它只校验第一跳，后续跳去哪都由服务端决定，
+        而描述里的 URL 来自故障单（不可信输入）。这里每一跳都重新校验。
+        """
+        for _ in range(_MAX_REDIRECTS + 1):
+            async with client.stream("GET", url) as response:
+                if response.status_code in _REDIRECT_CODES:
+                    url = self._redirect_target(url, response, urid)
+                    if not url:
+                        return b""
+                    continue
+                return await self._stream_body(response, urid)
+        logger.warning(
+            "[图片证据] {urid} 图片重定向超过 {limit} 跳，已放弃",
+            urid=urid,
+            limit=_MAX_REDIRECTS,
+        )
+        return b""
+
+    async def _stream_body(self, response: Any, urid: int) -> bytes | None:
+        """校验单次响应并读取响应体；不可用时返回 b""。"""
+        problem = self._response_problem(response)
+        if problem:
+            logger.warning(
+                "[图片证据] {urid} 图片下载失败 {problem}",
+                urid=urid,
+                problem=problem,
+            )
+            return b""
+        return await self._read_body(response, urid)
 
     async def _download_one(self, url: str, dest: Path, urid: int) -> bool:
         """下载单张图片到 `dest`；成功写盘返回 True。
@@ -331,23 +453,17 @@ class ImageEvidenceExtractor:
         """
         import httpx
 
+        if not _is_http_url(url):
+            logger.warning("[图片证据] {urid} 跳过结构非法的图片 URL", urid=urid)
+            return False
         try:
             # 异步下载：避免在事件循环内阻塞，拖慢批量并发分析
-            async with (
-                httpx.AsyncClient(timeout=self._timeout, follow_redirects=True) as client,
-                client.stream("GET", url) as response,
-            ):
-                problem = self._response_problem(response)
-                if problem:
-                    logger.warning(
-                        "[图片证据] {urid} 图片下载失败 {problem}",
-                        urid=urid,
-                        problem=problem,
-                    )
-                    return False
-                body = await self._read_body(response, urid)
+            async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=False) as client:
+                body = await self._fetch_body(client, url, urid)
+            if body is None:
+                return False
             if not body:
-                logger.warning("[图片证据] {urid} 图片下载为空或超过上限", urid=urid)
+                logger.warning("[图片证据] {urid} 图片下载为空", urid=urid)
                 return False
             dest.write_bytes(body)
             return True
@@ -357,8 +473,9 @@ class ImageEvidenceExtractor:
 
     @staticmethod
     def _image_dest(urid_dir: Path, index: int, fname: str) -> Path:
-        """第 `index` 张图的落盘路径。"""
-        return urid_dir / f"image_{index}{Path(fname).suffix or '.img'}"
+        """第 `index` 张图的落盘路径（扩展名只保留短字母数字后缀）。"""
+        suffix = Path(fname).suffix.lower()
+        return urid_dir / f"image_{index}{suffix if suffix in _IMAGE_SUFFIXES else '.img'}"
 
     @staticmethod
     def _usable(path: Path) -> bool:
@@ -366,17 +483,24 @@ class ImageEvidenceExtractor:
         return path.exists() and path.stat().st_size > 0
 
     @staticmethod
-    def _note_cos_gap(urid: int, skipped: int, gap_reasons: list[str] | None) -> None:
+    def _record_gap(urid: int, reason: str, gap_reasons: list[str] | None) -> None:
+        """记日志 + 写入调用方的降级原因（调用方不收集时只记日志）。"""
+        logger.warning("[图片证据] {urid} {reason}", urid=urid, reason=reason)
+        if gap_reasons is not None and reason not in gap_reasons:
+            gap_reasons.append(reason)
+
+    def _note_cos_gap(self, urid: int, skipped: int, gap_reasons: list[str] | None) -> None:
         """未配置端点导致 cos 截图被跳过时，记日志 + 写入调用方的降级原因。"""
         if not skipped:
             return
-        reason = (
-            "未配置图片服务地址（RDEV_COS_ENDPOINT 与 API_BASE_URL 均为空），"
-            f"已跳过 {skipped} 张 cos-devspace 截图"
+        self._record_gap(
+            urid,
+            (
+                "未配置图片服务地址（RDEV_COS_ENDPOINT 与 API_BASE_URL 均为空），"
+                f"已跳过 {skipped} 张 cos-devspace 截图"
+            ),
+            gap_reasons,
         )
-        logger.warning("[图片证据] {urid} {reason}", urid=urid, reason=reason)
-        if gap_reasons is not None:
-            gap_reasons.append(reason)
 
     async def _download_sources(
         self, urid: int, urid_dir: Path, sources: list[_ImageSource]
@@ -405,6 +529,8 @@ class ImageEvidenceExtractor:
         """
         _, _, _, endpoint = self._load_runtime_config()
         sources, skipped_cos = _image_sources(description, endpoint)
+        if self._config_error and (sources or skipped_cos):
+            self._record_gap(urid, self._config_error, gap_reasons)
         self._note_cos_gap(urid, skipped_cos, gap_reasons)
         if not sources:
             return []

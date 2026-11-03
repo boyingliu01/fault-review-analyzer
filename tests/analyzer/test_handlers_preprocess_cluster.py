@@ -121,6 +121,28 @@ class TestPreprocessHandler:
         assert processed.combined_text == "正文"
 
     @pytest.mark.asyncio
+    async def test_enrich_partial_evidence_still_records_gap(self) -> None:
+        """10 张读到 8 张时不能把漏读的 2 张在产物里藏起来。"""
+        extractor = MagicMock()
+
+        async def _partial(_data: object, *, gap_reasons: list[str] | None = None) -> str:
+            assert gap_reasons is not None
+            gap_reasons.append("已跳过 2 张 cos-devspace 截图")
+            return "读到的一张图"
+
+        extractor.get_image_evidence = AsyncMock(side_effect=_partial)
+        handler = PreprocessHandler(image_evidence_extractor=extractor)
+        processed = _processed()
+        notes: list[Any] = []
+
+        evidence = await handler.enrich_with_image_evidence(_task(), processed, notes)
+
+        assert evidence == "读到的一张图"
+        assert processed.segments[-1].type == "image_evidence"
+        assert [note.step for note in notes] == ["preprocess.image_evidence"]
+        assert "2 张" in notes[0].reason
+
+    @pytest.mark.asyncio
     async def test_enrich_failure_degrades_to_no_evidence(self) -> None:
         """读图失败是"证据缺失"，不是"分析失败"——不得向上抛。"""
         extractor = MagicMock()

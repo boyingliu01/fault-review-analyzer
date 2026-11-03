@@ -93,9 +93,29 @@ class PreprocessHandler:
             DegradationNote(
                 step="preprocess.image_evidence",
                 reason=reason,
-                impact="截图内容未进入根因分析输入，结论仅基于文字描述",
+                impact="部分或全部截图内容未进入根因分析输入，结论可能缺少对应证据",
             )
         )
+
+    def _note_image_gaps(
+        self,
+        task_data: TaskInfo,
+        evidence: str,
+        gap_reasons: list[str],
+        degradations: list[DegradationNote] | None,
+    ) -> None:
+        """登记图片证据缺口。
+
+        有具体原因（如未配置端点）就直接用；否则只在"单上本来有截图"时登记
+        通用原因——"这单没传截图"是输入事实，不是降级。
+        """
+        if gap_reasons:
+            self._note_evidence_gap(degradations, reason=gap_reasons[0])
+        elif not evidence and self._has_image_placeholders(task_data):
+            self._note_evidence_gap(
+                degradations,
+                reason="故障单截图存在，但读图通道未返回任何证据（逐图提取失败）",
+            )
 
     @staticmethod
     def _inject_evidence(preprocessed: ProcessedTask, evidence: str) -> None:
@@ -134,17 +154,10 @@ class PreprocessHandler:
             evidence = await self._image_evidence_extractor.get_image_evidence(
                 task_data.model_dump(), gap_reasons=gap_reasons
             )
+            # 部分成功也要留痕：10 张图读到 8 张时 `evidence` 非空，但不能让漏掉的
+            # 2 张在产物里消失（否则"全部读完"与"缺两张"长得一样）。
+            self._note_image_gaps(task_data, evidence, gap_reasons, degradations)
             if not evidence:
-                # 提取器无异常返回空：要么本单没有图片（输入事实，不登记），
-                # 要么图在但没读到（证据缺口，登记）。
-                # 判据取"单上到底有没有图片",避免把"没传截图"误报成降级。
-                if gap_reasons:
-                    self._note_evidence_gap(degradations, reason=gap_reasons[0])
-                elif self._has_image_placeholders(task_data):
-                    self._note_evidence_gap(
-                        degradations,
-                        reason="故障单截图存在，但读图通道未返回任何证据（逐图提取失败）",
-                    )
                 return ""
             self._inject_evidence(preprocessed, evidence)
             logger.info(
