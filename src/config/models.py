@@ -57,6 +57,7 @@ class APIConfig(BaseModel):
     @field_validator("cos_endpoint")
     @classmethod
     def validate_cos_endpoint(cls, v: str) -> str:
+        v = v.strip()
         if v and not v.startswith(("http://", "https://")):
             raise ValueError("cos_endpoint must start with http:// or https://")
         return v

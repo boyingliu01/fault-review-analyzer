@@ -415,6 +415,15 @@ llm:
         assert result.api.cos_endpoint == "https://cos.example.com"
         assert result.llm.vision_model == "vision-x"
 
+    def test_blank_cos_endpoint_is_normalized_not_rejected(self, monkeypatch):
+        """纯空白端点按"未配置"处理，交给 API origin 兜底，而不是让校验直接抛错。"""
+        monkeypatch.setenv("RDEV_COS_ENDPOINT", "   ")
+        manager = ConfigManager(config={"api": {"base_url": "https://api.example.com"}})
+
+        result = manager.load(validate=False)
+
+        assert result.api.cos_endpoint == ""
+
     def test_parse_env_value_boolean(self, monkeypatch):
         """Test parsing boolean values from environment."""
         monkeypatch.setenv("CACHE_ENABLED", "true")

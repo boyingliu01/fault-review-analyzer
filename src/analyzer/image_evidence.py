@@ -108,6 +108,10 @@ class _ImageSource:
     filename: str
 
 
+#: inet_aton 兼容的数字/十六进制主机名（2130706433、0x7f000001、127.1）。
+_NUMERIC_HOST_RE = re.compile(r"^(?:0[xX][0-9A-Fa-f.]+|[0-9.]+)$")
+
+
 def _is_disallowed_literal_host(host: str) -> bool:
     """字面量主机名是否指向本机/私网（域名一律放行，不做 DNS 解析）。"""
     if host == "localhost" or host.endswith(".localhost"):
@@ -115,7 +119,9 @@ def _is_disallowed_literal_host(host: str) -> bool:
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
-        return False
+        # 部分 libc 会把这类写法按 inet_aton 解析成 127.0.0.1，ipaddress 却无法
+        # 识别；它们不可能是合法公网域名，直接拒绝（不需要 DNS 即可触发的 SSRF）。
+        return bool(_NUMERIC_HOST_RE.match(host))
     return any((ip.is_private, ip.is_loopback, ip.is_link_local, ip.is_reserved, ip.is_unspecified))
 
 
@@ -188,8 +194,8 @@ def _origin(url: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
-def _cos_source(match: re.Match[str], endpoint: str) -> tuple[_ImageSource | None, bool]:
-    """单个 cos 引用 → (图片源, 是否因未配置端点而跳过)。
+def _cos_source(match: re.Match[str], endpoint: str) -> tuple[_ImageSource | None, bool, bool]:
+    """单个 cos 引用 → (图片源, 是否因未配置端点跳过, 是否因 URL 不安全拒绝)。
 
     绝对 URL 分支来自故障单描述（不可信输入），必须过 `_is_public_https_url`；
     占位符分支的端点是运维配置（受信输入），只校验 URL 结构。
@@ -197,37 +203,44 @@ def _cos_source(match: re.Match[str], endpoint: str) -> tuple[_ImageSource | Non
     name = match.group("name")
     if match.group("base") == "${tenantCosEndpoint}":
         url = resolve_url(match.group("task"), match.group("uuid"), name, endpoint)
-        return (_ImageSource(url, name), False) if url else (None, True)
+        return (_ImageSource(url, name), False, False) if url else (None, True, False)
     url = match.group(0)
     if not _is_public_https_url(url):
         logger.warning("[图片证据] 跳过不安全的 cos 图片 URL: {url}", url=url[:120])
-        return None, False
-    return _ImageSource(url, name), False
+        return None, False, True
+    return _ImageSource(url, name), False, False
 
 
-def _collect_cos_sources(text: str, endpoint: str) -> tuple[list[tuple[int, _ImageSource]], int]:
-    """收集 cos 候选，返回 (候选, 因未配置端点跳过的数量)。"""
+def _collect_cos_sources(
+    text: str, endpoint: str
+) -> tuple[list[tuple[int, _ImageSource]], int, int]:
+    """收集 cos 候选，返回 (候选, 未配置端点跳过数, 不安全 URL 拒绝数)。"""
     candidates: list[tuple[int, _ImageSource]] = []
     skipped = 0
+    rejected = 0
     for match in _COS_REF_RE.finditer(text):
-        source, skipped_for_endpoint = _cos_source(match, endpoint)
-        if source is None:
-            skipped += int(skipped_for_endpoint)
-            continue
-        candidates.append((match.start(), source))
-    return candidates, skipped
+        source, skipped_for_endpoint, unsafe = _cos_source(match, endpoint)
+        skipped += int(skipped_for_endpoint)
+        rejected += int(unsafe)
+        if source is not None:
+            candidates.append((match.start(), source))
+    return candidates, skipped, rejected
 
 
-def _collect_https_sources(text: str) -> list[tuple[int, _ImageSource]]:
-    """收集 markdown 中的公共 https 图片（钉钉图床等）。"""
+def _collect_https_sources(text: str) -> tuple[list[tuple[int, _ImageSource]], int]:
+    """收集 markdown 中的公共 https 图片（钉钉图床等），返回 (候选, 拒绝数)。"""
     candidates: list[tuple[int, _ImageSource]] = []
+    rejected = 0
     for match in _MD_HTTPS_IMAGE_RE.finditer(text):
         url = match.group("url")
+        if "/cos-devspace/task/" in url:
+            continue  # 已由 cos 收集器处理，避免同一 URL 被拒绝计数两次
         if not _is_public_https_url(url):
             logger.warning("[图片证据] 跳过不安全的图片 URL: {url}", url=url[:120])
+            rejected += 1
             continue
         candidates.append((match.start(), _ImageSource(url, _filename_from_url(url))))
-    return candidates
+    return candidates, rejected
 
 
 def _dedupe_sources(candidates: list[tuple[int, _ImageSource]]) -> list[_ImageSource]:
@@ -242,18 +255,19 @@ def _dedupe_sources(candidates: list[tuple[int, _ImageSource]]) -> list[_ImageSo
     return sources
 
 
-def _image_sources(description: str, endpoint: str) -> tuple[list[_ImageSource], int]:
-    """按出现顺序抽取所有可下载图片，返回 (sources, 因未配置端点跳过的 cos 数)。
+def _image_sources(description: str, endpoint: str) -> tuple[list[_ImageSource], int, int]:
+    """按出现顺序抽取可下载图片，返回 (sources, 未配置端点跳过数, 不安全 URL 拒绝数)。
 
     - cos-devspace 占位符：用 `endpoint` 拼 URL；端点为空时跳过并计数（不请求假域名）。
-    - cos-devspace 绝对 URL：直接用（通常是已解析的历史描述）。
-    - 其它 markdown 绝对 https 图片：直接用（钉钉图床等）。
+    - cos-devspace 绝对 URL：过公网校验后使用（描述里的历史链接不可信）。
+    - 其它 markdown 绝对 https 图片：过公网校验后使用（钉钉图床等）。
     同一 URL 只保留第一次出现。
     """
     text = description or ""
-    cos_candidates, skipped_cos = _collect_cos_sources(text, endpoint)
-    candidates = cos_candidates + _collect_https_sources(text)
-    return _dedupe_sources(candidates), skipped_cos
+    cos_candidates, skipped_cos, rejected_cos = _collect_cos_sources(text, endpoint)
+    https_candidates, rejected_https = _collect_https_sources(text)
+    candidates = cos_candidates + https_candidates
+    return _dedupe_sources(candidates), skipped_cos, rejected_cos + rejected_https
 
 
 class ImageEvidenceExtractor:
@@ -300,11 +314,14 @@ class ImageEvidenceExtractor:
     # ------------------------------------------------------------------
     @staticmethod
     def _resolve_cos_endpoint(configured: str, base_url: str) -> str:
-        """cos 端点：显式配置 > API origin；都没有或结构非法时为空串。"""
-        endpoint = (_first(configured) or _origin(base_url)).rstrip("/")
+        """cos 端点：显式配置 > API origin；显式值非法时回退 API origin。"""
+        fallback = _origin(base_url)
+        endpoint = (_first(configured) or fallback).rstrip("/")
         if endpoint and not _is_http_url(endpoint):
-            logger.warning("[图片证据] 图片服务地址结构非法，已忽略: {endpoint}", endpoint=endpoint)
-            return ""
+            logger.warning(
+                "[图片证据] 图片服务地址结构非法，改用 API origin: {endpoint}", endpoint=endpoint
+            )
+            return fallback
         return endpoint
 
     @staticmethod
@@ -331,7 +348,7 @@ class ImageEvidenceExtractor:
                 _first(self._api_key),
                 _first(self._base_url),
                 _first(self._vision_model, DEFAULT_VISION_MODEL),
-                self._resolve_cos_endpoint(_first(self._cos_endpoint), ""),
+                self._resolve_cos_endpoint(_first(self._cos_endpoint), _first(self._base_url)),
             )
         return (
             _first(self._api_key, config.llm.api_key),
@@ -440,7 +457,10 @@ class ImageEvidenceExtractor:
                 problem=problem,
             )
             return b""
-        return await self._read_body(response, urid)
+        body = await self._read_body(response, urid)
+        if body == b"":
+            logger.warning("[图片证据] {urid} 图片响应体为空", urid=urid)
+        return body
 
     async def _download_one(self, url: str, dest: Path, urid: int) -> bool:
         """下载单张图片到 `dest`；成功写盘返回 True。
@@ -460,10 +480,7 @@ class ImageEvidenceExtractor:
             # 异步下载：避免在事件循环内阻塞，拖慢批量并发分析
             async with httpx.AsyncClient(timeout=self._timeout, follow_redirects=False) as client:
                 body = await self._fetch_body(client, url, urid)
-            if body is None:
-                return False
-            if not body:
-                logger.warning("[图片证据] {urid} 图片下载为空", urid=urid)
+            if not body:  # None=超限，b""=空响应/被拒绝；具体原因已在 _fetch_body 内记录
                 return False
             dest.write_bytes(body)
             return True
@@ -502,10 +519,33 @@ class ImageEvidenceExtractor:
             gap_reasons,
         )
 
+    def _note_source_gaps(
+        self,
+        urid: int,
+        has_images: bool,
+        skipped_cos: int,
+        rejected: int,
+        gap_reasons: list[str] | None,
+    ) -> None:
+        """登记"图片还没下载就缺了"的原因（配置失败 / 不安全 URL / 未配置端点）。"""
+        if self._config_error and has_images:
+            self._record_gap(urid, self._config_error, gap_reasons)
+        if rejected:
+            self._record_gap(
+                urid,
+                f"已跳过 {rejected} 张不安全的截图 URL（仅允许公网 https）",
+                gap_reasons,
+            )
+        self._note_cos_gap(urid, skipped_cos, gap_reasons)
+
     async def _download_sources(
-        self, urid: int, urid_dir: Path, sources: list[_ImageSource]
+        self,
+        urid: int,
+        urid_dir: Path,
+        sources: list[_ImageSource],
+        gap_reasons: list[str] | None = None,
     ) -> list[Path]:
-        """逐张下载（断点续传），返回成功落盘的图片路径。"""
+        """逐张下载（断点续传），返回成功落盘的图片路径；失败数写入降级原因。"""
         paths: list[Path] = []
         for i, source in enumerate(sources, 1):
             dest = self._image_dest(urid_dir, i, source.filename)
@@ -513,6 +553,13 @@ class ImageEvidenceExtractor:
                 await self._download_one(source.url, dest, urid)
             if self._usable(dest):
                 paths.append(dest)
+        failed = len(sources) - len(paths)
+        if failed:
+            self._record_gap(
+                urid,
+                f"{failed}/{len(sources)} 张图片下载失败（网络/HTTP/类型/大小/重定向校验）",
+                gap_reasons,
+            )
         return paths
 
     async def download_images(
@@ -528,15 +575,14 @@ class ImageEvidenceExtractor:
         未配置 cos 端点时，占位符图片会被跳过并把原因写入 `gap_reasons`。
         """
         _, _, _, endpoint = self._load_runtime_config()
-        sources, skipped_cos = _image_sources(description, endpoint)
-        if self._config_error and (sources or skipped_cos):
-            self._record_gap(urid, self._config_error, gap_reasons)
-        self._note_cos_gap(urid, skipped_cos, gap_reasons)
+        sources, skipped_cos, rejected = _image_sources(description, endpoint)
+        has_images = bool(sources or skipped_cos or rejected)
+        self._note_source_gaps(urid, has_images, skipped_cos, rejected, gap_reasons)
         if not sources:
             return []
         urid_dir = self._out_dir / str(urid)
         urid_dir.mkdir(parents=True, exist_ok=True)
-        return await self._download_sources(urid, urid_dir, sources)
+        return await self._download_sources(urid, urid_dir, sources, gap_reasons)
 
     # ------------------------------------------------------------------
     # 视觉读图
@@ -745,6 +791,13 @@ class ImageEvidenceExtractor:
         # 2+N. 无图片 / 下载失败 / 没读到文字 → 都返回空
         image_paths = await self.download_images(int(urid), description, gap_reasons=gap_reasons)
         evidence_list = await self._read_images(image_paths)
+        missing = len(image_paths) - len(evidence_list)
+        if missing:
+            self._record_gap(
+                int(urid),
+                f"{missing}/{len(image_paths)} 张图片未返回文字证据（视觉读图失败或图片无文字）",
+                gap_reasons,
+            )
         if not evidence_list:
             return ""
 

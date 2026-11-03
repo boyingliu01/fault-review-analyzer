@@ -110,7 +110,7 @@ class PreprocessHandler:
         通用原因——"这单没传截图"是输入事实，不是降级。
         """
         if gap_reasons:
-            self._note_evidence_gap(degradations, reason=gap_reasons[0])
+            self._note_evidence_gap(degradations, reason="；".join(gap_reasons))
         elif not evidence and self._has_image_placeholders(task_data):
             self._note_evidence_gap(
                 degradations,

@@ -202,15 +202,15 @@ class TestImageSourceExtraction:
     """#83：cos 占位符端点可配置 + 钉钉等公共 https 图床可识别。"""
 
     def test_dingtalk_https_url_is_recognized(self) -> None:
-        sources, skipped = _image_sources(DINGTALK_DESC, "")
-        assert skipped == 0
+        sources, skipped, rejected = _image_sources(DINGTALK_DESC, "")
+        assert (skipped, rejected) == (0, 0)
         assert [(s.url, s.filename) for s in sources] == [
             ("https://static.dingtalk.com/media/abc123.png", "abc123.png")
         ]
 
     def test_cos_placeholder_uses_configured_endpoint(self) -> None:
-        sources, skipped = _image_sources(DESC_WITH_IMAGES, "https://cos.example.com")
-        assert skipped == 0
+        sources, skipped, rejected = _image_sources(DESC_WITH_IMAGES, "https://cos.example.com")
+        assert (skipped, rejected) == (0, 0)
         assert len(sources) == 2
         assert all(
             s.url.startswith("https://cos.example.com/cos-devspace/task/default_add/")
@@ -219,14 +219,14 @@ class TestImageSourceExtraction:
 
     def test_cos_placeholder_without_endpoint_is_skipped_not_faked(self) -> None:
         """未配置端点时不得拼出示例域名并去请求它（#83 验收）。"""
-        sources, skipped = _image_sources(DESC_WITH_IMAGES, "")
+        sources, skipped, rejected = _image_sources(DESC_WITH_IMAGES, "")
         assert sources == []
-        assert skipped == 2
+        assert (skipped, rejected) == (2, 0)
 
     def test_mixed_urls_keep_order_and_dedupe(self) -> None:
         desc = DINGTALK_DESC + "\n" + DESC_WITH_IMAGES + "\n" + DINGTALK_DESC
-        sources, skipped = _image_sources(desc, "https://cos.example.com")
-        assert skipped == 0
+        sources, skipped, rejected = _image_sources(desc, "https://cos.example.com")
+        assert (skipped, rejected) == (0, 0)
         assert len(sources) == 3
         assert sources[0].filename == "abc123.png"
 
@@ -237,20 +237,26 @@ class TestImageSourceExtraction:
         assert not _is_public_https_url("https://10.0.0.1/a.png")
         assert not _is_public_https_url("https://localhost/a.png")
 
+    def test_inet_aton_style_loopback_literals_rejected(self) -> None:
+        """`2130706433`/`0x7f000001`/`127.1` 在部分 libc 下解析为 127.0.0.1。"""
+        for host in ("2130706433", "0x7f000001", "017700000001", "127.1", "0x7f.0.0.1"):
+            assert not _is_public_https_url(f"https://{host}/a.png"), host
+
     def test_private_url_is_not_even_a_source(self) -> None:
-        sources, _ = _image_sources("![x](https://192.168.1.10/a.png)", "")
+        sources, _, rejected = _image_sources("![x](https://192.168.1.10/a.png)", "")
         assert sources == []
+        assert rejected == 1
 
     def test_private_absolute_cos_url_is_rejected_not_counted_as_endpoint_gap(self) -> None:
         """绝对 cos URL 同样来自描述（不可信），必须过公网校验且不能误报"未配置端点"。"""
         desc = "![x](https://192.168.1.5/cos-devspace/task/default_add/u/f.png)"
-        sources, skipped = _image_sources(desc, "")
+        sources, skipped, rejected = _image_sources(desc, "")
         assert sources == []
-        assert skipped == 0
+        assert (skipped, rejected) == (0, 1)
 
     def test_markdown_title_is_tolerated(self) -> None:
         desc = '![x](https://static.dingtalk.com/a.png "screenshot")'
-        sources, _ = _image_sources(desc, "")
+        sources, _, _ = _image_sources(desc, "")
         assert [(s.url, s.filename) for s in sources] == [
             ("https://static.dingtalk.com/a.png", "a.png")
         ]
@@ -264,8 +270,14 @@ class TestImageSourceExtraction:
             == "https://api.example.com"
         )
 
-    def test_structurally_invalid_endpoint_is_ignored(self) -> None:
+    def test_structurally_invalid_endpoint_falls_back_to_api_origin(self) -> None:
         assert ImageEvidenceExtractor._resolve_cos_endpoint("ftp://cos.example.com", "") == ""
+        assert (
+            ImageEvidenceExtractor._resolve_cos_endpoint(
+                "ftp://cos.example.com", "https://api.example.com/x"
+            )
+            == "https://api.example.com"
+        )
 
     def test_image_dest_keeps_only_known_image_suffixes(self, tmp_path: Path) -> None:
         assert ImageEvidenceExtractor._image_dest(tmp_path, 1, "a.PNG").name == "image_1.png"
@@ -300,17 +312,78 @@ def test_config_load_failure_degrades_to_injected_values(
         raise RuntimeError("config broken")
 
     monkeypatch.setattr(ConfigManager, "load", _boom)
-    ext = ImageEvidenceExtractor(out_dir=tmp_path, cos_endpoint="https://cos.example.com")
+    ext = ImageEvidenceExtractor(out_dir=tmp_path, base_url="https://api.example.com")
 
-    async def _no_download(_urid: int, _dir: Path, _sources: object) -> list[Path]:
+    async def _no_download(
+        _urid: int,
+        _dir: Path,
+        _sources: object,
+        _gap_reasons: list[str] | None = None,
+    ) -> list[Path]:
         return []
 
     monkeypatch.setattr(ext, "_download_sources", _no_download)
     reasons: list[str] = []
     asyncio_run(ext.download_images(1, DESC_WITH_IMAGES, gap_reasons=reasons))
 
-    assert ext._load_runtime_config() == ("", "", DEFAULT_VISION_MODEL, "https://cos.example.com")
+    # 读配置失败时，注入的 base_url 仍要能推导出 cos 端点（FC-M03）。
+    assert ext._load_runtime_config() == (
+        "",
+        "https://api.example.com",
+        DEFAULT_VISION_MODEL,
+        "https://api.example.com",
+    )
     assert any("读取运行时配置失败" in reason for reason in reasons)
+    injected = ImageEvidenceExtractor(
+        out_dir=tmp_path, cos_endpoint="https://cos.example.com", vision_model="vision-x"
+    )
+    assert injected._load_runtime_config() == (
+        "",
+        "",
+        "vision-x",
+        "https://cos.example.com",
+    )
+
+
+def test_download_failure_is_recorded_as_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """部分/全部图片下载失败必须进入 gap_reasons，而不能只写日志（C4）。"""
+    ext = ImageEvidenceExtractor(out_dir=tmp_path)
+    monkeypatch.setattr(ext, "_load_runtime_config", lambda: ("", "", "m", ""))
+
+    async def _fail(_url: str, _dest: Path, _urid: int) -> bool:
+        return False
+
+    monkeypatch.setattr(ext, "_download_one", _fail)
+    reasons: list[str] = []
+    paths = asyncio_run(ext.download_images(7, DINGTALK_DESC, gap_reasons=reasons))
+
+    assert paths == []
+    assert any("1/1 张图片下载失败" in reason for reason in reasons)
+
+
+def test_vision_failure_is_recorded_as_gap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """图片下载成功但视觉读图没返回文字，也要登记缺口（C4）。"""
+    ext = ImageEvidenceExtractor(out_dir=tmp_path)
+    image = tmp_path / "a.png"
+    image.write_bytes(b"img")
+
+    async def _download(_urid: int, _desc: str, *, gap_reasons: object = None) -> list[Path]:
+        return [image]
+
+    async def _empty(_path: Path) -> str:
+        return ""
+
+    monkeypatch.setattr(ext, "download_images", _download)
+    monkeypatch.setattr(ext, "_vision_read", _empty)
+    reasons: list[str] = []
+    result = asyncio_run(
+        ext.get_image_evidence({"urId": 8, "description": DINGTALK_DESC}, gap_reasons=reasons)
+    )
+
+    assert result == ""
+    assert any("1/1 张图片未返回文字证据" in reason for reason in reasons)
 
 
 def test_vision_model_is_configurable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
