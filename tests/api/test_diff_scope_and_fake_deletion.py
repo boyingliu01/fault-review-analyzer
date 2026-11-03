@@ -86,7 +86,7 @@ def _branch_payload(*files: dict[str, Any]) -> dict[str, Any]:
 
 @pytest.fixture
 def client() -> APIClient:
-    return APIClient(base_url="http://test", api_key="key", timeout=5, retry=1)
+    return APIClient(base_url="http://test", timeout=5, retry=1)
 
 
 async def _commits(client: APIClient, payload: dict[str, Any]) -> Any:
