@@ -196,6 +196,11 @@ def _command_substitutions(body: str) -> list[str]:
     return [ln.strip()[:100] for ln in body.splitlines() if "`" in ln or "$(" in ln]
 
 
+# 2026-11-04 CI 走查：本类是全文件唯一漏带 @requires_hooks 的类。
+# 它锁的是作者机器上的**已安装副本**（$HOME/.config/xp-gate/hooks）——CI runner
+# 没有该对象，缺守卫时是 FileNotFoundError/127 假红而非干净跳过；在作者机器上
+# （即 pre-push 真正运行的地方）它们照常执行。
+@requires_hooks
 class TestHooksAreRunnable:
     @pytest.mark.parametrize("hook", ["pre-commit", "pre-push"])
     def test_no_crlf_contamination(self, hook: str) -> None:
