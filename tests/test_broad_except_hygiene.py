@@ -53,10 +53,10 @@ _MIN_REASON_CHARS: Final = 8
 # 归并成 1 处、`_record_relationship_error` 把主从单查询的 try 挪进 `_fetch_trunk_items`，
 # 两域复审的 `except` 保留原样（各自仍有独立理由）。**这是真实的减少，不是豁免掉了**——
 # 若将来这里的数量再涨，说明新增了 blind except，必须带理由豁免或改判更窄的异常。
-# CI 走查（2026-11-04）28 → 29：analyzer 域新增 1 处**带 `# noqa: BLE001 <理由>` 的豁免**
-# （`test_every_blind_except_has_noqa_with_reason` 与处置判据全绿，即第 29 处理由与 logger 处置齐备，
-# 不是盲区）。按上面那条判据的约定同步登记基线。
-_EXPECTED_BLIND_EXCEPTS: Final = 29
+# CI 复核（2026-11-04）：master 实测值 28，与本基线一致。此前 10-27~11-03 的"29 vs 28"
+# 连红发生在**含未合并 PR 新代码的预览树**里（该 PR 新增的 1 处 blind except 自带理由豁免，合入时
+# 需要同步上调本基线）——那份树在 master 上已回落，红是门禁在正确工作，不是基线错了。
+_EXPECTED_BLIND_EXCEPTS: Final = 28
 
 
 def _broad_except_lines(path: Path) -> list[int]:

@@ -32,5 +32,10 @@ runs:
         df -h /
 
     - name: Install dependencies
+      # 2026-11-04 实测：Secret Scanning job 红在 triton-3.9.0.whl（286MB）下载到 115MB 被
+      # 掐断（"not enough bytes were received"×6）。torch 全家桶时代码超时的默认 resume 重试
+      # 不够用；上限调高是瞬断容错，不是放宽任何判定。
       shell: bash
+      env:
+        PIP_RESUME_RETRIES: "10"
       run: pip install -e ".[dev]"
