@@ -15,7 +15,7 @@ import ast
 import json
 import re
 from pathlib import Path
-from typing import Any, TypeGuard
+from typing import TYPE_CHECKING, Any, TypeGuard, cast
 
 import pytest
 import typer
@@ -23,6 +23,9 @@ import typer
 from src.cli.review_entry import _FORMAT_ALIASES, DEFAULT_FORMATS, DEFAULT_PROFILE_PATH, app
 from src.config import AppConfig
 from src.report.generator import REPORT_FILE_EXTENSIONS, ReportFormat, build_single_report_payload
+
+if TYPE_CHECKING:
+    import click
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SKILL_DIR = REPO_ROOT / "skills" / "fault-review"
@@ -46,8 +49,12 @@ def _read(path: Path) -> str:
 
 
 def _entry_flags() -> set[str]:
-    """入口真实接受的 flag（主名 + `--no-*` 次名 + click 自带的 `--help`）。"""
-    command = typer.main.get_command(app)
+    """入口真实接受的 flag（主名 + `--no-*` 次名 + click 自带的 `--help`）。
+
+    `fault-review` 已是命令组（review + publish）：skill 文档覆盖的是隐式默认的
+    `review` 子命令，publish 有意不进 skill（避免自动化误触写回）。
+    """
+    command = cast("click.Group", typer.main.get_command(app)).commands["review"]
     flags: set[str] = set()
     for param in command.params:
         flags.update(param.opts)
@@ -277,7 +284,11 @@ class TestDocumentedDefaultsMatchImplementation:
 
     def test_output_dir_default(self) -> None:
         row = _table_row(_table_section(_read(MANUAL_MD), "3.1"), "--output-dir")
-        declared = next(p for p in typer.main.get_command(app).params if p.name == "output_dir")
+        declared = next(
+            p
+            for p in cast("click.Group", typer.main.get_command(app)).commands["review"].params
+            if p.name == "output_dir"
+        )
         assert str(declared.default).replace("\\", "/") in row.replace("\\", "/"), (
             f"手册写的产物目录默认值与入口不符（入口为 {declared.default}）"
         )

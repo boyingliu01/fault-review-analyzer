@@ -658,7 +658,7 @@ class TestDeclarationLayerMatchesRuntimeBoundary:
         只保主名与 fault-review-check 两个入口。
         """
         scripts = _load_pyproject()["project"]["scripts"]
-        assert scripts.get("fault-review") == "src.cli.review_entry:app", (
+        assert scripts.get("fault-review") == "src.cli.review_entry:main", (
             f"fault-review 当前指向 {scripts.get('fault-review')!r}；"
             "skill 的使用说明与 SKILL.md 都按这个命令名写，改指向得同步文档"
         )

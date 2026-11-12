@@ -27,7 +27,7 @@ from src.config import ConfigManager
 from src.report.generator import REVIEW_DISCLAIMER
 
 if TYPE_CHECKING:
-    from click.testing import Result
+    from typer.testing import Result
 
 TASK_ID = 900001  # sample_data 的合成号段，避免与真实单号撞
 
@@ -141,7 +141,10 @@ output:
 
 
 def _base_args(ws: dict[str, Path]) -> list[str]:
+    # v0.9 起 fault-review 是命令组：`fault-review <单号>` 由 main() 归一化成
+    # `review <单号>`，CliRunner 直接调 app 时必须显式给子命令。
     return [
+        "review",
         str(TASK_ID),
         "-c",
         str(ws["config"]),
@@ -500,7 +503,8 @@ class TestOfflineSmokeFixture:
         out_dir = tmp_path / "smoke-out"
 
         result = runner.invoke(
-            app, [str(task_id), "--no-llm", "-c", str(config_path), "-o", str(out_dir)]
+            app,
+            ["review", str(task_id), "--no-llm", "-c", str(config_path), "-o", str(out_dir)],
         )
         assert result.exit_code == 0, _output(result)
         assert (out_dir / f"review_{task_id}.json").is_file()

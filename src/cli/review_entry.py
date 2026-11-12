@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -35,17 +36,26 @@ from src.utils.console import configure_utf8_stdio
 from src.utils.logger import use_correlation_id
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from src.analyzer.pipeline import PipelineResult
     from src.config import ConfigManager
     from src.config.models import AppConfig, EmbeddingConfig
+    from src.publish.models import PublishResult
 
-# 单命令 Typer 没有 callback 可挂（加 callback 会把它翻成命令组），故在导入时切换
-# 标准流编码：console script 与 `python -m src.cli.review_entry` 都经过本模块。
+# 入口在导入时切换标准流编码：console script 与 `python -m src.cli.review_entry` 都经过本模块。
 configure_utf8_stdio()
+
+#: `fault-review <单号>` 的既有用法保持不变：argv 首位不是已知命令时由 main() 注入 `review`
+#: （D1 兼容面）。新增子命令只许往这里加，并在 test_cli_compat 里锁注册一致性。
+KNOWN_COMMANDS: frozenset[str] = frozenset({"review", "publish"})
+
+#: 命令组级选项：出现在首位时不得被注入的 `review` 顶到后面（否则组级帮助/补全会被当成实参）。
+_GROUP_OPTIONS: frozenset[str] = frozenset({"--help", "--install-completion", "--show-completion"})
 
 app = typer.Typer(
     name="fault-review",
-    help="单个故障复盘分析：输入研发云单号，产出 JSON（给 LLM 读）+ HTML（给人读）",
+    help="故障复盘工具：review 单故障分析（默认）、publish 结论回写研发云（默认 dry-run）",
     add_completion=False,
 )
 
@@ -492,7 +502,113 @@ def review(
     )
 
 
+def _edit_distance(left: str, right: str) -> int:
+    """Levenshtein 距离（只用于命令名的拼写提示，长度都很短）。"""
+    previous = list(range(len(right) + 1))
+    for i, ch in enumerate(left, start=1):
+        current = [i]
+        for j, other in enumerate(right, start=1):
+            current.append(
+                min(
+                    previous[j] + 1,
+                    current[j - 1] + 1,
+                    previous[j - 1] + (ch != other),
+                )
+            )
+        previous = current
+    return previous[-1]
+
+
+def _typo_hint(first: str) -> None:
+    """首参不是命令也不是选项时，向 stderr 提示最接近的命令（不改退出码/reason）。"""
+    if first.startswith("-"):
+        return
+    matches = [
+        (distance, name)
+        for name in ("publish", "review")
+        if (distance := _edit_distance(first.lower(), name)) <= 2
+    ]
+    if matches:
+        _, name = min(matches)
+        typer.echo(f"[提示] 未找到命令 {first!r}，是否想用 {name}？", err=True)
+
+
+def _normalize_argv(argv: Sequence[str]) -> list[str]:
+    """D1 兼容：`fault-review <单号>` 等价于 `fault-review review <单号>`。
+
+    `review` 必须注入**首位**而不是插在选项后：`--apply 123` 若变成 `--apply review 123`，
+    Click 会把 `review` 当成 `--apply` 的取值，用户拿到的是"参数解析成功但值被吞"。
+    """
+    if not argv:
+        return ["review"]
+    if argv[0] in KNOWN_COMMANDS or argv[0] in _GROUP_OPTIONS:
+        return list(argv)
+    _typo_hint(argv[0])
+    return ["review", *argv]
+
+
+def _run_publish(
+    *,
+    task_id: str,
+    user_id: str | None,
+    apply: bool,
+    dry_run: bool,
+    output_dir: Path,
+) -> PublishResult:
+    """publish 薄壳：不在本模块复制任何判空/权限/锁逻辑（唯一实现在 runner）。"""
+    from src.publish.runner import orchestrate
+
+    return asyncio.run(
+        orchestrate(
+            task_arg=task_id,
+            user_id_arg=user_id,
+            apply=apply,
+            dry_run_flag=dry_run,
+            output_root=output_dir,
+        )
+    )
+
+
+@app.command("publish")
+def publish(
+    task_id: str = typer.Argument(..., help="研发云故障单号（十进制；去零后使用）"),
+    user_id: str | None = typer.Option(
+        None,
+        "--user-id",
+        help="写入人 userId（十进制正整数，必填；无缺省来源，不从令牌或配置推断）",
+    ),
+    apply: bool = typer.Option(False, "--apply", help="真正写入研发云；默认只做 dry-run 预览"),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="只预览不写入（与默认行为等价，显式给出便于脚本表达）"
+    ),
+    output_dir: Path = typer.Option(
+        Path("./output"),
+        "--output-dir",
+        "-o",
+        help="本地产物根目录（读 <目录>/review/review_<单号>.json）",
+    ),
+) -> None:
+    """把本地复盘结论写回研发云：只在结论为空时写入，默认 dry-run。"""
+    result = _run_publish(
+        task_id=task_id,
+        user_id=user_id,
+        apply=apply,
+        dry_run=dry_run,
+        output_dir=output_dir,
+    )
+    for line in result.stdout_lines:
+        typer.echo(line)
+    for line in result.stderr_lines:
+        typer.echo(line, err=True)
+    raise typer.Exit(result.exit_code)
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """console script 入口：先做 D1 argv 归一化，其余交给 Typer/Click。"""
+    args = list(sys.argv[1:] if argv is None else argv)
+    app(args=_normalize_argv(args), prog_name="fault-review")
+
+
 if __name__ == "__main__":
-    # 控制台脚本 `fault-review` 指向 `app`（typer 负责退出码），这里只是
-    # 让 `python -m src.cli.review_entry` 也能跑，不再多一个 `main()` 包装。
-    app()
+    # `python -m src.cli.review_entry` 与 console script 走同一条归一化路径。
+    main()

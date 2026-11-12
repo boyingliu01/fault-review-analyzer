@@ -149,7 +149,9 @@ fault-analyzer-api = "src.api.server:main"
 # 理由见 src/cli/review_entry.py 模块 docstring。
 # v0.7.0 命令名迁移：fault-review-single → fault-review（issue #26 评审定名，
 # 与项目名对齐）；v0.8.0（#69）移除 deprecated 别名 fault-review-single。
-fault-review = "src.cli.review_entry:app"
+# 现为命令组（review + publish）：入口是 main()，它把 `fault-review <单号>`
+# 归一化成 `review <单号>`，所以既有用法不变（D1 / AC-18）。
+fault-review = "src.cli.review_entry:main"
 # 自检独立入口（issue #26 REQ-4）：前置探测凭据与连通性。独立成脚本而不是 review
 # app 的子命令——`fault-review <单号>` 的单命令直呼形态不能被命令组翻转，
 # 理由见 src/cli/review_check.py 模块 docstring。

@@ -1,8 +1,10 @@
 import asyncio
 import contextlib
+import json
 import os
 import re
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, NoReturn
 
@@ -99,6 +101,24 @@ _BUSINESS_FAILURE_CLASSIFIERS: tuple[tuple[tuple[str, ...], str], ...] = (
 #:   `python tests/e2e/run_e2e_tests.py --cli`（或 `pytest tests/e2e/cli -m e2e`）。
 #:   CI 五个 job 全是 `-m "not e2e"`，**CI 绿不代表这条仍然成立**（见 issue #59）。
 _ENVELOPE_SUCCESS_CODES = frozenset({"0", "200", "0000", "00000", "9999"})
+
+#: `request_raw` 一次响应最多保留的字节数（超出即停读，只记 `parse_error`）。
+MAX_RAW_BODY_BYTES = 8 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class RawResponse:
+    """不抛传输异常的原始响应（publish 链路专用）。
+
+    `status_code=None` 表示连接未建立或超时；`parse_error=True` 表示拿不到可用的
+    JSON 对象（空体/非 JSON/解码失败/字面 `null`/超限），此时 `body_json` 必为 `None`。
+    """
+
+    status_code: int | None
+    # 原始响应体里有云端三份结论，repr/日志不得带出（与 ReadResult.payload 同一条泄露面）。
+    body_json: Any | None = field(repr=False)
+    parse_error: bool
+    transport_error: str | None = None
 
 
 def _looks_like_envelope(payload: dict[str, Any]) -> bool:
@@ -612,6 +632,109 @@ class APIClient:
     ) -> dict[str, Any]:
         await self._prepare_request()
         return await self._run_with_retries(method, endpoint, **kwargs)
+
+    async def request_raw(
+        self,
+        method: str,
+        endpoint: str,
+        *,
+        json_body: Any | None = None,
+        params: dict[str, Any] | None = None,
+        timeout: Any | None = None,
+        allow_retry: bool,
+        follow_redirects: bool = False,
+    ) -> RawResponse:
+        """发一次请求并按 `RawResponse` 返回，**传输层异常不外抛**（publish 链路）。
+
+        重试循环只在这里：读请求复用既有的指数退避与 `self.retry`；写请求
+        `allow_retry=False` ⇒ 只发一次（AC-8）。本方法不经过 `_request`，因此不会再叠
+        第二层重试，也不做信封校验（信封判定上移到 `src/publish/cloud.py`）。
+
+        发请求前的三道闸（确保客户端/限速/熔断）与 `_request` 同源：漏掉它们会让 publish
+        链路绕过全局限速与熔断。熔断打开时**不发出请求**，归入 `connect`（"零字节发出"）
+        而非 timeout/other——后者会被判"结果未知"并建 `.uncertain` 标记。
+        """
+        try:
+            await self._prepare_request()
+        except CircuitBreakerError:
+            return RawResponse(None, None, True, "connect")
+        # AC-8：写请求只发一次。调用方误传 allow_retry=True 也不能让非幂等方法被重发。
+        if method.upper() not in {"GET", "HEAD"}:
+            allow_retry = False
+        attempts = max(1, self.retry if allow_retry else 1)
+        last: RawResponse | None = None
+        for attempt in range(attempts):
+            response = await self._request_raw_once(
+                method,
+                endpoint,
+                json_body=json_body,
+                params=params,
+                timeout=timeout,
+                follow_redirects=follow_redirects,
+            )
+            retryable = response.transport_error in {"timeout", "connect"} or (
+                response.transport_error is None
+                and response.status_code is not None
+                and response.status_code >= 500
+            )
+            if not retryable:
+                return response
+            last = response
+            if attempt < attempts - 1:
+                await self._sleep_before_retry(attempt)
+        return last if last is not None else RawResponse(None, None, True, "other")
+
+    async def _request_raw_once(
+        self,
+        method: str,
+        endpoint: str,
+        *,
+        json_body: Any | None,
+        params: dict[str, Any] | None,
+        timeout: Any | None,
+        follow_redirects: bool,
+    ) -> RawResponse:
+        assert self._client is not None  # nosec B101
+        kwargs: dict[str, Any] = {"follow_redirects": follow_redirects}
+        if json_body is not None:
+            kwargs["json"] = json_body
+        if params is not None:
+            kwargs["params"] = params
+        if timeout is not None:
+            kwargs["timeout"] = timeout
+        try:
+            async with self._client.stream(method, endpoint, **kwargs) as response:
+                return await self._read_raw_body(response)
+        except httpx.ConnectTimeout:
+            return RawResponse(None, None, True, "connect")
+        except httpx.TimeoutException:
+            return RawResponse(None, None, True, "timeout")
+        except httpx.ConnectError:
+            return RawResponse(None, None, True, "connect")
+        except httpx.HTTPError:
+            return RawResponse(None, None, True, "other")
+
+    @staticmethod
+    async def _read_raw_body(response: httpx.Response) -> RawResponse:
+        """分块读 ≤8MiB；超限即停读，不把整份响应放进内存。"""
+        chunks: list[bytes] = []
+        size = 0
+        async for chunk in response.aiter_bytes():
+            size += len(chunk)
+            if size > MAX_RAW_BODY_BYTES:
+                return RawResponse(response.status_code, None, True, None)
+            chunks.append(chunk)
+        raw = b"".join(chunks)
+        try:
+            body = json.loads(raw)
+        except (ValueError, RecursionError):  # 含 JSONDecodeError / UnicodeDecodeError / 深嵌套
+            return RawResponse(response.status_code, None, True, None)
+        if body is None:
+            return RawResponse(response.status_code, None, True, None)
+        if not isinstance(body, dict):
+            # 信封与 payload 契约都以对象为根；数组/标量是"拿不到可用的 JSON 对象"。
+            return RawResponse(response.status_code, None, True, None)
+        return RawResponse(response.status_code, body, False, None)
 
     async def _sleep_before_retry(self, attempt: int) -> None:
         """指数退避；**最后一次尝试后不再睡**（`attempt < retry - 1`）。"""

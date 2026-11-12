@@ -20,7 +20,8 @@
   - [配置解析顺序](#配置解析顺序)
 - [CLI 使用](#cli-使用)
   - [fault-analyzer 多子命令](#fault-analyzer-多子命令)
-  - [fault-review 单命令（skill 入口）](#fault-review-单命令skill-入口)
+  - [fault-review review（默认子命令，skill 入口）](#fault-review-review默认子命令skill-入口)
+  - [fault-review publish（结论回写研发云，默认 dry-run）](#fault-review-publish结论回写研发云默认-dry-run)
   - [fault-review-check 自检](#fault-review-check-自检)
 - [API 服务部署](#api-服务部署)
 - [规范库说明](#规范库说明)
@@ -35,7 +36,8 @@
 | 形态 | 入口 | 用途 | 需要 |
 | --- | --- | --- | --- |
 | **本地 CLI 全量** | `fault-analyzer` | 单/批量复盘、聚类、报告、缓存管理 | `DEVCLOUD_ACCESS_TOKEN`；走 LLM 再加 `LLM_API_KEY`+`LLM_BASE_URL` |
-| **单故障复盘（skill 分发面）** | `fault-review` | 一条命令复盘单个故障单，产出 JSON+HTML | `DEVCLOUD_ACCESS_TOKEN`；走 LLM 再加 `LLM_API_KEY`+`LLM_BASE_URL` |
+| **单故障复盘（skill 分发面）** | `fault-review` | 一条命令复盘单个故障单，产出 JSON+HTML；`review` 为默认子命令 | `DEVCLOUD_ACCESS_TOKEN`；走 LLM 再加 `LLM_API_KEY`+`LLM_BASE_URL` |
+| **结论回写（不进 skill）** | `fault-review publish` | 只在结论为空时回写研发云，默认 dry-run | 同上 + `--user-id`；`--apply` 另需 `DEVCLOUD_WRITEBACK_ALLOW=1` |
 | **REST API 服务** | `fault-analyzer-api` | 以服务形式暴露分析能力 | `DEVCLOUD_ACCESS_TOKEN`；`API_VALID_TOKENS` 认证开关 |
 
 三者共用同一套配置解析（`.env` + 环境变量 + `config/config.yaml`）与同一套分析链路。
@@ -243,7 +245,9 @@ pip install -e ".[dev]"                          # 开发态（含全部）
 
 ## CLI 使用
 
-安装完成后验证：`fault-review --help` 看到 `Usage: fault-review [OPTIONS] TASK_ID` 即成功。
+安装完成后验证：`fault-review --help` 看到 `Usage: fault-review [OPTIONS] COMMAND [ARGS]...`
+且命令列表含 `review` 与 `publish` 即成功。`fault-review <单号>` 的既有写法不变——
+入口会把它归一化成 `fault-review review <单号>`（D1 兼容面）。
 
 ### fault-analyzer 多子命令
 
@@ -260,7 +264,10 @@ fault-analyzer config list | set | path      # 配置管理
 fault-analyzer recurrence detect <单号>      # 复发检测
 ```
 
-### fault-review 单命令（skill 入口）
+### fault-review review（默认子命令，skill 入口）
+
+`fault-review` 现在是命令组：`review` 是隐式默认子命令（首参不是已知命令时自动注入），
+所以下列写法与旧版逐字等价。
 
 对**单个**故障单跑完整复盘链路（LLM 标签 → 根因 → 结论域 Delphi 复审 → 规范匹配 →
 违规初筛 → 违规域 Delphi 复审 → 代码变更分析 → 改进建议 → 规则引擎检查），一步到位
@@ -268,6 +275,7 @@ fault-analyzer recurrence detect <单号>      # 复发检测
 
 ```bash
 fault-review <urId>                        # 默认：JSON + HTML 到 ./output/review
+fault-review review <urId>                 # 显式子命令，行为同上
 fault-review <urId> -o ./out -f markdown   # 换目录、加一种格式
 fault-review <urId> --no-llm               # 只要规则初筛（不调 LLM）
 fault-review <urId> --fresh                # 忽略本地缓存，强制重拉重跑
@@ -290,6 +298,52 @@ fault-review <urId> --sql-task-no <单号>   # SQL 脚本取数单号覆盖
 退出码：`0` 成功 / `1` 配置校验未通过或分析失败 / `2` 参数用法错误或缺 LLM 凭据 /
 `3` 内部渲染缺失。辅助阶段（rules/code_change/standards_match、delphi_review）失败时
 产物照出且 `stage_status` 标注、退出码仍为 0。
+
+### fault-review publish（结论回写研发云，默认 dry-run）
+
+把本地复盘产物里的结论**只在国内 dev/test/mgr 与国际三源都为空时**写回研发云；写之前
+必查权限、必取单号级锁。`publish` **不进 skill 分发面**，避免自动化误触写回。
+
+```bash
+fault-review publish <urId> --user-id <研发云用户ID>            # 默认 dry-run：只预览
+fault-review publish <urId> --user-id <id> --dry-run            # 显式等价写法
+fault-review publish <urId> --user-id <id> --apply -o ./output  # 真正写入（需双钥匙）
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `<urId>` | 研发云故障单号（十进制，位置参数） |
+| `--user-id` | 写入人 userId（十进制正整数，**必填**；不从配置/令牌推断，缺省即退出 2） |
+| `--apply` | 真正写入；缺省为 dry-run |
+| `--dry-run` | 显式声明只预览（与 `--apply` 互斥） |
+| `-o / --output-dir` | 产物根目录（默认 `./output`，读 `<目录>/review/review_<单号>.json`） |
+
+**双钥匙**：`--apply` 需要环境变量 `DEVCLOUD_WRITEBACK_ALLOW` 精确等于 `1`（区分大小写、
+不 strip）；CI 环境（`CI` / `GITHUB_ACTIONS` 为真）一律拒写。dry-run 只读该变量生成提示行，
+不因它拒跑。
+
+**目录**（均在仓库根下，与 cwd 无关）：锁与未确认标记 `output/publish-locks/`；
+审计 `output/publish-audit/YYYY-MM.jsonl`（北京时间分片，每次执行最多一行）。`ts` 为
+北京时间 `+08:00`。
+
+**共享卷/网络盘禁用 `--apply`**：UNC 路径与 Windows 网络驱动器（`DRIVE_REMOTE`）由 CLI
+自检并拒绝；卷类型不可判同样 fail-closed。POSIX 上的 NFS 等网络挂载**没有通用探测手段**，
+由部署方签字接受（多副本/NFS 上的 `--apply` 属发布阻断）。发布前跑
+`python scripts/check_publish_lock_root.py` 自检锁目录与仓库根同一 `st_dev`。
+
+**出现 `output/publish-locks/<单号>.uncertain` 时**：说明上一次写入结果未知。先**强制刷新**
+研发云页面（必要时等一两个缓存周期），核对结论是否已落库——**仍为空才删标记重跑**，禁止
+未核对接除。`stale=true` 的锁同理：当日记工单并指定核对人，3 个工作日未清升级。
+
+**误写处置（无删除端点，四步）**：① 用 `task_id` + `ts` + `conclusion_chars` 与正文前 60
+码点定位（成功写入的 stdout 不含正文，取同一产物的 dry-run 预览或本地重建；哈希只用于本地
+对账）；② 管理员在研发云页面手工删除该结论；③ 重跑一次 dry-run 复核页面已空；④ 登记工单。
+`artifact_sha256` 是**内容指纹**：文件来源与缓存来源不必相等，按审计里的 `artifact_path`
+区分，不要跨来源比对。
+
+**审计目录不可写**时命令仍按业务终态退出，只在 stderr 警告——此时追溯能力下降，生产环境
+应巡检 `output/publish-audit/` 可写性。发布前另需核对：workflow 全文不含
+`DEVCLOUD_WRITEBACK_ALLOW`，代码里没有自动开启路径。
 
 ### fault-review-check 自检
 
@@ -350,6 +404,9 @@ python -m src.api.server
   分析结果从不落缓存，每次运行都重算。
 - **产物**：`fault-review` 默认写 `./output/review/review_<urId>.{json,html}`；
   `fault-analyzer analyze batch` 默认写 `./output/`。
+- **回写状态**：`output/publish-locks/`（单号级锁 `<单号>.lock` 与未确认标记
+  `<单号>.uncertain`）、`output/publish-audit/YYYY-MM.jsonl`（审计，北京时间分片）。
+  二者都是**本机状态**，不要随产物一起分享；`.uncertain` 不可手工批量清理（见 publish 节）。
 - **规范库**：见上节。
 
 > `data/` 下可能含研发云抓取的真实故障数据与 `output/` 下的复盘产物——**分享前按团队

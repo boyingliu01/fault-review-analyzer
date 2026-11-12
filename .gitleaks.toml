@@ -140,3 +140,34 @@ description = "AES sample inside the 浩鲸 online-standards anti-pattern (反�
 paths = ['''^data/standards/online-source/docs/23632\.md$''']
 regexTarget = "secret"
 regexes = ['''^[A-Za-z0-9+/]{22}==$''']
+
+# ---------------------------------------------------------------------------
+# `src/publish/audit.py` 脱敏逻辑的**合成夹具**（2026-11-13）。
+#
+# 命中位置（两处，都在 tests/publish/test_audit.py）：
+#   · `sanitize_message("token x=123=bcdefghijklmnop", task_id=123)`
+#     —— 单号嵌在长令牌里，先替换会把令牌切成两段各 <20 码点而逃过脱敏；
+#   · `secret = "A1b2C3d4E5f6G7h8I9j0K1l2"`
+#     —— 结论里的长令牌被服务端回显时，必须整段 withheld。
+# 两个值都是**顺序/交替字符构造的一次性夹具**，不指向任何系统。
+#
+# 为什么不把值改低熵：判别器是值的熵，改低熵会让"脱敏抓得住长令牌"这条断言
+# 变成假结论（AGENTS.md 已记载本仓踩过：用 `sk-proj-TESTONLY…` 占位串测出
+# "规则抓不到该形态"）。夹具必须保持令牌形态，故走白名单而不是改夹具。
+#
+# 为什么范围这么窄（沿用上方 23632.md 的实测教训）：只写 `paths` 会把**整个文件**
+# 放行 —— 以后真误入库的凭据会被一并放过。因此 paths 精确锚定该文件，且必须与
+# **只匹配这两个夹具字符形态**的 regex 同时成立：
+#   · `999=` + 15 个小写字母；
+#   · 6 组「大写-数字-小写-数字」交替。
+# 真凭据形态（`ghp_…`、`sk-proj-…`、32-hex 带 token 上下文等）都不匹配这两条。
+# 双向锁在 tests/test_gate8_secret_gate.py::TestPublishAuditFixtureAllowlist：
+# 夹具必须绿，同一路径塞真形态高熵密钥必须仍红。
+[[allowlists]]
+description = "Synthetic long-token fixtures for src/publish/audit.py redaction tests — constructed sequential/alternating characters, not credentials"
+paths = ['''^tests/publish/test_audit\.py$''']
+regexTarget = "secret"
+regexes = [
+    '''^[0-9]{3}=[a-z]{15}$''',
+    '''^(?:[A-Z][0-9][a-z][0-9]){6}$''',
+]

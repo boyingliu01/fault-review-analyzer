@@ -4,6 +4,23 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [Unreleased]
+
+### Added — `fault-review publish`：把本地复盘结论回写研发云（默认 dry-run）
+
+- 新增子命令 `fault-review publish <单号> --user-id <id> [--apply]`：**只在**国内
+  dev/test/mgr 与国际 dev/test/mgr 六处结论都为空时写入；任一非空/已确认 ⇒ 零写并说明命中的源。
+- **默认 dry-run**：只打印 `预览：…` 与 `提示：DEVCLOUD_WRITEBACK_ALLOW=…` 两行加正文，不发写请求。
+- `--apply` 需双钥匙：`DEVCLOUD_WRITEBACK_ALLOW` 精确等于 `1`，且 CI 环境一律拒写；UNC/Windows
+  网络卷目录拒绝写入。写前查权限、取单号级 O_EXCL 锁并在锁内重跑空判据，写只发一次、不重试。
+- 审计落 `output/publish-audit/YYYY-MM.jsonl`（16 键白名单、服务端文本脱敏、北京时间分片）；
+  锁与未确认标记落 `output/publish-locks/`。写超时/结果未知时建 `.uncertain` 阻断再次 `--apply`，
+  按审计里的 `task_id`/`ts`/`conclusion_chars` 人工核对后在研发云页面删除。
+- **既有用法不变**：`fault-review <单号>` 仍等价于 `fault-review review <单号>`；入口改为命令组，
+  `fault-review --help` 现列出 `review` 与 `publish`。`publish` 不进 skill 分发面。
+- 部署文档同步：默认 dry-run、双钥匙、共享卷/网络盘禁用 `--apply`、审计/锁目录、误写与
+  `.uncertain` 处置；发布前自检 `python scripts/check_publish_lock_root.py`（锁目录与仓库根同 `st_dev`）。
+
 ## [0.11.2] - 2026-10-30
 
 ### 质量门禁 — xp-gate 0.32.1 全量核查：无不符合项，Gate 4 的 18 项 warning 登记为技术债

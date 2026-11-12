@@ -191,9 +191,15 @@ def test_gate_8_scans_the_staged_diff_not_the_working_diff() -> None:
 
 
 def _gitleaks_scan_dir(root: Path, tmp_path: Path, extra_files: dict[str, str]) -> set[str]:
-    """把 extra_files 写进 root，用仓库 `.gitleaks.toml` 扫，返回命中的文件名集合。"""
+    """把 extra_files 写进 root，用仓库 `.gitleaks.toml` 扫，返回命中的文件名集合。
+
+    文件名可含子目录：白名单的 `paths` 是**仓库相对路径**锚定，锁它必须把夹具放在
+    同一条相对路径上（平铺到 root 会测不到路径锚定那一半）。
+    """
     for name, body in extra_files.items():
-        (root / name).write_text(body, encoding="utf-8")
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body, encoding="utf-8")
     report = tmp_path / "scan-report.json"
     subprocess.run(
         [
@@ -624,3 +630,63 @@ class TestZhipuRuleNarrowed:
             f"真形态智谱密钥漏检（zhipu-api-key 被收窄过头）：{hits}；"
             "收窄只能收掉**无上下文**的形态，不得连带 api_key 上下文的真密钥一起放行"
         )
+
+
+# ===========================================================================
+# 脱敏夹具白名单（2026-11-13）：`tests/publish/test_audit.py` 的两个合成令牌被
+# generic-api-key 命中（熵 4.25 / 4.42）。白名单必须**窄**——只放行这两个字符形态，
+# 不是整个文件（23632.md 那次实测：只写 paths 会让同路径的真 PAT 也被放行）。
+# ⚠️ 值一律运行时构造：本文件自己也在扫描面内，写字面串等于让门禁文件自己变红。
+# ===========================================================================
+
+
+def _audit_fixture_token() -> str:
+    """`999=` + 15 个顺序小写字母（单号嵌在长令牌里的那条夹具）。"""
+    return "123=" + string.ascii_lowercase[1:16]
+
+
+def _audit_fixture_secret() -> str:
+    """6 组「大写-数字-小写-数字」交替（结论长令牌被服务端回显的那条夹具）。"""
+    uppers = string.ascii_uppercase[:6]
+    lowers = string.ascii_lowercase[1:12:2]
+    return "".join(f"{uppers[i]}{(2 * i + 1) % 10}{lowers[i]}{(2 * i + 2) % 10}" for i in range(6))
+
+
+class TestPublishAuditFixtureAllowlist:
+    FIXTURE_PATH = "tests/publish/test_audit.py"
+
+    @needs_gitleaks
+    def test_synthetic_fixtures_are_allowed(self, tmp_path: Path) -> None:
+        root = tmp_path / "allow"
+        root.mkdir()
+        body = (
+            f'assert sanitize_message("token x={_audit_fixture_token()}", task_id=123)\n'
+            f'secret = "{_audit_fixture_secret()}"\n'
+        )
+        hits = _gitleaks_scan_dir(root, tmp_path, {self.FIXTURE_PATH: body})
+        assert "test_audit.py" not in hits, (
+            f"脱敏合成夹具被判红：{hits}；白名单失效会让 publish 这笔提交永远进不来"
+        )
+
+    @needs_gitleaks
+    def test_real_secret_at_the_same_path_is_still_caught(self, tmp_path: Path) -> None:
+        root = tmp_path / "block"
+        root.mkdir()
+        body = f'API_TOKEN = "ghp_{secrets.token_urlsafe(36)}"\n'
+        hits = _gitleaks_scan_dir(root, tmp_path, {self.FIXTURE_PATH: body})
+        assert "test_audit.py" in hits, (
+            f"同一路径的真形态密钥被放行：{hits}；说明白名单退化成整文件豁免，"
+            "必须与只匹配夹具字符形态的 regex 同时成立"
+        )
+
+    def test_fixture_shapes_match_the_allowlist_regexes(self) -> None:
+        """构造出来的夹具必须真落在白名单正则上——否则上一条绿是"熵不够"的假绿。"""
+        config = GITLEAKS_CONFIG.read_text(encoding="utf-8")
+        block = config.split("Synthetic long-token fixtures")[1]
+        assert """^tests/publish/test_audit\\.py$""" in block, "白名单必须精确锚定该文件路径"
+        patterns = re.findall(r"'''(\^.*?)'''", block.split("regexes = [")[1])
+        assert len(patterns) == 2, f"白名单形态正则应恰有 2 条，实际 {patterns}"
+        for value in (_audit_fixture_token(), _audit_fixture_secret()):
+            assert any(re.match(p, value) for p in patterns), (
+                f"夹具形态与白名单正则不符（长度 {len(value)}）：{patterns}"
+            )
