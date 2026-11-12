@@ -1,10 +1,12 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -505,3 +507,217 @@ class TestPhase4AlignmentEvidence:
         )
         out = result.stdout + result.stderr
         assert "核对脚本缺失" in out, f"实测：{out!r}"
+
+
+# ---------------------------------------------------------------------------
+# --pre-commit 模式：xp-gate 0.37.3 的 Gate 11 调的是这个模式
+#
+# 缺这个模式时本脚本打 Usage 并 exit 1 ⇒ **每一次提交**都被 Gate 11 拦死，与 sprint
+# 状态无关；而 project-first 的模块解析顺序让仓库这份成为实际执行的那份。
+# 判决口径必须与 hooks/lib/sprint-gate-report.sh 对得上：一行扁平 JSON、
+# decision ∈ allow|deny|skip，且只有 allow_reason=checks-passed 才配得上 PASSED。
+# ---------------------------------------------------------------------------
+
+_APPROVED_REVIEW = {"verdict": "APPROVED", "timestamp": "2026-11-03T07:00:00Z"}
+
+
+def _state(phase: int = 4, status: str = "in_progress", days_open: int = 0) -> dict[str, Any]:
+    """一份最小 sprint 状态；`days_open` 决定 started_at 距今多久（超期判据用）。"""
+    started = datetime.now(timezone.utc) - timedelta(days=days_open)
+    return {
+        "phase": phase,
+        "status": status,
+        "started_at": started.isoformat().replace("+00:00", "Z"),
+        "isolation": {"branch": "chore/handoff", "merged": False},
+        "phase_history": [],
+    }
+
+
+def _pre_commit_fixture(
+    tmp_path: Path, state: dict[str, Any] | None, review: dict[str, Any] | None
+) -> tuple[Path, dict[str, str]]:
+    """搭临时仓库并写入状态/评审结论，返回 (repo, env)。
+
+    `None` 表示**不写该文件**："文件缺失"与"内容不对"是两条不同的判决路径，
+    夹具必须能分别构造，否则两条用例测的是同一条分支。
+    """
+    if not _gate_bash():
+        pytest.skip("bash is required for sprint gate tests")
+    env = _clean_git_env()
+    repo, state_dir = _make_gate_repo(tmp_path, False)
+    if state is not None:
+        (state_dir / "sprint-state.json").write_text(
+            json.dumps(state, ensure_ascii=False), encoding="utf-8"
+        )
+    if review is not None:
+        (state_dir / "delphi-reviewed.json").write_text(
+            json.dumps(review, ensure_ascii=False), encoding="utf-8"
+        )
+    _init_fixture_repo(repo, env)
+    return repo, env
+
+
+def _invoke_mode(repo: Path, env: dict[str, str], mode: str) -> subprocess.CompletedProcess[str]:
+    """按指定模式调起门禁（`_invoke_gate` 只跑 --pre-push，保持原样不动）。"""
+    return subprocess.run(
+        [_gate_bash(), str(repo / "githooks" / "sprint-gate.sh"), mode],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        env=env,
+    )
+
+
+def _decision(result: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+    """取最后一行 JSON —— 与钩子 `sed … | tail -1` 的取值口径一致。"""
+    lines = [line for line in result.stdout.splitlines() if line.strip().startswith("{")]
+    assert lines, f"pre-commit 必须给出 JSON decision，实测：{result.stdout + result.stderr!r}"
+    payload: dict[str, Any] = json.loads(lines[-1])
+    return payload
+
+
+class TestPreCommitMode:
+    def test_approved_sprint_is_allowed_with_checks_passed(self, tmp_path: Path) -> None:
+        repo, env = _pre_commit_fixture(tmp_path, _state(), _APPROVED_REVIEW)
+        result = _invoke_mode(repo, env, "--pre-commit")
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        decision = _decision(result)
+        assert decision["decision"] == "allow"
+        # 只有 checks-passed 让钩子记 PASSED；其余 allow 一律读作 SKIP（上游 #584）。
+        assert decision["allow_reason"] == "checks-passed"
+        json_lines = [ln for ln in result.stdout.splitlines() if ln.strip().startswith("{")]
+        assert len(json_lines) == 1, f"判决必须是单行扁平 JSON：{result.stdout!r}"
+
+    def test_missing_delphi_review_denies(self, tmp_path: Path) -> None:
+        repo, env = _pre_commit_fixture(tmp_path, _state(), None)
+        result = _invoke_mode(repo, env, "--pre-commit")
+
+        assert result.returncode != 0, "phase >= 1 却没有评审结论时必须拦"
+        decision = _decision(result)
+        assert decision["decision"] == "deny"
+        assert "delphi" in decision["reason"].lower()
+
+    @pytest.mark.parametrize("verdict", ["REQUEST_CHANGES", "APPROVED_WITH_CONDITIONS", ""])
+    def test_non_approved_verdict_denies(self, tmp_path: Path, verdict: str) -> None:
+        repo, env = _pre_commit_fixture(tmp_path, _state(), {"verdict": verdict})
+        result = _invoke_mode(repo, env, "--pre-commit")
+
+        assert result.returncode != 0
+        assert _decision(result)["decision"] == "deny"
+
+    def test_unparseable_delphi_review_denies(self, tmp_path: Path) -> None:
+        repo, env = _pre_commit_fixture(tmp_path, _state(), _APPROVED_REVIEW)
+        (repo / ".sprint-state" / "delphi-reviewed.json").write_text("{not json", encoding="utf-8")
+        result = _invoke_mode(repo, env, "--pre-commit")
+
+        assert result.returncode != 0
+        assert _decision(result)["decision"] == "deny"
+
+    def test_unparseable_sprint_state_denies_not_skips(self, tmp_path: Path) -> None:
+        """本仓比上游严：上游此处 skip+warning（fail-open），读不懂的状态不得放行。"""
+        repo, env = _pre_commit_fixture(tmp_path, _state(), _APPROVED_REVIEW)
+        (repo / ".sprint-state" / "sprint-state.json").write_text("{not json", encoding="utf-8")
+        result = _invoke_mode(repo, env, "--pre-commit")
+
+        assert result.returncode != 0
+        assert _decision(result)["decision"] == "deny"
+
+    def test_non_boolean_merged_denies_in_pre_commit_too(self, tmp_path: Path) -> None:
+        state = _state()
+        state["isolation"]["merged"] = "true"
+        repo, env = _pre_commit_fixture(tmp_path, state, _APPROVED_REVIEW)
+        result = _invoke_mode(repo, env, "--pre-commit")
+
+        assert result.returncode != 0
+        assert _decision(result)["decision"] == "deny"
+
+    def test_no_state_file_skips(self, tmp_path: Path) -> None:
+        repo, env = _pre_commit_fixture(tmp_path, None, None)
+        result = _invoke_mode(repo, env, "--pre-commit")
+
+        assert result.returncode == 0
+        assert _decision(result)["decision"] == "skip"
+
+    def test_stale_in_progress_sprint_skips(self, tmp_path: Path) -> None:
+        repo, env = _pre_commit_fixture(tmp_path, _state(days_open=30), _APPROVED_REVIEW)
+        result = _invoke_mode(repo, env, "--pre-commit")
+
+        assert result.returncode == 0
+        decision = _decision(result)
+        assert decision["decision"] == "skip"
+        assert "STALE" in decision["reason"]
+
+    def test_stale_threshold_is_configurable(self, tmp_path: Path) -> None:
+        repo, env = _pre_commit_fixture(tmp_path, _state(days_open=3), _APPROVED_REVIEW)
+        env["SPRINT_STALE_DAYS"] = "1"
+        result = _invoke_mode(repo, env, "--pre-commit")
+
+        assert result.returncode == 0
+        assert _decision(result)["decision"] == "skip"
+
+    def test_pre_plan_phase_allows_without_claiming_checks_passed(self, tmp_path: Path) -> None:
+        repo, env = _pre_commit_fixture(tmp_path, _state(phase=0), None)
+        result = _invoke_mode(repo, env, "--pre-commit")
+
+        assert result.returncode == 0
+        decision = _decision(result)
+        assert decision["decision"] == "allow"
+        assert decision["allow_reason"] == "phase-not-reached"
+
+    def test_usage_error_names_both_modes(self, tmp_path: Path) -> None:
+        repo, env = _pre_commit_fixture(tmp_path, _state(), _APPROVED_REVIEW)
+        result = _invoke_mode(repo, env, "--definitely-not-a-mode")
+
+        assert result.returncode != 0
+        assert "--pre-commit" in result.stdout
+        assert "--pre-push" in result.stdout
+
+    def test_missing_python_denies_with_a_recognisable_decision(self, tmp_path: Path) -> None:
+        """缺解释器时若只打人类文本，钩子会记 "no recognisable decision" **并判 PASSED**。"""
+        env_without_python = _env_without_any_python()
+        if env_without_python is None:
+            pytest.skip("这台机器组不出'PATH 上无任何 python'的环境")
+        repo, _env = _pre_commit_fixture(tmp_path, _state(), _APPROVED_REVIEW)
+        result = _invoke_mode(repo, env_without_python, "--pre-commit")
+
+        assert result.returncode != 0
+        decision = _decision(result)
+        assert decision["decision"] == "deny"
+        assert "python" in decision["reason"].lower()
+
+
+class TestStateFileIsReadAsUtf8:
+    """Windows 上 `open()` 默认 cp936：含中文的状态文件会被读成 UnicodeDecodeError，
+    门禁于是报 "invalid JSON" —— 连 --pre-push 都推不出去（实测 0xaa @ position 119）。
+    """
+
+    def test_chinese_state_file_parses_in_both_modes(self, tmp_path: Path) -> None:
+        state = _state()
+        state["task_description"] = "故障复盘结论回写 —— 🔴 只在云端结论为空时写入"
+        repo, env = _pre_commit_fixture(tmp_path, state, _APPROVED_REVIEW)
+        # tests/conftest.py 给子进程默认开 PYTHONUTF8=1，那会把这条缺陷**掩盖掉**
+        # （实测：开着时旧脚本也绿）。真实 git 钩子环境不设它，所以这里显式关掉，
+        # 让子进程按宿主 locale 解码 —— 与门禁实际运行时的条件一致。
+        env["PYTHONUTF8"] = "0"
+
+        pre_commit = _invoke_mode(repo, env, "--pre-commit")
+        assert pre_commit.returncode == 0, pre_commit.stdout + pre_commit.stderr
+        assert _decision(pre_commit)["decision"] == "allow"
+
+        pre_push = _invoke_mode(repo, env, "--pre-push")
+        assert "invalid JSON" not in pre_push.stdout + pre_push.stderr
+        assert pre_push.returncode == 0, pre_push.stdout + pre_push.stderr
+
+    def test_every_state_file_open_declares_encoding(self) -> None:
+        """文本锁：行为判据在 UTF-8 locale 的机器上会假绿（旧代码也过），
+        所以"显式给 encoding"这件事必须另有一条与宿主 locale 无关的判据。
+        """
+        text = (_REPO_ROOT / "githooks" / "sprint-gate.sh").read_text(encoding="utf-8")
+        code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+        calls = re.findall(r"open\([^)]*\)", code)
+        assert calls, "脚本里应当有读状态文件的 open() 调用"
+        bare = [call for call in calls if "encoding=" not in call]
+        assert not bare, f"这些 open() 没声明 encoding，会按宿主 locale 解码：{bare}"
