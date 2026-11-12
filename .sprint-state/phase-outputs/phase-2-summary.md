@@ -1,13 +1,25 @@
-# Phase 2/6 DESIGN Summary
+# Phase 2/6 DESIGN Summary — 故障复盘结论回写 `fault-review publish`
 
-- **CONTEXT.md 快速路径**（已存在，跳过访谈，R1 照执行）。
-- **R1 需求评审**：3 专家（deepseek-v4.1-flash/glm-5.3-flash/hy3）3 轮收敛——Round1 22 gap（3 blocker）→ 修订陈述（D1-D10）→ Round2 剩 4（tech 实证 blocker：契约文件悬空 $ref 属实）→ 修复契约提取脚本（ref 链深度独立计数）+ D3 三级回退/D4 确定性字段/AC-7 加载器断言 → Round3 3/3 APPROVED。
-- **设计文档**：docs/plans/2026-10-12-db-script-evidence-design.md。方案 A（独立辅助阶段 sql_evidence，stage 第八键）胜出（vs 折叠 fetch / 塞 code_change）。
-- **R2 设计评审**：3 专家 3 轮收敛——Round1 17 issue（arch 6/tech 6/feas 5）→ §5 修订（R-1~R-11：回退链锚定已入库契约+main-trunk-list 补入、probe_chain 字段化、三态映射机制、编排位置、锁面 12 项清单、SqlScript 改 pydantic+脱敏边界、DDL 切分器算法、红-绿时序、规则↔枚举对齐、版本/grep/契约门禁）→ Round2 tech/feas APPROVED，arch 剩 1（模板内容节）→ R-5 补第 12 项 → Round3 3/3 APPROVED。
-- **产出**：requirements-reviewed.json（hash 按 Node 公式 stmt+context原始字节+date 校验通过）、specification.yaml（REQ-1~8/AC-1~9）、slices-manifest.json（SLICE-1~8）、delphi-reviewed.json（design mode APPROVED）。
-- **关键决策**：sql_content 不进外发载荷（脱敏）；收窄方向不判定（无基准）；判据6 手动验收不进 CI；#69 fold 进 v0.8.0。
+- **需求事实源**：`.sprint-state/phase-outputs/r1-requirements-input.md`（AC-1~AC-24，sha256 `a49993…73457`）；
+  用户裁定 Q1~Q8 已在 R1 收口。
+- **R1 需求评审**：用户裁定「覆盖放行并继续」，FC-01~06 处置记录进 `delphi-reviewed.json`。
+- **设计文档**：`docs/plans/2026-11-03-publish-review-conclusion-design.md`（42,940 bytes）。
+  方案 A：扩展 `APIClient`（复用令牌/代理/重试/路径前缀），`src/publish/` 分层
+  models/template/artifact/cloud/audit/lock/runner。
+- **R2 设计评审（round 11，external 通道，三席独立模型）**：3/3 APPROVED，consensus 100%。
+  - architecture `local-qwen3.8-flash` → APPROVED 9（0 critical / 1 major）
+  - technical `local-deepseek-v4-flash` → APPROVED 8（0 critical / 1 major）
+  - feasibility `local-qwen3.8-27b` → APPROVED 8（0 critical / 6 major）
+  - 收敛过程（r4~r11）修复的实际缺陷：审计流水线次序（缩短后扫描防泄漏）、1000 码点扫描面
+    与边界串、`parse_error` 语义、锁 `ts` 到秒、`publsh` 提示位置、空结论判空排除固定首行、
+    响应体 8MiB 分块读上限、`isConfirm` 类型/3xx 探测语义、写侧 `connect` 与 `timeout` 分级、
+    锁内重跑命中即跳过、`create_marker` 显式承载、artifact 文件/缓存校验同口径。
+- **产出**：`specification.yaml`（9 REQ / 24 AC / 13 test_plan）、`delphi-reviewed.json`、
+  设计文档、`r2-*-design-r11.json` 三席原始结果。
+- **发布边界**：BUILD 只交付 dry-run；`--apply` 需 §8.1 三项签核（幂等/长度上限/测试单演练）
+  + 用户指定测试单 + 显式授权，CI 永不写入。
 
 status: completed
-outputs: [design doc, specification.yaml, slices-manifest.json, requirements-reviewed.json, delphi-reviewed.json, r1-*/r2-*.json]
-decisions: [方案A 独立辅助阶段；三级回退+probe_chain；sql_content 不外发；判据6 手动；#69 同版]
-next_phase_context: [SLICE-2 红测先行；锁面 12 项是最大回归风险；八键 stage_status 同步涉及 snapshots 基线重生]
+outputs: [docs/plans/2026-11-03-publish-review-conclusion-design.md, .sprint-state/specification.yaml, .sprint-state/phase-outputs/delphi-reviewed.json, .sprint-state/phase-outputs/r2-architecture-design-r11.json, .sprint-state/phase-outputs/r2-technical-design-r11.json, .sprint-state/phase-outputs/r2-feasibility-design-r11.json]
+decisions: [方案A 扩展 APIClient, 双钥匙 + 默认 dry-run, 空判据双源三角色, 审计 16 键单点落盘, 写 connect 不建标记, DELPHI 3/3 APPROVED 达成]
+next_phase_context: [BUILD 仅 dry-run 交付, S1~S8 TDD 切片, 全部 HTTP MockTransport, 真实写入需用户指定测试单与显式授权]

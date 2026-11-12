@@ -1,0 +1,25 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: src/cli/review_entry.py（main/__main__）——被删除的旧注释证实 console script 入口此前指向 `app`，而本 diff 仅将 `python -m` 路径切到 main()；若 pyproject 的 entry point 未同步改为 `src.cli.review_entry:main`，则 `fault-review <单号>` 在 console script 下会绕过 _normalize_argv，D1 向后兼容（本特性的明示约束）失效且退出码/审计行为异常。请确认打包入口已更新，并要求 test_cli_compat 至少有一条用例走 console script（或 subprocess 模拟 console script）而非仅 main() 直调，否则该兼容保证未被测试锁定。",
+    "MC-02: src/publish/cloud.py（_read_failure）——本函数把国内读的 transport_error 归为 http_error；而 AC-14 口径要求令牌探测在连接/超时时仍记 token_invalid（仅 message 用网络文案）。若令牌探测路径复用了 _read_failure（本片不可见，无法直接判假），连接/超时会被错误记为 http_error。请在整文件尺度确认探测路径未复用本函数，或补一条针对『探测阶段连接超时 ⇒ reason=token_invalid + 网络文案』的断言用例。"
+  ],
+  "minor_concerns": [
+    "MN-01: src/cli/review_entry.py（_GROUP_OPTIONS）——集合包含 --install-completion/--show-completion，但 app 声明了 add_completion=False，这两个选项永远不可能出现在 argv[0]，属于死配置；建议删除或加注释说明是防御性冗余，避免读者误以为 completion 可用。",
+    "MN-02: src/cli/review_entry.py（_normalize_argv）——`fault-review -h` 会因 -h 不在 _GROUP_OPTIONS 而被注入成 `review -h`，最终报 review 子命令的 no such option 错误而非组级帮助；与改动前行为（同样是报错）无实质回归，但既然已为 --help 特判，可顺带在测试里锁定 -h 的现行为或显式支持。",
+    "MN-03: src/publish/cloud.py（写侧分类尾部 else 分支）——status<200（1xx 信息响应）落入 HTTP_ERROR 且 uncertain=True 会建 .uncertain 标记；该分支现实中几乎不可达（httpx 不会把 1xx 作为最终响应），保守建标记可接受，但建议在注释或测试中标注这是『结果未知』的兜底语义，防止后续维护者误删。",
+    "MN-04: src/cli/review_entry.py（_typo_hint）——min(matches) 在距离并列时按命令名 alphabetical 决胜（publish 先于 review），行为确定但隐式；建议加一行注释说明 tie-break 规则，避免未来新增命令后提示指向意外变化。"
+  ],
+  "summary": "本片代码质量总体良好：cloud.py 的写侧状态分类与已批准口径逐条吻合（非200 2xx/3xx 建 uncertain 标记、5xx 不建、400/401/403/404 细分 reason 且不建标记、1xx 兜底保守建标记），读侧 _read_failure 对 transport_error / status=None / 非200 / parse_error 的分层清晰，静态方法小而可测。review_entry.py 的 _normalize_argv 把 review 注入首位而非选项后是正确的（避免 --apply 取值被吞），_edit_distance 为标准两行滚动 Levenshtein，边界（空串、tie-break）正确；user_id 不设 Typer required、交由 runner 在命令体校验以保住审计路径，符合 AC-11 口径。唯一阻塞项是 D1 兼容面的入口一致性：被删除的旧注释明确写着『控制台脚本 fault-review 指向 app』，而本 diff 只把 `__main__` 切到 main()，若 pyproject 打包入口仍是 `src.cli.review_entry:app`，则 console script 会绕过 _normalize_argv，`fault-review <单号>` 在双命令 Typer 下将直接报 no such command——且 test_cli_compat 若只走 main()/python -m 路径，测试全绿也无法暴露此回归。需要确认打包入口已改为 :main（或等价包装），并把 console script 路径纳入兼容测试。其余为非阻塞小项。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5.3-flash",
+  "channel": "external",
+  "round": 4,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

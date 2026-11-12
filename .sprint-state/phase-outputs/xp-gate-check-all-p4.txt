@@ -1,0 +1,2311 @@
+━━━ Gate 0: Version Consistency ━━━
+⏭️  SKIPPED (not invokable from the CLI) - Requires git-staged context to compare VERSION with package.json files
+
+━━━ Gate 1: Code Quality ━━━
+⏭️  SKIPPED (not invokable from the CLI) - Requires language detection from changed files and adapter routing
+
+━━━ Gate 5: Tests + Coverage ━━━
+⏭️  SKIPPED (not invokable from the CLI) - Requires language detection and adapter-sourced test execution with coverage reports
+
+━━━ Gate 9: Build Integrity ━━━
+⏭️  SKIPPED (not invokable from the CLI) - Build integrity checks require language detection and build tool context
+
+━━━ Gate 11: Sprint Flow Enforcement ━━━
+⏭️  SKIPPED (not invokable from the CLI) - Requires sprint state (.sprint-state/) and git branch context
+
+━━━ Gate 12: File Hygiene ━━━
+⏭️  SKIPPED (not invokable from the CLI) - File hygiene inspects the staged diff, which only exists inside the hook
+
+━━━ Gate 13: Compiler Strictness ━━━
+⏭️  SKIPPED (not invokable from the CLI) - Compiler strictness needs the changed-file set and a discovered toolchain
+
+━━━ Gate 2: Duplicate Code ━━━
+[1mClone found (yaml)[22m
+ - [1m[32m.pre-commit-config.yaml[39m[22m [45:5 - 51:13] (7 lines, 53 tokens)
+   docs\故障复盘分析系统\QUALITY_故障复盘分析系统.md:yaml [182:5 - 188:13]
+[1mClone found (txt)[22m
+ - [1m[32m.sprint-history\commit-65-crit.txt[39m[22m [1:1 - 16:28] (16 lines, 202 tokens)
+   .sprint-history\commit-65-del.txt [1:1 - 16:28]
+[1mClone found (txt)[22m
+ - [1m[32m.sprint-history\commit-65-crit.txt[39m[22m [16:31 - 34:79] (19 lines, 146 tokens)
+   .sprint-history\commit-65-del.txt [16:31 - 34:79]
+[1mClone found (txt)[22m
+ - [1m[32m.sprint-history\commit-65-crit.txt[39m[22m [41:11 - 2692:57] (2652 lines, 56092 tokens)
+   .sprint-history\commit-65-del.txt [44:11 - 2695:57]
+[1mClone found (txt)[22m
+ - [1m[32m.sprint-history\commit-65-crit.txt[39m[22m [2574:103 - 2589:79] (16 lines, 402 tokens)
+   .sprint-history\full-suite-65.txt [172:74 - 187:79]
+[1mClone found (txt)[22m
+ - [1m[32m.sprint-history\commit-65-crit.txt[39m[22m [2605:1 - 2688:6] (84 lines, 1203 tokens)
+   .sprint-history\full-suite-65.txt [188:1 - 271:6]
+[1mClone found (txt)[22m
+ - [1m[32m.sprint-history\commit-65-crit.txt[39m[22m [2692:74 - 2717:68] (26 lines, 258 tokens)
+   .sprint-history\commit-65-del.txt [2695:74 - 2720:68]
+[1mClone found (txt)[22m
+ - [1m[32m.sprint-history\commit-65-crit.txt[39m[22m [2717:70 - 2727:41] (11 lines, 118 tokens)
+   .sprint-history\commit-65-del.txt [2720:70 - 2730:41]
+[1mClone found (txt)[22m
+ - [1m[32m.sprint-history\commit-65-crit.txt[39m[22m [2727:46 - 2745:54] (19 lines, 187 tokens)
+   .sprint-history\commit-65-del.txt [2730:46 - 2748:54]
+[1mClone found (txt)[22m
+ - [1m[32m.sprint-history\commit-65-crit.txt[39m[22m [2745:61 - 2756:8] (12 lines, 135 tokens)
+   .sprint-history\commit-65-del.txt [2748:61 - 2759:8]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-history\delivery-build-report.json[39m[22m [3:52 - 495:15] (493 lines, 994 tokens)
+   .sprint-history\probe-build.json [3:52 - 495:15]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-history\delivery-build-report.json[39m[22m [1013:3 - 1112:2] (100 lines, 389 tokens)
+   .sprint-history\probe-build.json [495:14 - 594:2]
+[1mClone found (txt)[22m
+ - [1m[32m.sprint-history\scan-65e.txt[39m[22m [1:1 - 180:56] (180 lines, 1868 tokens)
+   .sprint-history\scan-65f.txt [1:1 - 180:56]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-history\scan65.json[39m[22m [2:13 - 28:14] (27 lines, 77 tokens)
+   .sprint-history\scan65.json [1060:13 - 1086:14]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\audit-report.json[39m[22m [1:1 - 16:2] (16 lines, 50 tokens)
+   .sprint-history\sprint-20261014-79\audit-report.json [1:1 - 16:2]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\audit-report.json[39m[22m [1:1 - 16:2] (16 lines, 50 tokens)
+   .sprint-state\audit-report.json [1:1 - 16:2]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\delphi-reviewed.json[39m[22m [1:1 - 37:2] (37 lines, 119 tokens)
+   .sprint-history\sprint-20261014-79\delphi-reviewed.json [1:1 - 37:2]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\delphi-reviewed.json[39m[22m [1:1 - 37:2] (37 lines, 119 tokens)
+   .sprint-state\delphi-reviewed.json [1:1 - 37:2]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\design.md:markdown[39m[22m [1:1 - 161:117] (161 lines, 1812 tokens)
+   .sprint-history\sprint-20261014-79\design.md:markdown [1:1 - 161:117]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\design.md:markdown[39m[22m [1:1 - 161:117] (161 lines, 1812 tokens)
+   .sprint-state\design.md:markdown [1:1 - 161:117]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\design.md:python[39m[22m [55:1 - 66:19] (12 lines, 99 tokens)
+   .sprint-history\sprint-20261014-79\design.md:python [55:1 - 66:19]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\design.md:python[39m[22m [55:1 - 66:19] (12 lines, 99 tokens)
+   .sprint-state\design.md:python [55:1 - 66:19]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\emergent-issues.md:markdown[39m[22m [1:1 - 118:90] (118 lines, 1803 tokens)
+   .sprint-history\sprint-20261014-79\emergent-issues.md:markdown [1:1 - 118:90]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\emergent-issues.md:markdown[39m[22m [1:1 - 118:90] (118 lines, 1803 tokens)
+   .sprint-state\emergent-issues.md:markdown [1:1 - 118:90]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\feedback-log.md:markdown[39m[22m [1:1 - 58:74] (58 lines, 1064 tokens)
+   .sprint-history\sprint-20261014-79\feedback-log.md:markdown [1:1 - 58:74]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\feedback-log.md:markdown[39m[22m [1:1 - 58:74] (58 lines, 1064 tokens)
+   .sprint-state\feedback-log.md:markdown [1:1 - 58:74]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\phase-outputs\phase-2-summary.md:markdown[39m[22m [1:1 - 13:138] (13 lines, 439 tokens)
+   .sprint-history\sprint-20261014-79\phase-outputs\phase-2-summary.md:markdown [1:1 - 13:138]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\phase-outputs\phase-6-summary.md:markdown[39m[22m [1:1 - 30:150] (30 lines, 431 tokens)
+   .sprint-history\sprint-20261014-79\phase-outputs\phase-6-summary.md:markdown [1:1 - 30:150]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\phase-outputs\r1-architecture.json[39m[22m [1:1 - 10:2] (10 lines, 54 tokens)
+   .sprint-history\sprint-20261014-79\phase-outputs\r1-architecture.json [1:1 - 10:2]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\phase-outputs\r1-architecture.json[39m[22m [1:1 - 10:2] (10 lines, 54 tokens)
+   .sprint-state\phase-outputs\r1-architecture.json [1:1 - 10:2]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\phase-outputs\r1-technical.json[39m[22m [1:1 - 10:2] (10 lines, 50 tokens)
+   .sprint-history\sprint-20261014-79\phase-outputs\r1-technical.json [1:1 - 10:2]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\phase-outputs\r1-technical.json[39m[22m [1:1 - 10:2] (10 lines, 50 tokens)
+   .sprint-state\phase-outputs\r1-technical.json [1:1 - 10:2]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\phase-outputs\red-evidence.md:markdown[39m[22m [1:1 - 22:16] (22 lines, 254 tokens)
+   .sprint-history\sprint-20261014-79\phase-outputs\red-evidence.md:markdown [1:1 - 22:16]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\phase-outputs\red-evidence.md:markdown[39m[22m [1:1 - 22:16] (22 lines, 254 tokens)
+   .sprint-state\phase-outputs\red-evidence.md:markdown [1:1 - 22:16]
+[1mClone found (text)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\phase-outputs\red-evidence.md:text[39m[22m [25:1 - 93:80] (66 lines, 1275 tokens)
+   .sprint-history\sprint-20261014-79\phase-outputs\red-evidence.md:text [25:1 - 93:80]
+[1mClone found (text)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\phase-outputs\red-evidence.md:text[39m[22m [25:1 - 93:80] (66 lines, 1275 tokens)
+   .sprint-state\phase-outputs\red-evidence.md:text [25:1 - 93:80]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\phase-outputs\requirements-statement.md:markdown[39m[22m [1:1 - 72:103] (72 lines, 1258 tokens)
+   .sprint-history\sprint-20261014-79\phase-outputs\requirements-statement.md:markdown [1:1 - 72:103]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\phase-outputs\requirements-statement.md:markdown[39m[22m [1:1 - 72:103] (72 lines, 1258 tokens)
+   .sprint-state\phase-outputs\requirements-statement.md:markdown [1:1 - 72:103]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\phase-outputs\retro.md:markdown[39m[22m [1:1 - 22:65] (22 lines, 388 tokens)
+   .sprint-history\sprint-20261014-79\phase-outputs\retro.md:markdown [1:1 - 22:65]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\phase-outputs\slices-manifest.json[39m[22m [1:1 - 115:2] (115 lines, 354 tokens)
+   .sprint-history\sprint-20261014-79\phase-outputs\slices-manifest.json [1:1 - 115:2]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\phase-outputs\slices-manifest.json[39m[22m [1:1 - 115:2] (115 lines, 354 tokens)
+   .sprint-state\phase-outputs\slices-manifest.json [1:1 - 115:2]
+[1mClone found (yaml)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\phase-outputs\specification.yaml[39m[22m [1:1 - 120:89] (120 lines, 1102 tokens)
+   .sprint-history\sprint-20261014-79\phase-outputs\specification.yaml [1:1 - 120:89]
+[1mClone found (yaml)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\phase-outputs\specification.yaml[39m[22m [1:1 - 120:89] (120 lines, 1102 tokens)
+   .sprint-state\phase-outputs\specification.yaml [1:1 - 120:89]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\release-notes-v0.8.0.md:markdown[39m[22m [5:8 - 11:3] (7 lines, 152 tokens)
+   CHANGELOG.md:markdown [4676:18 - 4689:3]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-history\sprint-20261012-67-outputs\sprint-state.json[39m[22m [6:13 - 29:6] (24 lines, 73 tokens)
+   .sprint-history\sprint-state-sprint-20261012-67-2026-10-14T03-54-24.json [6:13 - 29:6]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261014-79\decisions.md:markdown[39m[22m [1:1 - 89:40] (89 lines, 1658 tokens)
+   .sprint-state\decisions.md:markdown [1:1 - 89:40]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261014-79\feedback-log.md:markdown[39m[22m [57:305 - 65:274] (9 lines, 374 tokens)
+   .sprint-state\feedback-log.md:markdown [57:305 - 65:274]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261014-79\phase-outputs\blind-review-report.md:markdown[39m[22m [1:1 - 27:34] (27 lines, 557 tokens)
+   .sprint-state\phase-outputs\blind-review-report.md:markdown [1:1 - 27:34]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261014-79\phase-outputs\design.md:markdown[39m[22m [1:1 - 106:72] (106 lines, 1629 tokens)
+   .sprint-state\phase-outputs\design.md:markdown [1:1 - 106:72]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261014-79\phase-outputs\phase-4-summary.md:markdown[39m[22m [1:1 - 45:115] (45 lines, 1011 tokens)
+   .sprint-state\phase-outputs\phase-4-summary.md:markdown [1:1 - 45:115]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-history\sprint-20261014-79\phase-outputs\phase-5-summary.md:markdown[39m[22m [1:1 - 34:108] (34 lines, 433 tokens)
+   .sprint-state\phase-outputs\phase-5-summary.md:markdown [1:1 - 34:108]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-history\sprint-20261014-79\phase-outputs\requirements-reviewed.json[39m[22m [6:60 - 49:2] (44 lines, 130 tokens)
+   .sprint-history\sprint-20261014-79\requirements-reviewed.json [5:86 - 48:2]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-history\sprint-20261014-79\requirements-reviewed.json[39m[22m [1:1 - 48:2] (48 lines, 146 tokens)
+   .sprint-state\requirements-reviewed.json [1:1 - 48:2]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-history\sprint-20261014-79\sprint-state.json[39m[22m [7:26 - 51:16] (45 lines, 141 tokens)
+   .sprint-history\sprint-state-sprint-20261014-79-2026-11-03T06-55-34.json [7:21 - 51:16]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-history\sprint-20261014-79\sprint-state.json[39m[22m [58:3 - 77:2] (20 lines, 61 tokens)
+   .sprint-history\sprint-state-sprint-20261014-79-2026-11-03T06-55-34.json [60:3 - 79:2]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-history\sprint-20261014-79\verify_batch.py[39m[22m [1:1 - 92:29] (92 lines, 539 tokens)
+   .sprint-state\verify_batch.py [1:1 - 92:29]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state-archive\sprint-20260826-62\phase-outputs\phase-6-summary.md:markdown[39m[22m [1:1 - 60:70] (60 lines, 261 tokens)
+   .sprint-state-archive\sprint-20260902-77\phase-outputs\phase-6-summary.md:markdown [1:1 - 60:70]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-state-archive\sprint-20260826-62\phase-outputs\requirements-reviewed.json[39m[22m [1:1 - 20:2] (20 lines, 129 tokens)
+   .sprint-state-archive\sprint-20260826-62\requirements-reviewed.json [1:1 - 20:2]
+[1mClone found (json)[22m
+ - [1m[32m.sprint-state-archive\sprint-20260902-77\phase-outputs\test-alignment-report.json[39m[22m [1:1 - 41:2] (41 lines, 399 tokens)
+   .sprint-state-archive\sprint-20260902-77\test-alignment-report.json [1:1 - 41:2]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:markdown[39m[22m [1:1 - 24:26] (24 lines, 432 tokens)
+   .sprint-state\phase-outputs\cw-a-f1-tech-t2.md:markdown [1:1 - 24:26]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:markdown[39m[22m [1:1 - 21:3] (21 lines, 388 tokens)
+   .sprint-state\phase-outputs\cw-a-f1.md:markdown [1:1 - 21:3]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:markdown[39m[22m [1:1 - 24:26] (24 lines, 432 tokens)
+   .sprint-state\phase-outputs\cw-a-f2-tech-t1.md:markdown [1:1 - 24:26]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:markdown[39m[22m [1:1 - 24:26] (24 lines, 432 tokens)
+   .sprint-state\phase-outputs\cw-a-f2-tech-t2.md:markdown [1:1 - 24:26]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:markdown[39m[22m [1:1 - 24:4] (24 lines, 426 tokens)
+   .sprint-state\phase-outputs\cw-a-f2-tech-t3.md:markdown [1:1 - 24:4]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:markdown[39m[22m [1:1 - 21:3] (21 lines, 388 tokens)
+   .sprint-state\phase-outputs\cw-a-f2.md:markdown [1:1 - 21:3]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:markdown[39m[22m [5:109 - 15:69] (11 lines, 154 tokens)
+   .sprint-state\phase-outputs\cw-b-input.md:markdown [15:98 - 25:69]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:markdown[39m[22m [15:69 - 21:3] (7 lines, 152 tokens)
+   .sprint-state\phase-outputs\cw-b-input.md:markdown [25:108 - 31:3]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:markdown[39m[22m [145:34 - 283:100] (139 lines, 213 tokens)
+   .sprint-state\phase-outputs\cw-a-f1-tech-t2.md:markdown [24:31 - 321:100]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:markdown[39m[22m [145:34 - 283:100] (139 lines, 213 tokens)
+   .sprint-state\phase-outputs\cw-a-f2-tech-t1.md:markdown [24:34 - 160:100]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:markdown[39m[22m [145:34 - 283:100] (139 lines, 213 tokens)
+   .sprint-state\phase-outputs\cw-a-f2-tech-t2.md:markdown [24:30 - 261:100]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:markdown[39m[22m [275:1 - 283:100] (9 lines, 211 tokens)
+   .sprint-state\phase-outputs\cw-a-f2-tech-t3.md:markdown [196:1 - 204:100]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:python[39m[22m [26:1 - 272:89] (199 lines, 1249 tokens)
+   .sprint-state\phase-outputs\cw-a-f1.md:python [23:1 - 270:89]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:python[39m[22m [26:1 - 87:26] (45 lines, 171 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:python [26:1 - 87:26]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:python[39m[22m [26:1 - 272:89] (199 lines, 1249 tokens)
+   .sprint-state\phase-outputs\cw-a-input.md:python [22:1 - 269:89]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:python[39m[22m [26:1 - 87:26] (45 lines, 171 tokens)
+   .sprint-state\phase-outputs\cw-probe-30k.md:python [26:1 - 87:26]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:python[39m[22m [26:1 - 87:26] (45 lines, 171 tokens)
+   .sprint-state\phase-outputs\cw-probe-5k.md:python [22:1 - 83:26]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:python[39m[22m [26:1 - 143:70] (95 lines, 505 tokens)
+   src\publish\models.py [1:1 - 118:70]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:python[39m[22m [128:5 - 143:57] (16 lines, 125 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:python [125:5 - 140:57]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:python[39m[22m [143:69 - 166:28] (15 lines, 61 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:python [140:57 - 164:28]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:python[39m[22m [147:1 - 272:89] (104 lines, 744 tokens)
+   src\publish\template.py [1:1 - 126:89]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t1.md:python[39m[22m [182:5 - 272:89] (77 lines, 590 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:python [173:5 - 263:89]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t2.md:markdown[39m[22m [24:1 - 321:100] (298 lines, 223 tokens)
+   .sprint-state\phase-outputs\cw-a-f1.md:markdown [273:1 - 570:100]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t2.md:python[39m[22m [26:1 - 310:16] (247 lines, 1724 tokens)
+   .sprint-state\phase-outputs\cw-a-f1.md:python [275:1 - 559:16]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t2.md:python[39m[22m [26:1 - 310:16] (247 lines, 1724 tokens)
+   src\publish\audit.py [1:1 - 285:16]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t2.md:python[39m[22m [39:1 - 74:40] (31 lines, 113 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:python [280:1 - 315:40]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t2.md:python[39m[22m [111:114 - 119:19] (9 lines, 63 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:python [341:104 - 348:29]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t2.md:python[39m[22m [119:75 - 158:29] (30 lines, 247 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:python [348:81 - 386:29]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t2.md:python[39m[22m [172:19 - 278:38] (95 lines, 683 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:python [392:19 - 498:38]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1-tech-t2.md:python[39m[22m [289:5 - 307:11] (19 lines, 107 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:python [504:5 - 522:11]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1.md:python[39m[22m [267:5 - 286:10] (13 lines, 129 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:python [260:5 - 279:10]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1.md:python[39m[22m [267:5 - 275:3] (5 lines, 50 tokens)
+   .sprint-state\phase-outputs\cw-a-input.md:python [266:5 - 274:3]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f1.md:python[39m[22m [270:88 - 559:16] (248 lines, 1725 tokens)
+   .sprint-state\phase-outputs\cw-a-input.md:python [397:5 - 686:16]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t1.md:python[39m[22m [26:1 - 149:6] (102 lines, 628 tokens)
+   .sprint-state\phase-outputs\cw-a-f2.md:python [23:1 - 146:6]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t1.md:python[39m[22m [26:1 - 149:6] (102 lines, 628 tokens)
+   .sprint-state\phase-outputs\cw-a-input.md:python [274:1 - 397:6]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t1.md:python[39m[22m [26:1 - 149:6] (102 lines, 628 tokens)
+   src\publish\artifact.py [1:1 - 124:6]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t1.md:python[39m[22m [116:9 - 135:13] (18 lines, 113 tokens)
+   .sprint-state\phase-outputs\cw-probe-30k.md:python [352:100 - 371:13]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t2.md:python[39m[22m [26:1 - 250:87] (200 lines, 1366 tokens)
+   .sprint-state\phase-outputs\cw-a-f2.md:python [151:1 - 375:87]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t2.md:python[39m[22m [26:1 - 250:87] (200 lines, 1366 tokens)
+   .sprint-state\phase-outputs\cw-a-input.md:python [691:1 - 915:87]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t2.md:python[39m[22m [26:1 - 250:87] (200 lines, 1366 tokens)
+   src\publish\lock.py [1:1 - 225:87]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t2.md:python[39m[22m [34:1 - 49:21] (13 lines, 50 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:python [538:1 - 553:21]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t2.md:python[39m[22m [52:1 - 81:50] (23 lines, 207 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:python [554:1 - 583:50]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t2.md:python[39m[22m [99:29 - 153:30] (51 lines, 313 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:python [591:36 - 645:30]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t2.md:python[39m[22m [156:13 - 177:15] (19 lines, 145 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:python [648:13 - 669:15]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t2.md:python[39m[22m [181:9 - 192:60] (11 lines, 68 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:python [669:9 - 680:60]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t2.md:python[39m[22m [212:5 - 240:39] (27 lines, 233 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:python [693:5 - 721:39]
+[1mClone found (diff)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t3.md:diff[39m[22m [26:1 - 193:57] (161 lines, 1419 tokens)
+   .sprint-state\phase-outputs\cw-a-f2.md:diff [380:1 - 548:57]
+[1mClone found (diff)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t3.md:diff[39m[22m [26:1 - 193:57] (161 lines, 1419 tokens)
+   .sprint-state\phase-outputs\cw-a-input.md:diff [920:1 - 1088:57]
+[1mClone found (diff)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t3.md:diff[39m[22m [27:24 - 37:35] (11 lines, 59 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:diff [732:24 - 742:35]
+[1mClone found (diff)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t3.md:diff[39m[22m [41:19 - 58:2] (17 lines, 162 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:diff [746:19 - 763:2]
+[1mClone found (diff)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t3.md:diff[39m[22m [66:20 - 95:2] (29 lines, 229 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:diff [770:20 - 799:2]
+[1mClone found (diff)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t3.md:diff[39m[22m [99:1 - 164:16] (66 lines, 476 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:diff [800:1 - 865:16]
+[1mClone found (diff)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t3.md:diff[39m[22m [165:1 - 193:57] (26 lines, 316 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:diff [866:1 - 895:57]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2-tech-t3.md:markdown[39m[22m [24:1 - 204:100] (181 lines, 245 tokens)
+   .sprint-state\phase-outputs\cw-a-f2.md:markdown [378:1 - 559:100]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2.md:markdown[39m[22m [21:34 - 551:16] (531 lines, 51 tokens)
+   .sprint-state\phase-outputs\cw-a-input-r3.md:markdown [266:31 - 898:16]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-f2.md:python[39m[22m [136:9 - 151:3] (11 lines, 50 tokens)
+   .sprint-state\phase-outputs\cw-a-input.md:python [387:9 - 402:3]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-input-r3.md:markdown[39m[22m [1:1 - 266:26] (266 lines, 320 tokens)
+   .sprint-state\phase-outputs\cw-probe-30k.md:markdown [1:1 - 266:26]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-input-r3.md:markdown[39m[22m [1:1 - 24:26] (24 lines, 296 tokens)
+   .sprint-state\phase-outputs\cw-probe-lock.md:markdown [1:1 - 24:26]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-input-r3.md:markdown[39m[22m [11:107 - 143:37] (133 lines, 152 tokens)
+   .sprint-state\phase-outputs\cw-probe-5k.md:markdown [8:16 - 139:37]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-input-r3.md:markdown[39m[22m [12:77 - 20:21] (9 lines, 51 tokens)
+   .sprint-state\phase-outputs\cw-a-input.md:markdown [9:128 - 17:21]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-input-r3.md:markdown[39m[22m [143:34 - 898:19] (756 lines, 64 tokens)
+   .sprint-state\phase-outputs\cw-a-input.md:markdown [272:34 - 1091:19]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-input-r3.md:markdown[39m[22m [898:159 - 917:49] (20 lines, 401 tokens)
+   .sprint-state\phase-outputs\cw-probe-30k.md:markdown [644:52 - 663:49]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-input-r3.md:python[39m[22m [65:5 - 268:3] (158 lines, 1048 tokens)
+   .sprint-state\phase-outputs\cw-probe-30k.md:python [65:5 - 268:3]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-input-r3.md:python[39m[22m [65:5 - 140:58] (60 lines, 331 tokens)
+   .sprint-state\phase-outputs\cw-probe-5k.md:python [61:5 - 136:58]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-input-r3.md:python[39m[22m [271:27 - 524:16] (219 lines, 1507 tokens)
+   .sprint-state\phase-outputs\cw-probe-30k.md:python [388:27 - 641:16]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-input-r3.md:python[39m[22m [529:1 - 726:87] (173 lines, 1260 tokens)
+   .sprint-state\phase-outputs\cw-probe-lock.md:python [26:1 - 223:87]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-input.md:markdown[39m[22m [18:1 - 689:3] (672 lines, 60 tokens)
+   .sprint-state\phase-outputs\cw-probe-30k.md:markdown [22:1 - 644:3]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-input.md:python[39m[22m [266:8 - 362:34] (74 lines, 499 tokens)
+   .sprint-state\phase-outputs\cw-probe-30k.md:python [260:8 - 352:100]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-a-input.md:python[39m[22m [388:19 - 413:10] (18 lines, 124 tokens)
+   .sprint-state\phase-outputs\cw-probe-30k.md:python [371:20 - 396:10]
+[1mClone found (diff)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:diff[39m[22m [381:1 - 539:12] (151 lines, 1116 tokens)
+   .sprint-state\phase-outputs\cw-b-tech-t2.md:diff [136:1 - 294:12]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [1:1 - 42:3] (42 lines, 664 tokens)
+   .sprint-state\phase-outputs\cw-b-tech-t1.md:markdown [1:1 - 42:3]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [1:1 - 42:3] (42 lines, 664 tokens)
+   .sprint-state\phase-outputs\cw-b-tech-t2.md:markdown [1:1 - 42:3]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [1:1 - 42:3] (42 lines, 664 tokens)
+   .sprint-state\phase-outputs\cw-b-tech-t3.md:markdown [1:1 - 42:3]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [1:1 - 32:7] (32 lines, 557 tokens)
+   .sprint-state\phase-outputs\cw-c-f1-tech-t1.md:markdown [1:1 - 32:7]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [1:1 - 32:7] (32 lines, 557 tokens)
+   .sprint-state\phase-outputs\cw-c-f1-tech-t2.md:markdown [1:1 - 32:7]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [1:1 - 32:7] (32 lines, 557 tokens)
+   .sprint-state\phase-outputs\cw-c-f1.md:markdown [1:1 - 32:7]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [1:1 - 32:7] (32 lines, 557 tokens)
+   .sprint-state\phase-outputs\cw-c-f2-tech-t1.md:markdown [1:1 - 32:7]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [1:1 - 32:7] (32 lines, 557 tokens)
+   .sprint-state\phase-outputs\cw-c-f2-tech-t2.md:markdown [1:1 - 32:7]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [1:1 - 32:7] (32 lines, 557 tokens)
+   .sprint-state\phase-outputs\cw-c-f2-tech-t3.md:markdown [1:1 - 32:7]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [1:1 - 32:7] (32 lines, 557 tokens)
+   .sprint-state\phase-outputs\cw-c-f2.md:markdown [1:1 - 32:7]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [1:1 - 32:7] (32 lines, 557 tokens)
+   .sprint-state\phase-outputs\cw-c-input.md:markdown [1:1 - 32:7]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [1:1 - 42:34] (42 lines, 674 tokens)
+   .sprint-state\phase-outputs\cw-smoke-12000.md:markdown [1:1 - 42:34]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [1:1 - 379:70] (379 lines, 693 tokens)
+   .sprint-state\phase-outputs\cw-smoke-15000.md:markdown [1:1 - 379:70]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [1:1 - 42:34] (42 lines, 674 tokens)
+   .sprint-state\phase-outputs\cw-smoke-b12000.md:markdown [1:1 - 42:34]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [1:1 - 42:34] (42 lines, 674 tokens)
+   .sprint-state\phase-outputs\cw-smoke-b15000.md:markdown [1:1 - 42:34]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [1:1 - 42:34] (42 lines, 674 tokens)
+   .sprint-state\phase-outputs\cw-smoke-technical.md:markdown [1:1 - 42:34]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [32:144 - 42:3] (11 lines, 85 tokens)
+   .sprint-state\phase-outputs\cw-c-f1-tech-t1.md:markdown [32:154 - 41:3]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [38:81 - 542:2] (505 lines, 68 tokens)
+   .sprint-state\phase-outputs\cw-smoke-15000.md:markdown [38:81 - 380:2]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [542:1 - 629:107] (88 lines, 133 tokens)
+   .sprint-state\phase-outputs\cw-b-tech-t3.md:markdown [45:1 - 132:107]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:markdown[39m[22m [623:1 - 629:107] (7 lines, 123 tokens)
+   .sprint-state\phase-outputs\cw-b-tech-t1.md:markdown [296:1 - 302:107]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:python[39m[22m [44:1 - 290:32] (219 lines, 1559 tokens)
+   .sprint-state\phase-outputs\cw-b-tech-t1.md:python [47:1 - 293:32]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:python[39m[22m [44:1 - 376:10] (300 lines, 2154 tokens)
+   .sprint-state\phase-outputs\cw-smoke-15000.md:python [44:1 - 376:10]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:python[39m[22m [44:1 - 260:14] (191 lines, 1329 tokens)
+   .sprint-state\phase-outputs\cw-smoke-b12000.md:python [44:1 - 260:14]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:python[39m[22m [44:1 - 318:46] (246 lines, 1861 tokens)
+   .sprint-state\phase-outputs\cw-smoke-b15000.md:python [44:1 - 318:46]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:python[39m[22m [44:1 - 103:35] (42 lines, 288 tokens)
+   .sprint-state\phase-outputs\cw-smoke-technical.md:python [44:1 - 103:35]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:python[39m[22m [44:1 - 376:10] (300 lines, 2154 tokens)
+   src\publish\cloud.py [1:1 - 333:10]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:python[39m[22m [291:17 - 376:10] (81 lines, 595 tokens)
+   .sprint-state\phase-outputs\cw-b-tech-t2.md:python [47:17 - 132:10]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:python[39m[22m [544:1 - 620:21] (61 lines, 415 tokens)
+   .sprint-state\phase-outputs\cw-b-tech-t3.md:python [47:1 - 123:21]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-input.md:python[39m[22m [544:1 - 620:21] (61 lines, 415 tokens)
+   scripts\check_publish_lock_root.py [1:1 - 77:21]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-tech-t1.md:markdown[39m[22m [38:28 - 45:40] (8 lines, 98 tokens)
+   .sprint-state\phase-outputs\cw-b-tech-t2.md:markdown [38:28 - 45:40]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-tech-t1.md:markdown[39m[22m [38:28 - 45:14] (8 lines, 89 tokens)
+   .sprint-state\phase-outputs\cw-b-tech-t3.md:markdown [38:28 - 45:14]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-tech-t1.md:markdown[39m[22m [38:28 - 45:26] (8 lines, 93 tokens)
+   .sprint-state\phase-outputs\cw-c-f1-tech-t1.md:markdown [38:28 - 44:26]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-b-tech-t1.md:markdown[39m[22m [45:51 - 302:107] (258 lines, 124 tokens)
+   .sprint-state\phase-outputs\cw-b-tech-t2.md:markdown [134:67 - 303:107]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f1-tech-t1.md:markdown[39m[22m [28:69 - 44:79] (17 lines, 225 tokens)
+   .sprint-state\phase-outputs\cw-c-f1-tech-t2.md:markdown [28:69 - 44:79]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f1-tech-t1.md:markdown[39m[22m [28:69 - 41:3] (14 lines, 169 tokens)
+   .sprint-state\phase-outputs\cw-c-f1.md:markdown [28:69 - 41:3]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f1-tech-t1.md:markdown[39m[22m [28:69 - 44:38] (17 lines, 217 tokens)
+   .sprint-state\phase-outputs\cw-c-f2-tech-t1.md:markdown [28:69 - 44:38]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f1-tech-t1.md:markdown[39m[22m [28:69 - 44:38] (17 lines, 217 tokens)
+   .sprint-state\phase-outputs\cw-c-f2-tech-t2.md:markdown [28:69 - 44:38]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f1-tech-t1.md:markdown[39m[22m [28:69 - 44:38] (17 lines, 217 tokens)
+   .sprint-state\phase-outputs\cw-c-f2-tech-t3.md:markdown [28:69 - 44:38]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f1-tech-t1.md:markdown[39m[22m [28:69 - 41:3] (14 lines, 169 tokens)
+   .sprint-state\phase-outputs\cw-c-f2.md:markdown [28:69 - 41:3]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f1-tech-t1.md:markdown[39m[22m [28:69 - 41:3] (14 lines, 169 tokens)
+   .sprint-state\phase-outputs\cw-c-input.md:markdown [28:69 - 42:3]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f1-tech-t1.md:markdown[39m[22m [44:81 - 307:137] (264 lines, 57 tokens)
+   .sprint-state\phase-outputs\cw-c-f1-tech-t2.md:markdown [44:81 - 294:137]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f1-tech-t1.md:markdown[39m[22m [44:90 - 307:137] (264 lines, 54 tokens)
+   .sprint-state\phase-outputs\cw-c-f1.md:markdown [41:70 - 547:137]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f1-tech-t1.md:python[39m[22m [46:1 - 301:20] (228 lines, 1278 tokens)
+   .sprint-state\phase-outputs\cw-c-f1.md:python [43:1 - 298:20]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f1-tech-t1.md:python[39m[22m [47:1 - 301:20] (227 lines, 1274 tokens)
+   .sprint-state\phase-outputs\cw-c-input.md:python [44:1 - 313:20]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f1-tech-t1.md:python[39m[22m [47:1 - 301:20] (227 lines, 1274 tokens)
+   src\publish\runner.py [1:1 - 270:20]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f1-tech-t2.md:python[39m[22m [46:5 - 288:6] (230 lines, 1235 tokens)
+   .sprint-state\phase-outputs\cw-c-f1.md:python [299:5 - 541:6]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f1.md:python[39m[22m [287:5 - 541:6] (241 lines, 1284 tokens)
+   .sprint-state\phase-outputs\cw-c-input.md:python [301:5 - 562:6]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f1.md:python[39m[22m [287:5 - 541:6] (241 lines, 1284 tokens)
+   src\publish\runner.py [258:5 - 519:6]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f2-tech-t1.md:markdown[39m[22m [44:97 - 223:137] (180 lines, 202 tokens)
+   .sprint-state\phase-outputs\cw-c-f2-tech-t2.md:markdown [44:97 - 201:137]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f2-tech-t1.md:markdown[39m[22m [212:1 - 223:137] (12 lines, 198 tokens)
+   .sprint-state\phase-outputs\cw-c-f2-tech-t3.md:markdown [204:1 - 215:137]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f2-tech-t1.md:python[39m[22m [46:1 - 209:31] (156 lines, 833 tokens)
+   .sprint-state\phase-outputs\cw-c-f2.md:python [43:1 - 206:31]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f2-tech-t1.md:python[39m[22m [46:1 - 209:31] (156 lines, 833 tokens)
+   .sprint-state\phase-outputs\cw-c-input.md:python [565:1 - 732:31]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f2-tech-t1.md:python[39m[22m [70:21 - 80:10] (11 lines, 51 tokens)
+   .sprint-state\phase-outputs\cw-c-f2-tech-t1.md:python [85:85 - 95:10]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f2-tech-t2.md:python[39m[22m [46:9 - 187:14] (134 lines, 759 tokens)
+   .sprint-state\phase-outputs\cw-c-f2.md:python [207:9 - 348:14]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f2-tech-t3.md:markdown[39m[22m [188:106 - 215:137] (28 lines, 319 tokens)
+   .sprint-state\phase-outputs\cw-c-f2.md:markdown [41:86 - 515:137]
+[1mClone found (markdown)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f2-tech-t3.md:markdown[39m[22m [198:1 - 210:107] (13 lines, 265 tokens)
+   .sprint-state\phase-outputs\cw-c-input.md:markdown [1031:1 - 1042:107]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f2-tech-t3.md:python[39m[22m [46:9 - 196:32] (135 lines, 854 tokens)
+   .sprint-state\phase-outputs\cw-c-f2.md:python [349:9 - 496:32]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-f2.md:python[39m[22m [201:8 - 496:32] (275 lines, 1662 tokens)
+   .sprint-state\phase-outputs\cw-c-input.md:python [727:8 - 1028:32]
+[1mClone found (python)[22m
+ - [1m[32m.sprint-state\phase-outputs\cw-c-input.md:python[39m[22m [550:9 - 1028:32] (438 lines, 2495 tokens)
+   src\publish\runner.py [507:9 - 985:32]
+[1mClone found (text)[22m
+ - [1m[32mCHANGELOG.md:text[39m[22m [392:1 - 599:32] (6 lines, 50 tokens)
+   docs\TECH_DEBT_PLAN.md:text [23:1 - 431:32]
+[1mClone found (c)[22m
+ - [1m[32mdata\standards\online-source\docs\106581.md:c[39m[22m [936:9 - 971:19] (22 lines, 53 tokens)
+   data\standards\online-source\docs\106581.md:c [974:9 - 1009:19]
+[1mClone found (c)[22m
+ - [1m[32mdata\standards\online-source\docs\106581.md:c[39m[22m [3333:1 - 3338:8] (6 lines, 70 tokens)
+   data\standards\online-source\docs\106581.md:c [3381:1 - 3385:165]
+[1mClone found (c)[22m
+ - [1m[32mdata\standards\online-source\docs\106581.md:c[39m[22m [3338:53 - 3349:3] (11 lines, 101 tokens)
+   data\standards\online-source\docs\106581.md:c [3386:54 - 3395:3]
+[1mClone found (c)[22m
+ - [1m[32mdata\standards\online-source\docs\106581.md:c[39m[22m [3545:1 - 3550:5] (5 lines, 62 tokens)
+   data\standards\online-source\docs\106581.md:c [3568:1 - 3572:14]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\107411.md:markdown[39m[22m [954:98 - 966:10] (13 lines, 57 tokens)
+   data\standards\online-source\docs\107411.md:markdown [968:96 - 980:10]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\107411.md:markdown[39m[22m [954:98 - 966:10] (13 lines, 57 tokens)
+   data\standards\online-source\docs\107411.md:markdown [982:92 - 994:10]
+[1mClone found (bash)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:bash[39m[22m [4725:1 - 4753:43] (8 lines, 78 tokens)
+   data\standards\online-source\docs\4077.md:bash [3253:1 - 3277:43]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [134:5 - 161:10] (10 lines, 68 tokens)
+   data\standards\online-source\docs\119586.md:java [316:5 - 341:10]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [179:27 - 186:10] (7 lines, 53 tokens)
+   data\standards\online-source\docs\119586.md:java [360:22 - 367:10]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [211:34 - 218:43] (7 lines, 58 tokens)
+   data\standards\online-source\docs\119586.md:java [239:36 - 246:43]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [336:34 - 344:60] (8 lines, 65 tokens)
+   data\standards\online-source\docs\119586.md:java [362:36 - 370:60]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [538:1 - 544:33] (7 lines, 53 tokens)
+   data\standards\online-source\docs\4077.md:java [1243:1 - 1249:33]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [567:1 - 592:6] (11 lines, 74 tokens)
+   data\standards\online-source\docs\4077.md:java [1258:1 - 1275:6]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [592:22 - 624:45] (13 lines, 73 tokens)
+   data\standards\online-source\docs\4077.md:java [1275:27 - 1311:45]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [601:1 - 624:45] (9 lines, 63 tokens)
+   data\standards\online-source\docs\23632.md:java [916:1 - 943:45]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [626:2 - 721:13] (28 lines, 143 tokens)
+   data\standards\online-source\docs\4077.md:java [1326:42 - 1426:14]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [775:21 - 786:27] (11 lines, 60 tokens)
+   data\standards\online-source\docs\119586.md:java [808:28 - 819:27]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [1158:5 - 1226:2] (34 lines, 210 tokens)
+   data\standards\online-source\docs\4077.md:java [1491:5 - 1555:2]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [1330:22 - 1366:13] (14 lines, 61 tokens)
+   data\standards\online-source\docs\4077.md:java [1577:15 - 1616:13]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [1434:1 - 1453:2] (20 lines, 80 tokens)
+   data\standards\online-source\docs\4077.md:java [1616:1 - 1635:2]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [1479:40 - 1489:34] (9 lines, 60 tokens)
+   data\standards\online-source\docs\119586.md:java [1510:40 - 1520:34]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [1490:60 - 1502:2] (13 lines, 71 tokens)
+   data\standards\online-source\docs\119586.md:java [1521:60 - 1533:2]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [1532:5 - 1646:2] (48 lines, 271 tokens)
+   data\standards\online-source\docs\4077.md:java [1634:5 - 1754:2]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [1792:37 - 1803:10] (12 lines, 61 tokens)
+   data\standards\online-source\docs\119586.md:java [1833:40 - 1844:10]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [1848:1 - 2087:32] (81 lines, 423 tokens)
+   data\standards\online-source\docs\4077.md:java [1863:1 - 2082:32]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [2375:42 - 2413:42] (8 lines, 70 tokens)
+   data\standards\online-source\docs\4077.md:java [2257:14 - 2289:42]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [2567:1 - 2578:2] (7 lines, 51 tokens)
+   data\standards\online-source\docs\4077.md:java [2415:1 - 2426:2]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [2980:1 - 3026:2] (29 lines, 199 tokens)
+   data\standards\online-source\docs\4077.md:java [2551:55 - 2596:2]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [3275:22 - 3295:13] (16 lines, 61 tokens)
+   data\standards\online-source\docs\119586.md:java [3333:50 - 3353:13]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [3302:29 - 3312:2] (10 lines, 66 tokens)
+   data\standards\online-source\docs\119586.md:java [3360:32 - 3370:2]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [3768:5 - 3822:74] (22 lines, 127 tokens)
+   data\standards\online-source\docs\4077.md:java [2773:2 - 2823:74]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [3884:34 - 3892:45] (8 lines, 53 tokens)
+   data\standards\online-source\docs\119586.md:java [3905:37 - 3913:45]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [4178:38 - 4186:35] (9 lines, 67 tokens)
+   data\standards\online-source\docs\119586.md:java [4204:39 - 4212:35]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [4224:1 - 4259:2] (12 lines, 101 tokens)
+   data\standards\online-source\docs\4077.md:java [2848:1 - 2946:2]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [4852:1 - 4871:10] (19 lines, 116 tokens)
+   data\standards\online-source\docs\4077.md:java [3376:1 - 3395:10]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:java[39m[22m [4896:1 - 4962:65] (19 lines, 97 tokens)
+   data\standards\online-source\docs\4077.md:java [3420:1 - 3486:65]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [30:64 - 38:3] (9 lines, 54 tokens)
+   data\standards\online-source\docs\4077.md:markdown [1176:75 - 1184:3]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [393:1 - 408:85] (16 lines, 92 tokens)
+   data\standards\online-source\docs\4077.md:markdown [1199:1 - 1214:85]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [633:1 - 641:74] (9 lines, 150 tokens)
+   data\standards\online-source\docs\23632.md:markdown [972:1 - 980:74]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [637:69 - 643:118] (7 lines, 98 tokens)
+   data\standards\online-source\docs\4077.md:markdown [1347:79 - 1353:118]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [1149:1 - 1200:117] (52 lines, 158 tokens)
+   data\standards\online-source\docs\4077.md:markdown [1480:1 - 1534:118]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [1569:39 - 1583:3] (15 lines, 72 tokens)
+   data\standards\online-source\docs\4077.md:markdown [1683:91 - 1697:3]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [1900:12 - 1906:3] (7 lines, 77 tokens)
+   data\standards\online-source\docs\4077.md:markdown [1934:34 - 1940:3]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [2001:279 - 2053:116] (53 lines, 167 tokens)
+   data\standards\online-source\docs\4077.md:markdown [2007:279 - 2060:117]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [3624:1 - 3630:2] (7 lines, 61 tokens)
+   data\standards\online-source\docs\4077.md:markdown [2752:1 - 2757:2]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [3806:27 - 3812:11] (7 lines, 55 tokens)
+   data\standards\online-source\docs\4077.md:markdown [2807:4 - 2813:11]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [3947:1 - 3961:47] (15 lines, 186 tokens)
+   data\standards\online-source\docs\4077.md:markdown [2864:1 - 2878:47]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [3979:1 - 3986:246] (8 lines, 82 tokens)
+   data\standards\online-source\docs\4077.md:markdown [2890:1 - 2896:246]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [4148:1 - 4154:2] (7 lines, 81 tokens)
+   data\standards\online-source\docs\4077.md:markdown [1331:1 - 1337:2]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [4239:228 - 4262:233] (24 lines, 51 tokens)
+   data\standards\online-source\docs\4077.md:markdown [2927:220 - 2949:233]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [4627:1 - 4642:14] (16 lines, 226 tokens)
+   data\standards\online-source\docs\4077.md:markdown [3168:1 - 3183:14]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [4642:168 - 4648:7] (7 lines, 57 tokens)
+   data\standards\online-source\docs\4077.md:markdown [3183:147 - 3188:7]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [4686:168 - 4696:14] (11 lines, 60 tokens)
+   data\standards\online-source\docs\4077.md:markdown [3215:147 - 3225:14]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [4701:168 - 4758:14] (58 lines, 415 tokens)
+   data\standards\online-source\docs\4077.md:markdown [3230:147 - 3281:14]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [4776:168 - 4785:14] (10 lines, 74 tokens)
+   data\standards\online-source\docs\4077.md:markdown [3298:147 - 3306:14]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [4822:168 - 4904:14] (83 lines, 187 tokens)
+   data\standards\online-source\docs\4077.md:markdown [3345:147 - 3427:14]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [4906:168 - 4977:11] (72 lines, 438 tokens)
+   data\standards\online-source\docs\4077.md:markdown [3429:147 - 3502:11]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [4977:1172 - 5002:205] (26 lines, 502 tokens)
+   data\standards\online-source\docs\4077.md:markdown [3502:167 - 3527:206]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markdown[39m[22m [5012:1 - 5018:1186] (7 lines, 175 tokens)
+   data\standards\online-source\docs\4077.md:markdown [3537:1 - 3543:172]
+[1mClone found (markup)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markup[39m[22m [2165:76 - 2183:17] (17 lines, 170 tokens)
+   data\standards\online-source\docs\119586.md:markup [2199:57 - 2217:17]
+[1mClone found (markup)[22m
+ - [1m[32mdata\standards\online-source\docs\119586.md:markup[39m[22m [2170:73 - 2176:6] (6 lines, 54 tokens)
+   data\standards\online-source\docs\119586.md:markup [2178:33 - 2183:2]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\121314.md:markdown[39m[22m [240:345 - 294:68] (55 lines, 110 tokens)
+   data\standards\online-source\docs\121316.md:markdown [147:381 - 209:68]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\121314.md:markdown[39m[22m [428:1 - 443:34] (16 lines, 75 tokens)
+   data\standards\online-source\docs\121316.md:markdown [108:1 - 122:34]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\121314.md:markdown[39m[22m [445:1 - 473:16] (29 lines, 53 tokens)
+   data\standards\online-source\docs\121316.md:markdown [123:1 - 145:16]
+[1mClone found (sql)[22m
+ - [1m[32mdata\standards\online-source\docs\121314.md:sql[39m[22m [248:1 - 296:62] (28 lines, 208 tokens)
+   data\standards\online-source\docs\121316.md:sql [156:1 - 212:62]
+[1mClone found (sql)[22m
+ - [1m[32mdata\standards\online-source\docs\121314.md:sql[39m[22m [382:1 - 455:136] (26 lines, 257 tokens)
+   data\standards\online-source\docs\121316.md:sql [65:1 - 131:136]
+[1mClone found (properties)[22m
+ - [1m[32mdata\standards\online-source\docs\217530.md:properties[39m[22m [172:1 - 183:2] (7 lines, 51 tokens)
+   data\standards\online-source\docs\217530.md:properties [183:1 - 190:2]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\222705.md:java[39m[22m [519:1 - 554:2] (8 lines, 61 tokens)
+   data\standards\online-source\docs\222705.md:java [554:1 - 572:2]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\222705.md:java[39m[22m [618:1 - 643:21] (13 lines, 64 tokens)
+   data\standards\online-source\docs\222705.md:java [648:1 - 674:21]
+[1mClone found (javascript)[22m
+ - [1m[32mdata\standards\online-source\docs\222707.md:javascript[39m[22m [1158:42 - 1212:10] (24 lines, 108 tokens)
+   data\standards\online-source\docs\234140.md:javascript [1635:45 - 1689:10]
+[1mClone found (javascript)[22m
+ - [1m[32mdata\standards\online-source\docs\222707.md:javascript[39m[22m [1158:42 - 1212:10] (24 lines, 108 tokens)
+   data\standards\online-source\docs\261070.md:javascript [1069:43 - 1123:10]
+[1mClone found (javascript)[22m
+ - [1m[32mdata\standards\online-source\docs\222707.md:javascript[39m[22m [1158:42 - 1212:10] (24 lines, 108 tokens)
+   data\standards\online-source\docs\4084.md:javascript [3652:65 - 3708:10]
+[1mClone found (javascript)[22m
+ - [1m[32mdata\standards\online-source\docs\222707.md:javascript[39m[22m [1158:42 - 1212:10] (24 lines, 108 tokens)
+   data\standards\online-source\docs\4084.md:javascript [3771:39 - 3827:10]
+[1mClone found (json)[22m
+ - [1m[32mdata\standards\online-source\docs\222707.md:json[39m[22m [1165:1 - 1258:2] (22 lines, 66 tokens)
+   data\standards\online-source\docs\234140.md:json [1642:1 - 1735:2]
+[1mClone found (json)[22m
+ - [1m[32mdata\standards\online-source\docs\222707.md:json[39m[22m [1168:20 - 1258:2] (19 lines, 54 tokens)
+   data\standards\online-source\docs\4084.md:json [3982:20 - 4091:2]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\222707.md:markdown[39m[22m [23:1 - 37:2] (15 lines, 88 tokens)
+   data\standards\online-source\docs\4083.md:markdown [107:3 - 111:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\222707.md:markdown[39m[22m [245:1 - 261:17] (17 lines, 59 tokens)
+   data\standards\online-source\docs\222707.md:markdown [263:1 - 280:17]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\222707.md:markdown[39m[22m [245:1 - 261:3] (17 lines, 55 tokens)
+   data\standards\online-source\docs\234140.md:markdown [293:1 - 309:3]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\222707.md:markdown[39m[22m [364:1 - 377:2] (14 lines, 52 tokens)
+   data\standards\online-source\docs\4083.md:markdown [1908:3 - 1912:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\222707.md:markdown[39m[22m [827:56 - 847:17] (21 lines, 50 tokens)
+   data\standards\online-source\docs\222707.md:markdown [853:59 - 873:17]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\222707.md:markdown[39m[22m [1033:1 - 1051:113] (19 lines, 165 tokens)
+   data\standards\online-source\docs\234140.md:markdown [99:3 - 117:113]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\222707.md:markdown[39m[22m [1128:1 - 1235:90] (108 lines, 218 tokens)
+   data\standards\online-source\docs\234140.md:markdown [1605:1 - 1712:90]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\222707.md:markdown[39m[22m [1137:1 - 1229:3] (93 lines, 80 tokens)
+   data\standards\online-source\docs\261070.md:markdown [1048:2 - 1140:3]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\222707.md:markdown[39m[22m [1238:149 - 1247:90] (10 lines, 84 tokens)
+   data\standards\online-source\docs\234140.md:markdown [1715:150 - 1724:90]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\222707.md:markdown[39m[22m [1247:149 - 1263:87] (17 lines, 67 tokens)
+   data\standards\online-source\docs\234140.md:markdown [1724:150 - 1740:87]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\222707.md:markdown[39m[22m [1247:149 - 1263:103] (17 lines, 73 tokens)
+   data\standards\online-source\docs\4084.md:markdown [4080:148 - 4096:103]
+[1mClone found (javascript)[22m
+ - [1m[32mdata\standards\online-source\docs\234140.md:javascript[39m[22m [564:1 - 574:2] (5 lines, 114 tokens)
+   data\standards\online-source\docs\234140.md:javascript [1114:1 - 1123:2]
+[1mClone found (javascript)[22m
+ - [1m[32mdata\standards\online-source\docs\234140.md:javascript[39m[22m [637:1 - 644:3] (8 lines, 58 tokens)
+   data\standards\online-source\docs\234140.md:javascript [651:1 - 658:3]
+[1mClone found (javascript)[22m
+ - [1m[32mdata\standards\online-source\docs\234140.md:javascript[39m[22m [964:21 - 979:38] (11 lines, 58 tokens)
+   data\standards\online-source\docs\234140.md:javascript [1000:22 - 1015:38]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\234140.md:markdown[39m[22m [1708:1 - 1720:4] (13 lines, 174 tokens)
+   data\standards\online-source\docs\261070.md:markdown [1142:2 - 1154:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\234140.md:markdown[39m[22m [1720:1 - 1746:2] (27 lines, 190 tokens)
+   data\standards\online-source\docs\261070.md:markdown [1154:2 - 1179:2]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\234140.md:markdown[39m[22m [1761:142 - 1773:77] (13 lines, 85 tokens)
+   data\standards\online-source\docs\261070.md:markdown [1199:137 - 1213:77]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\234140.md:markdown[39m[22m [1777:138 - 1817:8] (41 lines, 294 tokens)
+   data\standards\online-source\docs\261070.md:markdown [1219:137 - 1260:11]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\236284.md:java[39m[22m [63:62 - 68:146] (6 lines, 70 tokens)
+   data\standards\online-source\docs\236284.md:java [105:59 - 110:146]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\236284.md:java[39m[22m [68:147 - 73:8] (6 lines, 74 tokens)
+   data\standards\online-source\docs\236284.md:java [111:1 - 116:8]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\23632.md:java[39m[22m [917:20 - 945:3] (10 lines, 55 tokens)
+   data\standards\online-source\docs\4077.md:java [1285:17 - 1313:3]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\23632.md:java[39m[22m [1378:1 - 1383:7] (6 lines, 79 tokens)
+   data\standards\online-source\docs\23632.md:java [1597:1 - 1601:53]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\23632.md:java[39m[22m [1581:51 - 1591:2] (10 lines, 54 tokens)
+   data\standards\online-source\docs\23632.md:java [1621:55 - 1629:2]
+[1mClone found (text)[22m
+ - [1m[32mdata\standards\online-source\docs\23632.md:text[39m[22m [2315:11 - 2325:7] (2 lines, 77 tokens)
+   data\standards\online-source\docs\23632.md:text [2331:8 - 2331:378]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\239674.md:markdown[39m[22m [444:45 - 449:39] (6 lines, 70 tokens)
+   data\standards\online-source\docs\239674.md:markdown [560:31 - 565:39]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\239674.md:markdown[39m[22m [444:45 - 449:39] (6 lines, 70 tokens)
+   data\standards\online-source\docs\239674.md:markdown [576:28 - 581:39]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\239674.md:markdown[39m[22m [449:49 - 454:94] (6 lines, 105 tokens)
+   data\standards\online-source\docs\239674.md:markdown [516:86 - 521:94]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\239674.md:markdown[39m[22m [449:49 - 454:81] (6 lines, 92 tokens)
+   data\standards\online-source\docs\239674.md:markdown [566:52 - 571:81]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\239674.md:markdown[39m[22m [449:47 - 454:81] (6 lines, 93 tokens)
+   data\standards\online-source\docs\239674.md:markdown [581:47 - 586:81]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\239674.md:markdown[39m[22m [449:47 - 454:55] (6 lines, 67 tokens)
+   data\standards\online-source\docs\239674.md:markdown [641:56 - 646:55]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\239674.md:markdown[39m[22m [464:62 - 472:5] (9 lines, 119 tokens)
+   data\standards\online-source\docs\239674.md:markdown [596:62 - 604:5]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\239674.md:markdown[39m[22m [464:62 - 472:5] (9 lines, 119 tokens)
+   data\standards\online-source\docs\239674.md:markdown [656:71 - 664:5]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\239674.md:markdown[39m[22m [526:28 - 531:2] (6 lines, 88 tokens)
+   data\standards\online-source\docs\239674.md:markdown [543:34 - 548:2]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\239674.md:markdown[39m[22m [531:51 - 537:56] (7 lines, 83 tokens)
+   data\standards\online-source\docs\239674.md:markdown [548:58 - 554:56]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\239674.md:markdown[39m[22m [606:65 - 611:45] (6 lines, 106 tokens)
+   data\standards\online-source\docs\239674.md:markdown [621:65 - 626:45]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\239674.md:markdown[39m[22m [626:53 - 634:4] (9 lines, 157 tokens)
+   data\standards\online-source\docs\239674.md:markdown [671:62 - 679:4]
+[1mClone found (go)[22m
+ - [1m[32mdata\standards\online-source\docs\24257.md:go[39m[22m [474:5 - 498:14] (12 lines, 50 tokens)
+   data\standards\online-source\docs\24257.md:go [506:1 - 528:14]
+[1mClone found (go)[22m
+ - [1m[32mdata\standards\online-source\docs\24257.md:go[39m[22m [664:1 - 671:14] (7 lines, 50 tokens)
+   data\standards\online-source\docs\24257.md:go [700:1 - 707:14]
+[1mClone found (go)[22m
+ - [1m[32mdata\standards\online-source\docs\24257.md:go[39m[22m [737:1 - 746:16] (9 lines, 58 tokens)
+   data\standards\online-source\docs\24257.md:go [779:1 - 788:16]
+[1mClone found (go)[22m
+ - [1m[32mdata\standards\online-source\docs\24257.md:go[39m[22m [1015:1 - 1031:30] (16 lines, 59 tokens)
+   data\standards\online-source\docs\24257.md:go [1051:1 - 1067:30]
+[1mClone found (go)[22m
+ - [1m[32mdata\standards\online-source\docs\24257.md:go[39m[22m [1201:16 - 1211:15] (9 lines, 58 tokens)
+   data\standards\online-source\docs\24257.md:go [1233:22 - 1242:15]
+[1mClone found (go)[22m
+ - [1m[32mdata\standards\online-source\docs\24257.md:go[39m[22m [1374:13 - 1418:35] (19 lines, 59 tokens)
+   data\standards\online-source\docs\24257.md:go [1428:13 - 1456:35]
+[1mClone found (go)[22m
+ - [1m[32mdata\standards\online-source\docs\24257.md:go[39m[22m [1746:1 - 1773:27] (15 lines, 54 tokens)
+   data\standards\online-source\docs\24257.md:go [1782:1 - 1809:27]
+[1mClone found (go)[22m
+ - [1m[32mdata\standards\online-source\docs\24257.md:go[39m[22m [2015:5 - 2029:10] (10 lines, 59 tokens)
+   data\standards\online-source\docs\24257.md:go [2037:5 - 2058:10]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\261445.md:markdown[39m[22m [1:138 - 13:2] (13 lines, 114 tokens)
+   data\standards\online-source\docs\261446.md:markdown [1:138 - 13:2]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4060.md:markdown[39m[22m [61:133 - 67:2] (7 lines, 160 tokens)
+   data\standards\online-source\docs\4063.md:markdown [59:124 - 65:2]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4060.md:markdown[39m[22m [87:49 - 100:29] (14 lines, 53 tokens)
+   data\standards\online-source\docs\4063.md:markdown [69:50 - 81:29]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4060.md:markdown[39m[22m [252:1 - 260:28] (9 lines, 71 tokens)
+   data\standards\online-source\docs\4063.md:markdown [267:1 - 276:28]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4060.md:markdown[39m[22m [446:244 - 456:61] (11 lines, 53 tokens)
+   data\standards\online-source\docs\4063.md:markdown [311:242 - 321:61]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4060.md:markdown[39m[22m [605:100 - 671:16] (67 lines, 891 tokens)
+   data\standards\online-source\docs\4063.md:markdown [696:101 - 762:16]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4060.md:markdown[39m[22m [671:39 - 683:91] (13 lines, 163 tokens)
+   data\standards\online-source\docs\4063.md:markdown [762:39 - 774:91]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4060.md:markdown[39m[22m [683:102 - 706:22] (24 lines, 304 tokens)
+   data\standards\online-source\docs\4063.md:markdown [774:102 - 797:22]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4060.md:markdown[39m[22m [706:40 - 719:16] (14 lines, 170 tokens)
+   data\standards\online-source\docs\4063.md:markdown [797:40 - 810:16]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4061.md:markdown[39m[22m [858:73 - 894:103] (37 lines, 60 tokens)
+   data\standards\online-source\docs\4064.md:markdown [412:51 - 447:103]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4061.md:markdown[39m[22m [1353:1 - 1360:31] (8 lines, 53 tokens)
+   data\standards\online-source\docs\4064.md:markdown [352:1 - 359:32]
+[1mClone found (sql)[22m
+ - [1m[32mdata\standards\online-source\docs\4061.md:sql[39m[22m [1666:2 - 1673:23] (8 lines, 63 tokens)
+   data\standards\online-source\docs\4061.md:sql [1720:2 - 1727:23]
+[1mClone found (sql)[22m
+ - [1m[32mdata\standards\online-source\docs\4062.md:sql[39m[22m [687:41 - 711:5] (7 lines, 50 tokens)
+   data\standards\online-source\docs\4062.md:sql [730:18 - 752:5]
+[1mClone found (text)[22m
+ - [1m[32mdata\standards\online-source\docs\4062.md:text[39m[22m [1284:1 - 1290:5] (4 lines, 78 tokens)
+   data\standards\online-source\docs\4062.md:text [1300:1 - 1306:5]
+[1mClone found (sql)[22m
+ - [1m[32mdata\standards\online-source\docs\4064.md:sql[39m[22m [2124:3 - 2139:16] (16 lines, 79 tokens)
+   data\standards\online-source\docs\4064.md:sql [2164:3 - 2179:16]
+[1mClone found (sql)[22m
+ - [1m[32mdata\standards\online-source\docs\4064.md:sql[39m[22m [2198:1 - 2214:5] (17 lines, 66 tokens)
+   data\standards\online-source\docs\4064.md:sql [2221:1 - 2237:5]
+[1mClone found (sql)[22m
+ - [1m[32mdata\standards\online-source\docs\4064.md:sql[39m[22m [2502:14 - 2520:22] (8 lines, 51 tokens)
+   data\standards\online-source\docs\4064.md:sql [2529:17 - 2545:22]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4068.md:markdown[39m[22m [1320:187 - 1350:6] (31 lines, 77 tokens)
+   data\standards\online-source\docs\4068.md:markdown [1418:83 - 1448:6]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4070.md:cpp[39m[22m [280:8 - 291:54] (12 lines, 80 tokens)
+   data\standards\online-source\docs\4070.md:cpp [618:8 - 630:54]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4070.md:markdown[39m[22m [264:1 - 269:60] (6 lines, 76 tokens)
+   data\standards\online-source\docs\4070.md:markdown [641:1 - 646:60]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4076.md:markdown[39m[22m [90:121 - 96:3] (7 lines, 51 tokens)
+   data\standards\online-source\docs\4076.md:markdown [152:121 - 158:3]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4077.md:markdown[39m[22m [3132:1 - 3140:50] (9 lines, 96 tokens)
+   data\standards\online-source\docs\4081.md:markdown [2363:1 - 2371:50]
+[1mClone found (bash)[22m
+ - [1m[32mdata\standards\online-source\docs\4078.md:bash[39m[22m [303:1 - 321:6] (17 lines, 93 tokens)
+   data\standards\online-source\docs\4078.md:bash [377:1 - 395:6]
+[1mClone found (bash)[22m
+ - [1m[32mdata\standards\online-source\docs\4078.md:bash[39m[22m [312:1 - 321:6] (9 lines, 60 tokens)
+   data\standards\online-source\docs\4078.md:bash [348:1 - 357:6]
+[1mClone found (bash)[22m
+ - [1m[32mdata\standards\online-source\docs\4078.md:bash[39m[22m [324:1 - 339:5] (11 lines, 66 tokens)
+   data\standards\online-source\docs\4078.md:bash [361:1 - 376:5]
+[1mClone found (bash)[22m
+ - [1m[32mdata\standards\online-source\docs\4078.md:bash[39m[22m [324:1 - 332:27] (9 lines, 58 tokens)
+   data\standards\online-source\docs\4078.md:bash [395:1 - 403:27]
+[1mClone found (bash)[22m
+ - [1m[32mdata\standards\online-source\docs\4078.md:bash[39m[22m [422:1 - 432:40] (9 lines, 89 tokens)
+   data\standards\online-source\docs\4078.md:bash [451:1 - 461:40]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4081.md:cpp[39m[22m [1000:1 - 1031:10] (30 lines, 105 tokens)
+   data\standards\online-source\docs\4081.md:cpp [1044:1 - 1075:10]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4081.md:cpp[39m[22m [1103:1 - 1114:6] (12 lines, 64 tokens)
+   data\standards\online-source\docs\4081.md:cpp [1122:1 - 1133:6]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [79:39 - 85:2] (7 lines, 73 tokens)
+   data\standards\online-source\docs\4082.md:cpp [165:35 - 170:2]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [82:7 - 91:2] (5 lines, 64 tokens)
+   data\standards\online-source\docs\4082.md:cpp [167:7 - 189:6]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [281:7 - 288:14] (8 lines, 51 tokens)
+   data\standards\online-source\docs\4082.md:cpp [300:7 - 307:13]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [308:1 - 345:4] (7 lines, 206 tokens)
+   data\standards\online-source\docs\4082.md:cpp [354:1 - 369:4]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [1193:18 - 1206:39] (7 lines, 59 tokens)
+   data\standards\online-source\docs\4082.md:cpp [1306:34 - 1319:40]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [1249:30 - 1266:2] (7 lines, 50 tokens)
+   data\standards\online-source\docs\4082.md:cpp [1289:30 - 1304:2]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [1647:17 - 1669:9] (14 lines, 54 tokens)
+   data\standards\online-source\docs\4082.md:cpp [1669:57 - 1693:9]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [1653:24 - 1675:21] (14 lines, 78 tokens)
+   data\standards\online-source\docs\4082.md:cpp [1699:24 - 1721:21]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [1721:27 - 1749:38] (14 lines, 88 tokens)
+   data\standards\online-source\docs\4082.md:cpp [1755:30 - 1775:38]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [1895:1 - 1911:15] (10 lines, 89 tokens)
+   data\standards\online-source\docs\4082.md:cpp [1925:1 - 1941:15]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [1912:10 - 1933:11] (15 lines, 87 tokens)
+   data\standards\online-source\docs\4082.md:cpp [1942:8 - 1971:11]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [2252:1 - 2257:9] (6 lines, 74 tokens)
+   data\standards\online-source\docs\4082.md:cpp [2269:1 - 2274:9]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [2330:25 - 2356:12] (12 lines, 96 tokens)
+   data\standards\online-source\docs\4082.md:cpp [2359:14 - 2383:12]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [2450:5 - 2484:13] (20 lines, 148 tokens)
+   data\standards\online-source\docs\4082.md:cpp [2489:5 - 2515:13]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [2520:13 - 2542:37] (12 lines, 77 tokens)
+   data\standards\online-source\docs\4082.md:cpp [2547:12 - 2565:37]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [2587:1 - 2595:6] (9 lines, 68 tokens)
+   data\standards\online-source\docs\4082.md:cpp [2604:1 - 2613:6]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [2631:18 - 2642:25] (12 lines, 53 tokens)
+   data\standards\online-source\docs\4082.md:cpp [2677:18 - 2689:17]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [2637:2 - 2644:2] (8 lines, 53 tokens)
+   data\standards\online-source\docs\4082.md:cpp [2727:44 - 2735:2]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [2758:1 - 2777:9] (20 lines, 89 tokens)
+   data\standards\online-source\docs\4082.md:cpp [2805:1 - 2824:9]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [3330:26 - 3352:11] (16 lines, 62 tokens)
+   data\standards\online-source\docs\4082.md:cpp [3356:16 - 3378:11]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [3705:41 - 3724:11] (13 lines, 84 tokens)
+   data\standards\online-source\docs\4082.md:cpp [3738:23 - 3757:11]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [3864:5 - 3879:14] (9 lines, 54 tokens)
+   data\standards\online-source\docs\4082.md:cpp [3885:5 - 3900:14]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [3985:1 - 4001:66] (17 lines, 88 tokens)
+   data\standards\online-source\docs\4082.md:cpp [4027:1 - 4043:66]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [4002:13 - 4019:3] (18 lines, 68 tokens)
+   data\standards\online-source\docs\4082.md:cpp [4048:13 - 4065:3]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [4235:5 - 4257:2] (23 lines, 114 tokens)
+   data\standards\online-source\docs\4082.md:cpp [4335:5 - 4357:2]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [4259:1 - 4268:28] (10 lines, 80 tokens)
+   data\standards\online-source\docs\4082.md:cpp [4360:1 - 4368:82]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [4276:17 - 4288:2] (13 lines, 53 tokens)
+   data\standards\online-source\docs\4082.md:cpp [4303:24 - 4315:2]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [4303:1 - 4324:18] (15 lines, 69 tokens)
+   data\standards\online-source\docs\4082.md:cpp [4378:1 - 4399:18]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [4305:8 - 4325:6] (14 lines, 59 tokens)
+   data\standards\online-source\docs\4082.md:cpp [4380:8 - 4400:2]
+[1mClone found (cpp)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:cpp[39m[22m [4656:9 - 4668:2] (13 lines, 61 tokens)
+   data\standards\online-source\docs\4082.md:cpp [4711:9 - 4723:2]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:markdown[39m[22m [953:232 - 959:43] (7 lines, 186 tokens)
+   data\standards\online-source\docs\4082.md:markdown [1443:148 - 1449:43]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:markdown[39m[22m [961:27 - 967:73] (7 lines, 101 tokens)
+   data\standards\online-source\docs\4082.md:markdown [1451:27 - 1457:73]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4082.md:markdown[39m[22m [1040:531 - 1058:100] (19 lines, 55 tokens)
+   data\standards\online-source\docs\4082.md:markdown [1513:531 - 1531:100]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [25:78 - 32:6] (8 lines, 54 tokens)
+   data\standards\online-source\docs\4083.md:markdown [318:117 - 325:6]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [242:3 - 248:48] (7 lines, 55 tokens)
+   data\standards\online-source\docs\4084.md:markdown [2757:3 - 2763:48]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [249:3 - 257:39] (9 lines, 69 tokens)
+   data\standards\online-source\docs\4084.md:markdown [2764:3 - 2772:39]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [401:159 - 407:16] (7 lines, 61 tokens)
+   data\standards\online-source\docs\4083.md:markdown [1065:269 - 1071:16]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [572:94 - 579:11] (8 lines, 66 tokens)
+   data\standards\online-source\docs\4083.md:markdown [1090:130 - 1097:11]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [726:20 - 732:6] (7 lines, 83 tokens)
+   data\standards\online-source\docs\4083.md:markdown [743:28 - 753:6]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [808:3 - 814:6] (7 lines, 54 tokens)
+   data\standards\online-source\docs\4083.md:markdown [2169:3 - 2175:6]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [958:34 - 980:14] (23 lines, 66 tokens)
+   data\standards\online-source\docs\4083.md:markdown [990:11 - 1012:14]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [1094:3 - 1108:6] (15 lines, 74 tokens)
+   data\standards\online-source\docs\4084.md:markdown [773:3 - 787:6]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [1445:5 - 1451:37] (7 lines, 72 tokens)
+   data\standards\online-source\docs\4084.md:markdown [2242:37 - 2248:35]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [1539:3 - 1566:4] (28 lines, 187 tokens)
+   data\standards\online-source\docs\4084.md:markdown [2368:3 - 2395:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [1570:3 - 1581:6] (12 lines, 75 tokens)
+   data\standards\online-source\docs\4084.md:markdown [2935:3 - 2946:6]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [1689:3 - 1710:6] (22 lines, 76 tokens)
+   data\standards\online-source\docs\4084.md:markdown [2471:3 - 2492:6]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [2367:153 - 2404:4] (38 lines, 154 tokens)
+   data\standards\online-source\docs\4084.md:markdown [2496:198 - 2532:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [2602:31 - 2621:35] (20 lines, 143 tokens)
+   data\standards\online-source\docs\4084.md:markdown [3198:31 - 3215:35]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [2633:3 - 2647:4] (15 lines, 91 tokens)
+   data\standards\online-source\docs\4084.md:markdown [3226:3 - 3239:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [2659:31 - 2664:138] (6 lines, 61 tokens)
+   data\standards\online-source\docs\4084.md:markdown [3252:31 - 3257:138]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [2681:31 - 2687:4] (7 lines, 51 tokens)
+   data\standards\online-source\docs\4084.md:markdown [3275:31 - 3280:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [2714:31 - 2721:2] (8 lines, 102 tokens)
+   data\standards\online-source\docs\4084.md:markdown [3306:31 - 3314:2]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [2721:1 - 2735:16] (15 lines, 96 tokens)
+   data\standards\online-source\docs\4084.md:markdown [3490:1 - 3504:16]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [2908:109 - 2914:5] (7 lines, 51 tokens)
+   data\standards\online-source\docs\4083.md:markdown [2940:26 - 2945:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4083.md:markdown[39m[22m [2974:370 - 2985:77] (12 lines, 99 tokens)
+   data\standards\online-source\docs\4084.md:markdown [4152:366 - 4164:77]
+[1mClone found (javascript)[22m
+ - [1m[32mdata\standards\online-source\docs\4084.md:javascript[39m[22m [3651:1 - 3706:2] (23 lines, 94 tokens)
+   data\standards\online-source\docs\4084.md:javascript [3864:1 - 3919:2]
+[1mClone found (javascript)[22m
+ - [1m[32mdata\standards\online-source\docs\4084.md:javascript[39m[22m [3700:127 - 3763:3] (12 lines, 60 tokens)
+   data\standards\online-source\docs\4084.md:javascript [3819:127 - 3866:3]
+[1mClone found (javascript)[22m
+ - [1m[32mdata\standards\online-source\docs\4084.md:javascript[39m[22m [3761:1 - 3825:2] (26 lines, 105 tokens)
+   data\standards\online-source\docs\4084.md:javascript [3961:1 - 4025:2]
+[1mClone found (javascript)[22m
+ - [1m[32mdata\standards\online-source\docs\4084.md:javascript[39m[22m [3901:1 - 3923:13] (15 lines, 84 tokens)
+   data\standards\online-source\docs\4084.md:javascript [4007:1 - 4029:13]
+[1mClone found (json)[22m
+ - [1m[32mdata\standards\online-source\docs\4084.md:json[39m[22m [3660:1 - 3979:2] (46 lines, 130 tokens)
+   data\standards\online-source\docs\4084.md:json [3779:1 - 4085:2]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4084.md:markdown[39m[22m [346:85 - 352:8] (7 lines, 66 tokens)
+   data\standards\online-source\docs\4084.md:markdown [368:82 - 374:8]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4084.md:markdown[39m[22m [2627:34 - 2636:6] (10 lines, 113 tokens)
+   data\standards\online-source\docs\4084.md:markdown [2638:11 - 2647:6]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4084.md:markdown[39m[22m [3648:52 - 3723:91] (76 lines, 53 tokens)
+   data\standards\online-source\docs\4084.md:markdown [3767:44 - 3842:91]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4084.md:markdown[39m[22m [3869:1 - 3940:25] (72 lines, 61 tokens)
+   data\standards\online-source\docs\4084.md:markdown [3976:1 - 4046:25]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\4342.md:markdown[39m[22m [417:21 - 429:22] (13 lines, 59 tokens)
+   data\standards\online-source\docs\4342.md:markdown [439:26 - 451:22]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\53492.md:java[39m[22m [835:17 - 844:12] (10 lines, 77 tokens)
+   data\standards\online-source\docs\53492.md:java [880:25 - 890:18]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\53492.md:java[39m[22m [2001:18 - 2023:65] (16 lines, 101 tokens)
+   data\standards\online-source\docs\53492.md:java [2036:76 - 2057:65]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\53492.md:java[39m[22m [2016:57 - 2023:52] (8 lines, 59 tokens)
+   data\standards\online-source\docs\53492.md:java [2104:77 - 2111:52]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\53492.md:java[39m[22m [2023:55 - 2032:20] (9 lines, 62 tokens)
+   data\standards\online-source\docs\53492.md:java [2111:61 - 2121:20]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\53492.md:java[39m[22m [2571:16 - 2601:13] (24 lines, 71 tokens)
+   data\standards\online-source\docs\53492.md:java [2614:17 - 2648:13]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\53492.md:java[39m[22m [3262:47 - 3276:55] (14 lines, 61 tokens)
+   data\standards\online-source\docs\53492.md:java [3313:50 - 3327:55]
+[1mClone found (java)[22m
+ - [1m[32mdata\standards\online-source\docs\53492.md:java[39m[22m [3284:47 - 3296:2] (13 lines, 66 tokens)
+   data\standards\online-source\docs\53492.md:java [3336:50 - 3348:2]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\97681.md:markdown[39m[22m [270:1 - 282:3] (13 lines, 88 tokens)
+   data\standards\online-source\docs\97681.md:markdown [411:1 - 423:3]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\97681.md:markdown[39m[22m [290:79 - 306:2] (17 lines, 78 tokens)
+   data\standards\online-source\docs\97681.md:markdown [431:74 - 447:2]
+[1mClone found (markdown)[22m
+ - [1m[32mdata\standards\online-source\docs\97681.md:markdown[39m[22m [451:83 - 458:140] (8 lines, 57 tokens)
+   data\standards\online-source\docs\97681.md:markdown [460:74 - 467:140]
+[1mClone found (http)[22m
+ - [1m[32mdocs\API.md:http[39m[22m [105:1 - 164:20] (16 lines, 64 tokens)
+   docs\API_SERVER_README.md:http [90:1 - 113:20]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\API.md:markdown[39m[22m [27:216 - 63:3] (37 lines, 95 tokens)
+   docs\API_SERVER_README.md:markdown [166:195 - 202:3]
+[1mClone found (text)[22m
+ - [1m[32mdocs\API.md:text[39m[22m [35:1 - 505:50] (16 lines, 130 tokens)
+   docs\API_SERVER_README.md:text [174:1 - 300:50]
+[1mClone found (python)[22m
+ - [1m[32mdocs\plans\2026-03-22-根因分析实现计划.md:python[39m[22m [168:1 - 178:38] (10 lines, 58 tokens)
+   src\analysis\root_cause\prompts.py [31:1 - 41:38]
+[1mClone found (python)[22m
+ - [1m[32mdocs\plans\2026-03-22-根因分析实现计划.md:python[39m[22m [204:1 - 227:4] (24 lines, 69 tokens)
+   src\analysis\root_cause\prompts.py [107:1 - 130:4]
+[1mClone found (python)[22m
+ - [1m[32mdocs\plans\2026-03-22-根因分析实现计划.md:python[39m[22m [267:5 - 276:49] (10 lines, 61 tokens)
+   src\analysis\root_cause\analyzer.py [139:5 - 149:49]
+[1mClone found (python)[22m
+ - [1m[32mdocs\plans\2026-03-22-根因分析实现计划.md:python[39m[22m [276:48 - 287:10] (12 lines, 62 tokens)
+   src\analysis\root_cause\analyzer.py [153:85 - 164:10]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\ACCEPTANCE_故障聚类分析_v2.md:markdown[39m[22m [142:1 - 155:3] (14 lines, 105 tokens)
+   docs\任务名\ACCEPTANCE_故障聚类分析_v4.md:markdown [304:1 - 317:3]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\ACCEPTANCE_故障聚类分析_v2.md:markdown[39m[22m [157:1 - 167:38] (11 lines, 96 tokens)
+   docs\任务名\ACCEPTANCE_故障聚类分析_v4.md:markdown [319:1 - 329:38]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\ACCEPTANCE_故障聚类分析_v4.md:markdown[39m[22m [379:1 - 387:21] (9 lines, 64 tokens)
+   docs\任务名\CONSENSUS_故障聚类分析_v4.md:markdown [348:1 - 356:21]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\ALIGNMENT_故障聚类分析_v3.md:text[39m[22m [107:75 - 112:14] (6 lines, 128 tokens)
+   docs\任务名\ALIGNMENT_故障聚类分析_v3.md:text [115:72 - 120:14]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\ALIGNMENT_故障聚类分析_v3.md:text[39m[22m [107:75 - 112:14] (6 lines, 128 tokens)
+   docs\任务名\ALIGNMENT_故障聚类分析_v3.md:text [141:71 - 146:14]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\ALIGNMENT_故障聚类分析_v3.md:text[39m[22m [155:55 - 191:13] (2 lines, 50 tokens)
+   docs\任务名\ALIGNMENT_故障聚类分析_v4.md:text [200:67 - 206:13]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\ALIGNMENT_故障聚类分析_v3.md:text[39m[22m [275:1 - 288:7] (14 lines, 219 tokens)
+   docs\任务名\DESIGN_故障聚类分析_v2.md:text [79:1 - 92:7]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\ALIGNMENT_故障聚类分析_v3.md:text[39m[22m [313:8 - 321:4] (9 lines, 150 tokens)
+   docs\任务名\DESIGN_故障聚类分析_v2.md:text [108:8 - 116:4]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\ALIGNMENT_故障聚类分析_v3.md:text[39m[22m [330:77 - 344:9] (10 lines, 152 tokens)
+   docs\任务名\DESIGN_故障聚类分析_v2.md:text [118:73 - 132:9]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\ALIGNMENT_故障聚类分析_v3.md:text[39m[22m [344:95 - 354:76] (11 lines, 171 tokens)
+   docs\任务名\DESIGN_故障聚类分析_v2.md:text [132:75 - 142:76]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\ALIGNMENT_故障聚类分析_v3.md:text[39m[22m [349:49 - 355:4] (7 lines, 85 tokens)
+   docs\任务名\DESIGN_故障聚类分析_v2.md:text [137:49 - 143:4]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\ALIGNMENT_故障聚类分析_v4.md:text[39m[22m [227:37 - 232:4] (6 lines, 56 tokens)
+   docs\任务名\ALIGNMENT_故障聚类分析_v4.md:text [250:39 - 255:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\CONSENSUS_故障聚类分析_v2.md:markdown[39m[22m [50:26 - 56:60] (7 lines, 79 tokens)
+   docs\任务名\CONSENSUS_故障聚类分析_v4.md:markdown [102:98 - 108:60]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\CONSENSUS_故障聚类分析_v2.md:markdown[39m[22m [121:1 - 143:34] (23 lines, 101 tokens)
+   docs\任务名\CONSENSUS_故障聚类分析_v4.md:markdown [244:1 - 266:34]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\CONSENSUS_故障聚类分析_v2.md:markdown[39m[22m [189:1 - 202:11] (14 lines, 71 tokens)
+   docs\任务名\CONSENSUS_故障聚类分析_v4.md:markdown [329:1 - 342:11]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\DESIGN_故障聚类分析_v2.md:text[39m[22m [42:79 - 49:4] (3 lines, 116 tokens)
+   docs\任务名\DESIGN_故障聚类分析_v2.md:text [169:43 - 422:4]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\DESIGN_故障聚类分析_v2.md:text[39m[22m [42:79 - 52:145] (6 lines, 232 tokens)
+   docs\任务名\DESIGN_故障聚类分析_v3.md:text [73:79 - 83:145]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\DESIGN_故障聚类分析_v2.md:text[39m[22m [42:79 - 49:4] (3 lines, 116 tokens)
+   docs\任务名\DESIGN_故障聚类分析_v3.md:text [132:52 - 892:4]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\DESIGN_故障聚类分析_v2.md:text[39m[22m [42:79 - 48:196] (2 lines, 114 tokens)
+   docs\任务名\DESIGN_故障聚类分析_v4.md:text [57:91 - 63:196]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\DESIGN_故障聚类分析_v2.md:text[39m[22m [42:79 - 48:46] (2 lines, 64 tokens)
+   docs\任务名\DESIGN_故障聚类分析_v4.md:text [88:55 - 1305:46]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\DESIGN_故障聚类分析_v2.md:text[39m[22m [42:79 - 48:34] (2 lines, 60 tokens)
+   docs\故障复盘分析系统\DESIGN_故障复盘分析系统.md:text [50:91 - 56:34]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\DESIGN_故障聚类分析_v2.md:text[39m[22m [63:62 - 71:199] (9 lines, 193 tokens)
+   docs\任务名\DESIGN_故障聚类分析_v3.md:text [124:62 - 132:199]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\DESIGN_故障聚类分析_v2.md:text[39m[22m [426:83 - 434:49] (9 lines, 195 tokens)
+   docs\任务名\DESIGN_故障聚类分析_v3.md:text [896:80 - 904:49]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\DESIGN_故障聚类分析_v3.md:text[39m[22m [19:74 - 24:42] (6 lines, 80 tokens)
+   docs\任务名\DESIGN_故障聚类分析_v3.md:text [27:73 - 32:42]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\DESIGN_故障聚类分析_v3.md:text[39m[22m [19:74 - 24:42] (6 lines, 80 tokens)
+   docs\任务名\DESIGN_故障聚类分析_v3.md:text [32:69 - 37:42]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\DESIGN_故障聚类分析_v4.md:text[39m[22m [17:108 - 22:14] (6 lines, 124 tokens)
+   docs\任务名\DESIGN_故障聚类分析_v4.md:text [43:110 - 48:14]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\DESIGN_故障聚类分析_v4.md:text[39m[22m [1317:1 - 1323:4] (7 lines, 78 tokens)
+   docs\任务名\DESIGN_故障聚类分析_v4.md:text [1363:1 - 1369:4]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\DESIGN_故障聚类分析_v4.md:text[39m[22m [1323:53 - 1328:28] (6 lines, 56 tokens)
+   docs\任务名\DESIGN_故障聚类分析_v4.md:text [1369:56 - 1374:28]
+[1mClone found (text)[22m
+ - [1m[32mdocs\任务名\DESIGN_故障聚类分析_v4.md:text[39m[22m [1333:48 - 1339:26] (7 lines, 61 tokens)
+   docs\任务名\DESIGN_故障聚类分析_v4.md:text [1374:48 - 1380:26]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v2.md:markdown[39m[22m [114:1 - 132:4] (19 lines, 69 tokens)
+   docs\任务名\TASK_故障聚类分析_v3.md:markdown [397:1 - 415:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v2.md:markdown[39m[22m [136:1 - 161:4] (26 lines, 82 tokens)
+   docs\任务名\TASK_故障聚类分析_v3.md:markdown [419:1 - 444:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v2.md:markdown[39m[22m [136:1 - 161:4] (26 lines, 82 tokens)
+   docs\任务名\TASK_故障聚类分析_v4.md:markdown [575:1 - 600:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v2.md:markdown[39m[22m [193:1 - 217:4] (25 lines, 82 tokens)
+   docs\任务名\TASK_故障聚类分析_v3.md:markdown [476:1 - 500:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v2.md:markdown[39m[22m [193:1 - 217:4] (25 lines, 82 tokens)
+   docs\任务名\TASK_故障聚类分析_v4.md:markdown [632:1 - 656:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v2.md:markdown[39m[22m [282:1 - 306:4] (25 lines, 70 tokens)
+   docs\任务名\TASK_故障聚类分析_v3.md:markdown [569:1 - 593:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v2.md:markdown[39m[22m [282:1 - 306:4] (25 lines, 70 tokens)
+   docs\任务名\TASK_故障聚类分析_v4.md:markdown [726:1 - 750:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v2.md:markdown[39m[22m [310:1 - 333:4] (24 lines, 71 tokens)
+   docs\任务名\TASK_故障聚类分析_v3.md:markdown [597:1 - 620:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v2.md:markdown[39m[22m [310:1 - 333:4] (24 lines, 71 tokens)
+   docs\任务名\TASK_故障聚类分析_v4.md:markdown [754:1 - 777:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v3.md:markdown[39m[22m [41:1 - 79:12] (39 lines, 152 tokens)
+   docs\任务名\TASK_故障聚类分析_v4.md:markdown [133:1 - 171:12]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v3.md:markdown[39m[22m [80:1 - 95:2] (16 lines, 54 tokens)
+   docs\任务名\TASK_故障聚类分析_v4.md:markdown [172:1 - 187:2]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v3.md:markdown[39m[22m [208:1 - 234:4] (27 lines, 96 tokens)
+   docs\任务名\TASK_故障聚类分析_v4.md:markdown [366:1 - 392:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v3.md:markdown[39m[22m [238:1 - 252:2] (15 lines, 52 tokens)
+   docs\任务名\TASK_故障聚类分析_v4.md:markdown [396:1 - 410:2]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v3.md:markdown[39m[22m [270:1 - 295:4] (26 lines, 84 tokens)
+   docs\任务名\TASK_故障聚类分析_v4.md:markdown [426:1 - 451:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v3.md:markdown[39m[22m [299:1 - 323:4] (25 lines, 80 tokens)
+   docs\任务名\TASK_故障聚类分析_v4.md:markdown [455:1 - 479:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v3.md:markdown[39m[22m [356:1 - 372:67] (17 lines, 80 tokens)
+   docs\任务名\TASK_故障聚类分析_v4.md:markdown [512:1 - 528:67]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v3.md:markdown[39m[22m [388:1 - 415:4] (28 lines, 111 tokens)
+   docs\任务名\TASK_故障聚类分析_v4.md:markdown [544:1 - 571:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v3.md:markdown[39m[22m [448:1 - 472:4] (25 lines, 82 tokens)
+   docs\任务名\TASK_故障聚类分析_v4.md:markdown [604:1 - 628:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v3.md:markdown[39m[22m [542:1 - 565:4] (24 lines, 72 tokens)
+   docs\任务名\TASK_故障聚类分析_v4.md:markdown [699:1 - 722:4]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v3.md:markdown[39m[22m [624:1 - 651:19] (28 lines, 87 tokens)
+   docs\任务名\TASK_故障聚类分析_v4.md:markdown [781:1 - 808:19]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v3.md:markdown[39m[22m [695:1 - 703:16] (9 lines, 53 tokens)
+   docs\任务名\TASK_故障聚类分析_v4.md:markdown [861:1 - 869:16]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\任务名\TASK_故障聚类分析_v3.md:markdown[39m[22m [729:12 - 740:2] (12 lines, 73 tokens)
+   docs\任务名\TASK_故障聚类分析_v4.md:markdown [897:12 - 908:2]
+[1mClone found (markdown)[22m
+ - [1m[32mdocs\故障复盘分析系统\ACCEPTANCE_故障复盘分析系统.md:markdown[39m[22m [66:1 - 80:29] (15 lines, 93 tokens)
+   docs\故障复盘分析系统\TODO_故障复盘分析系统.md:markdown [6:1 - 20:29]
+[1mClone found (text)[22m
+ - [1m[32mdocs\故障复盘分析系统\QUALITY_故障复盘分析系统.md:text[39m[22m [8:46 - 18:190] (11 lines, 283 tokens)
+   docs\故障复盘分析系统\TASK_故障复盘分析系统.md:text [49:46 - 59:190]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据代码仓库地址和特性分支名称查询代码分支Commit信息_OpenAPI.json[39m[22m [1:1 - 21:13] (21 lines, 61 tokens)
+   docs\研发云API\根据任务单号查询代码分支Commit信息.json [1:1 - 21:13]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据代码仓库地址和特性分支名称查询代码分支Commit信息_OpenAPI.json[39m[22m [1:1 - 21:13] (21 lines, 61 tokens)
+   docs\研发云API\根据任务单号查询代码变动详细信息.json [1:1 - 21:13]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据代码仓库地址和特性分支名称查询代码分支Commit信息_OpenAPI.json[39m[22m [1:1 - 21:13] (21 lines, 61 tokens)
+   docs\研发云API\根据单号查询代码变动文件_OpenAPI.json [1:1 - 21:13]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据代码仓库地址和特性分支名称查询代码分支Commit信息_OpenAPI.json[39m[22m [39:10 - 76:10] (38 lines, 87 tokens)
+   docs\研发云API\根据任务单号查询代码分支Commit信息.json [44:10 - 81:10]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据代码仓库地址和特性分支名称查询代码分支Commit信息_OpenAPI.json[39m[22m [47:17 - 76:10] (30 lines, 64 tokens)
+   docs\研发云API\根据任务单号查询代码变动详细信息.json [62:17 - 91:10]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据代码仓库地址和特性分支名称查询代码分支Commit信息_OpenAPI.json[39m[22m [47:17 - 76:11] (30 lines, 65 tokens)
+   docs\研发云API\根据单号查询代码变动文件_OpenAPI.json [52:17 - 81:11]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据代码仓库地址和特性分支名称查询代码分支Commit信息_OpenAPI.json[39m[22m [108:5 - 202:2] (95 lines, 273 tokens)
+   docs\研发云API\根据任务单号查询代码分支Commit信息.json [86:5 - 180:2]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据代码仓库地址和特性分支名称查询代码分支Commit信息_OpenAPI.json[39m[22m [113:9 - 147:7] (35 lines, 88 tokens)
+   docs\研发云API\根据任务单号查询代码变动详细信息.json [113:9 - 147:7]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据代码仓库地址和特性分支名称查询代码分支Commit信息_OpenAPI.json[39m[22m [113:9 - 147:7] (35 lines, 88 tokens)
+   docs\研发云API\根据单号查询代码变动文件_OpenAPI.json [97:9 - 131:7]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据代码仓库地址和特性分支名称查询代码分支Commit信息_OpenAPI.json[39m[22m [145:9 - 200:6] (56 lines, 171 tokens)
+   docs\研发云API\根据任务单号查询代码变动详细信息.json [164:9 - 219:6]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据任务单号查询代码分支Commit信息.json[39m[22m [29:63 - 51:26] (23 lines, 62 tokens)
+   docs\研发云API\根据单号查询代码变动文件_OpenAPI.json [29:61 - 51:26]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据任务单号查询代码分支Commit信息.json[39m[22m [29:63 - 50:28] (22 lines, 60 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [11:58 - 32:26]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据任务单号查询代码分支Commit信息.json[39m[22m [59:15 - 85:18] (27 lines, 56 tokens)
+   docs\研发云API\根据任务单号查询代码变动详细信息.json [69:15 - 95:18]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [36:36 - 118:20] (83 lines, 241 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [275:56 - 357:26]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [69:25 - 92:26] (24 lines, 69 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [1301:37 - 1324:38]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [70:40 - 92:26] (23 lines, 66 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [93:40 - 115:26]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [70:40 - 92:27] (23 lines, 67 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [1074:45 - 1096:33]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [70:40 - 92:27] (23 lines, 67 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [1421:56 - 1443:43]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [70:40 - 92:27] (23 lines, 67 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [2177:50 - 2199:37]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [70:40 - 92:27] (23 lines, 67 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [2200:49 - 2222:37]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [70:40 - 92:27] (23 lines, 67 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [2223:47 - 2245:37]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [70:40 - 92:27] (23 lines, 67 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [2246:48 - 2268:37]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [70:40 - 92:27] (23 lines, 67 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [2269:52 - 2291:37]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [75:37 - 92:27] (18 lines, 50 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [1886:49 - 1903:39]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [75:37 - 92:27] (18 lines, 50 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [1958:43 - 1975:33]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [98:37 - 118:21] (21 lines, 53 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [1307:49 - 1327:33]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [113:29 - 193:17] (81 lines, 191 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [355:29 - 435:17]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [137:45 - 160:10] (24 lines, 58 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [162:47 - 185:10]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [245:15 - 435:17] (191 lines, 520 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [470:15 - 660:17]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [245:15 - 263:37] (19 lines, 52 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [694:15 - 712:37]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [352:35 - 435:17] (84 lines, 194 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [2306:35 - 2389:17]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [725:40 - 878:33] (154 lines, 483 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [879:43 - 1032:33]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [1299:41 - 1324:38] (26 lines, 71 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [1878:41 - 1903:38]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [1299:41 - 1324:38] (26 lines, 71 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [1950:35 - 1975:32]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [1330:68 - 1576:33] (247 lines, 694 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [1579:68 - 1825:33]
+[1mClone found (json)[22m
+ - [1m[32mdocs\研发云API\根据单号查询脚本内容_OpenAPI.json[39m[22m [1426:55 - 1577:48] (152 lines, 414 tokens)
+   docs\研发云API\根据单号查询脚本内容_OpenAPI.json [1675:55 - 1826:47]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [729:63 - 739:11] (11 lines, 71 tokens)
+   docs\规范库内容.txt [876:94 - 886:11]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [733:34 - 739:11] (7 lines, 51 tokens)
+   docs\规范库内容.txt [899:36 - 905:11]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [749:27 - 754:33] (6 lines, 52 tokens)
+   docs\规范库内容.txt [898:22 - 903:33]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [777:34 - 783:43] (7 lines, 60 tokens)
+   docs\规范库内容.txt [798:36 - 804:43]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [881:12 - 888:11] (8 lines, 69 tokens)
+   docs\规范库内容.txt [900:12 - 907:11]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [1647:13 - 1657:2] (11 lines, 52 tokens)
+   docs\规范库内容.txt [1669:22 - 1679:2]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [1806:60 - 1819:2] (14 lines, 73 tokens)
+   docs\规范库内容.txt [1832:60 - 1845:2]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [2046:37 - 2054:14] (9 lines, 56 tokens)
+   docs\规范库内容.txt [2083:40 - 2091:14]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [2372:76 - 2388:17] (17 lines, 172 tokens)
+   docs\规范库内容.txt [2401:57 - 2417:17]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [2376:73 - 2381:6] (6 lines, 54 tokens)
+   docs\规范库内容.txt [2383:33 - 2388:2]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [3151:5 - 3162:13] (12 lines, 50 tokens)
+   docs\规范库内容.txt [3196:5 - 3207:13]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [3168:29 - 3177:2] (10 lines, 70 tokens)
+   docs\规范库内容.txt [3213:32 - 3222:2]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [3641:34 - 3647:10] (7 lines, 58 tokens)
+   docs\规范库内容.txt [3657:37 - 3663:10]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [3896:38 - 3904:35] (9 lines, 67 tokens)
+   docs\规范库内容.txt [3915:39 - 3923:35]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [5352:9 - 5367:6] (16 lines, 82 tokens)
+   docs\规范库内容.txt [5388:9 - 5403:6]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [5857:51 - 5868:19] (12 lines, 58 tokens)
+   docs\规范库内容.txt [5879:50 - 5890:11]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [5925:17 - 5934:12] (10 lines, 77 tokens)
+   docs\规范库内容.txt [5967:25 - 5977:18]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [7007:1 - 7019:11] (13 lines, 104 tokens)
+   docs\规范库内容.txt [7036:1 - 7047:11]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [7011:57 - 7018:52] (8 lines, 66 tokens)
+   docs\规范库内容.txt [7092:77 - 7099:52]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [7020:80 - 7029:47] (10 lines, 75 tokens)
+   docs\规范库内容.txt [7103:33 - 7111:47]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [7026:17 - 7033:2] (8 lines, 54 tokens)
+   docs\规范库内容.txt [7066:55 - 7073:2]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [7440:17 - 7457:2] (18 lines, 62 tokens)
+   docs\规范库内容.txt [7483:17 - 7500:2]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [7533:25 - 7548:2] (16 lines, 58 tokens)
+   docs\规范库内容.txt [7573:25 - 7588:2]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [8142:47 - 8155:55] (14 lines, 69 tokens)
+   docs\规范库内容.txt [8190:50 - 8203:55]
+[1mClone found (txt)[22m
+ - [1m[32mdocs\规范库内容.txt[39m[22m [8163:47 - 8175:2] (13 lines, 74 tokens)
+   docs\规范库内容.txt [8212:50 - 8224:2]
+[1mClone found (bash)[22m
+ - [1m[32mgithooks\adapter-common.sh[39m[22m [55:78 - 63:7] (9 lines, 60 tokens)
+   githooks\adapter-common.sh [82:83 - 90:9]
+[1mClone found (bash)[22m
+ - [1m[32mgithooks\adapters\python.sh[39m[22m [79:46 - 102:2] (24 lines, 89 tokens)
+   githooks\adapters\python.sh [115:50 - 138:2]
+[1mClone found (bash)[22m
+ - [1m[32mgithooks\gate-9.sh[39m[22m [48:20 - 57:25] (10 lines, 74 tokens)
+   githooks\gate-9.sh [64:17 - 73:25]
+[1mClone found (json)[22m
+ - [1m[32msample_data\output\progress_900001.json[39m[22m [2:17 - 42:2] (41 lines, 112 tokens)
+   sample_data\output\progress_900002.json [2:17 - 42:2]
+[1mClone found (json)[22m
+ - [1m[32msample_data\output\progress_900001.json[39m[22m [18:5 - 42:2] (25 lines, 66 tokens)
+   sample_data\output\progress_900003.json [18:5 - 42:2]
+[1mClone found (python)[22m
+ - [1m[32mscripts\align_duplicate_conclusions.py[39m[22m [56:28 - 66:51] (11 lines, 72 tokens)
+   scripts\run_delphi_review.py [50:65 - 60:47]
+[1mClone found (python)[22m
+ - [1m[32mscripts\align_duplicate_conclusions.py[39m[22m [57:9 - 66:51] (10 lines, 60 tokens)
+   scripts\rerun_conclusions.py [59:5 - 68:47]
+[1mClone found (python)[22m
+ - [1m[32mscripts\ccn_debt_report.py[39m[22m [60:1 - 71:51] (12 lines, 63 tokens)
+   scripts\verify_ci_locally.py [43:1 - 54:51]
+[1mClone found (python)[22m
+ - [1m[32mscripts\ccn_debt_report.py[39m[22m [60:1 - 71:51] (12 lines, 63 tokens)
+   scripts\verify_smoke_offline.py [31:1 - 42:51]
+[1mClone found (python)[22m
+ - [1m[32mscripts\ccn_debt_report.py[39m[22m [61:1 - 71:51] (11 lines, 61 tokens)
+   scripts\check_delphi_local_models.py [99:1 - 109:51]
+[1mClone found (python)[22m
+ - [1m[32mscripts\ccn_debt_report.py[39m[22m [61:1 - 71:51] (11 lines, 61 tokens)
+   scripts\check_secret_tool_consistency.py [35:1 - 45:51]
+[1mClone found (python)[22m
+ - [1m[32mscripts\ccn_debt_report.py[39m[22m [64:1 - 71:51] (8 lines, 55 tokens)
+   scripts\gen_secrets_baseline.py [37:1 - 44:51]
+[1mClone found (python)[22m
+ - [1m[32mscripts\check_alignment_evidence.py[39m[22m [26:1 - 36:57] (11 lines, 53 tokens)
+   scripts\gen_secrets_baseline.py [32:1 - 42:57]
+[1mClone found (python)[22m
+ - [1m[32mscripts\check_alignment_evidence.py[39m[22m [28:1 - 38:43] (11 lines, 64 tokens)
+   scripts\gen_standards_provenance.py [58:1 - 68:43]
+[1mClone found (python)[22m
+ - [1m[32mscripts\generate_image_evidence.py[39m[22m [87:75 - 94:31] (8 lines, 54 tokens)
+   scripts\reanalyze_with_images.py [242:63 - 249:31]
+[1mClone found (python)[22m
+ - [1m[32mscripts\generate_image_evidence.py[39m[22m [89:29 - 100:50] (12 lines, 78 tokens)
+   scripts\resolve_cos_images.py [178:30 - 189:50]
+[1mClone found (python)[22m
+ - [1m[32mscripts\patch_xp_gate_hooks.py[39m[22m [345:5 - 354:4] (10 lines, 185 tokens)
+   scripts\patch_xp_gate_hooks.py [386:3 - 395:2]
+[1mClone found (python)[22m
+ - [1m[32mscripts\rerun_conclusions.py[39m[22m [62:16 - 71:4] (10 lines, 50 tokens)
+   scripts\run_delphi_review.py [54:16 - 63:4]
+[1mClone found (python)[22m
+ - [1m[32mscripts\rerun_deep_analysis.py[39m[22m [53:1 - 83:4] (31 lines, 167 tokens)
+   scripts\rerun_violations.py [36:88 - 66:4]
+[1mClone found (python)[22m
+ - [1m[32mscripts\rerun_violations.py[39m[22m [67:66 - 81:7] (15 lines, 64 tokens)
+   scripts\run_delphi_review.py [64:45 - 78:7]
+[1mClone found (python)[22m
+ - [1m[32mscripts\rerun_violations.py[39m[22m [106:5 - 116:22] (11 lines, 58 tokens)
+   scripts\run_delphi_review.py [100:5 - 110:22]
+[1mClone found (python)[22m
+ - [1m[32mscripts\run_all_parallel.py[39m[22m [117:5 - 126:58] (10 lines, 85 tokens)
+   scripts\run_sample_parallel.py [49:5 - 58:58]
+[1mClone found (python)[22m
+ - [1m[32mscripts\run_sample_analysis.py[39m[22m [126:5 - 133:56] (8 lines, 60 tokens)
+   scripts\run_sample_parallel.py [48:5 - 55:56]
+[1mClone found (python)[22m
+ - [1m[32mscripts\sync_xp_gate.py[39m[22m [21:1 - 32:57] (12 lines, 53 tokens)
+   scripts\verify_ci_locally.py [41:1 - 52:57]
+[1mClone found (python)[22m
+ - [1m[32msrc\analyzer\handlers\analyze.py[39m[22m [332:38 - 338:28] (7 lines, 51 tokens)
+   src\analyzer\pipeline.py [1871:39 - 1877:28]
+[1mClone found (python)[22m
+ - [1m[32msrc\analyzer\handlers\report.py[39m[22m [81:42 - 93:29] (13 lines, 143 tokens)
+   src\analyzer\pipeline.py [1943:35 - 1955:29]
+[1mClone found (python)[22m
+ - [1m[32msrc\analyzer\handlers\report.py[39m[22m [81:46 - 88:22] (8 lines, 80 tokens)
+   src\report\generator.py [989:53 - 996:22]
+[1mClone found (python)[22m
+ - [1m[32msrc\analyzer\handlers\standards.py[39m[22m [52:9 - 57:9] (6 lines, 54 tokens)
+   src\analyzer\handlers\standards.py [88:9 - 93:9]
+[1mClone found (python)[22m
+ - [1m[32msrc\analyzer\labeling\generator.py[39m[22m [149:5 - 176:8] (28 lines, 171 tokens)
+   src\analyzer\reasoning\generator.py [181:5 - 208:8]
+[1mClone found (python)[22m
+ - [1m[32msrc\api\job_store.py[39m[22m [112:9 - 122:24] (11 lines, 70 tokens)
+   src\cache\manager.py [15:9 - 25:24]
+[1mClone found (python)[22m
+ - [1m[32msrc\api\job_store.py[39m[22m [260:28 - 266:11] (7 lines, 50 tokens)
+   src\api\routes\reviews.py [207:28 - 213:7]
+[1mClone found (python)[22m
+ - [1m[32msrc\api\job_store.py[39m[22m [576:21 - 588:20] (13 lines, 64 tokens)
+   src\api\job_store.py [605:20 - 617:20]
+[1mClone found (python)[22m
+ - [1m[32msrc\api\routes\analyze.py[39m[22m [94:9 - 103:10] (10 lines, 62 tokens)
+   src\api\routes\analyze.py [161:9 - 170:10]
+[1mClone found (python)[22m
+ - [1m[32msrc\feedback\manager.py[39m[22m [107:20 - 124:14] (18 lines, 130 tokens)
+   src\feedback\manager.py [142:17 - 159:18]
+[1mClone found (python)[22m
+ - [1m[32msrc\feedback\manager.py[39m[22m [107:13 - 126:8] (20 lines, 132 tokens)
+   src\feedback\manager.py [187:9 - 204:8]
+[1mClone found (python)[22m
+ - [1m[32msrc\report\generator.py[39m[22m [864:44 - 872:57] (9 lines, 108 tokens)
+   src\report\generator.py [992:38 - 1000:61]
+[1mClone found (python)[22m
+ - [1m[32msrc\report\generator.py[39m[22m [1164:9 - 1176:69] (13 lines, 84 tokens)
+   src\report\generator.py [1231:9 - 1243:69]
+[1mClone found (python)[22m
+ - [1m[32msrc\ui\streamlit_app.py[39m[22m [292:40 - 302:17] (11 lines, 71 tokens)
+   src\ui\streamlit_app.py [393:46 - 403:17]
+[1mClone found (json)[22m
+ - [1m[32mtask_11745664_full_data.json[39m[22m [35:5 - 65:16] (31 lines, 115 tokens)
+   task_11748712_full_data.json [36:7 - 66:18]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_database_model_change_category.py[39m[22m [179:1 - 192:43] (14 lines, 54 tokens)
+   tests\analyzer\test_pipeline_sql_evidence.py [56:1 - 69:43]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_database_model_change_category.py[39m[22m [193:62 - 214:22] (22 lines, 70 tokens)
+   tests\analyzer\test_pipeline_sql_evidence.py [69:42 - 90:22]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_degradation_honesty.py[39m[22m [39:15 - 60:19] (22 lines, 76 tokens)
+   tests\analyzer\test_pipeline_sql_evidence.py [57:12 - 78:15]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_degradation_honesty.py[39m[22m [40:19 - 71:36] (32 lines, 113 tokens)
+   tests\analyzer\test_pipeline_refactored.py [30:21 - 61:32]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_delphi_reviewer.py[39m[22m [175:106 - 181:64] (7 lines, 52 tokens)
+   tests\analyzer\test_delphi_reviewer.py [195:71 - 201:64]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_fetch_handler_cache_io.py[39m[22m [25:80 - 39:44] (15 lines, 106 tokens)
+   tests\analyzer\test_pipeline_cache_io.py [33:1 - 47:44]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_fetch_handler_cache_io.py[39m[22m [42:51 - 55:10] (14 lines, 63 tokens)
+   tests\analyzer\test_pipeline_cache_io.py [50:53 - 63:10]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_fetch_handler_cache_io.py[39m[22m [55:80 - 71:58] (17 lines, 123 tokens)
+   tests\analyzer\test_pipeline_cache_io.py [66:1 - 82:58]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_fetch_handler_cache_io.py[39m[22m [74:51 - 84:98] (11 lines, 74 tokens)
+   tests\analyzer\test_pipeline_cache_io.py [86:53 - 96:98]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_gap_fixes.py[39m[22m [19:1 - 39:12] (21 lines, 98 tokens)
+   tests\analyzer\test_gap_fixes_g14_g18.py [18:1 - 38:12]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_gap_fixes.py[39m[22m [39:5 - 50:38] (12 lines, 84 tokens)
+   tests\analyzer\test_handlers.py [35:5 - 46:38]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_gap_fixes.py[39m[22m [39:5 - 49:12] (11 lines, 72 tokens)
+   tests\test_pipeline.py [96:9 - 106:16]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_gap_fixes.py[39m[22m [51:5 - 59:18] (9 lines, 58 tokens)
+   tests\analyzer\test_gap_fixes_g14_g18.py [46:5 - 54:18]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_gap_fixes.py[39m[22m [72:78 - 79:73] (8 lines, 64 tokens)
+   tests\analyzer\test_gap_fixes.py [107:57 - 114:73]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_gap_fixes.py[39m[22m [92:83 - 99:45] (8 lines, 51 tokens)
+   tests\analyzer\test_gap_fixes.py [119:86 - 126:45]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_gap_fixes.py[39m[22m [104:63 - 126:23] (23 lines, 167 tokens)
+   tests\analyzer\test_gap_fixes_g14_g18.py [296:52 - 318:23]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_gap_fixes.py[39m[22m [114:71 - 124:57] (11 lines, 84 tokens)
+   tests\analyzer\test_gap_fixes_g14_g18.py [277:75 - 287:57]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_gap_fixes.py[39m[22m [201:68 - 233:48] (33 lines, 129 tokens)
+   tests\analyzer\test_gap_fixes.py [356:74 - 387:48]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_gap_fixes.py[39m[22m [243:73 - 254:23] (12 lines, 62 tokens)
+   tests\analyzer\test_gap_fixes_g14_g18.py [63:57 - 74:23]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_image_evidence.py[39m[22m [172:9 - 177:72] (6 lines, 80 tokens)
+   tests\knowledge\test_standards_matcher.py [541:9 - 546:72]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_introduce_diff.py[39m[22m [176:94 - 186:25] (11 lines, 60 tokens)
+   tests\analyzer\test_introduce_diff.py [195:57 - 203:78]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pipeline_delegation.py[39m[22m [525:55 - 532:47] (8 lines, 50 tokens)
+   tests\analyzer\test_pipeline_delegation.py [564:78 - 570:56]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pipeline_duplicate_reuse.py[39m[22m [100:30 - 105:38] (6 lines, 56 tokens)
+   tests\analyzer\test_pipeline_duplicate_reuse.py [124:45 - 129:38]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pipeline_duplicate_reuse.py[39m[22m [100:30 - 105:38] (6 lines, 56 tokens)
+   tests\analyzer\test_pipeline_duplicate_reuse.py [147:9 - 152:38]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pipeline_duplicate_reuse.py[39m[22m [100:30 - 105:38] (6 lines, 56 tokens)
+   tests\analyzer\test_pipeline_duplicate_reuse.py [160:9 - 165:38]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pipeline_duplicate_reuse.py[39m[22m [137:61 - 144:14] (8 lines, 57 tokens)
+   tests\analyzer\test_pipeline_duplicate_reuse.py [148:61 - 155:14]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pipeline_duplicate_reuse.py[39m[22m [137:61 - 144:14] (8 lines, 57 tokens)
+   tests\analyzer\test_pipeline_duplicate_reuse.py [161:61 - 168:14]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pipeline_persist_analysis.py[39m[22m [65:96 - 79:10] (15 lines, 67 tokens)
+   tests\analyzer\test_pipeline_refactored.py [50:13 - 64:10]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pipeline_persist_analysis.py[39m[22m [85:24 - 92:6] (8 lines, 52 tokens)
+   tests\analyzer\test_pipeline_refactored.py [83:26 - 90:10]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pipeline_persist_analysis.py[39m[22m [86:14 - 95:4] (10 lines, 51 tokens)
+   tests\analyzer\test_pipeline_stage_status.py [41:14 - 50:4]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pipeline_refactored.py[39m[22m [82:9 - 89:59] (8 lines, 57 tokens)
+   tests\analyzer\test_pipeline_sql_evidence.py [44:5 - 51:55]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pipeline_refactored.py[39m[22m [309:9 - 319:37] (11 lines, 58 tokens)
+   tests\analyzer\test_pipeline_refactored.py [338:9 - 348:37]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pipeline_sql_evidence.py[39m[22m [43:52 - 51:55] (9 lines, 62 tokens)
+   tests\analyzer\test_pipeline_stage_status.py [38:16 - 46:55]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pipeline_sql_evidence.py[39m[22m [52:44 - 99:61] (48 lines, 173 tokens)
+   tests\analyzer\test_pipeline_stage_status.py [46:54 - 93:61]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pipeline_sql_evidence.py[39m[22m [75:50 - 102:4] (28 lines, 97 tokens)
+   tests\analyzer\test_pipeline_stage_status.py [69:50 - 96:6]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pure_deletion_llm_gate.py[39m[22m [84:9 - 90:57] (7 lines, 56 tokens)
+   tests\analyzer\test_pure_deletion_llm_gate.py [102:9 - 108:57]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pure_deletion_llm_gate.py[39m[22m [84:9 - 92:36] (9 lines, 63 tokens)
+   tests\analyzer\test_pure_deletion_llm_gate.py [124:9 - 132:36]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pure_deletion_llm_gate.py[39m[22m [102:47 - 109:11] (8 lines, 54 tokens)
+   tests\analyzer\test_pure_deletion_llm_gate.py [162:48 - 169:11]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pure_deletion_llm_gate.py[39m[22m [102:47 - 109:11] (8 lines, 54 tokens)
+   tests\analyzer\test_pure_deletion_llm_gate.py [180:47 - 187:11]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pure_deletion_llm_gate.py[39m[22m [123:101 - 130:56] (8 lines, 56 tokens)
+   tests\analyzer\test_pure_deletion_llm_gate.py [141:61 - 148:56]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pure_deletion_llm_gate.py[39m[22m [123:101 - 130:57] (8 lines, 57 tokens)
+   tests\analyzer\test_pure_deletion_llm_gate.py [179:79 - 186:57]
+[1mClone found (python)[22m
+ - [1m[32mtests\analyzer\test_pure_deletion_llm_gate.py[39m[22m [163:33 - 170:56] (8 lines, 56 tokens)
+   tests\analyzer\test_pure_deletion_llm_gate.py [181:33 - 188:56]
+[1mClone found (python)[22m
+ - [1m[32mtests\api\routes\test_analyze.py[39m[22m [241:53 - 248:71] (8 lines, 80 tokens)
+   tests\api\routes\test_analyze.py [298:62 - 307:34]
+[1mClone found (python)[22m
+ - [1m[32mtests\api\routes\test_clusters.py[39m[22m [7:1 - 18:45] (12 lines, 54 tokens)
+   tests\api\routes\test_reports.py [12:1 - 23:45]
+[1mClone found (python)[22m
+ - [1m[32mtests\api\routes\test_feedback.py[39m[22m [88:9 - 98:39] (11 lines, 56 tokens)
+   tests\api\routes\test_feedback.py [131:9 - 141:39]
+[1mClone found (python)[22m
+ - [1m[32mtests\api\routes\test_feedback.py[39m[22m [88:9 - 98:39] (11 lines, 56 tokens)
+   tests\api\routes\test_feedback.py [147:9 - 157:39]
+[1mClone found (python)[22m
+ - [1m[32mtests\api\routes\test_feedback.py[39m[22m [133:13 - 141:43] (9 lines, 50 tokens)
+   tests\api\routes\test_feedback.py [149:13 - 157:43]
+[1mClone found (python)[22m
+ - [1m[32mtests\api\routes\test_reviews.py[39m[22m [78:32 - 99:6] (22 lines, 117 tokens)
+   tests\api\test_server_recovery.py [121:26 - 142:6]
+[1mClone found (python)[22m
+ - [1m[32mtests\api\test_client_raw.py[39m[22m [24:1 - 30:83] (7 lines, 52 tokens)
+   tests\publish\test_cloud.py [41:1 - 47:83]
+[1mClone found (python)[22m
+ - [1m[32mtests\api\test_client_raw.py[39m[22m [97:40 - 106:49] (10 lines, 67 tokens)
+   tests\api\test_client_raw.py [112:48 - 121:49]
+[1mClone found (python)[22m
+ - [1m[32mtests\api\test_client_raw.py[39m[22m [261:20 - 269:68] (9 lines, 50 tokens)
+   tests\publish\test_cloud.py [332:20 - 340:68]
+[1mClone found (python)[22m
+ - [1m[32mtests\api\test_cors.py[39m[22m [16:5 - 22:18] (7 lines, 59 tokens)
+   tests\api\test_server.py [29:5 - 35:18]
+[1mClone found (python)[22m
+ - [1m[32mtests\api\test_gap_fixes.py[39m[22m [32:70 - 51:40] (20 lines, 99 tokens)
+   tests\api\test_gap_fixes.py [68:81 - 87:40]
+[1mClone found (python)[22m
+ - [1m[32mtests\api\test_job_notifier.py[39m[22m [88:42 - 94:61] (7 lines, 69 tokens)
+   tests\api\test_job_notifier.py [106:45 - 112:61]
+[1mClone found (python)[22m
+ - [1m[32mtests\api\test_job_notifier.py[39m[22m [151:47 - 156:58] (6 lines, 57 tokens)
+   tests\api\test_job_notifier.py [181:51 - 186:58]
+[1mClone found (python)[22m
+ - [1m[32mtests\api\test_job_runner.py[39m[22m [310:75 - 318:37] (9 lines, 53 tokens)
+   tests\api\test_job_runner.py [364:88 - 372:37]
+[1mClone found (python)[22m
+ - [1m[32mtests\api\test_job_store.py[39m[22m [346:44 - 351:54] (6 lines, 61 tokens)
+   tests\api\test_job_store.py [356:44 - 361:54]
+[1mClone found (python)[22m
+ - [1m[32mtests\api\test_middleware.py[39m[22m [183:75 - 192:8] (10 lines, 50 tokens)
+   tests\api\test_middleware_weighting.py [119:75 - 127:8]
+[1mClone found (python)[22m
+ - [1m[32mtests\api\test_server_recovery.py[39m[22m [255:53 - 272:15] (18 lines, 70 tokens)
+   tests\api\test_server_recovery.py [283:56 - 300:15]
+[1mClone found (python)[22m
+ - [1m[32mtests\api\test_server_recovery.py[39m[22m [308:46 - 316:27] (9 lines, 65 tokens)
+   tests\api\test_server_recovery.py [322:35 - 330:27]
+[1mClone found (python)[22m
+ - [1m[32mtests\cache\test_manager_task22.py[39m[22m [17:17 - 27:6] (11 lines, 67 tokens)
+   tests\test_cache.py [20:23 - 30:6]
+[1mClone found (python)[22m
+ - [1m[32mtests\cli\test_review_check.py[39m[22m [112:5 - 122:37] (11 lines, 70 tokens)
+   tests\cli\test_review_check.py [127:5 - 137:37]
+[1mClone found (python)[22m
+ - [1m[32mtests\cli\test_review_check.py[39m[22m [216:46 - 224:22] (9 lines, 83 tokens)
+   tests\cli\test_review_check.py [229:52 - 237:22]
+[1mClone found (python)[22m
+ - [1m[32mtests\clustering\test_analyzer_extended.py[39m[22m [176:40 - 190:36] (15 lines, 62 tokens)
+   tests\clustering\test_analyzer_extended.py [195:36 - 209:36]
+[1mClone found (python)[22m
+ - [1m[32mtests\e2e\api\test_user_workflows.py[39m[22m [85:27 - 116:23] (32 lines, 105 tokens)
+   tests\e2e\cli\test_cli_workflow.py [88:41 - 119:23]
+[1mClone found (python)[22m
+ - [1m[32mtests\e2e\api\test_user_workflows.py[39m[22m [85:27 - 116:23] (32 lines, 105 tokens)
+   tests\e2e\cli\test_user_workflows.py [124:35 - 155:23]
+[1mClone found (python)[22m
+ - [1m[32mtests\e2e\api\test_user_workflows.py[39m[22m [87:5 - 108:11] (22 lines, 61 tokens)
+   tests\feedback\test_recurrence_command.py [53:5 - 74:11]
+[1mClone found (python)[22m
+ - [1m[32mtests\e2e\api\test_user_workflows.py[39m[22m [87:5 - 108:11] (22 lines, 61 tokens)
+   tests\feedback\test_recurrence_command.py [155:9 - 176:11]
+[1mClone found (python)[22m
+ - [1m[32mtests\e2e\api\test_user_workflows.py[39m[22m [87:5 - 108:11] (22 lines, 61 tokens)
+   tests\feedback\test_recurrence_command.py [209:9 - 230:11]
+[1mClone found (python)[22m
+ - [1m[32mtests\e2e\api\test_user_workflows.py[39m[22m [87:5 - 108:11] (22 lines, 61 tokens)
+   tests\feedback\test_recurrence_command.py [248:9 - 269:11]
+[1mClone found (python)[22m
+ - [1m[32mtests\e2e\api\test_user_workflows.py[39m[22m [93:3 - 116:11] (24 lines, 63 tokens)
+   tests\e2e\pipeline\test_business_rules.py [46:3 - 69:11]
+[1mClone found (python)[22m
+ - [1m[32mtests\e2e\pipeline\test_business_rules.py[39m[22m [34:1 - 69:38] (36 lines, 138 tokens)
+   tests\e2e\pipeline\test_full_pipeline_real.py [24:1 - 59:38]
+[1mClone found (python)[22m
+ - [1m[32mtests\e2e\pipeline\test_business_rules.py[39m[22m [69:37 - 80:18] (12 lines, 67 tokens)
+   tests\e2e\pipeline\test_full_pipeline_real.py [90:5 - 101:18]
+[1mClone found (python)[22m
+ - [1m[32mtests\e2e\pipeline\test_business_rules.py[39m[22m [261:65 - 271:50] (11 lines, 51 tokens)
+   tests\e2e\pipeline\test_business_rules.py [317:63 - 327:50]
+[1mClone found (python)[22m
+ - [1m[32mtests\e2e\pipeline\test_business_rules.py[39m[22m [416:69 - 433:38] (18 lines, 62 tokens)
+   tests\e2e\pipeline\test_business_rules.py [462:77 - 479:38]
+[1mClone found (python)[22m
+ - [1m[32mtests\e2e\pipeline\test_business_rules.py[39m[22m [416:69 - 433:38] (18 lines, 62 tokens)
+   tests\e2e\pipeline\test_business_rules.py [516:65 - 533:38]
+[1mClone found (python)[22m
+ - [1m[32mtests\e2e\pipeline\test_business_rules.py[39m[22m [416:69 - 433:38] (18 lines, 62 tokens)
+   tests\e2e\pipeline\test_business_rules.py [553:63 - 570:38]
+[1mClone found (python)[22m
+ - [1m[32mtests\e2e\pipeline\test_business_rules.py[39m[22m [467:17 - 480:27] (14 lines, 52 tokens)
+   tests\e2e\pipeline\test_business_rules.py [521:17 - 534:27]
+[1mClone found (python)[22m
+ - [1m[32mtests\e2e\pipeline\test_business_rules.py[39m[22m [467:17 - 480:49] (14 lines, 56 tokens)
+   tests\e2e\pipeline\test_business_rules.py [558:17 - 571:49]
+[1mClone found (python)[22m
+ - [1m[32mtests\e2e\test_smoke.py[39m[22m [106:31 - 137:27] (32 lines, 107 tokens)
+   tests\e2e\test_smoke.py [181:31 - 212:27]
+[1mClone found (python)[22m
+ - [1m[32mtests\e2e\ui\test_streamlit.py[39m[22m [119:40 - 127:15] (9 lines, 64 tokens)
+   tests\e2e\ui\test_streamlit.py [146:40 - 153:15]
+[1mClone found (python)[22m
+ - [1m[32mtests\e2e\ui\test_streamlit.py[39m[22m [119:40 - 127:15] (9 lines, 64 tokens)
+   tests\e2e\ui\test_streamlit.py [165:34 - 172:15]
+[1mClone found (python)[22m
+ - [1m[32mtests\embedding\test_generator_extended.py[39m[22m [64:9 - 71:49] (8 lines, 59 tokens)
+   tests\embedding\test_generator_extended.py [80:9 - 87:49]
+[1mClone found (python)[22m
+ - [1m[32mtests\embedding\test_generator_extended.py[39m[22m [64:9 - 71:38] (8 lines, 57 tokens)
+   tests\embedding\test_generator_extended.py [103:9 - 110:38]
+[1mClone found (python)[22m
+ - [1m[32mtests\embedding\test_generator_extended.py[39m[22m [64:9 - 69:55] (6 lines, 52 tokens)
+   tests\embedding\test_generator_extended.py [271:9 - 276:55]
+[1mClone found (python)[22m
+ - [1m[32mtests\embedding\test_generator_extended.py[39m[22m [100:40 - 108:55] (9 lines, 65 tokens)
+   tests\embedding\test_generator_extended.py [295:46 - 303:55]
+[1mClone found (python)[22m
+ - [1m[32mtests\embedding\test_generator_extended.py[39m[22m [116:40 - 129:42] (14 lines, 87 tokens)
+   tests\embedding\test_generator_extended.py [138:40 - 151:42]
+[1mClone found (python)[22m
+ - [1m[32mtests\embedding\test_generator_extended.py[39m[22m [119:9 - 127:55] (9 lines, 64 tokens)
+   tests\embedding\test_generator_extended.py [325:9 - 333:55]
+[1mClone found (python)[22m
+ - [1m[32mtests\embedding\test_generator_extended.py[39m[22m [200:98 - 213:40] (14 lines, 52 tokens)
+   tests\embedding\test_generator_extended.py [225:100 - 238:40]
+[1mClone found (python)[22m
+ - [1m[32mtests\feedback\test_notifier.py[39m[22m [83:9 - 90:76] (8 lines, 67 tokens)
+   tests\feedback\test_notifier.py [139:9 - 146:76]
+[1mClone found (python)[22m
+ - [1m[32mtests\feedback\test_notifier.py[39m[22m [113:55 - 121:75] (9 lines, 59 tokens)
+   tests\feedback\test_notifier.py [158:43 - 166:75]
+[1mClone found (python)[22m
+ - [1m[32mtests\feedback\test_pattern_id_fingerprint.py[39m[22m [33:30 - 39:16] (7 lines, 75 tokens)
+   tests\feedback\test_recurrence_order_invariance.py [37:8 - 43:16]
+[1mClone found (python)[22m
+ - [1m[32mtests\feedback\test_recurrence_command.py[39m[22m [51:77 - 74:11] (24 lines, 67 tokens)
+   tests\report\test_report_chain.py [55:45 - 78:11]
+[1mClone found (python)[22m
+ - [1m[32mtests\feedback\test_recurrence_command.py[39m[22m [52:5 - 74:11] (23 lines, 66 tokens)
+   tests\report\test_single_render.py [70:5 - 92:11]
+[1mClone found (python)[22m
+ - [1m[32mtests\feedback\test_recurrence_command.py[39m[22m [57:3 - 79:6] (23 lines, 63 tokens)
+   tests\feedback\test_recurrence_command.py [159:3 - 181:10]
+[1mClone found (python)[22m
+ - [1m[32mtests\feedback\test_recurrence_command.py[39m[22m [57:3 - 79:6] (23 lines, 63 tokens)
+   tests\feedback\test_recurrence_command.py [213:3 - 235:10]
+[1mClone found (python)[22m
+ - [1m[32mtests\feedback\test_recurrence_command.py[39m[22m [57:3 - 79:6] (23 lines, 63 tokens)
+   tests\feedback\test_recurrence_command.py [252:3 - 274:10]
+[1mClone found (python)[22m
+ - [1m[32mtests\feedback\test_recurrence_command.py[39m[22m [164:3 - 188:33] (25 lines, 68 tokens)
+   tests\feedback\test_recurrence_command.py [218:3 - 236:90]
+[1mClone found (python)[22m
+ - [1m[32mtests\feedback\test_recurrence_command.py[39m[22m [164:3 - 190:31] (27 lines, 75 tokens)
+   tests\feedback\test_recurrence_command.py [257:3 - 283:31]
+[1mClone found (python)[22m
+ - [1m[32mtests\knowledge\test_standards_data_contract.py[39m[22m [113:17 - 119:18] (7 lines, 62 tokens)
+   tests\knowledge\test_standards_provenance.py [69:17 - 75:18]
+[1mClone found (python)[22m
+ - [1m[32mtests\publish\test_audit.py[39m[22m [300:39 - 306:27] (7 lines, 61 tokens)
+   tests\publish\test_audit.py [311:40 - 317:27]
+[1mClone found (python)[22m
+ - [1m[32mtests\publish\test_audit.py[39m[22m [300:39 - 305:48] (6 lines, 56 tokens)
+   tests\publish\test_audit.py [322:40 - 327:48]
+[1mClone found (python)[22m
+ - [1m[32mtests\publish\test_runner_apply.py[39m[22m [218:23 - 223:45] (6 lines, 54 tokens)
+   tests\publish\test_runner_apply.py [252:52 - 257:45]
+[1mClone found (python)[22m
+ - [1m[32mtests\publish\test_runner_apply.py[39m[22m [218:23 - 223:45] (6 lines, 54 tokens)
+   tests\publish\test_runner_apply.py [281:63 - 286:45]
+[1mClone found (python)[22m
+ - [1m[32mtests\publish\test_runner_apply.py[39m[22m [218:23 - 223:45] (6 lines, 54 tokens)
+   tests\publish\test_runner_apply.py [295:50 - 300:45]
+[1mClone found (python)[22m
+ - [1m[32mtests\publish\test_runner_apply.py[39m[22m [266:87 - 271:62] (6 lines, 52 tokens)
+   tests\publish\test_runner_apply.py [281:84 - 286:62]
+[1mClone found (python)[22m
+ - [1m[32mtests\publish\test_runner_apply.py[39m[22m [281:80 - 286:62] (6 lines, 53 tokens)
+   tests\publish\test_runner_apply.py [295:67 - 300:62]
+[1mClone found (python)[22m
+ - [1m[32mtests\publish\test_runner_confirmed.py[39m[22m [22:12 - 33:6] (12 lines, 59 tokens)
+   tests\publish\test_runner_confirmed.py [45:18 - 56:10]
+[1mClone found (python)[22m
+ - [1m[32mtests\publish\test_runner_confirmed.py[39m[22m [44:32 - 57:35] (14 lines, 68 tokens)
+   tests\publish\test_runner_confirmed.py [87:100 - 100:35]
+[1mClone found (python)[22m
+ - [1m[32mtests\publish\test_runner_emptiness.py[39m[22m [29:5 - 39:41] (11 lines, 64 tokens)
+   tests\publish\test_runner_gates.py [32:5 - 42:41]
+[1mClone found (python)[22m
+ - [1m[32mtests\report\test_output_surface.py[39m[22m [589:43 - 602:22] (14 lines, 50 tokens)
+   tests\report\test_output_surface.py [609:43 - 622:22]
+[1mClone found (python)[22m
+ - [1m[32mtests\report\test_output_surface.py[39m[22m [738:55 - 744:83] (7 lines, 50 tokens)
+   tests\report\test_output_surface.py [795:57 - 807:29]
+[1mClone found (python)[22m
+ - [1m[32mtests\report\test_report_chain.py[39m[22m [94:9 - 101:52] (8 lines, 53 tokens)
+   tests\report\test_report_chain.py [130:9 - 137:52]
+[1mClone found (python)[22m
+ - [1m[32mtests\scripts\test_align_duplicate_conclusions.py[39m[22m [58:11 - 64:6] (7 lines, 53 tokens)
+   tests\scripts\test_rerun_conclusions.py [70:20 - 76:4]
+[1mClone found (python)[22m
+ - [1m[32mtests\scripts\test_ccn_debt_report.py[39m[22m [277:9 - 283:8] (7 lines, 67 tokens)
+   tests\scripts\test_ccn_debt_report.py [317:9 - 321:37]
+[1mClone found (python)[22m
+ - [1m[32mtests\test_api_client.py[39m[22m [58:48 - 68:34] (11 lines, 52 tokens)
+   tests\test_api_client.py [329:49 - 339:34]
+[1mClone found (python)[22m
+ - [1m[32mtests\test_code_diff_integration.py[39m[22m [230:61 - 248:50] (19 lines, 77 tokens)
+   tests\test_code_diff_integration.py [265:56 - 283:50]
+[1mClone found (python)[22m
+ - [1m[32mtests\test_embedding.py[39m[22m [40:37 - 49:35] (10 lines, 51 tokens)
+   tests\test_embedding.py [77:37 - 86:35]
+[1mClone found (python)[22m
+ - [1m[32mtests\test_llm_provider.py[39m[22m [49:9 - 55:29] (7 lines, 51 tokens)
+   tests\test_llm_provider.py [63:9 - 69:29]
+[1mClone found (python)[22m
+ - [1m[32mtests\test_pipeline.py[39m[22m [140:42 - 162:33] (23 lines, 91 tokens)
+   tests\test_pipeline.py [187:29 - 209:33]
+[1mClone found (python)[22m
+ - [1m[32mtests\test_pipeline.py[39m[22m [141:9 - 160:48] (20 lines, 79 tokens)
+   tests\test_pipeline.py [484:9 - 503:48]
+[1mClone found (python)[22m
+ - [1m[32mtests\test_pipeline.py[39m[22m [141:9 - 160:48] (20 lines, 79 tokens)
+   tests\test_pipeline.py [847:9 - 866:48]
+[1mClone found (python)[22m
+ - [1m[32mtests\test_pipeline.py[39m[22m [145:9 - 167:51] (23 lines, 101 tokens)
+   tests\test_pipeline.py [577:9 - 599:47]
+[1mClone found (python)[22m
+ - [1m[32mtests\test_pipeline.py[39m[22m [152:18 - 169:6] (18 lines, 79 tokens)
+   tests\test_pipeline.py [584:18 - 600:15]
+[1mClone found (python)[22m
+ - [1m[32mtests\test_pipeline.py[39m[22m [409:9 - 416:47] (8 lines, 54 tokens)
+   tests\test_pipeline.py [438:9 - 445:47]
+[1mClone found (python)[22m
+ - [1m[32mtests\test_pipeline.py[39m[22m [526:36 - 545:13] (20 lines, 57 tokens)
+   tests\test_pipeline.py [572:37 - 591:13]
+[1mClone found (python)[22m
+ - [1m[32mtests\test_report_generator.py[39m[22m [112:35 - 128:29] (17 lines, 58 tokens)
+   tests\test_report_generator.py [244:35 - 260:29]
+[1mClone found (python)[22m
+ - [1m[32mtests\test_report_generator.py[39m[22m [115:24 - 130:10] (16 lines, 56 tokens)
+   tests\test_report_generator_enhanced.py [62:16 - 77:10]
+[1mClone found (python)[22m
+ - [1m[32mtests\test_report_generator_enhanced.py[39m[22m [152:58 - 160:73] (9 lines, 51 tokens)
+   tests\test_report_generator_enhanced.py [165:58 - 173:73]
+[1mClone found (python)[22m
+ - [1m[32mtests\test_tdd_gap_coverage.py[39m[22m [161:60 - 171:54] (11 lines, 54 tokens)
+   tests\test_tdd_gap_coverage.py [266:47 - 276:54]
+[1mClone found (python)[22m
+ - [1m[32mtests\test_tdd_gap_coverage.py[39m[22m [163:17 - 173:33] (11 lines, 59 tokens)
+   tests\test_tdd_gap_coverage.py [233:42 - 243:33]
+[1mClone found (python)[22m
+ - [1m[32mtests\test_tdd_gap_coverage.py[39m[22m [186:76 - 194:23] (9 lines, 50 tokens)
+   tests\test_tdd_gap_coverage.py [302:9 - 310:23]
+[1mClone found (python)[22m
+ - [1m[32mtests\test_tdd_gap_coverage.py[39m[22m [229:39 - 243:15] (15 lines, 66 tokens)
+   tests\test_tdd_gap_coverage.py [296:48 - 310:15]
+[1mClone found (python)[22m
+ - [1m[32mtests\ui\test_review_data.py[39m[22m [274:61 - 280:60] (7 lines, 55 tokens)
+   tests\ui\test_review_data.py [304:84 - 310:60]
+[1mClone found (json)[22m
+ - [1m[32m参赛材料\批次明细数据_181单_脱敏版.json[39m[22m [377:125 - 399:25] (23 lines, 61 tokens)
+   参赛材料\批次明细数据_181单_脱敏版.json [407:125 - 429:25]
+[1mClone found (json)[22m
+ - [1m[32m参赛材料\批次明细数据_181单_脱敏版.json[39m[22m [839:26 - 862:25] (24 lines, 65 tokens)
+   参赛材料\批次明细数据_181单_脱敏版.json [1158:26 - 1181:25]
+[1mClone found (json)[22m
+ - [1m[32m参赛材料\批次明细数据_181单_脱敏版.json[39m[22m [870:53 - 892:25] (23 lines, 61 tokens)
+   参赛材料\批次明细数据_181单_脱敏版.json [1099:59 - 1121:25]
+[1mClone found (json)[22m
+ - [1m[32m参赛材料\批次明细数据_181单_脱敏版.json[39m[22m [1189:182 - 1211:25] (23 lines, 61 tokens)
+   参赛材料\批次明细数据_181单_脱敏版.json [1219:132 - 1241:25]
+[1mClone found (json)[22m
+ - [1m[32m参赛材料\批次明细数据_181单_脱敏版.json[39m[22m [2871:113 - 2891:25] (21 lines, 57 tokens)
+   参赛材料\批次明细数据_181单_脱敏版.json [2926:119 - 2946:25]
+[1mClone found (json)[22m
+ - [1m[32m参赛材料\批次明细数据_181单_脱敏版.json[39m[22m [3236:60 - 3254:25] (19 lines, 53 tokens)
+   参赛材料\批次明细数据_181单_脱敏版.json [3262:100 - 3280:25]
+[1mClone found (json)[22m
+ - [1m[32m参赛材料\批次明细数据_181单_脱敏版.json[39m[22m [3981:51 - 4009:25] (29 lines, 73 tokens)
+   参赛材料\批次明细数据_181单_脱敏版.json [4017:51 - 4045:25]
+[1mClone found (json)[22m
+ - [1m[32m参赛材料\批次明细数据_181单_脱敏版.json[39m[22m [4285:113 - 4307:25] (23 lines, 61 tokens)
+   参赛材料\批次明细数据_181单_脱敏版.json [4315:169 - 4337:25]
+[1mClone found (json)[22m
+ - [1m[32m参赛材料\批次明细数据_181单_脱敏版.json[39m[22m [4345:134 - 4366:25] (22 lines, 59 tokens)
+   参赛材料\批次明细数据_181单_脱敏版.json [4747:69 - 4768:25]
+[1mClone found (json)[22m
+ - [1m[32m参赛材料\批次明细数据_181单_脱敏版.json[39m[22m [4578:39 - 4598:25] (21 lines, 57 tokens)
+   参赛材料\批次明细数据_181单_脱敏版.json [4606:45 - 4626:25]
+[90m┌────────────┬────────────────┬─────────────┬──────────────┬──────────────┬──────────────────┬───────────────────┐[39m
+[90m│[39m[31m Format     [39m[90m│[39m[31m Files analyzed [39m[90m│[39m[31m Total lines [39m[90m│[39m[31m Total tokens [39m[90m│[39m[31m Clones found [39m[90m│[39m[31m Duplicated lines [39m[90m│[39m[31m Duplicated tokens [39m[90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m bash       [90m│[39m 55             [90m│[39m 4004        [90m│[39m 20199        [90m│[39m 9            [90m│[39m 106 (2.65%)      [90m│[39m 667 (3.30%)       [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m c          [90m│[39m 1              [90m│[39m 1817        [90m│[39m 9617         [90m│[39m 4            [90m│[39m 44 (2.42%)       [90m│[39m 286 (2.97%)       [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m cmake      [90m│[39m 1              [90m│[39m 23          [90m│[39m 162          [90m│[39m 0            [90m│[39m 0 (0.00%)        [90m│[39m 0 (0.00%)         [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m cpp        [90m│[39m 3              [90m│[39m 3763        [90m│[39m 20701        [90m│[39m 33           [90m│[39m 422 (11.21%)     [90m│[39m 2598 (12.55%)     [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m diff       [90m│[39m 6              [90m│[39m 942         [90m│[39m 7841         [90m│[39m 8            [90m│[39m 622 (66.03%)     [90m│[39m 5196 (66.27%)     [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m django     [90m│[39m 4              [90m│[39m 606         [90m│[39m 5960         [90m│[39m 0            [90m│[39m 0 (0.00%)        [90m│[39m 0 (0.00%)         [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m go         [90m│[39m 1              [90m│[39m 1223        [90m│[39m 5317         [90m│[39m 8            [90m│[39m 97 (7.93%)       [90m│[39m 447 (8.41%)       [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m groovy     [90m│[39m 1              [90m│[39m 28          [90m│[39m 63           [90m│[39m 0            [90m│[39m 0 (0.00%)        [90m│[39m 0 (0.00%)         [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m http       [90m│[39m 2              [90m│[39m 88          [90m│[39m 457          [90m│[39m 1            [90m│[39m 16 (18.18%)      [90m│[39m 64 (14.00%)       [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m ini        [90m│[39m 1              [90m│[39m 11          [90m│[39m 96           [90m│[39m 0            [90m│[39m 0 (0.00%)        [90m│[39m 0 (0.00%)         [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m java       [90m│[39m 13             [90m│[39m 7155        [90m│[39m 40426        [90m│[39m 43           [90m│[39m 654 (9.14%)      [90m│[39m 3909 (9.67%)      [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m javascript [90m│[39m 5              [90m│[39m 1444        [90m│[39m 9208         [90m│[39m 11           [90m│[39m 196 (13.57%)     [90m│[39m 1005 (10.91%)     [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m json       [90m│[39m 361            [90m│[39m 37500       [90m│[39m 117504       [90m│[39m 72           [90m│[39m 3456 (9.22%)     [90m│[39m 9887 (8.41%)      [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m markdown   [90m│[39m 236            [90m│[39m 128312      [90m│[39m 993830       [90m│[39m 213          [90m│[39m 10092 (7.87%)    [90m│[39m 52741 (5.31%)     [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m markup     [90m│[39m 8              [90m│[39m 196         [90m│[39m 1671         [90m│[39m 2            [90m│[39m 23 (11.73%)      [90m│[39m 224 (13.41%)      [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m mermaid    [90m│[39m 1              [90m│[39m 27          [90m│[39m 181          [90m│[39m 0            [90m│[39m 0 (0.00%)        [90m│[39m 0 (0.00%)         [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m powershell [90m│[39m 1              [90m│[39m 10          [90m│[39m 124          [90m│[39m 0            [90m│[39m 0 (0.00%)        [90m│[39m 0 (0.00%)         [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m properties [90m│[39m 9              [90m│[39m 315         [90m│[39m 2808         [90m│[39m 1            [90m│[39m 7 (2.22%)        [90m│[39m 51 (1.82%)        [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m python     [90m│[39m 448            [90m│[39m 120731      [90m│[39m 683879       [90m│[39m 236          [90m│[39m 10157 (8.41%)    [90m│[39m 62146 (9.09%)     [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m sql        [90m│[39m 13             [90m│[39m 2934        [90m│[39m 15490        [90m│[39m 7            [90m│[39m 110 (3.75%)      [90m│[39m 774 (5.00%)       [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m swift      [90m│[39m 1              [90m│[39m 632         [90m│[39m 3007         [90m│[39m 0            [90m│[39m 0 (0.00%)        [90m│[39m 0 (0.00%)         [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m text       [90m│[39m 59             [90m│[39m 2641        [90m│[39m 36796        [90m│[39m 30           [90m│[39m 316 (11.97%)     [90m│[39m 5876 (15.97%)     [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m toml       [90m│[39m 3              [90m│[39m 661         [90m│[39m 1601         [90m│[39m 0            [90m│[39m 0 (0.00%)        [90m│[39m 0 (0.00%)         [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m txt        [90m│[39m 11             [90m│[39m 14883       [90m│[39m 195228       [90m│[39m 35           [90m│[39m 3307 (22.22%)    [90m│[39m 62345 (31.93%)    [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m yaml       [90m│[39m 21             [90m│[39m 1620        [90m│[39m 11222        [90m│[39m 3            [90m│[39m 247 (15.25%)     [90m│[39m 2257 (20.11%)     [90m│[39m
+[90m├────────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤[39m
+[90m│[39m [1mTotal:[22m     [90m│[39m 1265           [90m│[39m 331566      [90m│[39m 2183388      [90m│[39m 716          [90m│[39m 29872 (9.01%)    [90m│[39m 210473 (9.64%)    [90m│[39m
+[90m└────────────┴────────────────┴─────────────┴──────────────┴──────────────┴──────────────────┴───────────────────┘[39m
+[90mFound 716 clones.[39m
+[90mtime: 1.09s[39m
+(node:24096) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+
+━━━ Gate 3: Cyclomatic Complexity ━━━
+
+→ Gate 3: Cyclomatic complexity...
+⏭️  SKIPPED - Complexity (no source files to check).
+
+━━━ Gate 4: Clean Code + SOLID Principles ━━━
+✓ No violations found
+
+Files checked: 0
+Rules run: 21
+Execution time: 0ms
+
+━━━ Gate 6: Architecture + Boy Scout Rule ━━━
+[xp-gate arch] Project root: D:\projects\故障复盘
+[xp-gate arch] archlint: xp-gate dependency (pinned) (C:\Users\admin\AppData\Roaming\npm\node_modules\@archlinter\cli\bin\archlint.js)
+[xp-gate arch] Zero-tolerance mode — no .architecture-baseline.json; blocking any high/critical finding
+[xp-gate arch] Grade withheld: archlint analysed 0 of 31242 source file(s), so it did not cover python. Its grade is withheld.
+  Architecture was NOT measured for the languages archlint has no detector for.
+[xp-gate arch] Findings: 0 total, 0 high/critical
+✅ arch: no high/critical architecture findings (zero-tolerance mode; 0 finding(s) reported)
+
+━━━ Gate 7: IaC Security ━━━
+
+→ Gate 7: IaC Security Scanning (Terraform, Kubernetes, Docker)...
+✅ PASSED - No IaC files detected in changes.
+
+━━━ Gate 8: Secret Scanning ━━━
+
+→ Gate 8: Secret scanning (gitleaks)...
+     ✅ PASSED - No secrets detected.
+
+━━━ Gate 10: SAST Security ━━━
+
+→ Gate 10: Semgrep SAST Security Scan...
+     ⏭️  SKIPPED - SAST (no supported language files changed)
+
+━━━ Gate python-health: Python Environment Health ━━━
+
+━━━ Python Environment Health Check ━━━
+
+  Python:    ✅ C:\Python315\python.exe (3.15.2)
+  pip:       ✅ 26.2.2
+  Env:       venv (D:\projects\故障复盘\.venv)
+
+  Tools:
+    ✅ mypy 2.4.1 (required)
+    ✅ pytest 9.2.0 (required)
+    ✅ ruff 0.17.4 (optional)
+    ⚠️ flake8 not installed (optional)
+    ✅ black 26.5.1 (optional)
+
+  ✅ Python environment is healthy.
+
+━━━ Gate test-layers: Test Layer Analytics ━━━
+
+━━━ Test Layer Analytics ━━━
+
+  Sources:     0 files
+  Tests:       0 total
+    Unit:      0
+    Integra:   0
+    E2E:       0
+    Shell:     0
+
+  Layer 1 (Unit Pairing):
+    Paired:    0/0 (100%)
+
+
+━━━ Gate pbt: Property-Based Testing Detection ━━━
+
+━━━ Property-Based Testing Report ━━━
+
+  Test files:    0
+  PBT files:     0 (0%)
+  Frameworks:    none detected
+
+  ℹ️  No test files found.
+
+
+[xp-gate check --all] 10 passed / 7 skipped / 17 total
+[xp-gate check --all] not run from the CLI: 0, 1, 5, 9, 11, 12, 13 (pre-commit only; `git commit` runs them)

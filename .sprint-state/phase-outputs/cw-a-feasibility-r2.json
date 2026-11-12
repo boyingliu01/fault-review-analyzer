@@ -1,0 +1,35 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 9,
+  "critical_issues": [
+    "FC-01: src/publish/audit.py `_split_source_prefix` 使用 `_SOURCE_PREFIX` 将任意开头的 `source=...；` 从脱敏和结论剥离中豁免，因此该前缀内的令牌或结论可原样进入 stdout/审计；Round 1 声称的端点白名单修复未体现在代码中。",
+    "FC-02: src/publish/audit.py `_protect_task_id` 仍只使用数字边界替换 task_id，而不是字母数字下划线边界；当 task_id 出现在长令牌内部时，会只替换其中数字片段，导致长令牌被打碎并留下未脱敏片段；Round 1 声称的边界修复未体现。",
+    "FC-03: src/publish/audit.py `sanitize_message` 在 `_redact` 之后仍使用原始 `conclusion` 做正文剥离，且没有先对 conclusion 做单行归一或脱敏后形态匹配；含换行或长令牌的结论无法命中服务端消息，存在结论泄露风险；Round 1 声称的匹配针修复未体现。",
+    "FC-04: src/api/client.py `request_raw` 仅调用 `ensure_client()`，没有调用 `_prepare_request()`，绕过了 token 刷新、限速和熔断闸门；这可能导致熔断打开或凭据过期时仍发起读取/写入请求；Round 1 声称的复用同一道闸修复未体现。",
+    "FC-05: src/publish/models.py `PublishResult.conclusion` 与 `audit_message` 未声明为 `field(repr=False)`，完整 AI 结论或审计消息可能通过 repr、异常日志、调试日志泄露；Round 1 声称的 repr 脱敏修复未体现。"
+  ],
+  "major_concerns": [
+    "FC-06: src/publish/lock.py `release()` 在读取锁内容失败、JSON 非法、或 `lock_id` 不属于本进程时仍返回 True，并且提前设置 `_released`；调用方会误以为锁已释放，实际锁文件仍保留；Round 1 声称的 release 语义修复未体现。",
+    "FC-07: src/publish/lock.py `acquire()` 在首次 `fstat` 失败后不会在 close 前重试获取 `(st_dev, st_ino)`，若随后写入失败，`_self_delete` 因 `st_fd is None` 直接跳过，可能留下无主锁文件；Round 1 声称的 fstat 重试修复未体现。",
+    "FC-08: src/publish/audit.py `write_audit()` 在 `os.write` 返回 0 或短写时退出循环，但未校验 `written == len(data)`，仍返回 True；审计记录可能被截断却被报告成功；Round 1 声称的短写修复未体现。",
+    "FC-09: src/api/client.py `_read_raw_body()` 对合法 JSON 但非对象体（数组、字符串、数字、布尔）返回 `parse_error=False`，与 `RawResponse` 文档中 parse_error 表示拿不到可用 JSON 对象的契约不一致，也可能导致下游误判响应形态；Round 1 声称的非对象 JSON 修复未体现。",
+    "FC-10: 提供的 src/api/client.py diff 中 `request_raw` 将无默认值的 keyword-only 参数 `allow_retry` 放在有默认值的 `timeout` 之后，这在该写法下是无效 Python 签名；如果实际代码确实如此，模块无法导入；如果实际代码不同，则评审材料必须修正。",
+    "FC-11: 材料声称 799 条测试全绿，但提供的代码与多项声称修复不一致，说明测试面或代码快照至少有一处不可信；需要基于最终代码重新运行并点名覆盖 FC-01 至 FC-09 的回归断言。"
+  ],
+  "minor_concerns": [
+    "FC-12: src/publish/template.py `_root_cause_lines` 与 `_improvement_lines` 在达到 `MAX_ITEMS` 后仍使用 `continue` 而非 `break`，属于轻微性能/可读性问题，且与 Round 1 声称修复不一致。",
+    "FC-13: src/publish/artifact.py `normalize_task_no`、`load_artifact` 和 src/publish/lock.py `TaskLock.acquire` 对非法单号可能抛出 `ValueError`；虽然 runner 可先校验，但模块自身缺少防御性边界，若被其他调用方复用会产生非预期异常。",
+    "FC-14: src/publish/audit.py `AUDIT_FIELDS` 已定义但未用于校验 `build_record` 输出键集合，16 键单点事实源仍依赖测试而非运行期结构约束。",
+    "FC-15: src/publish/audit.py `_SOURCE_TOKEN` 白名单只匹配完整 source 词，不容忍尾部标点；当固定 source 出现在更长 token 中时可能被过度脱敏，影响 R6 逐字断言面。"
+  ],
+  "summary": "Round 2 仍不能批准：提供的代码中多处 Round 1 声称已修复的关键缺陷并未体现。审计脱敏链路仍可能泄露任意 source 前缀、长令牌片段和结论正文；request_raw 仍绕过 _prepare_request 的令牌/限速/熔断闸门；锁释放与短写审计仍可能误报成功；PublishResult 仍可能通过 repr 暴露结论。需要先修正代码并补上可复现的回归测试，再重新评审。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/local-qwen3.8-27b",
+  "requested_model": "local-qwen3.8-27b",
+  "resolved_model": "qwen3.8-flash",
+  "channel": "external",
+  "round": 2,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

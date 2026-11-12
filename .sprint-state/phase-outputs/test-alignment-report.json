@@ -2,40 +2,26 @@
   "alignment_status": "PASS",
   "phase": 2,
   "score": 100.0,
-  "head_commit": "5342aec2d1e6bfd31473c74e7f8a2d02557b0a0d",
-  "spec_hash": "521cfe6c51077cf0fe9d471243c68255c71b91ac68d77e74bcd4e5e3aa7628ac",
-  "timestamp": "2026-10-14T07:54:57Z",
-  "tooling_defect": "check-alignment CLI 文件名过滤器只认 *.test.py（JS 风格），pytest test_*.py 不可见 + tsx 子进程崩溃（详见 feedback-log）。本报告为确定性人工映射，绑定当前 HEAD。",
-  "req_test_mapping": {
-    "REQ-1": [
-      "tests/analysis/test_improvement_recommender.py::TestEvidenceOverrideCategory"
-    ],
-    "REQ-2": [
-      "tests/analysis/test_improvement_recommender.py::TestRegenerateImprovements"
-    ],
-    "REQ-3": [
-      "tests/analyzer/test_pipeline_refactored.py"
-    ],
-    "REQ-4": {
-      "status": "deferred",
-      "reason": "DR-011：payload 键集受 test_analysis_payload.py 锁定 == _ANALYSIS_FIELDS，非本 bug 必需"
-    },
-    "REQ-5": [
-      "tests/analysis/test_sql_change_analyzer.py::TestAlterAddIndex"
-    ],
-    "REQ-6": [
-      "tests/analysis/test_improvement_recommender.py",
-      "tests/analysis/test_sql_change_analyzer.py",
-      "tests/scripts/test_regenerate_improvements.py"
-    ]
-  },
-  "ac_assertion_mapping": {
-    "AC1": ".sprint-state/verify_batch.py（12028333：性能/数据库类+索引+rule_ids 齐备，实测 PASS）",
-    "AC2": "test_improvement_recommender.py::TestRegenerateImprovements + verify_batch（需求类 1→0，实测 PASS）",
-    "AC3": "test_improvement_recommender.py::TestLlmMeasureEnhancement（实测 PASS）",
-    "AC4": "test_improvement_recommender.py::TestEvidenceOverrideCategory::test_multi_cause_ticket_preserves_granularity + verify_batch（12039738 粒度保留，实测 PASS）",
-    "AC5": "test_sql_change_analyzer.py::TestAlterAddIndex::test_alter_add_index_is_create_index（实测 PASS）"
-  },
+  "head_commit": "df12e79c1366d7f79c1bb1c253c9644068b824ba",
+  "spec_hash": "8d54cf95f381aa02ab84fa5a10f7b0a1fcede6867f039e81f5ab6690f61c079e",
+  "timestamp": "2026-11-12T13:06:39Z",
+  "scan_scope": "test_plan",
+  "scan_paths": [
+    "tests\\publish\\test_template.py",
+    "tests\\publish\\test_artifact.py",
+    "tests\\publish\\test_cloud.py",
+    "tests\\publish\\test_runner_emptiness.py",
+    "tests\\publish\\test_runner_confirmed.py",
+    "tests\\publish\\test_lock.py",
+    "tests\\publish\\test_runner_apply.py",
+    "tests\\publish\\test_runner_gates.py",
+    "tests\\publish\\test_audit.py",
+    "tests\\publish\\test_cli.py",
+    "tests\\publish\\test_cli_compat.py",
+    "tests\\publish\\test_release_gate.py",
+    "tests\\publish\\test_integration_golden.py"
+  ],
+  "scanned_test_files": 13,
   "misaligned_tests": [],
   "anti_pattern_detected": false,
   "errors": []

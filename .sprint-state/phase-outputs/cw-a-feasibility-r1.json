@@ -1,0 +1,36 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [
+    "FC-01: src/publish/audit.py sanitize_message 仅在 action == Action.FAIL 时调用 _strip_conclusion，因此 SKIP 审计/stdout 文本若包含研发云回显的结论正文，不会被剥离，违反“结论不可泄露”与 AC-10/R7 的固定脱敏顺序。",
+    "FC-02: src/publish/audit.py _split_source_prefix 对任意 `source=...；` 前缀都原样保留且不进入 _redact，未限制为 _SOURCE_TOKEN 白名单端点；若服务端文本以 `source=<敏感令牌>；` 开头，令牌可绕过脱敏并出现在 message 中。"
+  ],
+  "major_concerns": [
+    "FC-03: src/publish/audit.py sanitize_message 先执行 `_single_line(message)[:_STRIP_WINDOW_CHARS]` 再调用 _redact；当 ≥20 字符令牌跨越 1000 字符截断窗口时，剩余片段可能短于 20 字符而逃过 _LONG_TOKEN，最终仍可能输出部分令牌。",
+    "FC-04: src/publish/audit.py _strip_conclusion 在 _redact 之后执行；若结论正文内含有 ≥20 字符令牌，令牌先被替换为 `<redacted>` 会改变结论窗口，导致部分结论片段无法被 `_strip_conclusion` 精确匹配而残留。",
+    "FC-05: src/api/client.py _read_raw_body 只对空体、非法 JSON、字面 `null`、超限设置 parse_error，但对 JSON 标量、字符串、列表等非对象仍返回 parse_error=False；这与 RawResponse docstring “拿不到可用的 JSON 对象” 不一致，可能把非法形态交给上层误判。",
+    "FC-06: src/publish/lock.py TaskLock.release 在锁文件不可读、JSON 非法或 lock_id 不匹配时返回 True，调用方会认为释放成功但锁文件仍保留；建议返回 False 或提供“锁仍保留”的明确状态，避免后续批次把 True 当作互斥已解除。",
+    "FC-07: src/publish/lock.py TaskLock.acquire 在 `os.fstat(fd)` 失败时 `st_fd=None`，写入异常路径调用 `_self_delete(None)` 不会删除可能已创建的不完整锁文件；该路径虽 fail-closed，但会留下无归属令牌的陈旧锁，需要测试和运维说明。",
+    "FC-08: src/publish/audit.py write_audit 在 `os.write` 返回 `chunk <= 0` 时 break 后仍返回 True，可能把未完整落盘的 JSONL 行视为审计成功；应至少校验 `written == len(data)` 或在短写时返回 False。",
+    "FC-09: src/publish/models.py PublishResult 同时保存 `conclusion` 与 `audit_message` 原文，若后续 CLI/日志直接 repr/序列化该 dataclass，会绕过 audit 脱敏；需要单点事实源保证只有 stdout_lines/audit record 可被输出。"
+  ],
+  "minor_concerns": [
+    "FC-10: src/publish/template.py render_conclusion 的 8000 上限作用于包含固定首行的完整 `text`；若 AC 定义为“首行之外正文”上限，则会比要求少写首行长度，建议用测试明确口径。",
+    "FC-11: src/publish/template.py _verdict 仅接受 `str` 类型的 verdict，数值/布尔等非字符串复核结论会被静默丢弃，可能把本可渲染的结论误判为 empty_conclusion。",
+    "FC-12: src/publish/artifact.py normalize_task_no 使用 `int(task_no)`，会接受负数、空字符串和带空白输入；publish 链路应在调用前按 AC 校验十进制 int32>0，否则错误语义会变成 ValueError/非法锁名。",
+    "FC-13: src/api/client.py request_raw 对 `httpx.HTTPError` 统一映射为 `other` 且不重试；若读请求遇到 RemoteProtocolError/ReadError 等可恢复传输错误，会直接失败，建议确认是否应纳入 connect/timeout 重试集合。",
+    "FC-14: src/api/client.py request_raw 的写请求不重试完全依赖调用方传 `allow_retry=False`；建议增加断言或封装专用 write_raw 方法，避免误传 True 导致重复写入风险。",
+    "FC-15: pyproject.toml 将 console script 从 `review_entry:app` 改为 `review_entry:main`，本批材料未展示 main 的 argv 归一化实现；需要一条端到端测试断言 `fault-review 123` 与 `fault-review publish 123 --user-id 1` 均不破坏 D1。",
+    "FC-16: 测试面建议补充：SKIP message 含结论、source 前缀含长令牌、令牌跨 1000 截断、非对象 JSON RawResponse、lock release 保留锁返回语义、write_audit 短写返回语义、request_raw 写请求 allow_retry=False 单次调用。"
+  ],
+  "summary": "批次 A 基础层整体结构清晰，枚举、模板、产物定位、锁、审计与原始响应等核心约束大多可验证；但脱敏链存在可判假的安全缺口（SKIP 结论不剥离、source 前缀白名单绕过、截断早于脱敏），request_raw 契约与文档不一致，锁释放/短写边界需要补强。建议修正后再进入下一批次。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/local-qwen3.8-27b",
+  "requested_model": "local-qwen3.8-27b",
+  "resolved_model": "qwen3.8-flash",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

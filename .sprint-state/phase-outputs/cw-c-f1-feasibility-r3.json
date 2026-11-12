@@ -1,0 +1,30 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 6,
+  "critical_issues": [
+    "FC-01: src/publish/runner.py::_audit_int 对'全零且长度>4300'的输入返回 null（因 len(text.lstrip(\"0\"))=0 不大于 4300，int() 亦不抛错），但 docstring 明确写'0/超范围照记'，且已批准规格口径为'超范围照记'；这同时导致同一 4300+ 位输入在 CPython 3.10（可转 int，记为整数）与 3.11+（若按规格应照记）之间审计形状漂移，正是注释声称要消除的版本间不一致。修复建议：先按 len(text)（而非 lstrip 后长度）判上限，或对全零串特判记 0，并在 tests/publish 增加 4300/4301 位全零与全九串的断言。"
+  ],
+  "major_concerns": [
+    "FC-02: src/publish/runner.py::_create_uncertain_marker 在 os.write 短写（chunk<=0）时抛 OSError 被捕获为 ok=False，但已写入的截断 payload 仍留在磁盘且 fd 被关闭；之后任何调用方再走 O_CREAT|O_EXCL 命中 FileExistsError→(True, path) 视阻断成立，等于把一个内容不完整的标记当作有效'结果未知'凭证。建议：短写时 unlink 自身创建的文件（仅在本次创建成功时），或在返回 ok=False 时由调用方删除该 path，并在测试中构造短写/部分写场景断言文件不残留。",
+    "FC-03: src/publish/runner.py::_read_international 把国际接口不可用（result.ok=False）统一映射为 Action.SKIP + Reason.INTER_UNAVAILABLE + exit_code=3，与'已有结论'的 SKIP/3 同形；render_message 仅输出 result.message，审计侧无法从 action/reason 区分'国际侧明确已有结论'与'国际侧不可达/未判'。若规格未明确该映射（材料未列入口径），请在 specification.yaml 单列裁定或改为独立 reason/exit 码，并为该分支补一条 MockTransport 返回 5xx/超时时的终态断言。",
+    "FC-04: src/publish/runner.py::_drive_kind 的 try 块同时包住 ctypes 导入、splitdrive/resolve 与 GetDriveTypeW 调用，任何异常（含 resolve 的 OSError）都被吞为 'unknown'→VOLUME_DISABLED_MESSAGE，掩盖了真实可判定的卷类型；且 windll 调用未检查返回值语义之外还可能因权限抛 WindowsError。建议缩小 except 范围至 ctypes 导入与 GetDriveTypeW 调用本身，并至少在调试日志记录异常类型，避免把可判网络盘误判为'无法确认'而 fail-closed 阻断写入。"
+  ],
+  "minor_concerns": [
+    "FC-05: src/publish/runner.py::_truthy 用 {\"\", \"0\", \"false\"} 判假，而 _NEGATIVE_CONFIRM 额外含 'n'/'no'；同一进程内两处真值口径不一致，易让 --apply/--dry-run 之外的布尔型开关（如未来扩展）出现'同一字符串不同结论'。建议统一为单一否定集合或抽出共享常量。",
+    "FC-06: src/publish/runner.py::_marker_hint 先 os.lstat 再 path.read_bytes() 两次访问同一文件，存在 TOCTOU（标记在两次调用间被删除）虽仅影响提示文案、不影响阻断语义，但可合并为一次 read_bytes 并以 FileNotFoundError 判定不存在，减少一次系统调用与竞态面。",
+    "FC-07: src/publish/runner.py::_write_failure_message 末尾分支在 status 非 None 且 <400 时返回 WRITE_UNKNOWN_STATUS，但该分支理论上仅在 create_marker=True 且 reason 非 WRITE_AUTH_FAILED/PERMISSION_DENIED/TASK_NOT_FOUND/WRITE_REJECTED 时到达；若上游适配层误把 create_marker=True 与 3xx 组合，会输出'HTTP 3xx'文案而非 AC-17 的'可能已写入'口径。建议显式断言或注释该分支的触发条件，并在 tests/publish 增加 200/无码、201、3xx、5xx、无状态五类写失败的终态断言。",
+    "FC-08: src/publish/runner.py::_read_domestic_all 对 isConfirm 的 confirmed 分支把 clean_text(value) 后的文本同时放入 message/is_confirm，而 render_message 对 stdout 截断 50 码点、审计保留全文；若 isConfirm 为超长字符串，审计 JSONL 单条记录可能显著膨胀，建议在规格中明确审计侧是否也需截断或仅记录哈希/前缀。",
+    "FC-09: src/publish/runner.py::_read_failure_message 对 READ_SHAPE_INVALID 固定文案'响应结构不符合预期'，未携带具体字段/类型信息；与 AC-13 的 read_shape_invalid 诊断诉求相比可维护性略弱，建议至少在 detail 为空时附带 endpoint 与 role 便于排障（注意不泄露令牌/结论正文）。",
+    "FC-10: 材料未在本半批展示 _Context.step 的推进点与锁获取/释放、复核读、审计落盘的调用顺序，无法验证'写超时建标记并保留锁'与'审计 16 键'在状态机末尾是否被正确执行；请在下半批或补充材料中给出 runner 主流程的 step 迁移表与对应测试用例编号，否则本半批的 exit_code/step 断言无法完整复核。"
+  ],
+  "summary": "本半批整体结构清晰、终态构造集中、措辞单点源设计合理；空判据双循环（先 invalid 后 confirmed）与 O_EXCL 标记、短写循环等关键口径与已批准规格一致。但存在 1 个可判假的正确性缺陷（_audit_int 对 4300 位全零串归 null，与注释声明的'0 照记'及规格'超范围照记'相悖，且造成同一输入在 3.10/3.11+ 审计形状漂移，恰为其注释声称要避免的问题）和 1 个主要隐患（_create_uncertain_marker 在短写时留下截断的 .uncertain 文件，后续 FileExistsError 路径视其为成功阻断，违背'结果未知'标记的完整性语义）。另有若干次要问题（国际不可用被记为 SKIP/exit 3 且复用 EXISTING_CONCLUSION 语义、_drive_kind 异常面过宽、_truthy 与 _NEGATIVE_CONFIRM 口径不一致、_marker_hint 重复 lstat+read 等）。由于仅评审上半批，部分结论需与下半批合并验证。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/g-ling-3.1-flash",
+  "requested_model": "g-ling-3.1-flash",
+  "resolved_model": "Ling-3.1-flash-DTMaaS",
+  "channel": "external",
+  "round": 3,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

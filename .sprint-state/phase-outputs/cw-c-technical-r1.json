@@ -1,0 +1,31 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 8,
+  "critical_issues": [
+    "C-01: `_run_apply` 调用 `lock.acquire(task_no)` 后仅处理 state=='held'（skip）与 state=='error'（FAIL），但接口契约声明 LockState.state 可为 'free|held|stale|error'，'stale' 分支未处理会直接落入后续 read/permission/write 流程；若 TaskLock 在 stale 情形并未真正取得锁归属，则 O_EXCL 单机互斥被绕过，存在并发重复写入风险。需明确 stale 语义并据此分支（skip 或确认持有）后再放行写。",
+    "C-02: `_handle_write` 中 `result = _make(ctx, Action.FAIL, Reason(outcome.reason), ...)` 对写侧 reason 无 `or` 兜底，与 `_read_domestic_all`/`_check_permission` 的 `result.reason or Reason.HTTP_ERROR.value` 不对称；当 cloud.write_conclusion 返回的 reason 为 None 或不在 Reason 枚举内时，`Reason(outcome.reason)` 抛 ValueError，异常在 `if outcome.create_marker: _create_marker_or_keep(...)` 之前冒泡，导致'写入结果未知'却未创建 .uncertain 标记、锁被 finally 释放，后续 --apply 缺乏阻断，违背 AC-17 的重复写保护。"
+  ],
+  "major_concerns": [
+    "MC-01: `_read_failure_message` 中除首个 `result.reason == Reason.TOKEN_INVALID.value` 用 .value 外，其余分支（PERMISSION_DENIED/TASK_NOT_FOUND/READ_SHAPE_INVALID/HTTP_ERROR）均用 `result.reason == Reason.PERMISSION_DENIED` 直接与枚举比较，风格与 `_write_failure_message`（全部 .value）不一致；若 models 的 Reason 非 str 枚举，这些 elif 永不命中，无权限/不存在/结构异常/HTTP 错误的友好文案会退化为原始 reason 字符串，需确认 Reason 是否 `(str, Enum)` 并统一比较方式。",
+    "MC-02: token 存在性校验取自 `environ.get('DEVCLOUD_ACCESS_TOKEN')`，但实际客户端由 `_build_cloud()` 经 ConfigManager 的 `config.api.api_key` 构建；两处不同源时会出现'环境变量有值通过校验、但探测使用另一令牌'（或反之），且 _build_cloud 内的凭据来源不可由调用方显式注入，影响可测试性与一致性，需确认二者同源。",
+    "MC-03: apply 路径在 step4-6 已对 domestic_all、international、permission 各读一次，进入 `_run_apply` 锁内再次重复 domestic_all、international、permission 读并写；作为锁内复核有意图，但额外增加失败面与延迟，且锁内任一读失败会把已过 step6 的流程降级为 FAIL，应确认这是既定的'锁内重跑'口径而非冗余。"
+  ],
+  "minor_concerns": [
+    "MN-01: `_write_failure_message` 对 status is None 的分支先于 create_marker 判断返回 NETWORK_MESSAGE，导致 create_marker=True 且无 http_status（如传输层 other）时提示'检查网络重跑'，与'结果未知请人工核对'语义不符，文案与已建 marker 的阻断语义不一致。",
+    "MN-02: `_finalize` 中 `try: stdout, audit = render_message(...) ... except Exception: pass` 静默吞掉渲染异常，此时 stdout_lines 为空且不追加任何 stderr 提示，用户可能既无输出也无告警，建议在 except 分支追加诊断信息到 stderr。",
+    "MN-03: `_mask_payload_for_audit` 名称暗示对 payload 脱敏，实际仅把 path/sha256 写入 ctx.meta、未 mask 任何内容（真正脱敏在 audit.py），命名与行为不符，易误导维护者。",
+    "MN-04: `_network_kind` 在 `os.path.realpath` 抛 OSError/RuntimeError 时返回 None（fail-open），网络盘检测在此场景依赖部署脚本 fail-closed 兜底；若部署侧未覆盖，将绕过 apply 的 NETWORK/VOLUME_DISABLED 写闸，建议在此情形返回 'unknown' 以 fail-closed。",
+    "MN-05: `_run_apply` finally 中 release 失败时若 try 块已抛异常，赋值的 `result = _make(..., LOCK_ERROR)` 不会生效（异常继续传播至 orchestrate 的 HTTP_ERROR 兜底），锁释放失败信息与原因丢失，建议在异常路径也不遗漏该项提示。",
+    "MN-06: 测试面未见对以下场景的明确断言，建议补：stale 锁下 _run_apply 的行为、write 侧 outcome.reason 为 None/未知且 create_marker=True 时是否仍建标记、render_message 抛异常时 stdout/stderr 兜底表现。"
+  ],
+  "summary": "runner.py 主流程（写闸→探测→产物→空判据→权限→dry-run/apply）与已批准口径基本一致，dry-run 只读、FAIL 路径均落审计、marker 在释放锁前创建、渲染单点措辞源等设计落实正确。但写路径存在两处触碰'不得重复写入'红线的缺陷：一是 _run_apply 只分支处理 LockState 的 held/error，未处理契约中声明的 stale 状态，stale 时直接落入写路径，若 acquire 并未真正持有锁将破坏单机互斥；二是 _handle_write 用 Reason(outcome.reason) 直接构造且无 or 兜底，写侧返回 None/未知 reason 时在 create_marker 分支执行前抛 ValueError，导致该建 .uncertain 标记而未建。另发现错误文案枚举比较风格不一致、token 校验源与客户端构造源可能不同源等问题，需修复或确认后再批。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/local-deepseek-v4-flash",
+  "requested_model": "local-deepseek-v4-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

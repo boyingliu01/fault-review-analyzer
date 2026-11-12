@@ -1,0 +1,26 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: _handle_write_timeout 中复读失败（not reread.ok）与 isConfirm/conclusion 形状非法两个分支返回完全相同的 message=AC17_READ_FAILED、status=reread.http_status、code=reread.business_code，审计 16 键无法区分“复读网络失败”与“复读返回非法形状”，违反单点事实源与可判假性，建议为形状非法分支使用独立 message 或 reason 子码。",
+    "MC-02: _pipeline 中 token_check: TokenCheck | None = None 赋值后仅在 cloud is None 分支外被 verify_token 覆盖，初始 None 赋值属死代码；更重要的是当 cloud 由调用方注入时仍强制走 verify_token，若注入的 mock cloud 未实现探测语义会与“注入即信任”的测试意图冲突，需在文档或断言中明确注入契约。",
+    "MC-03: _run_apply 的 finally 中 lock.release() 失败仅追加 stderr 告警且不改写终态，注释称“若此刻正有异常在飞，终态由 orchestrate 未捕获异常决定”，但 assert result is not None 在异常路径下不会执行（异常已传播），该 assert 仅在正常路径起防御作用，属冗余且可能掩盖 release 失败与写成功并存的锁泄漏风险，建议在 release 失败且 result 为 WRITE 成功时显式记录可观测告警字段。"
+  ],
+  "minor_concerns": [
+    "MC-04: _lock_skip 用 state.holder.count(\",\") == 2 判断 holder 格式，属隐式格式契约，缺少对 holder 含逗号但非三段的边界用例断言，建议在 tests/publish 点名该场景。",
+    "MC-05: _finalize 中 render_message 异常被裸 except 吞掉且不追加任何告警，若渲染失败则 stdout_lines/audit_message 保持原值，审计 message 可能未经脱敏，建议至少追加 RENDER_FAILED 告警或回退到安全占位。",
+    "MC-06: _pipeline 中 task_value > _INT64_MAX 与 user_value > _INT32_MAX 分别返回 task_range/user_range，但 _audit_int 对超范围输入的行为未在本半批可见，需确认 _audit_int 不会在超 int64 时抛异常导致走 http_error 而非 usage。",
+    "MC-07: _run_apply 中锁内复核 _read_domestic_all 与 _read_international 的 hit 判定复用与 step4/5 相同函数，但锁内未重新校验 isConfirm 的 invalid 形状（依赖 _read_* 内部），建议在测试中点名“锁内复读返回 JSON 布尔 isConfirm”场景以验证 read_shape_invalid 路径。"
+  ],
+  "summary": "本半批 runner.py 的编排骨架、锁生命周期、审计单点落盘与 AC-17 超时决策表整体与已批准口径一致，未发现越权/重复写入或令牌泄露路径；但存在若干可判假的正确性与可维护性缺陷：_handle_write_timeout 在复读成功且结论仍为空时无条件建 .uncertain 标记（符合 AC-17），然而其复读失败分支与 invalid 分支共用同一 message/status，导致审计无法区分“读失败”与“形状非法”，削弱可验证性；_run_apply 的 finally 中 lock.release() 失败仅告警，若此时 result 尚未赋值（异常在飞）则 assert 依赖上层兜底，属可接受但脆弱；_pipeline 中 token_check 变量赋值后未被使用（死代码），且 cloud 注入时跳过 token 存在性校验但仍在 step2 调用 verify_token，语义需澄清；_lock_skip 对 holder 的逗号计数判断依赖格式约定，缺少对 stale 且 holder 可读时 audit 与 stdout 一致性的显式断言。建议修正后通过。",
+  "expert_id": "A",
+  "expert_role": "architecture",
+  "model_used": "whalecloud/s-deepseek-v4.1-flash",
+  "requested_model": "s-deepseek-v4.1-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 4,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

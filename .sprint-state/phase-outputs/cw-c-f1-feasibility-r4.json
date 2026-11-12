@@ -1,0 +1,30 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 6,
+  "critical_issues": [
+    "FC-01: src/publish/runner.py::_read_domestic_all 中 confirmed 分支以 `text = clean_text(value)` 构造 message 与 is_confirm，但 clean_text 按规格只用于正文（8000 码点上限）而非 isConfirm 原文；当 isConfirm 为超长字符串时，message（进入 stdout 与审计）与 is_confirm（进入 PublishResult/审计）会携带巨量原文，既违反'结论不可泄露'的安全面，也与 render_message 对 CONFIRMED 的 `value[:50]` 截断口径自相矛盾。建议：is_confirm 审计字段固定截断（如 50 码点 + 长度标记），message 不回显原文或仅回显哈希/长度。"
+  ],
+  "major_concerns": [
+    "FC-02: src/publish/runner.py::_read_international 把国际接口任何 not ok（含 401/403/5xx/网络错误）统一折叠为 Action.SKIP + Reason.INTER_UNAVAILABLE + exit 3，而国内三角色读失败走 FAIL + exit 1；同一'读侧故障'在两条源上终态与退出码不一致，且规格未明示该折叠口径。建议：在 specification.yaml 显式裁定该口径，并在 tests/publish 补一条'inter-analysis 返回 5xx ⇒ SKIP/3 不阻断'与一条'返回 401 ⇒ 仍 SKIP/3'的断言钉死，避免后续批次误改。",
+    "FC-03: src/publish/runner.py::_create_uncertain_marker 与 _marker_hint 使用 `Path(lock_root) / f\"{task_no}.uncertain\"`，与 TaskLock 的 `{task_no}.lock` 共处同一目录但无命名空间隔离；若运维/部署脚本按'清空锁目录'清理锁，会同时抹除 .uncertain 阻断标记，导致'结果未知'状态被静默解除、后续 --apply 可能重复写入。建议：标记放入独立子目录（如 lock_root/uncertain/）或文件名加不可混淆前缀，并在部署脚本中显式区分两类文件。",
+    "FC-04: src/publish/runner.py::_drive_kind 将 GetDriveTypeW 返回 0（DRIVE_UNKNOWN）与 1（DRIVE_REMOVABLE）都归为 'unknown' 触发 fail-closed；可移动盘（U盘/移动硬盘）在 Windows 上是合法本地卷，会被误判为'无法确认卷类型'而拒绝写入。建议：仅对 0（未知）fail-closed，1（可移动）按本地卷放行或单独提示，并在 tests/publish/test_runner_gates.py 补一条可移动盘用例。"
+  ],
+  "minor_concerns": [
+    "FC-05: src/publish/runner.py::_read_domestic_all 的 confirmed 分支 source 固定为 `adAnalysis.{role}`，但 message 文案为'已确认 source=...'，与 _read_international 的 'inter-analysis.{role}' 命名风格不统一；建议在规格中固定 source 字符串词典，避免审计检索时两套前缀。",
+    "FC-06: src/publish/runner.py::_write_failure_message 末尾 `return WRITE_UNKNOWN_STATUS.format(status=status)` 落在 reason 非 WRITE_AUTH_FAILED/PERMISSION_DENIED/TASK_NOT_FOUND/WRITE_REJECTED 且 create_marker=False、status 非 None 且 <400 的窄缝；该分支语义（2xx 无业务码但未建标记）是否可达取决于 WriteResult 构造，建议加注释或断言说明，否则读者易误判为死代码。",
+    "FC-07: src/publish/runner.py::_network_kind 对 realpath 抛 OSError/RuntimeError 返回 'unknown'（fail-closed）符合 REQ-7，但与 _drive_kind 的 'unknown' 语义合并后，调用方无法区分'路径解析失败'与'卷类型查询失败'；建议在审计或日志侧至少保留区分字段，便于排障。",
+    "FC-08: src/publish/runner.py::_audit_int 对全零串（如 '0'*5000）记 0、对超 4300 位有效数字记 null，口径正确但注释仅提 3.11 限制；建议补一行'与 int() 在 3.10/3.11/3.12 三版行为对齐'的测试断言（tests/publish 或 tests/api），防止后续版本 CPython 调整上限时回归。",
+    "FC-09: src/publish/runner.py::render_message 的 WRITE 分支 message 固定为空、dry-run 分支 conclusion 直接拼接进 stdout；若 conclusion 含终端控制字符（clean_text 未过滤），stdout 可能被注入；建议在 clean_text 或 render_message 侧显式剥离/转义控制字符，并在测试加一条含 \\x1b 的用例。",
+    "FC-10: 测试可验证性：建议在 tests/publish 显式补一条'_read_domestic_all 三角色中 dev=invalid、test=confirmed、mgr=confirmed ⇒ 终态 read_shape_invalid'的顺序无关性断言（代码注释已声明该意图，但未见点名测试），以及一条'.uncertain 已存在 ⇒ _create_uncertain_marker 返回 (True, path) 且不覆盖原 ts/lock_id'的幂等性断言。"
+  ],
+  "summary": "本半批整体结构清晰、措辞源单一、AC-13 的 invalid/confirmed 顺序已显式固定，多数边界（短写、FileExists 幂等、4300 位审计清洗、fail-closed 卷判定）有合理处理。但存在 1 个高优先级正确性缺陷：国内 confirmed 分支把 isConfirm 原文同时用作 stdout/审计 message 与 is_confirm 字段，未走 clean_text 截断，存在向审计与终端泄露超长原文（可能含结论片段）的风险，且与 render_message 的 50 码点截断口径不一致。另有 3 个中优先级问题：国际不可用被折叠为 SKIP/3 与国内读失败 FAIL/1 的终态不对称（规格未明示，需确认或补测试钉死）；O_EXCL 锁与 .uncertain 标记共用 lock_root 但未做命名空间隔离，目录被清空时两类状态互相污染；_drive_kind 对 DRIVE_UNKNOWN(0)/DRIVE_REMOVABLE(1) 一律 fail-closed 会误伤可移动盘。另有若干低优先级可维护性/可验证性建议。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/g-ling-3.1-flash",
+  "requested_model": "g-ling-3.1-flash",
+  "resolved_model": "Ling-3.1-flash-DTMaaS",
+  "channel": "external",
+  "round": 4,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

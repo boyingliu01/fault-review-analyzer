@@ -1,0 +1,30 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 6,
+  "critical_issues": [
+    "FC-01: src/publish/template.py 的评审材料在 FIRST_LINE 字面量处截断，无法审查 R5 正文模板的确定性渲染、固定首行、≤8000 码点截断、空结论判定和角色恒 dev 等核心约束；在完整 template 实现与对应测试未提供前，批次 A 不具备可发布判定基础。",
+    "FC-02: src/publish/models.py 中 PublishResult.stdout_lines、PublishResult.stderr_lines、PublishResult.message、ReadResult.detail、WriteResult.detail 仍默认进入 dataclass repr；若这些字段承载结论全文、脱敏前文案或错误响应片段，会绕过 conclusion/audit_message 的 repr=False 脱敏边界，造成审计或日志泄露风险。"
+  ],
+  "major_concerns": [
+    "FC-03: src/publish/models.py 中 ReadResult.reason 和 WriteResult.reason 使用裸 str，而 PublishResult.reason 使用 Reason 枚举，导致跨层 reason 类型不统一，容易传入非 AC-10/R6 枚举值并造成审计枚举漂移。",
+    "FC-04: src/publish/models.py 中 PublishResult 允许 action、reason、exit_code 任意组合，例如 action=WRITE 但 reason=DRY_RUN、ok 语义冲突或 exit_code 与 Action 不匹配；未通过 __post_init__、工厂函数或类型约束建立状态机不变量，后续调用方可能构造非法结果。",
+    "FC-05: src/publish/models.py 中 ReadResult.source 和 PublishResult.source 使用裸 str，未绑定国内 dev/test/mgr 与国际 Dev/Test/Mgr 的枚举或常量；双源空判据依赖源标识，若大小写、命名或来源映射漂移，可能导致错误拒写或错误写入。",
+    "FC-06: src/publish/models.py 中 PublishResult 使用 frozen=True，但 stdout_lines 和 stderr_lines 仍为可变 list；字段本身不可重新赋值，但列表内容可被 append/clear 修改，违背不可变结果模型并可能引入状态漂移或并发副作用。"
+  ],
+  "minor_concerns": [
+    "FC-07: src/publish/models.py 中 PublishResult.task_id_raw 与 PublishResult.task_id 同时存在但没有一致性校验，可能保留互相矛盾的原始 ID 和解析 ID，影响审计追踪和重放定位。",
+    "FC-08: src/publish/models.py 中 PublishResult.step 使用魔法字符串默认 \"1\"，未定义枚举或常量；后续批次扩展 step 时可能出现取值漂移，削弱单点事实源。",
+    "FC-09: src/publish/models.py 中 PublishError 子类仅继承基类，未统一携带 reason、exit_code 或 audit_message；调用方可能各自拼接异常文案，增加 stdout/审计措辞漂移风险。",
+    "FC-10: src/publish/models.py 中 RenderedConclusion.original_chars、RenderedConclusion.truncated 与 PublishResult.original_chars、PublishResult.conclusion_chars、PublishResult.truncated 存在重复字段，但未说明派生关系，可能导致渲染结果与发布结果计数不一致。"
+  ],
+  "summary": "本批可见的 src/publish/models.py 类型骨架基本可编译，但存在敏感字段 repr 泄露、reason/source 类型漂移、状态不变量缺失等可验证风险；src/publish/template.py 评审材料在 FIRST_LINE 处截断，导致 R5 固定首行、8000 码点截断、空结论判定、角色恒 dev 等核心约束无法逐行审查，因此不能批准。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/local-qwen3.8-27b",
+  "requested_model": "local-qwen3.8-27b",
+  "resolved_model": "qwen3.8-flash",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

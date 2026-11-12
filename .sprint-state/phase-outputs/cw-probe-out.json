@@ -1,0 +1,17 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 1,
+  "critical_issues": [],
+  "major_concerns": [],
+  "minor_concerns": [],
+  "summary": "probe",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/local-qwen3.8-27b",
+  "requested_model": "local-qwen3.8-27b",
+  "resolved_model": "qwen3.8-flash",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

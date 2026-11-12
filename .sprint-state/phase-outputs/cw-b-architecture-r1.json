@@ -1,0 +1,23 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 9,
+  "critical_issues": [],
+  "major_concerns": [
+    "MA-01: `src/publish/cloud.py` 中 `_map_write` 方法在处理 `status == 200` 但 `raw.parse_error` 为真时，返回 `WriteResult(..., uncertain=True)`。虽然这符合“结果未知”的定义，但需确认上层 Runner 是否会在审计日志中正确记录此场景下的 `http_status=200` 和 `parse_error` 细节，以便运维排查是网关截断还是服务端返回非 JSON。建议补充测试用例断言该特定分支的审计字段完整性。"
+  ],
+  "minor_concerns": [
+    "MI-01: `src/cli/review_entry.py` 中的 `_edit_distance` 使用纯 Python 实现 Levenshtein 距离。虽然对于短字符串性能足够，但若未来命令增多或支持更复杂的别名匹配，建议考虑引入 `rapidfuzz` 等库以提升扩展性，目前作为轻量级提示功能可接受。",
+    "MI-02: `scripts/check_publish_lock_root.py` 依赖 `st_dev` 判断卷一致性。在极少数容器化环境或特殊文件系统（如 OverlayFS 某些配置）下，`st_dev` 可能无法准确反映物理卷隔离。建议在文档中明确标注此限制，并推荐在生产环境结合挂载点检查（如 `/proc/mounts`）作为双重保险，尽管当前 fail-closed 策略已足够安全。",
+    "MI-03: `src/publish/cloud.py` 中 `read_international` 方法在遇到任何解析错误或结构不符时统一返回 `INTER_UNAVAILABLE`。这种粗粒度错误掩盖了具体的失败原因（如网络超时 vs 数据格式错误）。建议在 `ReadResult.detail` 中保留原始异常类型或简短描述，便于调试国际接口集成问题。"
+  ],
+  "summary": "代码实现严格遵循了故障复盘工具的设计约束，特别是在状态机处理（写超时/未知结果）、安全边界（令牌校验、权限检查）以及 CLI 兼容性（D1 argv 归一化）方面表现优异。`cloud.py` 对 HTTP 信封与业务码的解耦处理清晰，异常路径覆盖完整；CLI 入口通过 `sys.argv` 预处理完美解决了 Typer 单命令转子命令组的兼容性问题；部署自检脚本逻辑简洁且符合 fail-closed 原则。未发现导致数据不一致、越权写入或崩溃的关键缺陷。",
+  "expert_id": "A",
+  "expert_role": "architecture",
+  "model_used": "whalecloud/local-qwen3.8-flash",
+  "requested_model": "local-qwen3.8-flash",
+  "resolved_model": "Qwen3_8-flash-next",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

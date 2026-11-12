@@ -1,0 +1,24 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 8,
+  "critical_issues": [],
+  "major_concerns": [],
+  "minor_concerns": [
+    "MC-01: _make() 中 **{**ctx.meta, **extra} 与显式命名参数（message/status/code 等）拼接，若 ctx.meta 携带同名保留键，Python 将抛 'got multiple values for keyword argument' TypeError 而非被 extra 覆盖；建议在构造 meta 的源头保证键空间隔离，或显式 pop 保留键。",
+    "MC-02: _read_domestic_all() 对三个角色串行 await（for role in _ROLES: await cloud.read_domestic(...)），探测路径共 3 次串行 HTTP 往返；可用 asyncio.gather 并发以降低探测延迟，且不改变'三份读完再判'的语义（当前行为正确，仅性能优化空间）。",
+    "MC-03: CONFIRMED 分支中 _make() 的 message 参数携带完整未截断的 isConfirm 文本（仅 render_message 的 stdout 路径截断到 50 字符）；若存在其他消费 result.message 的日志/审计出口（本片不可见），存在把完整人工结论回显到非预期 sink 的泄露面，建议确认 result.message 对 CONFIRMED 终态无第二消费者。",
+    "MC-04: _read_domestic_all() CONFIRMED 分支对 value 执行 clean_text(value) 后直接拼入消息，若 isConfirm 为纯空白字符串，消息呈现为 'isConfirm='（空值展示），与实际状态语义不符，仅属展示层瑕疵。",
+    "MC-05: _create_uncertain_marker() 在 os.open 成功但写入/关闭失败时返回 (False, path)，此时磁盘上已残留可能不完整的标记文件（_marker_hint 可容错解析）；依赖另一半代码对 ok=False 的处理路径将此情况纳入审计与人工介入指引，请在下半批评审中确认该调用点的分支覆盖。",
+    "MC-06: _read_domestic_all()/ _read_international() 中对 await cloud.read_* 无 try/except，隐含 PublishCloud 恒返回 ReadResult 而不抛异常的契约；若契约破裂将导致 runner 未捕获异常退出且无审计落盘，建议在测试面补一条 MockTransport 抛异常的负向用例固化该契约。"
+  ],
+  "summary": "本半批（runner.py 上半）逻辑与已裁定口径一致：_read_domestic_all 的四段优先级判定（读失败 > 全量 invalid > confirmed > 已有结论）正确消除了随 _ROLES 顺序摆动终态的问题，与 AC-13 吻合；isConfirm 的 invalid/confirmed 区分、国际源失败降级为 SKIP/exit 3、_create_uncertain_marker 的 O_CREAT|O_EXCL + 短写重试 + finally 关闭 + FileExistsError 视为阻断已成立，实现均正确且异常路径覆盖充分；_marker_hint 对损坏标记的容错（lstat + errors=replace + ValueError 捕获）健壮。未发现可判假的正确性缺陷，仅下列低风险关注点。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5.3-flash",
+  "channel": "external",
+  "round": 5,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

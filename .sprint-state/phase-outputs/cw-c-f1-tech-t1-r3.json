@@ -1,0 +1,22 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [],
+  "minor_concerns": [
+    "MN-01: _audit_int（src/publish/runner.py）的版本一致性防护不彻底——当输入为总位数超过 4300 但 lstrip('0') 后不超过 4300 的十进制串（如 4400 个前导零后跟数字）时，CPython 3.11+ 的 int() 会因总位数超限抛 ValueError 而归 null，3.10 则正常转 int，审计形状仍会随解释器版本漂移，与该函数 docstring 声称的『不让审计形状随解释器版本漂移』矛盾；建议改为先按 len(text) > _MAX_AUDIT_DIGITS 判 null 再转 int。",
+    "MN-02: _mask_payload_for_audit（src/publish/runner.py）命名误导——函数体只把 payload['path'] / payload['sha256'] 写入 ctx.meta，没有任何脱敏动作，且若 payload 缺少这两个键会直接 KeyError；建议改名为 _record_artifact_meta 或加键存在性防御，并在第二半批确认调用方传入的 payload 契约（load_artifact 是否保证两键必在）。",
+    "MN-03: _read_failure_message（src/publish/runner.py）对 reason == token_invalid 一律返回 TOKEN_MESSAGE，未区分 401/False 与连接/超时；若第二半批的令牌探测结果渲染复用了此函数，将违反 AC-14『探测连接/超时用网络文案』口径——需在第二半批确认探测分支走的是独立文案路径（PROBE_ERROR_MESSAGE 等），本条仅在复用时升级为 major。",
+    "MN-04: _write_failure_message（src/publish/runner.py）末段对『status 非空且 < 400 且 create_marker=False』的兜底返回 WRITE_UNKNOWN_STATUS，虽属防御性合理，但会静默吞掉适配层未按已批准口径（非 200 的 2xx 与 3xx ⇒ 建标记）设置 marker 的实现偏差；建议在此分支记录一步 stderr 告警或收紧为显式不变式校验，避免口径漂移无感知。"
+  ],
+  "summary": "本半批（runner.py 上半：导入→权限检查相关纯函数）整体质量高：常量文案集中、单点事实源意识清晰；_confirm_state 对 AC-13 的处理（非字符串含 JSON 布尔 → invalid，字符串否定集 → empty）与已批准口径一致；_write_failure_message 对 create_marker / 5xx / connect 的分支顺序与 REQ-3/AC-17 口径吻合（marker 分支优先、status==200 无业务码走 NO_CODE、status None 走 NO_STATUS、connect 无 marker 走 NETWORK_MESSAGE）；_audit_int 对 4300 位上限做了显式防护并用 try/except 兜底；_drive_kind/_network_kind 在不可判定时返回 unknown 走 fail-closed，方向正确。未发现 critical 或可判假的 major 缺陷。遗留 4 项 minor：_audit_int 在『总位数 > 4300 但 lstrip('0') 后 ≤ 4300』的极端输入上仍存在 3.10 与 3.11+ 审计形状漂移（int() 在 3.11+ 因总位数超限抛 ValueError 归 null，3.10 正常转 int），与代码注释宣称的『形状不随解释器版本漂移』不完全自洽；_mask_payload_for_audit 命名与行为不符（实际是写入 path/sha256 而非脱敏）且对 payload 缺键会 KeyError，建议改名并在第二半批确认调用方契约；_read_failure_message 把所有 token_invalid 一律映射为 TOKEN_MESSAGE，需确认第二半批的探测分支未复用此函数渲染探测结果（否则与 AC-14『连接/超时用网络文案』冲突）；_write_failure_message 末尾对 1xx~3xx 且 create_marker=False 的兜底返回『写入结果未知』是防御性写法，会静默掩盖适配层未按口径对非 200 2xx/3xx 建标记的偏差，建议改为显式告警或断言。另注：_make 函数在本片末尾被截断，其函数体不在本次可评审面内，不予判缺。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5-3-flash-260828",
+  "channel": "external",
+  "round": 3,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

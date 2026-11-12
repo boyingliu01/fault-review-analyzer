@@ -1,0 +1,27 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 6,
+  "critical_issues": [],
+  "major_concerns": [
+    "FC-01: _run_apply 的 finally 分支在 lock.release() 返回 False 时仅向 ctx.stderr 追加 LOCK_RELEASE_FAILED_WARNING，既不改终态也不进审计（audit 固定 16 键且未包含该事件），导致'锁未释放'这一严重状态（可能造成后续同号 SKIP 阻断）在审计与 exit_code 上完全不可见，运维只能靠翻 stderr 日志发现；建议至少在 audit 的固定字段内以既有的 reason/step 语义表达或定义一个可审计的告警通道，并补一条测试断言该路径下 stderr/审计/锁文件残留三者一致。",
+    "FC-02: _handle_write_timeout 在 reread 失败（read_domestic allow_retry=False 返回 not ok）或 payload 形状非法（state=='invalid' 或 conclusion 非 None/str）时，统一返回 Reason.READ_FAILED + AC17_READ_FAILED，这与'写超时=结果未知'的语义冲突：此时写请求可能已到达服务端，运维无法从 reason 区分'读复查失败'与'写结果未知'，容易误判为可安全重试而触发重复写入；建议在此两类分支保留 WRITE_TIMEOUT 作为主 reason（或新增既有的'结果未知'表达方式），仅把 read 失败作为 message/status 补充，并补测试断言 reason 与 .uncertain 标记、锁保留三件套。",
+    "FC-03: _handle_write_timeout 中'复读仍空'分支（state 非 confirmed 且 conclusion 空）调用 _create_marker_or_keep 后返回 WRITE_TIMEOUT/AC17_EMPTY，但若 _create_uncertain_marker 失败则 lock.keep() 仅追加 MARKER_FAILED_WARNING，终态 reason 仍是 WRITE_TIMEOUT 而非持久阻断语义，与规格口径'创建失败 ⇒ lock.keep() 且锁保留为持久阻断'的强阻断意图不一致（下游可能因 exit_code=1 而非 3 选择重试）；建议明确该路径的 exit_code/reason 口径或确认上层对 WRITE_TIMEOUT+锁保留的重试策略，并在测试中固化。"
+  ],
+  "minor_concerns": [
+    "FC-04: _finalize 对 render_message 异常使用裸 except Exception: pass，对 write_audit 异常仅 ok=False 后追加 AUDIT_FAILED_WARNING；前者完全静默（连 stderr 都无），建议至少与后者对齐到固定告警文案，避免'渲染失败但无任何痕迹'的追责盲区。",
+    "FC-05: orchestrate 的未捕获异常分支 message=type(exc).__name__ 直接暴露异常类名，虽不含令牌/结论内容，但对某些自定义异常类名可能携带路径或任务号片段，建议统一经 sanitize_message 或固定文案脱敏后再落审计。",
+    "FC-06: _lock_skip 中对 state.holder 的解析依赖 holder.count(',')==2 的格式约定，若 TaskLock 未来扩展 holder 字段（如追加时间戳）会静默落入 '<unreadable>' 分支，建议以显式结构（如 split 后长度校验+字段命名）替代魔法计数，并补一条 holder 格式回归测试。",
+    "FC-07: _pipeline 在 step 1.5 对 apply 路径做 CI/开关/网络盘/uncertain 标记四连阻断，但 dry-run 路径仅通过 _marker_hint 追加 stderr 提示，未在 result 上携带任何结构化字段（audit 固定 16 键无法扩展），建议确认该提示是否满足'写超时结果未知'的可发现性要求，或在 stdout_lines 中以固定措辞体现。",
+    "FC-08: 建议补充两条关键测试断言：(a) _handle_write_timeout 中 reread.ok=True 但 payload 形状非法（isConfirm 为 JSON 布尔）时，是否按 AC-13 返回 read_shape_invalid 而非 READ_FAILED（当前代码归入 READ_FAILED，需确认是否与 AC-13 冲突）；(b) _run_apply 在锁内复核 hit 非空时（即探测后写入前被人工提交）是否以 SKIP/LOCK_HELD 或既有 hit 终态退出且不写、不建标记、不释放他人锁。"
+  ],
+  "summary": "本半批（runner.py 下半：未确认标记/锁/写入/编排）整体结构清晰、终态收敛与审计单点落盘符合既定口径，未发现会破坏核心安全不变量（人类结论不被覆盖、写失败不影响本地产物、CI 不写入）的缺陷。但存在 2 个可判假的正确性缺口：锁释放失败时静默吞掉且不反映在终态/审计之外的任何可观测面（仅 stderr 追加），以及 _handle_write_timeout 在复读 read 失败/形状非法时统一回退 READ_FAILED，丢失了'写已发出但结果未知'这一关键语义（应优先表达 WRITE_TIMEOUT/结果未知），这会影响运维对'是否已写入'的判断。此外 _finalize 对 render_message 与 write_audit 的异常一律 pass/降级，缺少最小可观测性（至少应计数或走 stderr 固定文案），不利于事后追责。建议补齐上述可观测性与超时复读失败的原因归类，并增加对应测试断言（锁释放失败路径、timeout+复读读失败路径的 reason/标记/锁保留三件套）。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/g-ling-3.1-flash",
+  "requested_model": "g-ling-3.1-flash",
+  "resolved_model": "Ling-3.1-flash-DTMaaS",
+  "channel": "external",
+  "round": 4,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

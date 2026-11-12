@@ -1,0 +1,31 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 6,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: read_international（src/publish/cloud.py，read_international 方法）只提取 apiDevTaskAnalysis/apiTestTaskAnalysis/apiMgrTaskAnalysis 的 conclusion，完全不读取 isConfirm。已批准口径'isConfirm 已确认也拒绝写入'若同时约束国际源（或国际接口返回 isConfirm 字段），当前实现在'国际三角色结论全空但已确认'场景下会放行写入，直接违反'人类结论永不被覆盖'的核心安全性质。需给出接口契约证据证明 inter-analysis 无 isConfirm 字段，或补齐该字段的双源检查与对应用例。",
+    "MC-02: read_international 对所有失败（transport_error 非 None、status != 200 含 401/403/5xx、parse_error、data 非 dict、字段 shape 异常）统一折叠进 _inter_unavailable，而 read_domestic 通过 _read_failure 区分 401→token_invalid、403→permission_denied。国际读侧令牌过期会被报成'国际源不可用'，误导排障且与国内读侧 taxonomy 不一致；建议至少让 401/403 透传为 token_invalid/permission_denied。",
+    "MC-03: 模块顶层 `from src.api.client import _ENVELOPE_SUCCESS_CODES` 跨模块导入下划线私有常量，违反封装且使 publish 层与 api 层内部实现强耦合；应在 client.py 中以公开名称导出（如 ENVELOPE_SUCCESS_CODES）或提供公开谓词方法。",
+    "MC-04: 提交材料在 `_read_failure` 的 401/403 映射处截断，_ok/_shape_invalid/_http_error/_inter_unavailable 四个私有 helper 及 models.py（ReadResult/WriteResult/Reason 字段序）均不可见，_map_write 之外的状态映射与 ReadResult 位置参数序正确性无法核验。请补交完整 cloud.py 与 models.py 后复核，否则本批评审结论仅覆盖可见代码。"
+  ],
+  "minor_concerns": [
+    "MN-01: verify_token 的 `except Exception: return TokenCheck(False, Reason.HTTP_ERROR.value)` 无 http_status、无日志，会静默吞掉代码缺陷（如 AttributeError）并伪装成网络错误；建议至少记录异常类型或附 detail。",
+    "MN-02: verify_token 中 `getattr(e, 'status_code', 401)` 在异常对象缺 status_code 属性时伪造 401，审计里的 http_status 可能失真；缺省值建议用 None 并由上层表达'未知'。",
+    "MN-03: write_conclusion 未做 8000 码点上限的防御性校验，完全依赖 runner/CLI 前置检查；建议在云层写入前加最后一道断言，防止后续调用方绕过编排层直发超长正文。",
+    "MN-04: ReadResult/WriteResult 大量使用位置参数构造（如 _read_failure 中 7 个位置实参），models.py 字段一旦调序将静默错位且类型检查难以拦截；建议改为关键字构造。",
+    "MN-05: read_domestic 对 conclusion 为纯空白字符串（如 '  '）原样透传，'非空'的 strip 归一化责任落在未见的编排层，违背'单点事实源'；建议在本层统一 strip 后再判定与回传。",
+    "MN-06: write_conclusion 将 userId 放入 query params，会进入服务端 access log；read_domestic 同时发 taskId+taskNo 而 write 只发 taskId，两处请求体契约不对称，请对照接口文档确认（若为服务端契约则豁免）。",
+    "MN-07: _inter_unavailable 以 2 参（self._inter_unavailable(raw, envelope)）和 3 参（self._inter_unavailable(raw, None, \"\")）两种形态调用，若第三个参数有默认值则合法，但请核实函数签名并统一调用风格，避免 detail 丢失。",
+    "MN-08: 测试面缺口，请确认 tests/publish 覆盖以下可判假场景：写侧 200-但-envelope.code 缺失→建 .uncertain；写侧 3xx follow_redirects=False→建标记；read_domestic 的 isConfirm=true(JSON 布尔)→read_shape_invalid(AC-13)；国际读 401 的 reason 归类；--user-id=2147483648→退出码 2 且有审计记录；熔断打开（connect）→不建标记。另请附上当场 pytest 完整输出，确认 2 条软链跳过用例的 skip 原因是权限而非收集错误。"
+  ],
+  "summary": "可见代码与已批准口径总体吻合：write 侧 connect(不建标记)/timeout/other 与非200的2xx、3xx(建标记)/5xx(不建标记)的分类、isConfirm 与 conclusion 的布尔→shape_invalid(AC-13)、allow_retry=False + follow_redirects=False 防重复写入、200-with-parse_error 与 code 缺失判'结果未知'，均与裁定一致，逻辑边界处理扎实。但存在三类问题：(1) 评审材料在 _read_failure 中途截断，_ok/_shape_invalid/_http_error/_inter_unavailable 及 401/403 之后的完整映射无法核验，本批只能对可见部分背书；(2) 安全性质疑需闭环：read_international 完全不读取 isConfirm，若国际接口实际返回该字段，'已确认也拒绝写入'的约束在双源中只覆盖了单源，存在覆盖人工结论的风险敞口，必须书面确认接口契约或补齐检查；(3) 国际读侧把 401/403/5xx 全部折叠为 inter_unavailable，与国内读侧的差异化 taxonomy 不一致，会掩盖令牌过期等可恢复错误。修复前不建议合入。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5.3-flash",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

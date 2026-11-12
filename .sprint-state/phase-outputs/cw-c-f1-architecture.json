@@ -1,0 +1,26 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: _read_domestic_all 中 isConfirm 的 invalid 判定位于读失败检查之后，若某角色读失败而另一角色 isConfirm 为 JSON 布尔，会先返回读失败终态而非 AC-13 要求的 read_shape_invalid，优先级与规格口径存在歧义，需明确并加测试断言。",
+    "MC-02: _write_failure_message 对 create_marker 且 status==200 返回 WRITE_UNKNOWN_NO_CODE，但对非 200 的 2xx/3xx 建标记路径仅靠 WRITE_UNKNOWN_STATUS.format(status) 表达，需确认与 AC-17『非 200 的 2xx 与 3xx ⇒ 建标记』文案一致，并补对应断言。",
+    "MC-03: _audit_int 注释称『0/超范围照记』，但 int() 对超长十进制串（Python 3.11+ 默认 4300 位）抛 ValueError 时返回 None，与注释语义矛盾，审计字段可能丢失本应记录的整数，需修正注释或实现。"
+  ],
+  "minor_concerns": [
+    "MC-04: _network_kind 在 os.path.realpath 抛 OSError/RuntimeError 时返回 None，静默跳过网络盘判定，与部署脚本 fail-closed 意图存在张力，建议至少记录 stderr 提示。",
+    "MC-05: _marker_hint 中 assert st is not None 属冗余断言（lstat 成功即返回 stat 对象），可移除或改为显式分支以提升可维护性。",
+    "MC-06: _display_path 仅捕获 ValueError，若 REPO_ROOT 与 path 跨盘符在 Windows 上可能抛其他异常，建议确认边界。",
+    "MC-07: _read_international 读失败统一归 INTER_UNAVAILABLE 并 exit 3，但未区分 token_invalid 与网络失败，审计 reason 粒度可能不足以支撑 AC-14 的令牌文案区分，建议确认。"
+  ],
+  "summary": "本半批 runner.py 整体结构清晰、单点事实源（render_message/_make）落实到位，空判据双源三角色与 isConfirm 类型校验符合 AC-13 口径，权限/读取失败路径的 reason 归一化与文案分层合理。但存在若干可判假的正确性与一致性问题：_read_domestic_all 的失败优先级注释（a 读失败 > b 已确认 > c 已有结论）与实现一致，但 isConfirm 的 invalid 判定被放在读失败之后、已确认之前，若某角色 isConfirm 为布尔而另一角色读失败，会先报读失败而非 read_shape_invalid，与 AC-13 的强校验语义存在优先级歧义；_write_failure_message 对 create_marker 且 status==200 的分支返回 WRITE_UNKNOWN_NO_CODE，但非 200 的 2xx/3xx 建标记路径文案依赖 status 格式化，需确认与 AC-17 一致；_audit_int 注释称 0/超范围照记，但 int() 对超长串返回 None 与注释矛盾；_network_kind 对 realpath 抛错返回 None 会静默跳过网络盘判定，与 fail-closed 意图存在张力。建议修正后复审。",
+  "expert_id": "A",
+  "expert_role": "architecture",
+  "model_used": "whalecloud/s-deepseek-v4.1-flash",
+  "requested_model": "s-deepseek-v4.1-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

@@ -1,0 +1,29 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 6,
+  "critical_issues": [],
+  "major_concerns": [
+    "FC-01: src/publish/runner.py::_run_apply 的 finally 块中 `if result is not None and (result.action == Action.SKIP or wrote)` 在 wrote=True 且写入已成功（Action.WRITE）时会因 lock.release() 失败而把 result 整体替换为 LOCK_ERROR/exit 1，丢弃真实的 WRITE 成功终态；这既误报失败（上层可能重试导致重复写入风险），也违反“写失败不得影响本地产物/审计应反映真实写结果”的口径。应改为：仅当写入未成功（非 WRITE）或 SKIP 时才保留原 result，仅在写入路径未到达（result is None）或写入本身失败时用 LOCK_ERROR 覆盖，并为该分支补单测。",
+    "FC-02: src/publish/runner.py::_run_apply 中 `wrote = True` 在调用 _handle_write 之前置位，若 _handle_write/_handle_write_timeout 内部因未捕获异常（尽管 PublishCloud 声明不抛，但 _read_domestic_all/_read_international/_check_permission 为本文件函数）抛出，finally 会以 wrote=True 抑制 LOCK_RELEASE_FAILED_WARNING，掩盖锁未释放的严重状态；应将 wrote 仅在 _handle_write 返回后置位，或在 except 分支显式告警。"
+  ],
+  "minor_concerns": [
+    "FC-03: _lock_skip 对 `state.holder` 仅做格式校验（count(\",\")==2）即信任其内容，未与本次 acquire 返回的 lock_id/holder 比对；若 TaskLock.acquire 在异常路径返回了非本进程 holder 的 held 状态，可能误报他人持锁。建议在 LockState 中携带 lock_id 并在 skip 文案中体现归属（规格口径要求“lock_id 归属”）。",
+    "FC-04: orchestrate 的异常兜底固定使用 Reason.HTTP_ERROR，但规格“未捕获异常 ⇒ 1/http_error 且仍审计”若指 reason 字面量为 http_error 则一致；若 Reason.HTTP_ERROR.value 与审计 reason 枚举不一致则需核对。建议在 _make 中显式注释该映射，避免后续维护者误改为其他 reason。",
+    "FC-05: _pipeline 中 marker 路径 `lock_root / f\"{task_value}.uncertain\"` 使用原始 task_value 拼接，而锁与产物使用去零规范值 task_no；若 task_arg 含前导零（如 \"007\"），marker 文件名与锁文件名（\"7.lock\"）不一致，可能导致残留 marker 无法被后续规范单号命中。应统一使用 task_no 拼接 marker 路径。",
+    "FC-06: _finalize 中 `except Exception: pass` 完全静默 render_message 失败，违反可观测性；至少应向 stderr 追加一条渲染失败告警（不泄露 payload），便于排障。",
+    "FC-07: _handle_write_timeout 中复读使用 allow_retry=False，若复读因瞬时网络失败（reread.ok=False）则直接建 marker 并返回 READ_FAILED；按 AC-17“写 timeout/other 后复读仍空或读失败才建”口径一致，但建议在测试中显式覆盖“复读 connect 失败”与“复读 5xx”两条路径以验证不建/建标记的边界。",
+    "FC-08: _pipeline 在 step 1.5 对 dry-run 分支调用 _marker_hint 读取 marker，但未对 lock_root 做 network/unknown 卷判定；若干跑在网络盘上仅 apply 被 fail-closed 阻断，dry-run 仍可能尝试读 marker 并产生误导性提示，建议统一在 dry-run 也做卷类型提示或明确注释。",
+    "FC-09: _build_cloud 在函数内 import src.api.client / src.config.manager 并 manager.load(validate=False)，若配置缺失将使用默认 base_url/api_key，verify_token 失败路径虽不泄露令牌，但错误文案可能暴露 base_url；建议确认 MISSING_TOKEN_MESSAGE/PROBE_ERROR_MESSAGE 不含主机名或令牌片段。",
+    "FC-10: 建议补充针对“写入成功但锁释放失败”场景的回归测试（Mock TaskLock.release 返回 False），以锁定 FC-01 修复后的行为；同时补充“task_arg 前导零 + apply + marker 已存在”用例验证 FC-05。"
+  ],
+  "summary": "本半批（runner.py 下半 + orchestrate/_pipeline）整体结构清晰、终态收敛与审计单点落盘符合规格；但存在 1 个可判假的主要缺陷（锁释放失败时 wrote=True 分支会丢弃已成功写入的 WRITE 结果并改写为 LOCK_ERROR，存在重复写入与状态误报风险），以及若干次要问题（锁归属未纳入 stale 判定、异常兜底 reason 与规格口径不一致、marker 路径与锁路径拼接口径不一、_finalize 静默吞异常等）。建议修复主要缺陷并补充对应回归用例后再合入。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/g-ling-3.1-flash",
+  "requested_model": "g-ling-3.1-flash",
+  "resolved_model": "Ling-3.1-flash-DTMaaS",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

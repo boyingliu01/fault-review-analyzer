@@ -1,0 +1,20 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 9,
+  "critical_issues": [],
+  "major_concerns": [],
+  "minor_concerns": [
+    "CI-01: `src/publish/template.py` 中 `_clean_evidence` 对非字符串列表项直接过滤，若上游数据源偶尔混入非字符串类型（如数字 ID），可能导致证据丢失而无显式警告。建议确认上游契约保证 `evidence` 字段严格为字符串列表，或在日志中记录被丢弃的非字符串项以便排查。",
+    "CI-02: `src/publish/audit.py` 中 `_strip_conclusion` 使用滑动窗口匹配结论片段，虽然已优化延伸逻辑，但在极端情况下（如服务端返回大量无关但包含结论片段的噪声文本），可能存在轻微的 CPU 开销。鉴于正文长度限制在 8000 字符内，当前性能可接受，但建议在压测中关注高并发下的审计耗时。"
+  ],
+  "summary": "批次 A（基础层）代码实现严谨，逻辑正确。`models.py` 枚举与数据结构定义清晰且符合审计要求；`template.py` 文本清洗与截断逻辑稳健；`artifact.py` 文件/缓存加载策略符合“文件优先、失败不静默”原则；`audit.py` 脱敏流水线顺序正确，正则边界处理得当，有效防止敏感信息泄露；`lock.py` 实现了安全的原子锁获取与释放，具备陈旧锁检测与自清理机制；`client.py` 新增的 `request_raw` 正确处理了传输层异常与熔断器交互，避免了误判超时导致的重复写入风险。整体架构一致性好，模块边界清晰，测试覆盖充分（804 passed），未发现 Critical 或 Major 级别问题。",
+  "expert_id": "A",
+  "expert_role": "architecture",
+  "model_used": "whalecloud/local-qwen3.8-flash",
+  "requested_model": "local-qwen3.8-flash",
+  "resolved_model": "Qwen3_8-flash-next",
+  "channel": "external",
+  "round": 6,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

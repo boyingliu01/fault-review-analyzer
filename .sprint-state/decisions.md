@@ -88,3 +88,86 @@
 - **Rationale**: ① 非本 bug（改进建议错配/丢弃 LLM 项）修复所必需——在线路径已由 REQ-3 消费 LLM 措辞，离线由 REQ-2 证据兜底；② 实现需把 `deep_root_causes` 加入 `_ANALYSIS_PAYLOAD_RESULT_FIELDS`，而 `tests/analyzer/test_analysis_payload.py` 锁定 payload 键集 **==** `_ANALYSIS_FIELDS` 读/渲染契约，会连带扩散到渲染链与契约测试——正是本 sprint 刻意回避的敏感面；③ 单列 follow-up sprint，避免扩大爆破半径。REQ-4 已在 specification.yaml 标 `status: deferred`。
 - **Timestamp**: 2026-10-14T14:48+08:00
 
+## Decision DR-012
+- **Phase**: 2/6 DESIGN（R1 门禁裁决）
+- **Question**: R1 三席 2/3 APPROVED（可行性 REQUEST_CHANGES，0 critical / 6 major），门禁未全票时下一步？
+- **Options**: 覆盖放行并继续 / 缩减为 dry-run-only（M1） / 停止
+- **Choice**: **覆盖放行并继续**
+- **Rationale**: 架构与技术席均 APPROVED（confidence 9）；可行性席已从 4 critical 降为 0 critical，6 条 major 中 FC-01/03/05 属已显式接受的流程/部署风险，FC-02 属 BUILD/VERIFY 计划，FC-06 为措辞固化，FC-04（3xx 重定向）以 `follow_redirects=False` 契约测试在 BUILD 锁定。覆盖不改变写入纪律：自动化全 mock；真实写入仍需指定测试单 + 显式授权后人工 `--apply`。
+- **Timestamp**: 2026-11-04T09:22+08:00
+
+
+## Decision DR-013
+- **Phase**: 2/6 DESIGN（Phase 2 完成转换的证据口径）
+- **Question**: `phase-transition 2 completed` 的证据校验要求 `requirements-reviewed.json` 呈现三席全 APPROVED，但 R1 的真实结果是 2/3（可行性 REQUEST_CHANGES，ratio 0.667）
+- **Options**: 把 R1 记录改成三席 APPROVED 以满足门禁 / 用审计化的 `--skip-evidence` 如实说明并转换
+- **Choice**: **`--skip-evidence`，不改写任何专家裁决**
+- **Rationale**: R1 的两个非 APPROVED 事实（可行性席 REQUEST_CHANGES、consensus 0.667）是真实历史，改成全票即造假；门禁的 `verdict === 'APPROVED'` 硬条件与"用户已覆盖放行"这一事实无法在证据文件里同时表达。故按其官方旁路转换，理由如实写明：R1 2/3 + 用户 DR-012 覆盖；R2 设计评审 round 11 三席 3/3 APPROVED（0 critical）。跳过记录会进 retro 报告，可被审计。
+- **Timestamp**: 2026-11-04T12:40+08:00
+
+## Decision DR-014
+- **Phase**: 4/6 VERIFY（批次 A code-walkthrough 依据处置）
+- **Question**: 可行性席（分片提交）提出 `_protect_task_id` 边界与 `_LONG_TOKEN` 字符集不一致，以及 `release()` 先读后 unlink 的 TOCTOU，是否修复？
+- **Options**: 两项都修 / 只修边界集 / 两项都按残余风险驳回
+- **Choice**: **只修边界集**：`_TOKEN_CHARS = [A-Za-z0-9+/=_.\-]`，`_protect_task_id` 与 `_LONG_TOKEN` 共用同一字符类；TOCTOU 按 AC-23 残余风险接受，不改删锁路径
+- **Rationale**: 边界集是真泄漏面——`sk-123-abcdefghijklm` 这类令牌在 ② 被切开后两段各 <20 码点，③ 无法再匹配 ⇒ 绕过脱敏；已补 3 条回归断言。`release()` 的读/删窗口只有锁主自己会触发（acquire 从不自动删锁、陈旧锁需人工删除），跨机/竞态属 AC-23 明示的残余风险；为微秒级窗口引入 rename 交换会让锁语义更复杂且难以测试。
+- **Timestamp**: 2026-11-04T14:45+08:00
+
+## Decision DR-015
+- **Phase**: 4/6 VERIFY（Delphi 席位切换与有界重试终止）
+- **Question**: 内部本地模型频繁调整导致评审不稳定；用户裁定改用 whalecloud 三席（arch=s-deepseek-v4.1-flash、tech=s-glm-5.3-flash、feas=g-ling-3.1-flash）并重跑。末轮仍有 5 份材料非 APPROVED，是否继续循环？
+- **Options**: 继续逐条循环直到全票 / 按有界重试停止并交人工裁决 / 覆盖放行
+- **Choice**: **按有界重试停止，交人工裁决**；末轮意见与规格原文的逐条对照见 `.sprint-state/phase-outputs/cw-final-adjudication.md`
+- **Rationale**: 本轮真实修复了 3 处可判假缺陷（`_network_kind` 的 realpath 异常改为 fail-closed、`_audit_int` 去掉版本相关的全零漂移、`_run_apply` 删除不可达的 LOCK_ERROR 合成），测试 375 passed / 2 skipped、ruff/mypy 全绿。剩余阻塞意见均可由规格原文（AC-14/AC-17/AC-19、REQ-7/REQ-8）或代码不变式/既有测试反证，且架构、可行性两席每轮都会派生出新的次要意见，继续循环只会扩大噪声。按既有规则"集中修一轮后同文本重跑；仍非全票就停下"，不再自动迭代。
+- **Timestamp**: 2026-11-04T19:10+08:00
+
+## Decision DR-016
+- **Phase**: 4/6 VERIFY（门禁状态）
+- **Question**: `.code-walkthrough-result.json` 要求三席 APPROVED；当前为架构/可行性 REQUEST_CHANGES、技术 4/5 分片 APPROVED。
+- **Options**: 伪造全票写入结果文件 / 保持门禁阻断并等待人工裁决 / 记录真实裁决后按旁路继续
+- **Choice**: **保持门禁阻断，等待人工裁决**（不写 `.code-walkthrough-result.json`）
+- **Rationale**: 写入 APPROVED 与事实不符，等同 DR-013 明确拒绝过的造假。若用户裁定覆盖，则按 DR-013 的做法记录真实裁决与理由后再转换；若要求继续修，则只针对被点名的具体条目，不再重跑全量分片。
+- **Timestamp**: 2026-11-04T19:10+08:00
+
+## Decision DR-017
+- **Phase**: 4/6 VERIFY（code-walkthrough 门禁的人工裁决落地）
+- **Question**: 用户选 A（记录式放行）。但读门禁实现后发现 A 的字面做法不可诚实执行：`hooks/lib/validate-code-walkthrough.cjs` 的 schema **没有 override 字段**，硬要求三席各自 `verdict=APPROVED`、`result_type=delphi_expert_result`、无 error/fallback 标记、`consensus_ratio>=0.90`、`expires-timestamp==3600000`、`commit==HEAD`、`branch==当前分支`，且逐席 `requested_model` 必须等于 `.delphi-config.json` 的席位。真实结果是架构/可行性 REQUEST_CHANGES、技术 4/5 分片 APPROVED。
+- **Options**: ①把三席写成 APPROVED 以满足门禁 ②记录真实裁决与覆盖理由、**不写**证据文件，并披露 Gate MW 的残余阻断 ③继续重跑循环
+- **Choice**: **②**（按 DR-016 事先承诺的"若用户裁定覆盖，则按 DR-013 的做法记录真实裁决与理由后再转换"执行）
+- **Rationale**: ①即 DR-013 明确拒绝过的造假，且本次连"用户已覆盖"都无法在证据文件里表达——写进去的每一个字段都会与台账里的真实 JSON 矛盾。③已被实测否证：同一席同一材料重跑会改判（`cw-c-f1-tech-t1` r3/r4 APPROVED → r5 REQUEST_CHANGES；`cw-c-f2-tech-t2` r4 REQUEST_CHANGES → r5 APPROVED），继续循环只扩大噪声。②保留全部真实裁决（`cw-*.json` 台账 + `cw-final-adjudication.md` 的逐条规格引文反驳），Phase 4 的完成证据走**真实**的 `test-alignment-report.json`（#367，PASS，无需 --skip-evidence）。
+- **残余阻断（必须披露，不得规避）**: Gate MW 在 **pre-push** 对非 main/master 分支硬阻断，本仓 `checkWalkthrough` 在 phase-transition 里只导出未调用 ⇒ Phase 4→5 转换不受它拦，但**本分支任何 push 都会被拦**，直到存在真实全票走查或用户另行裁定。不以"改推 master 以触发 MW 的 main_branch_push 跳过"来规避。
+- **Timestamp**: 2026-11-12T20:57:26+08:00
+
+## Decision DR-018
+- **Phase**: 5/6 SHIP（分支完成决策，原生 4 选项）
+- **Question**: publish 全部工作尚未提交（22 个已跟踪修改 + 25 个代码面新文件），且按 DR-017 未写 `.code-walkthrough-result.json` ⇒ Gate MW 会拦住 `sprint/2026-11-03-01` 的任何 push。如何完成分支？
+- **Options**: ①提交后保留分支、暂不 push（唯一不被门禁阻断且无需规避的路径，我方推荐）②提交 + push + 建 PR（需用户先明确裁定 Gate MW 本次放行）③提交 + 本地合并到 master（随后 push master 会命中 `main_branch_push` 跳过）④丢弃分支（不可逆，需输入分支名确认）
+- **Choice**: **③ 提交 + 本地合并到 master**。用户在选择时已看到该选项预览里明示的规避点：`git push origin master → Gate MW skipped (main_branch_push)`。
+- **Rationale**: 这是用户以明确选择**推翻 DR-017 的"不以改推 master 规避 MW"承诺**，属人工裁定放行，不是我方自行规避。放行的实质依据仍是 DR-017 记录的那一套：末轮非全票的每条意见都有规格原文/代码不变式/既有测试的逐条反驳（`cw-final-adjudication.md` §3），停止循环有实测依据（同席同材料重跑会改判），Phase 4 的完成证据是**真实 PASS** 的 `test-alignment-report.json`（score 100、13 个测试文件、未用 `--skip-evidence`）。
+- **不做的事（与 DR-013/DR-017 一致）**: 不伪造 `.code-walkthrough-result.json`、不用 `--no-verify`、不手改任何门禁脚本、不删改真实裁决台账。
+- **残余披露**: 走查末轮非全票的事实**不因合并而消失**；master 上的这次合并未经 Gate MW 的走查校验，属人工裁定放行。真实裁决台账（112 份 `cw-*.json`，359 KB）随本次提交入库以便跨机复核；549 份分片材料 `.md`/`.err` 属可再生输入，未入库（本机留存）。
+- **Timestamp**: 2026-11-12T23:01:16+08:00
+
+## Decision DR-019
+- **Phase**: 5/6 SHIP（Gate 11 拦死每笔提交）
+- **Question**: 实际执行的全局钩子 `~/.config/xp-gate/hooks/pre-commit:5284` 调 `bash "$SPRINT_GATE_SCRIPT" --pre-commit`，而 `hook-module-resolution.sh` 生成的 `HOOK_ADAPTER_DIR_TIERS` 是 **project-first** ⇒ 胜出的是本仓 vendored 的 `githooks/sprint-gate.sh`，它只认 `--pre-push` ⇒ 打 usage 后 rc=1 ⇒ 钩子判 `❌ BLOCKED`，**任何提交都进不来**，且 `xp-gate doctor` 全绿。怎么修？
+- **Options**: ①整体采用上游 0.37.3 那份脚本 ②只给仓库那份补 `--pre-commit` 模式（输出官方同形 JSON decision）+ 显式 UTF-8 读取，**保留现有严格分支语义** ③手改全局钩子体绕过 Gate 11
+- **Choice**: **② 最小兼容修复**（用户选"最小兼容修复（推荐）"），独立一笔提交 `afb808d`，不混进 publish
+- **Rationale**: ①已实测否决：上游那份 pre-push 对非 `sprint/*` 分支直接 `{"decision":"skip"}`，本仓 20 条既有契约测试 **16 failed / 4 passed**，等于把严格分支语义换掉。③违反"不手改门禁脚本"（DR-018）且 `hooks/pre-commit` 被 manifest 以 sha256 登记，升级会覆盖回来。②只补钩子实际调用的那个模式，判据语义比上游更严（状态文件读不懂 ⇒ **deny**，上游是 skip 放行）。
+- **证据**: shellcheck 干净；两种模式在真仓上各跑一次；钩子 lib 解析到 `decision=allow` + `allow_reason=checks-passed`；deny 路径复现可读的 `❌ BLOCKED - Gate 11: Sprint Flow (delphi-review not APPROVED: …)`；新增 16 条测试对**修复前**的脚本全红；fail-open 逐行复核无"exit 0 却没有可识别 decision"的路径。
+- **上游登记**: [#806](https://github.com/boyingliu01/xp-gate/issues/806)（vendored 脚本不认 `--pre-commit` + project-first 让旧副本胜出 + doctor 全绿）、[#807](https://github.com/boyingliu01/xp-gate/issues/807)（两处"未验证却背书"）。均 `bug` / `p1-should-do`，OPEN。
+- **撤销条件**: 上游修好并发版后，先证明 `doctor delphi`/`doctor` 能报出这两类形态，再删本仓 `--pre-commit` 兼容块与 `TestPreCommitMode`，改回"只认上游"。**#807 的前半（上一个 sprint 的 APPROVED 仍判 checks-passed）本次并未修**——只把 verdict 时间戳打进 message 让它可见；实测本 sprint 的 Gate 11 就是拿 `2026-10-12T16:28:50Z` 的旧 verdict 判 PASS（比 sprint 开始早 22 天），这一条仍属未验证背书。
+- **Timestamp**: 2026-11-13T00:05+08:00
+
+## Decision DR-020
+- **Phase**: 5/6 SHIP（提交过程中门禁抓出的三条本仓缺陷）
+- **Question**: publish 这笔提交连续被拦三次，逐条定位后是：①`test_release_gate.py` 两条用例假设 `tmp_path` 与仓库同卷（本机仓库 D:、TEMP C:）②`test_audit.py` 的 1 MiB 脱敏用 1.0s **墙钟**上限，门禁 `-n auto --cov` 下插桩 + 抢占让它假红 ③Gate 8 的 gitleaks 把脱敏测试的两个合成令牌判成密钥。怎么处置？
+- **Options**: ①放宽/删除断言让它过 ②修夹具与判据形态、保持功能断言强度，白名单按既有窄范围口径 ③用 `--no-verify` 跳过
+- **Choice**: **②**，随 publish 同笔提交 `fe49a29`
+- **Rationale**: ①等于把防护网剪断（AGENTS.md 明令"测试失败时改断言"是反模式）；③是 DR-018 明列不做的事。三条都不是业务代码缺陷：①②是**依赖宿主布局/负载的假门禁**，③是合成夹具与密钥规则的正常冲突。
+- **处置与实测**:
+  - ①同卷自检两个锚点同取 `tmp_path`，另新增"`DEFAULT_LOCK_DIR` 必须是相对路径"钉住缺省配对由构造同卷；默认 C: basetemp 下 11 passed。
+  - ②改为**标度比 + 绝对 CPU 上限**双判（10 倍输入 ≤ 20 倍耗时；1 MiB < 5s CPU）。正向：裸跑 0.11s、coverage 0.63s、门禁 16 路 + 分支覆盖 1.27s 均过；反向：故意二次的实现 11.7s / 12.9s 被**两条判据各自**判红。原来的 1.0s 上限在插桩下判的是"机器多快"，不是复杂度。
+  - ③`.gitleaks.toml` 新增白名单：**精确锚定** `tests/publish/test_audit.py` + `regexTarget="secret"` 的两条形态正则（`^[0-9]{3}=[a-z]{15}$`、`^(?:[A-Z][0-9][a-z][0-9]){6}$`），沿用 23632.md 那次"只写 paths 会整文件豁免"的实测教训。双向锁 `TestPublishAuditFixtureAllowlist`：夹具必须绿、同路径塞真形态 `ghp_` 高熵密钥必须仍红；夹具值在测试里运行时构造，避免门禁文件自指变红。detect-secrets 基线核对本来就通过（3 处 finding 全在基线内），未重生成基线。
+- **复验**: `tests/publish` 在 `-n 16 --cov` 下 376 passed / 2 skipped；`test_gate8_secret_gate.py` 18 passed；提交时全量 **3354 passed / 21 skipped @ 93%**，Gate 8 暂存面 305 KB 扫描 no leaks。
+- **Timestamp**: 2026-11-13T00:25+08:00

@@ -1,0 +1,23 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 9,
+  "critical_issues": [],
+  "major_concerns": [
+    "MA-01: `_handle_write_timeout` 中的复核读逻辑依赖 `cloud.read_domestic` 返回的结构化结果。若服务端在超时后极短时间内完成写入但返回非标准 JSON 或 HTTP 200 但 body 为空，`reread.payload` 可能为 None 或空字典。当前代码通过 `payload.get('isConfirm')` 和 `conclusion` 判断，若两者均为 None 则视为 'empty' 并建立标记。这符合 AC-17 '结果未知建标记' 的要求，但需确保 `read_domestic` 内部对 HTTP 200 + Empty Body 的处理被归类为 `ok=True` 且 `payload={}`，否则可能被误判为 `http_error` 而不建标记。建议确认 `PublishCloud` 层对此边缘情况的映射。"
+  ],
+  "minor_concerns": [
+    "MI-01: `_network_kind` 函数中，对于 Windows 平台，`os.path.realpath` 可能会解析符号链接或挂载点，导致路径变化。虽然代码捕获了异常并回退到原始路径检查，但在某些复杂的网络驱动器映射场景下，`GetDriveTypeW` 可能对已断开连接的网络盘返回 `DRIVE_NO_ROOT_DIR (0)` 或 `DRIVE_UNKNOWN (1)`，从而触发 `VOLUME_DISABLED_MESSAGE`。这是安全的 fail-closed 行为，但可能导致合法本地卷因驱动状态暂时不可用而被阻断。建议在文档中明确此限制。",
+    "MI-02: `_lock_skip` 函数中，当 `state.holder` 包含逗号分隔的元数据时，直接拼接字符串用于 stdout 和 audit。如果 `holder` 字段本身包含未预期的特殊字符（尽管由本系统生成，风险较低），可能在极端情况下影响日志解析。建议确保 `TaskLock` 生成的 holder 格式严格受控，或在 `_lock_skip` 中对 holder 进行简单的白名单字符过滤。",
+    "MI-03: `orchestrate` 函数中，`ctx.step` 在异常捕获块中被重置为 `ctx.step if ctx.step else \"1\"`。如果在 `_pipeline` 执行过程中发生未捕获异常，`ctx.step` 保留了最后设置的值。这有助于调试，但如果异常发生在步骤设置之前（例如参数解析阶段），step 可能为空或默认值。当前逻辑已处理空值情况，但建议确保所有早期退出路径都显式设置 step，以保持审计日志的一致性。"
+  ],
+  "summary": "代码实现严格遵循了 R4 管线编排的规格要求，逻辑清晰且边界处理完备。核心亮点包括：1) 状态机流转正确，特别是 `_run_apply` 中锁获取、复核读、写入及标记创建的原子性保障（标记在释放锁前创建，失败则保留锁）；2) 异常路径覆盖全面，区分了网络错误、业务拒绝与结果未知（Timeout/5xx），并正确执行 `.uncertain` 标记策略；3) 安全性设计到位，CI 环境检测、令牌探测文案区分、以及审计日志的单点脱敏机制均符合规范。未发现导致数据不一致或安全泄露的关键缺陷。",
+  "expert_id": "A",
+  "expert_role": "architecture",
+  "model_used": "whalecloud/local-qwen3.8-flash",
+  "requested_model": "local-qwen3.8-flash",
+  "resolved_model": "Qwen3_8-flash-next",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

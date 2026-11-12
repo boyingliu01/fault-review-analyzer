@@ -1,0 +1,23 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [],
+  "minor_concerns": [
+    "MC-01: _finalize 中 render_message 的 except Exception: pass 完全静默——渲染失败时 stdout_lines/audit_message 均退化为未渲染状态，且没有任何 stderr 告警（AUDIT_FAILED_WARNING 仅覆盖 write_audit 失败）。建议在 except 分支向 ctx.stderr 追加一条渲染失败告警，否则该降级路径不可观测、也不可测。",
+    "MC-02: 管线末尾 `assert result is not None` 在 Python -O 优化模式下会被剥离；若 _handle_write 或分支逻辑未来意外返回 None，函数将返回 None 而非报错。建议改为显式 `if result is None: raise RuntimeError(...)`，使不变量在所有运行模式下成立。",
+    "MC-03: `if not lock.release()` 假定 release() 只返回 bool 永不抛异常。若 release() 实现内部可能抛出（如底层文件操作异常），finally 中抛出会覆盖在飞的原始异常或把已成功的写入终态改写为 1/http_error——这恰与该处注释自述的『写成功不能被降级』保证矛盾。请在 release() 侧（另半批）确认其内部吞异常并恒返回 bool，或在此处用 try 包裹。",
+    "MC-04: _pipeline 对任务号新增 `task_value > _INT64_MAX ⇒ _usage(task_range)` 的上限校验，严于已批口径『strip + ^[0-9]+$ 即合法』。若 int64 上限未在 specification.yaml 中裁定，则一个口径合法但超 19 位的纯数字单号会以 exit 2 被拒，构成与已批口径的偏差，建议在规格中补记或移除该检查。",
+    "MC-05: orchestrate/_pipeline 签名中 `cache: Any = None` 在本半批范围内未被使用且类型为 Any，既降低 mypy 可检出性也模糊了该参数的契约；建议给出具体协议类型或注明用途（若为跨批接口，请在接口注释中说明）。"
+  ],
+  "summary": "本半批（runner.py 下半：锁释放、_finalize、orchestrate、_pipeline 开头）整体符合已批准口径：互斥判定确为管线第 1 步；user-id 缺失/非法走命令体校验并经 _usage 返回终态、由 _finalize 统一落审计，满足 AC-11；审计恰在出口尝试落盘一次，未捕获异常映射为 1/http_error 且异常 message 仅取 type(exc).__name__，不泄露令牌或结论内容；锁错误提前 return 在 try 之外，finally 中 release 覆盖异常路径；释放失败仅追加告警不改写终态的注释与 REQ-5 精神一致。未发现 critical 级缺陷。遗留问题集中在：render_message 失败被静默吞掉、assert 在 -O 下失效、lock.release() 的异常契约未防御、任务号 int64 上限严于已批口径，均为可改进项，不阻塞本批。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5-3-flash-260828",
+  "channel": "external",
+  "round": 5,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

@@ -1,0 +1,22 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [],
+  "minor_concerns": [
+    "MC-01: render_message（src/publish/runner.py）中 Action.WRITE 与 dry-run 预览分支的审计消息均返回空字符串 \"\"。若 audit.py 未自行从 result 字段构造 message，真实写入动作的审计记录将缺 message；需在另一半或 audit.py 中确认有兜底，否则建议 WRITE 分支返回与 stdout 相同的 line 作为审计回退。",
+    "MC-02: _read_domestic_all 与 _read_international（src/publish/runner.py）均直接调用 result.payload.get(...)，仅以 `if result.payload` 判空。若 ReadResult 在 ok=True 时未强约束 payload 为 dict 或 None（例如接口退化返回 JSON 数组/字符串），将抛 AttributeError 未被捕获， exit code 落到非预期的未处理异常路径。建议在 ReadResult 层或此处加 isinstance(payload, dict) 防御。",
+    "MC-03: _make（src/publish/runner.py）以 `**{**ctx.meta, **extra}` 展开传参，若 ctx.meta 中存在与显式形参同名的键（如 message、step、exit_code），将在调用点抛 TypeError: got multiple values。需确认另一半构造 _Context 时对 meta 键名做了白名单或去重约定。",
+    "MC-04: _read_domestic_all 中 CONFIRMED 分支对 value 直接执行 clean_text(value) 作为 is_confirm 输出，其正确性依赖另一半的 _confirm_state 将 JSON 布尔判为 invalid（AC-13）。本片无法看到该函数，若布尔漏判为 confirmed，审计将记录 Python 布尔经 clean_text 的输出。请在合并评审时断言 tests/publish 中存在 isConfirm=True（布尔）⇒ read_shape_invalid 的用例（AC-13 已列，确认有对应用例即可）。"
+  ],
+  "summary": "本半批（runner.py 后半：_make 尾部、render_message、不确定标记、双源空判据、权限检查）整体实现与已批准规格口径一致：三角色先全量读再按 读失败 > isConfirm invalid > confirmed > 已有结论 的固定优先级判定，消除了随 _ROLES 顺序摆动的终态不确定性；_create_uncertain_marker 正确使用 O_CREAT|O_EXCL + 短写重试 + finally 关闭，FileExistsError 视为阻断已成立、OSError 返回失败交上层处理，符合 fail-closed 语义；_marker_hint 对损坏 JSON 有降级文案且 lstat 不跟随符号链接；国际源读失败降级为 SKIP(exit 3) 不写入，属安全侧。未发现可判假的 critical/major 缺陷。剩余 4 项均为条件性或需与另一半/audit.py 对照确认的 minor 项，见 minor_concerns。本片仅覆盖文件一半，_confirm_state/_has_conclusion/clean_text/_coerce_reason/MARKER_AUDIT_MESSAGE 等依赖项无法在本片证伪。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5.3-flash",
+  "channel": "external",
+  "round": 4,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

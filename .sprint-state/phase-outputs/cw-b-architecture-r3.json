@@ -1,0 +1,33 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [
+    "CI-01: src/publish/cloud.py 的 verify_token 在捕获 ServerError 时返回 reason=HTTP_ERROR，但已裁定口径要求'连接/超时仍记 token_invalid（网络文案），仅 401/False 用令牌文案'；5xx 是否应归为 token_invalid 还是 http_error 在规格中未明确，当前实现与 REQ-7/AC-14 的'网络文案'语义存在可判假的不一致，需与规格对齐或补充裁定。",
+    "CI-02: src/publish/cloud.py 的 _map_write 对 status==200 且 raw.parse_error 为真时返回 uncertain=True，但已裁定口径仅规定'timeout/other 建标记、connect 不建、非 200 的 2xx 与 3xx 建标记'；200 且解析失败属于'结果未知'还是'已收到响应但不可解析'需明确，当前将其判为 uncertain 可能与本地产物/锁保留策略冲突，属可判假的口径偏差。",
+    "CI-03: src/cli/review_entry.py 的 _normalize_argv 仅将 --help/--install-completion/--show-completion 视为组级选项，但 publish 子命令的 --apply/--dry-run/--user-id 若出现在 argv 首位（如 `fault-review --apply 123`）会被注入为 `review --apply 123`，与注释中'--apply 123 不得变成 --apply review 123'的意图相反；该场景可判假，需明确 publish 选项是否应触发 publish 归一化或显式拒绝。"
+  ],
+  "major_concerns": [
+    "MC-01: src/publish/cloud.py 的 read_international 对 401 返回 inter_unavailable（符合 AC-19），但未区分 envelope.code 为 None 与业务码非成功两种情况，detail 字段始终为空，审计 16 键中若依赖 detail 表达原因将丢失信息，建议确认审计侧是否仅用 reason+http_status。",
+    "MC-02: src/publish/cloud.py 的 check_permission 在 flags 全为 False 时返回 ok=False 且 reason=PERMISSION_DENIED，但未携带 envelope.message；若上游返回业务码非成功但 data 为 dict，会先走 _http_error 分支，权限拒绝与业务失败的 reason 区分依赖调用方，建议在 runner 侧确认不会误判。",
+    "MC-03: src/publish/cloud.py 的 read_domestic 对 analysis 为 None 时返回 conclusion=None/isConfirm=None 的 ok 结果，但未校验 data 中是否存在其他非空字段（如 taskAnalysis 缺失但 data 有其他键），空判据依赖 runner 对 payload 的二次判定，建议在测试中锁定该形状。",
+    "MC-04: scripts/check_publish_lock_root.py 的 _probe_writable 在 os.open 成功后若 os.close 抛异常，finally 中 unlink 仍执行但异常会向上传播并被 check 的 except OSError 捕获为'不可用'，语义上把 close 失败误报为目录不可写，属可判假的错误分类偏差。",
+    "MC-05: src/cli/review_entry.py 的 _typo_hint 对首参为纯数字（单号）时也会计算编辑距离，虽距离>2 不提示，但若单号恰为 'review' 或 'publish' 的近似串（如 'reviw'）会误提示，且 _normalize_argv 已先判 KNOWN_COMMANDS，提示逻辑与归一化逻辑存在重复判定，建议单点化。"
+  ],
+  "minor_concerns": [
+    "NC-01: src/publish/cloud.py 的 _code_text 注释称 bool 是 int 子类故例外，但实现用 isinstance(raw,bool) 先行排除，逻辑正确；建议补一条测试锁定 code=True/False 返回 None 的行为。",
+    "NC-02: src/publish/cloud.py 的 _envelope 对 message 取第一个非空键，若 msg 为空串而 message 有值会正确回退，但未 strip 后判空以外的空白处理，建议确认 _text 已 strip。",
+    "NC-03: src/cli/review_entry.py 的 publish 命令 user_id 类型为 str|None 且 Typer 层不设 required，符合 AC-11 在命令体校验的口径，但 help 文本'必填'与 Typer 不强制存在认知落差，建议在 help 中注明'缺失将由命令体校验并审计'。",
+    "NC-04: scripts/check_publish_lock_root.py 的 main 使用 REPO_ROOT 作为 repo_root 固定值，--lock-root 可指向任意路径，若用户传入与仓库不同卷的路径会 fail-closed，行为正确但缺少对 lock_root 为相对路径的解析说明。",
+    "NC-05: src/publish/cloud.py 的 READ_TIMEOUT/WRITE_TIMEOUT 为模块级常量，测试若需缩短超时只能 monkeypatch，建议在测试面确认已有覆盖或提供注入点。"
+  ],
+  "summary": "批次 B 的云端适配与入口整体结构清晰、与既有 APIClient 信封风格一致，写侧状态机对 connect/timeout/5xx/3xx 的区分基本符合已裁定口径。但存在若干可判假的正确性与一致性问题：verify_token 的 ServerError 分支与规格（连接/超时记 token_invalid 网络文案、仅 401/False 用令牌文案）在 reason 取值上需核对；_map_write 对 200 且 parse_error 的处理与'非 200 的 2xx 与 3xx 建标记'口径的边界需澄清；read_international 对 401 一律 inter_unavailable 与 AC-19 一致但缺少对 envelope.code 为 None 时的显式路径；CLI 归一化对 --apply 等组级选项的处理与注释所述场景存在可判假的偏差风险。建议修正后再批准。",
+  "expert_id": "A",
+  "expert_role": "architecture",
+  "model_used": "whalecloud/s-deepseek-v4.1-flash",
+  "requested_model": "s-deepseek-v4.1-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 3,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

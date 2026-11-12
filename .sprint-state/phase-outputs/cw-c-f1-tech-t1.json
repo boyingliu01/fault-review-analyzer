@@ -1,0 +1,26 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: _read_failure_message 中比较风格不一致——首行用 result.reason == Reason.TOKEN_INVALID.value，随后 PERMISSION_DENIED/TASK_NOT_FOUND/READ_SHAPE_INVALID/HTTP_ERROR 分支均用裸枚举比较（如 result.reason == Reason.PERMISSION_DENIED）。若 Reason 是 str-Enum 两种写法等价，但若为普通 Enum，则这些分支全部不可达，权限/单号不存在等场景会退化到 else 分支用原始 reason 字符串作为 detail 输出。请确认 src/publish/models.py 中 Reason 的定义，或统一改用 .value 比较以消除歧义（定位：runner.py _read_failure_message）。",
+    "MC-02: _truthy 将 'yes'/'true'/'on' 等均判为真，而规格措辞为 '未设置 DEVCLOUD_WRITEBACK_ALLOW=1' 时禁用写入。若 _truthy 被用于 ALLOW 开关判定（调用点在下半批，本片不可见），语义将宽松于规格（例如误设 ALLOW=yes 会放行真实写入）。请确认该函数的实际调用方；若用于 ALLOW 判定，建议按规格收紧为精确 '1' 或在规格中补记放宽口径。"
+  ],
+  "minor_concerns": [
+    "MN-01: _has_conclusion 将纯空白字符串（如 '   '）判为'无结论'（isinstance(str) and value.strip() != ''）。规格写的是'任一非空即视为已有结论'，字面上空白串属于非空；若研发云侧存在仅含空白的已填结论，当前实现会允许 AI 结论覆盖写入。风险低（服务端通常不产生纯空白结论），建议在规格中明确补记'strip 后为空视为空结论'的口径，或改为 value != '' 字面判空。定位：runner.py _has_conclusion。",
+    "MN-02: _NEGATIVE_CONFIRM（含 'n','no','false','0',''）与 _truthy 的假值集合（'', '0', 'false'）语义相近但集合不同，属于两份重复的模糊真值事实源。二者服务对象不同（isConfirm 判定 vs 环境变量），但建议加注释说明差异原因或抽公共常量，避免后续维护时误合并。定位：runner.py 顶部常量区。",
+    "MN-03: _mask_payload_for_audit 函数名暗示'脱敏'，实际行为是向 ctx.meta 注入 artifact_path/artifact_sha256（真正的脱敏由 sanitize_message 在落盘前完成）。命名有误导性，建议改名为 _attach_artifact_meta 之类，降低后续维护者误解风险。另外若 payload['path'] 为 Path 对象而非 str，后续审计 JSON 序列化可能失败，建议在注入处统一 str() 化（定位：runner.py _mask_payload_for_audit）。",
+    "MN-04: _display_path 使用 Path.relative_to(REPO_ROOT)，在 Windows 上区分大小写，若工作区路径大小写与 REPO_ROOT 不一致将落到 ValueError 分支显示绝对路径。仅影响显示，不影响正确性；可考虑 os.path.normcase 后再比较。定位：runner.py _display_path。",
+    "MN-05: _make 使用 **{**ctx.meta, **extra} 展开元组进 PublishResult 构造器，若调用方在 extra 中误传与 PublishResult 已有字段同名的键（如 message/step），将触发 TypeError（duplicate keyword）而非类型检查期报错。建议在 _make 内对 extra 与固定参数做显式冲突检查，将此类错误提前到可读的断言信息。定位：runner.py _make。"
+  ],
+  "summary": "本半批（runner.py 上半：导入→权限检查辅助函数）整体质量良好：常量文案与规格口径一致，_confirm_state 正确落实 AC-13（布尔判 invalid、不当作已确认），_write_failure_message 对 create_marker/timeout/connect 分支的文案优先级符合 REQ-3/AC-17（已建标记时强制表达'结果未知'而非引导重跑），_audit_int 独立清洗且不让超长数字串异常逃逸，_network_kind/_drive_kind 对网络盘 fail-closed 处理得当。未发现可判假的 critical 缺陷。遗留问题集中于两点需验证项：Reason 枚举比较方式不一致（.value 与裸比较混用，若 Reason 非 str-Enum 将导致 _read_failure_message 多个分支变成死代码）；以及 _truthy 对 DEVCLOUD_WRITEBACK_ALLOW 的宽松判定（'yes'/'true' 也放行）与规格'=1'措辞是否一致需在下半批调用点确认。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5-3-flash-260828",
+  "channel": "external",
+  "round": 2,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

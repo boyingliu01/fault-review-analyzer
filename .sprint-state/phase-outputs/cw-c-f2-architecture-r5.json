@@ -1,0 +1,28 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "CI-01: _run_apply 的 finally 块中若 lock.release() 返回 False 且此前 _handle_write 等调用抛出未捕获异常，result 仍为 None，随后 assert result is not None 会抛 AssertionError，该异常被 orchestrate 的 except 捕获转为 http_error，但此时锁已释放失败且 .uncertain 标记可能未建，违反 REQ-5 '标记必须在释放锁之前创建' 的持久阻断语义；应改为在 finally 中先确保标记/keep 再释放，或让 assert 分支显式返回 lock_error 终态。",
+    "CI-02: _finalize 中 render_message(result) 抛异常时被 except Exception: pass 静默吞掉，result 保持原 stdout_lines/audit_message，随后 build_record 仍会落盘，导致审计 message 字段为空或与 stdout 不一致，违反 'stdout 与审计共用 render_message() 一份措辞源（R6）' 与审计 16 键固定语义；应至少追加 stderr 告警或将审计 message 置为可判定的降级值。",
+    "CI-03: orchestrate 的 except 分支以 type(exc).__name__ 作为 message 直接进入审计与 stdout，异常类名可能携带内部模块/实现细节（如 httpx 具体异常类），且未经 sanitize_message 脱敏，存在信息泄露与审计措辞不一致风险；应使用固定文案并将异常类名仅记入受限字段或脱敏后输出。",
+    "CI-04: _lock_skip 中 holder 合法性判定依赖 state.holder.count(',') == 2 这一隐式契约，若 TaskLock 的 holder 格式变更（如增加字段或分隔符变化）会静默落入 <unreadable> 分支，且 stale 时 stdout 追加中文提示而 audit_holder 不含该提示，stdout 与审计措辞源出现分叉，违反 R6 单点措辞源；应由 TaskLock 暴露结构化 holder 字段而非在 runner 内解析字符串。"
+  ],
+  "minor_concerns": [
+    "CI-05: _handle_write_timeout 在复读成功、state 非 confirmed 且结论为空时建 .uncertain 标记并返回 WRITE_TIMEOUT/AC17_EMPTY，与 AC-17 一致；但复读 payload 中 conclusion 为非字符串（如数字）时走 invalid 分支建标记，而 _has_conclusion 对非字符串的语义未在此处复用，建议统一走同一判据函数以避免两处口径漂移。",
+    "CI-06: _pipeline 中 task_value > _INT64_MAX 与 user_value > _INT32_MAX 的边界检查顺序在 _audit_int 之后，若 _audit_int 对超长数字串返回 None 则先命中 'task'/'user' 而非 'task_range'/'user_range'，错误码文案可能与规格期望的 range 分支不一致，建议补一条超 int64 的用例断言具体 message。",
+    "CI-07: _run_apply 内锁内复核调用 _read_domestic_all/_read_international 与 _pipeline 步骤 4/5 的探测逻辑重复，若两处对 'hit' 的判定（含 isConfirm/三角色）未来分叉会产生 TOCTOU 语义不一致；建议抽取单一 _probe_existing 函数供两处复用。",
+    "CI-08: _build_cloud 中 manager.load(validate=False) 后直接取 config.api.api_key，若配置缺失会以空 token 构造 APIClient，而 _pipeline 仅在 cloud is None 时校验 environ token，注入 cloud 的测试路径与生产路径的 token 校验不对称，建议在 _build_cloud 内对空 token 显式 fail-closed。",
+    "CI-09: _create_marker_or_keep 在标记创建失败时 lock.keep() 并追加 MARKER_FAILED_WARNING，但未将该告警同步进审计 message 或 reason，审计侧无法区分 '标记创建失败' 与 '标记已建'，建议在 reason 或 http_status 上留可判定痕迹（不新增键的前提下）。"
+  ],
+  "summary": "本半批 runner.py 的编排骨架、锁生命周期、AC-17 决策表与审计单点落盘总体与已批准口径一致，但存在若干可判假的正确性/一致性问题：_handle_write_timeout 在复读成功且结论为空时无条件建 .uncertain 标记，与 AC-17 决策表（写 timeout 后复读仍空才建）表述一致但需确认与 'other' 分支的对称性；_run_apply 的 finally 中 lock.release() 失败仅告警，若此时 result 尚未赋值（异常路径）会触发 assert 失败而非走 orchestrate 的 http_error 兜底；_lock_skip 对 stale 锁的 stdout 文案含中文提示但审计文案不含，且 holder 解析依赖 count(',')==2 的脆弱契约；_finalize 中 render_message 异常被静默吞掉，会导致审计 message 为空而违反 16 键固定语义；orchestrate 的 except 分支用 type(exc).__name__ 作 message，可能泄露内部异常类名且未脱敏。建议修正后通过。",
+  "expert_id": "A",
+  "expert_role": "architecture",
+  "model_used": "whalecloud/s-deepseek-v4.1-flash",
+  "requested_model": "s-deepseek-v4.1-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 5,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

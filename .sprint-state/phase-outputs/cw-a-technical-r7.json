@@ -1,0 +1,23 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 8,
+  "critical_issues": [],
+  "major_concerns": [],
+  "minor_concerns": [
+    "mc-01: src/publish/lock.py 的 TaskLock._inspect 直接用 self._clock() 与带 +08:00 的 moment 相减；若注入 clock 返回 naive datetime 会抛 TypeError，使已有锁检查崩溃而不是返回 held，建议与 acquire 一样先 astimezone(_BEIJING) 或在类型/文档上强制 aware。",
+    "mc-02: src/publish/lock.py 的 TaskLock.acquire 在写锁失败路径中无条件设置 self._released = True，即使 _self_delete 因 st_fd 为 None、inode 不匹配或 unlink 失败而没有删掉自己创建的文件；此后 release() 会直接返回 True 而不再重试，可能留下陈旧锁，应仅在确认无需再删时置位。",
+    "mc-03: src/publish/audit.py 的 write_audit 只用正则 \\d{4}-\\d{2} 校验月分片，2024-13 这类非法月份仍会落盘；若 record 可能来自外部构造，建议校验月份 01-12。",
+    "mc-04: src/publish/template.py 的 RenderedConclusion.text 与 src/api/client.py 的 RawResponse.body_json 使用默认 dataclass repr，若被调试日志直接打印会带出结论正文或服务端响应体；建议按 PublishResult 的做法对敏感字段加 repr=False。",
+    "mc-05: src/publish/artifact.py 的 normalize_task_no 与 src/publish/lock.py 的 acquire 直接 int(task_no) 且不捕获 ValueError；非数字 task_no 会抛异常而非结构化 usage_error，当前依赖 CLI 前置校验，但作为公共函数仍显脆弱。"
+  ],
+  "summary": "本批基础层实现整体正确：template/artifact/audit/lock 与 request_raw 的边界处理、异常路径和脱敏单点基本符合既定约束，807 测试与静态检查可作为回归基线。未发现阻断性缺陷；仅有若干建议在后续小修中处理的健壮性与可测试性细节，不影响本批合入。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/local-deepseek-v4-flash",
+  "requested_model": "local-deepseek-v4-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 7,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

@@ -1,0 +1,30 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 6,
+  "critical_issues": [
+    "FC-01: src/publish/runner.py::_confirm_state 把任何 strip().lower() 后落在 _NEGATIVE_CONFIRM（n/false/0/no/\"\"）中的非空字符串判为 \"confirmed\"，而规格明确“布尔不得当已确认”且仅“非字符串且非 null/缺失 ⇒ read_shape_invalid”；这会把正文恰为 \"no\"/\"0\" 的有效字符串结论误判为已确认并以 Reason.CONFIRMED 跳过写入（_read_domestic_all 第 3 段循环），与 AC-13 口径直接冲突，应改为仅对 bool 类型或显式规格定义的确认标记判 confirmed，其余字符串一律按 _has_conclusion 处理。"
+  ],
+  "major_concerns": [
+    "FC-02: src/publish/runner.py::_read_international 在 cloud.read_international 返回 not result.ok 时直接构造 Action.SKIP/Reason.INTER_UNAVAILABLE 并返回终态，调用方无法区分“国际源明确无结论”与“国际源不可达”；若国内三角色均为空而国际侧瞬时 5xx/超时，本实现会以 SKIP 终态结束而不写入，等价于把国际源降级为可选，削弱“双源三角色任一非空即拒绝”的空判据强度，建议明确该口径或改为 FAIL/重试，并在规格中单列设计异议。",
+    "FC-03: src/publish/runner.py::_create_uncertain_marker 在 os.write 短写或 os.close 失败时仅置 ok=False，但截断/零字节的 .uncertain 文件仍留在磁盘；_marker_hint 对无法解析的内容仍返回“存在未确认写入标记”，阻断语义虽成立，但标记内容（pid/host/ts/lock_id）不再可信，后续人工核对与审计溯源会拿到不完整信息，建议在写失败时尝试 unlink 或在文档/测试中固化“标记内容可残缺但存在即阻断”的口径。",
+    "FC-04: src/publish/runner.py::_audit_int 对超过 4300 位的十进制串返回 None，而 _make/命令体校验侧对超 int32 的 --user-id 以 exit 2 + 审计处理；同一“超范围”输入在命令体与审计清洗两侧形状不一致（一个阻断、一个记 null），虽不致错但属于可维护性隐患，建议在注释或规格中明确“审计侧只负责形状清洗、不负责业务范围校验”的单一事实源。"
+  ],
+  "minor_concerns": [
+    "FC-05: src/publish/runner.py::_truthy 与 _confirm_state 对 \"false\"/\"0\"/\"\" 的语义相反（前者 False、后者 confirmed），同一文件内两套布尔解释易误导后续维护者，建议统一或加交叉引用注释。",
+    "FC-06: src/publish/runner.py::_network_kind 用 candidate.startswith(\"//\") 判定网络路径，会把 POSIX 下以 // 开头的本地路径误判为 network，建议仅在 os.name == \"nt\" 分支内做 UNC 判定。",
+    "FC-07: src/publish/runner.py::_make 通过 **extra 合并 ctx.meta 与调用方字段，若调用方误传 task_id/user_id/step 等键会静默覆盖上下文字段，建议在 dataclass 层或 _make 内对保留键做断言/拒绝。",
+    "FC-08: src/publish/runner.py::_marker_hint 中 assert st is not None 为冗余断言（lstat 成功即返回非 None），且 nosec B101 标注无实际安全意义，建议删除以减少噪音。",
+    "FC-09: src/publish/runner.py::_read_domestic_all 对 isConfirm 的 invalid 判定先于 confirmed 判定已正确固化 AC-13，但缺少一条针对“dev=invalid、test=confirmed、mgr=confirmed”的显式测试断言点名，建议在 tests/publish 补该组合用例以防回归。",
+    "FC-10: src/publish/runner.py::render_message 对 Action.WRITE 固定返回 audit_message=\"\"，而 WRITE_UNKNOWN_* 文案含 task_no/状态等上下文，若审计侧需要“结果未知”的可追溯措辞，当前设计会把信息仅留在 stdout，建议确认审计侧是否通过 reason+http_status 已足够（规格如此写，但建议在测试中固化该断言）。"
+  ],
+  "summary": "本半批整体结构清晰、措辞源单一、AC-13 的 invalid 优先于 confirmed 的排序已显式处理；但存在 1 个可判假的正确性缺陷（_confirm_state 把字面否定串误判为“已确认”，与规格中“仅非字符串/非 null 才 invalid、布尔不得当已确认”的口径冲突），以及 2 个主要问题（_read_international 把国际源读失败降级为可继续的 SKIP，可能击穿双源三角色空判据；_create_uncertain_marker 的短写/关闭失败路径会留下截断或零字节标记，阻断语义依赖未定义内容）。另有若干次要问题（审计 int32 口径不一致、_truthy 与 _confirm_state 布尔语义分裂、Windows 路径前缀判网络盘过宽、_make 的 **extra 可静默覆盖上下文字段、_marker_hint 断言冗余等）。在补齐国际读失败处理与否定串判据前不建议合入。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/g-ling-3.1-flash",
+  "requested_model": "g-ling-3.1-flash",
+  "resolved_model": "Ling-3.1-flash-DTMaaS",
+  "channel": "external",
+  "round": 2,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

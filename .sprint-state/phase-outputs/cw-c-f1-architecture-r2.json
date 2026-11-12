@@ -1,0 +1,29 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: _read_international 在 cloud.read_international 返回 not ok 时构造 Action.SKIP / Reason.INTER_UNAVAILABLE / exit_code=3，而国内路径 _read_domestic_all 对读失败返回 Action.FAIL / exit_code=1；同一'探测读失败'语义在双源之间终态不一致，需确认国际不可用是否应阻断（FAIL）还是降级跳过（SKIP），并确保与规格口径一致。",
+    "MC-02: _confirm_state 将空字符串与纯空白字符串（strip 后为空）归为 'empty'，而规格 AC-13 仅明确'非字符串且非 null/缺失 ⇒ read_shape_invalid'；空串作为 isConfirm 值是否应视为 invalid 需在规格中明确，否则同一输入在不同实现间可能产生 confirmed/empty/invalid 三种终态分歧。",
+    "MC-03: _audit_int 的注释声称超长十进制串（>4300 位）在 Python 3.11+ 的 int() 上限下归 null，但实现依赖 try/except ValueError；在 Python 3.10（项目声明 3.10+）下 int() 无位数上限，超长串会被成功转成巨大整数并写入审计，导致跨 Python 版本的审计字段行为不一致，需补测试或显式长度上限。",
+    "MC-04: _read_domestic_all 中 isConfirm 的 invalid 检查与 confirmed 检查分两轮遍历 _ROLES，虽已注释说明顺序稳定性，但 invalid 检查轮次在 payload 为 None 时跳过（value=None ⇒ empty），若某角色 payload 缺失但另一角色 isConfirm 为 invalid，终态取决于遍历顺序；建议在单轮内先聚合所有 invalid 再判 confirmed，或补测试覆盖'部分 payload 缺失 + 部分 invalid'组合。"
+  ],
+  "minor_concerns": [
+    "MC-05: _mask_payload_for_audit 函数名暗示脱敏，但实现仅把 path/sha256 写入 ctx.meta，未见对 payload 内容的脱敏动作；命名与行为不符，易误导后续维护者认为此处已做脱敏。",
+    "MC-06: _marker_hint 中 `assert st is not None` 在 lstat 成功后恒真，属冗余断言；虽带 nosec 注释，但可读性上建议直接使用 st 或删除断言。",
+    "MC-07: _network_kind 对 realpath 抛 OSError/RuntimeError 时返回 None（不判 write_disabled），注释称留给第 8 步 lock_error；但若 realpath 失败而字面路径为 UNC，candidates 中字面路径仍会被检查，行为正确但注释与实现路径不完全对应，建议补测试覆盖 realpath 抛错场景。",
+    "MC-08: _write_failure_message 中 status >= 400 分支在 create_marker 为 False 且 status 为 4xx 时返回'研发云返回异常'，但未区分 401/403 与其它 4xx；401 应已由 WRITE_AUTH_FAILED 覆盖，403 是否应走 PERMISSION_DENIED 需确认适配层 reason 映射完整性。",
+    "MC-09: render_message 中 Action.SKIP / Reason.CONFIRMED 分支对 is_confirm 做 value[:50] 截断用于 stdout，但审计侧用完整值；若 isConfirm 含敏感信息，stdout 截断不构成脱敏（仅截断），需确认 isConfirm 内容是否可能含敏感数据。",
+    "MC-10: _USAGE_MESSAGES 中 'task_range' 与 'user_range' 的措辞分别为'单号超出 int64 范围'与'--user-id 超出 int32 范围'，但 task 校验在何处执行未在本半批可见；建议在另一半确认 task 的 int64 上限校验与 _INT64_MAX 常量使用一致。"
+  ],
+  "summary": "本半批（runner.py 导入→权限检查）整体结构清晰、单点事实源（render_message、_confirm_state、_coerce_reason）落实到位，空判据双源三角色的判定顺序（invalid > confirmed > existing）与已批准口径一致，审计清洗与脱敏边界处理合理。但存在若干可判假的正确性/一致性问题：_read_international 在读取失败时返回 SKIP/INTER_UNAVAILABLE 而非 FAIL，与国内路径 _read_domestic_all 的失败语义（FAIL/1）不一致，且与'任一非空即视为已有结论'的双源三角色口径存在张力；_confirm_state 对空字符串/空白串归为 empty 而非 invalid，需确认是否与 AC-13 口径一致；_audit_int 对超长十进制串返回 None 但注释与实现存在 Python 版本相关行为差异，需测试覆盖。建议修正后通过。",
+  "expert_id": "A",
+  "expert_role": "architecture",
+  "model_used": "whalecloud/s-deepseek-v4.1-flash",
+  "requested_model": "s-deepseek-v4.1-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 2,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

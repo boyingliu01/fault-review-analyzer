@@ -1,0 +1,31 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 8,
+  "critical_issues": [
+    "FC-01: src/publish/lock.py release() 在 json.loads(self.path.read_bytes()) 与 self.path.unlink() 之间没有原子身份校验；如果锁文件在读取后被其他进程删除并重建，release() 仍会按路径 unlink，从而删除不属于本进程的新锁，破坏“不一致就不动文件”和互斥保证。"
+  ],
+  "major_concerns": [
+    "FC-02: src/publish/lock.py acquire() 在写入/close 失败后调用 _self_delete()，但无论 _self_delete() 是否真正删除文件都会设置 self._released = True；当 st_fd 为 None、stat 失败或 unlink 失败时，锁文件可能仍在，但后续 release() 会直接返回 True，违背 release() 返回 False 表示锁仍存在的契约。",
+    "FC-03: src/publish/lock.py release() 将 FileNotFoundError 等“锁文件不存在”的情况与“不可读/归属不符/unlink 失败”统一返回 False，无法区分本进程锁是否仍在；当锁已被外部清理时，调用方会收到虚假的释放失败。",
+    "FC-04: src/publish/lock.py _inspect() 对空文件、截断 JSON、非法 JSON 等无效锁内容返回 state=held 且 stale=False；如果进程在 O_CREAT 后、完整写入前崩溃，会留下永久阻断的无效锁，只能人工清理，缺少基于文件 mtime 的兜底过期策略。",
+    "FC-05: src/publish/lock.py TaskLock.acquire() 不重置 _released/_keep，也不禁止复用已释放/已 keep 的实例；如果同一 TaskLock 被再次 acquire 成功，release() 可能因 _released=True 或 _keep=True 直接返回 True 且不删除新锁，造成锁泄漏。",
+    "FC-06: src/publish/lock.py acquire() 使用 normalized = str(int(task_no))，非法 task_no 会抛出 ValueError/TypeError 而不是返回 LockState(state=\"error\")；作为基础层锁 API，这会把输入校验缺失变成未处理异常路径。"
+  ],
+  "minor_concerns": [
+    "FC-07: src/publish/lock.py acquire() 成功创建并持有锁后返回 state=\"free\"，语义上容易与“无锁/可获取”混淆，建议改为更明确的 acquired/held_by_self 状态或在文档中固定契约。",
+    "FC-08: src/publish/lock.py TaskLock.__init__ 接受任意 clock: Callable[[], datetime]，但 _inspect() 假定时间戳为 +08:00 且与 self._clock() 可相减；若测试或调用方传入 naive datetime 或 UTC datetime，可能触发 TypeError 或使已写入锁被判为无效。",
+    "FC-09: src/publish/lock.py 锁文件以 0o644 创建，会向本机其他用户暴露 pid/host 等元信息；如果 lock_root 不是严格用户私有目录，建议改为 0o600 或明确部署约束。",
+    "FC-10: src/publish/lock.py _inspect() 的 holder 使用逗号拼接 pid、clean_text(host)、ts；若 clean_text 后 host 仍可能包含逗号，holder 字符串会存在解析歧义，建议对字段做转义或使用结构化 holder。",
+    "FC-11: 现有测试应补充 release TOCTOU/文件替换、acquire 写失败且 _self_delete 无法确认删除、锁文件缺失时 release、无效/截断锁文件是否永久阻断、TaskLock 复用、非法 task_no 等场景。"
+  ],
+  "summary": "lock.py 的 fail-closed 方向基本正确，但存在可判假的并发/状态机缺陷：release 的 read-then-unlink 非原子、acquire 错误路径与实例复用会留下未释放锁、无效锁文件可能永久阻断。建议修正后再进入下一批。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/local-qwen3.8-27b",
+  "requested_model": "local-qwen3.8-27b",
+  "resolved_model": "qwen3.8-flash",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

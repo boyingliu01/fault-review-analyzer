@@ -1,0 +1,27 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: _read_international 在读取失败时返回 Action.SKIP（Reason.INTER_UNAVAILABLE, step=3）即放行后续写入——这是 fail-open 语义：若 inter-analysis 瞬时不可用而国际侧实际已存在人工结论，本次 --apply 将照常写入 dev 结论。该行为未出现在本批\"已批准规格口径\"列表中，请对照 specification.yaml 确认'国际不可用时放行'是否为已裁定口径；若口径为 fail-closed，则为缺陷；若口径如此，建议在代码注释与本函数 docstring 中显式标注这是裁定的残余风险（对应 AC-23 类别），避免后续维护者误判。",
+    "MC-02: _read_domestic_all 中 isConfirm 的 'invalid' 判定与 'confirmed' 判定在同一 for-role 循环内串行返回：若角色顺序中靠后的角色 isConfirm 非法（read_shape_invalid）而靠前角色已确认，将以 CONFIRMED skip 终结，invalid 不再上报；反之则报 invalid。两条路径均阻断写入，无安全后果，但同一输入组合的终态随 _ROLES 顺序变化，建议确认这是裁定优先级（读失败 > 已确认 > 已有结论 中未涵盖 invalid 的位置）还是应在三份读完后的独立优先级层中先统一判 invalid。"
+  ],
+  "minor_concerns": [
+    "MN-01: _marker_hint 中 `assert st is not None` 是永真断言（lstat 失败已抛 OSError、成功即非 None），在 python -O 下被剥离后无副作用，但作为控制流注释性代码易误导；建议删除或改注释。已加 nosec B101，无安全告警问题。",
+    "MN-02: _read_domestic_all 与 _read_international 均以 `result.payload.get(...) if result.payload else None` 访问载荷，假定 ok=True 时 payload 恒为 dict；若 payload 为 list/int 等真值非 dict，将抛 AttributeError 绕过 FAIL 路径直达未捕获异常。若上游 cloud 层已保证 shape 请忽略，否则建议补 isinstance(payload, dict) 防御并走 READ_SHAPE_INVALID。",
+    "MN-03: _format_result CONFIRMED 分支中审计取 `result.is_confirm`（经 clean_text 处理后的值），与研发云原始 isConfirm 可能不一致（清洗改变内容）；且审计侧不截断（stdout 截 50 字符），若 isConfirm 为超长字符串，审计 message 无长度上界，建议在 _make/clean_text 处统一钳制。",
+    "MN-04: _create_uncertain_marker 写入中途 OSError 时留下含部分 JSON 的 .uncertain 文件且 ok=False——阻断语义仍成立（fail-safe 方向正确），但 _marker_hint 将无法呈现 ts 提示；可接受，建议在调用方（本片未含）对 ok=False 的处理路径注明'标记残缺仍须保留，不得删除'。",
+    "MN-05: 标记文件内的 lock_id 为 uuid4() 新生成，与当前锁文件的 lock_id 无关联；若不确定标记的解除流程需校验归属（与本机/本次锁绑定），此独立 id 无法证明创建者身份。若解除仅凭人工确认则无碍，建议在标记 payload 中记录当前锁 lock_id 以保证单点事实源。",
+    "MN-06: _check_permission 失败返回 step=1，而管线的权限检查位于空判据（step=3）之后；若 step 为管线序号则疑似编号错误，若为'读阶段'类别则正确。本片无法判假，请在另一半函数或 step 语义定义中核实。"
+  ],
+  "summary": "本片（runner.py 上半：_format_result / _create_uncertain_marker / _marker_hint / _read_domestic_all / _read_international / _check_permission）逐行检查未发现可判假的实现缺陷。核心安全语义（空判据三优先级、FAIL 优先于 SKIP 的 fail-closed 排序、CONFIRMED 的 stdout 截断 vs 审计全量、WRITE 分支审计 message 置空、dry-run 含 conclusion 全文预览）与已批准口径一致；_create_uncertain_marker 的 O_CREAT|O_EXCL、短写循环、close 异常兜底实现正确，标记写入失败不会破坏阻断语义（残留残缺标记仍可被 _marker_hint 容错呈现并阻断后续写入）。主要保留意见是国际源不可用时的 fail-open（SKIP）路径：该口径未出现在已批准口径清单中，若 spec.yaml 未明确裁定，存在在 inter-analysis 瞬时故障期间写入 dev 结论、绕过国际侧人工结论检查的风险，建议在后续轮次以 spec 原文确认。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5.3-flash",
+  "channel": "external",
+  "round": 2,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

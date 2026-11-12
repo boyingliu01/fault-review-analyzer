@@ -1,0 +1,28 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: _read_failure_message(src/publish/runner.py) 对 result.reason == Reason.TOKEN_INVALID.value 一律返回 TOKEN_MESSAGE；按 AC-14 口径，探测阶段连接/超时应记 token_invalid 但用网络文案（NETWORK_MESSAGE）。本片看不到探测调用点，若下半批的探测分支复用了本函数，将产生文案违规——请在下半批评审中确认探测路径使用独立的 PROBE_ERROR_MESSAGE/NETWORK_MESSAGE 分支。",
+    "MC-02: _NEGATIVE_CONFIRM = {\"n\", \"false\", \"0\", \"no\"} 配合 _confirm_state，使研发云侧字符串值 'false'/'no'/'0'/'n' 被判为空 ⇒ 允许写入覆盖。这触及'人类结论永不被覆盖'的核心安全不变量：若人工复盘者真的填了这些字面量，内容会被 AI 结论替换。该口径未出现在本片摘录的 specification 条目中（摘录只明确了非字符串⇒invalid、布尔不当已确认）；若确属 R2 已批准文本请忽略此条，否则建议升级为设计异议并重新裁定。",
+    "MC-03: _write_failure_message 在 create_marker=False 且 status 不为 None、非 5xx/4xx 的兜底分支返回 WRITE_UNKNOWN_STATUS（含'已阻断再次 --apply'），但此时并未建 .uncertain 标记——文案宣称的阻断与实际状态不一致。按规格非 200 的 2xx/3xx 应建标记，该分支理论上不可达，但作为防御层建议改为不可达断言或与实际标记状态一致的文案，避免未来适配层改动时误导用户。"
+  ],
+  "minor_concerns": [
+    "MN-01: _mask_payload_for_audit 命名与行为不符——函数不做任何脱敏，仅向 ctx.meta 登记 artifact_path 与 artifact_sha256。若未来有人在此'顺手'添加结论摘要，会违反'结论不泄露进审计'的约束；建议改名为 _register_artifact_meta 或在 docstring 明确'禁止在此添加正文内容'。",
+    "MN-02: _mask_payload_for_audit 直接使用 payload[\"path\"] 原始路径写入审计，未经 _display_path 归一化；在仓库外运行时审计将记录用户绝对路径（可能含用户名等敏感信息），与 stderr 侧 _display_path 的相对化处理不对称。",
+    "MN-03: _network_kind 中若 os.path.realpath 抛 OSError/RuntimeError 则返回 None（视为非网络路径放行），与注释声明的'留给第 8 步 lock_error'依赖下半批确实存在该兜底；本片无法验证，请下半批确认 lock 步骤对 realpath 失败场景 fail-closed。",
+    "MN-04: _Context.step 使用字符串魔法值（默认 \"1\"），步骤编号散落为字面量；建议定义 Step 枚举或常量，降低步骤跳转时的笔误风险。",
+    "MN-05: _write_failure_message 中 WRITE_REJECTED 分支优先返回 clean_text(result.detail)，而 detail 来自服务端响应；若适配层未保证 detail 已脱敏，存在服务端回显内容（可能含单号、用户信息之外的内部数据）直接进入 stdout/审计的通道，请确认 cloud 层对 detail 的清洗契约。",
+    "MN-06: _audit_int 对全零串（如 '000...0'）lstrip 后长度为 0、int 结果为 0，符合 docstring '0 照记'，行为正确但依赖 lstrip 的隐式语义；加一行显式注释或测试断言可提升可维护性。"
+  ],
+  "summary": "本半批（runner.py 上半：导入→权限检查）整体质量高：常量与文案单点事实源清晰，AC-13 的 _confirm_state 与 AC-10 的 _audit_int 实现正确且对 3.10/3.11+ 的 int 转换位数差异做了显式对齐；网络盘判定分层（字面 UNC → realpath → Windows 卷类型）合理，异常路径均有兜底。未发现可判假的正确性缺陷。主要保留意见：(1) _read_failure_message 将 token_invalid 无条件映射为令牌文案，需在下半批确认探测路径未复用该函数，否则违反 AC-14；(2) _NEGATIVE_CONFIRM 把字符串 'false'/'no'/'0' 判空意味着这类人工填写内容会被视为可覆盖，请确认该口径确在已批准 spec 文本中；(3) _write_failure_message 兜底分支存在无标记却输出'已阻断'文案的防御性不一致。_make 函数在本片被截断，其行为不在本次判定范围。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5.3-flash",
+  "channel": "external",
+  "round": 4,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

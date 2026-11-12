@@ -1,0 +1,23 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 8,
+  "critical_issues": [],
+  "major_concerns": [],
+  "minor_concerns": [
+    "MC-01: acquire 中 `str(int(task_no))` 对空串/非数字输入会抛未捕获的 ValueError。虽然规格保证 task_no 在上游已按 `^[0-9]+$` 校验（非法即退出码 2），此处属防御性缺口而非缺陷；另注意 Python 3.11+ 对超长数字串的 int 转换有 4300 位上限，同样会抛 ValueError。",
+    "MC-02: release() 在 `not self._acquired` 时返回 True——若调用方在 acquire 返回 FileExists/held 后仍调用 release，会把'从未持有'误读为'已成功释放'。建议调用方契约中明确 release 的返回值仅在 acquire 成功后有'已释放/仍残留'含义，或在文档中显式声明。",
+    "MC-03: _self_delete 存在极窄的 TOCTOU 窗口：stat() 确认 inode 一致与 unlink() 之间，若本进程锁文件被外部删除且被其他进程以同名重建，unlink 可能误删他人的锁文件。概率极低且属单机部署假设下的可接受残余，但可考虑用 dir_fd + O_NOFOLLOW 或按 inode 的 unlinkat 进一步收窄。",
+    "MC-04: _inspect 对不可读/损坏的锁文件返回 state='held' 且永不判 stale（无法解析出 ts），意味着残缺锁将持续阻断任务直到人工清理。这是模块 docstring 明示的 fail-closed 取舍，但缺少配套的运维提示（如何发现 <unreadable> 锁、清理指引），建议在 runner 或文档层面补齐。",
+    "MC-05: _inspect 在 FileExistsError 与 read_bytes 之间存在窗口，锁文件可能被删除并由新持有者重建，导致读到的 holder 信息属于新进程。仅影响展示信息、不影响互斥正确性，属可接受的良性竞态。"
+  ],
+  "summary": "lock.py 实现与已批准规格口径一致：O_EXCL 创建、lock_id 归属校验、北京时区归一化、naive clock 兼容、_self_delete 按 (st_dev, st_ino) 精确自删、release 幂等且对已删锁/不可读锁语义清晰，均已正确落地。写入采用短写循环 + fstat 尺寸复核，fail-closed 路径（不可读锁判 held、自删失败留残锁并保留 _released 语义）处理得当且与 AC-9/AC-23 的既定取舍吻合。核心逻辑未发现会导致错误释放他人锁或误报已释放的缺陷。剩余均为防御性/竞态窗口级别的 minor 项。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5.3-flash",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

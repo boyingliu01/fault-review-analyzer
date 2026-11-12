@@ -1,0 +1,33 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [
+    "FC-01: models.py 中 PublishResult.stderr_lines、RenderedConclusion.text、ReadResult.payload、WriteResult.detail 等可能包含正文或服务端响应的字段未设置 repr=False；若这些 dataclass 被日志、异常或调试 repr 输出，会绕过 audit 的单点脱敏。",
+    "FC-02: audit._single_line 只清理 C0 控制字符，不清理 Unicode Cf（如零宽空格）；_LONG_TOKEN 与 _strip_conclusion 依赖连续令牌字符，插入 Cf 可能把 ≥20 令牌切碎或使结论 needle 不匹配，造成令牌/正文脱敏绕过。"
+  ],
+  "major_concerns": [
+    "FC-03: sanitize_message 仅在 action=FAIL 时剥离 conclusion；若 skip 或其他 action 的 audit_message 包含云端已有结论或服务端回显正文，人类结论或敏感正文可能进入审计。",
+    "FC-04: _protect_task_id 仅保护 form.isdigit() 的 task_id_raw；非数字原始单号不会被 ② 保护，若短于 20 码点可能在 message 中泄露。",
+    "FC-05: sanitize_message/sanitize_for_audit 对 action/reason 使用 Enum 实例比较；调用方传入字符串 \"fail\" 或 \"usage_error\" 时，可能不会触发正文剥离，或会错误追加 task_id 后缀，缺少输入归一化。",
+    "FC-06: write_audit 使用 0o644 创建审计文件；多用户环境可能暴露 task_id/user_id/artifact_path/sha 等结构化审计字段，建议 0o600 或可配置权限。",
+    "FC-07: write_audit 无 fsync/原子写/文件锁；进程崩溃可能留下截断 JSONL，并发追加可能交错，本模块未校验外部 O_EXCL 锁是否生效。",
+    "FC-08: _SOURCE_ENDPOINT 白名单只覆盖固定端点形态；若云端 source 出现带环境后缀、大小写差异或额外合法字符，会被 _LONG_TOKEN 整体 redacted，降低审计可读性并可能掩盖契约信息。"
+  ],
+  "minor_concerns": [
+    "FC-09: render_conclusion 按 Python 码点截断 8000；若云端限制为 UTF-8 字节数，中文正文可能超限，需要确认 API 约束。",
+    "FC-10: clean_text/_verdict 仅接受 str 标量，bool/int/嵌套结构会被丢弃，可能低估可写入结论；需要 artifact schema 校验或明确空值策略。",
+    "FC-11: _strip_conclusion 对短结论（<20 码点）可能过度替换正文中相同片段，造成审计 message 可读性下降。",
+    "FC-12: write_audit 吞掉所有异常仅返回 False；调用方若忽略返回值，审计缺失不可观测，建议至少输出可计数告警。",
+    "FC-13: PublishResult 为 frozen dataclass，但 stdout_lines/stderr_lines 为可变列表，外部可修改，降低结果不可变性。"
+  ],
+  "summary": "本半批实现整体与背景约束高度一致：枚举、模板渲染、审计 16 键和 JSONL 落盘结构清晰，现有测试全绿。主要风险集中在脱敏链路仍有可绕过点、结果对象 repr 可能泄露未脱敏内容、审计文件权限与持久化策略偏保守不足，以及部分边界输入处理依赖上游约定。建议补强后通过。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/local-qwen3.8-27b",
+  "requested_model": "local-qwen3.8-27b",
+  "resolved_model": "qwen3.8-flash",
+  "channel": "external",
+  "round": 7,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

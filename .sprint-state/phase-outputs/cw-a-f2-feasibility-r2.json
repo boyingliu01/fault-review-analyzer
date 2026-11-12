@@ -1,0 +1,34 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [
+    "FC-01: lock.py 的陈旧判定 `stale = age >= STALE_SECONDS` 与已批准规格「锁内重跑 4~5 是既定缓解（AC-9）」及模块自身 docstring「留下的无主锁会把后续运行挡 30 分钟」直接矛盾：符号反转导致恰好 30 分钟及之后创建的锁全部被视为非陈旧，新运行将无限期被陈旧/无主锁阻断，等价于锁机制失效且无自愈路径。",
+    "FC-02: 规格明示「写超时建 `.uncertain` 并保留锁」，但本批 lock.py 的 release()/keep() 均不感知 `.uncertain` 标记，TaskLock 也不负责其清理；本半批未包含 cloud.py/runner.py，若标记清理被放到另一模块则存在跨模块契约缺口，若本批负责则当前实现下超时后锁被释放而 `.uncertain` 永久残留，后续运行无法区分「上次结果未知」与「本次新失败」。"
+  ],
+  "major_concerns": [
+    "FC-03: acquire() 写完锁内容后只 close(fd) 未 fsync/fsync 目录，进程崩溃或掉电时锁文件可能为空或半写，_inspect 会把它判为 <unreadable> 永久 held，正好触发 docstring 自己警告的「需要人工清理」路径；建议 close 前 fsync(fd)，并在创建目录后对目录做一次 fsync。",
+    "FC-04: 锁文件以 0o644 创建且未受 umask 收敛，锁内容含 pid/host/时间戳与 lock_id，在多用户主机上可被其他用户读取；建议 0o600 或显式 chmod，与「落盘前脱敏」的审计口径保持一致。",
+    "FC-05: RawResponse.body_json 仅对字段级 repr 关闭（field(repr=False)），对象被整体打印、日志框架结构化输出或异常链携带时仍可能带出云端三份结论；规格要求「结果类型（含 stdout/stderr 行）repr=False」，建议同时提供安全的 summary/状态字段并让调用方只记录该字段，或在 __repr__/__str__ 层再兜一层。",
+    "FC-06: 锁目录 output/publish-locks 位于 REPO_ROOT/output 之下，而审计与脱敏边界按材料描述只覆盖 16 键审计记录与 JSONL；锁文件（含 host 名）是否纳入脱敏/清理范围未在本批体现，存在主机名经锁目录泄露的次要通道。",
+    "FC-07: _request_raw_once 使用 self._client.stream 但未在异常路径显式 aclose/释放连接，httpx 在 aiter_bytes 中途抛错时连接归还依赖 GC/上下文管理器退出；高频超时场景下可能耗尽连接池，建议在 finally 中确保 response.aclose() 或改用非流式请求（8MiB 上限下内存可控）。",
+    "FC-08: request_raw 对 5xx 的重试与 _sleep_before_retry 共用 self.retry，但写路径已被强制 allow_retry=False，读路径重试次数上限未在材料中说明与 _request 的关系；若 self.retry 被全局调大，探测请求（GET）的重试总时长可能超过写超时预算，导致 .uncertain 与 token_invalid 的归类漂移，建议显式限定读路径 attempts 上限。"
+  ],
+  "minor_concerns": [
+    "FC-09: artifact.py 的 _load_cache 对缓存返回的 dict 做 canonical JSON 以计算 sha256，但 allow_nan=False 会在缓存含 NaN/Infinity 时抛 ValueError 已被捕获；然而 json.loads 默认允许 NaN/Infinity，缓存若由第三方写入含 NaN 的 JSON，_validate 通过后会在 canonical 阶段才失败，错误信息指向「无法序列化」而非「缓存数据非法」，排障成本略高。",
+    "FC-10: load_artifact 在 path.is_symlink() 与 path.exists() 之间存在 TOCTOU 窗口（攻击者/运维在检查后替换为软链），单机场景风险低，但既然已识别软链风险，可考虑用 os.open + O_NOFOLLOW 直接打开以消除窗口。",
+    "FC-11: _inspect 对 ts 的正则与 datetime.fromisoformat 双重校验冗余（正则已钉死 +08:00 全格式），且对 ts 合法但时刻在未来（时钟回拨/手工篡改）的情况未做处理，age 为负仍判 stale=False，建议对负 age 给出独立提示或按陈旧处理。",
+    "FC-12: acquire() 中 st_fd 首次 fstat 失败后的重试仍失败时，_self_delete 返回 False，LockState(state=\"error\") 正确，但调用方无法区分「写失败」与「拿不到 inode」，错误文案统一为 str(error) 丢失了 fstat 失败这一信息，不利于现场判断是否需要人工清理。",
+    "FC-13: pyproject 入口由 app 改为 main 后，材料未展示 main() 的实现与对 `fault-review <单号>` 归一化的测试；该改动影响所有既有用户的命令解析，建议在本批或紧邻批次补充 main() 的等价性测试与回滚说明（入口回退只需改回一行，但已发布版本的用户脚本可能依赖 `fault-review --help` 的输出形态）。",
+    "FC-14: 材料说明「测试全走 httpx.MockTransport，CI 永不写入」，但未给出锁文件/产物文件在测试中的隔离根目录（tmp_path 注入点）证据；建议在测试材料中显式展示 output_root/lock_root 的注入路径，以防本地开发者误跑 --apply 时落到真实仓库 output。"
+  ],
+  "summary": "Round 2 对前轮意见响应到位：锁实例复用重置、写入失败自删与残留判定、release 幂等与 FileNotFoundError 处理、_inspect 对 naive clock 与时区归一、产物软链拒绝、request_raw 写方法强制单次与熔断归 connect、8MiB 上限与 RecursionError 捕获均已落地，方向正确且与已批准规格口径一致。但仍存在两处与规格直接冲突的实现缺陷（锁陈旧判定符号反转、锁释放未清理 .uncertain 标记），以及若干正确性/可观测性隐患（锁内容未 fsync、锁文件权限过宽、RawResponse 泄露面未完全闭合、锁目录未纳入脱敏边界、超时后未消费响应体）。在修复前不建议合入。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/g-ling-3.1-flash",
+  "requested_model": "g-ling-3.1-flash",
+  "resolved_model": "Ling-3.1-flash-DTMaaS",
+  "channel": "external",
+  "round": 2,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

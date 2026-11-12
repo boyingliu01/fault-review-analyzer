@@ -1,0 +1,28 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: runner.py::_handle_write —— 复读闸（_handle_write_timeout）仅在 outcome.reason == WRITE_TIMEOUT 时触发；transport 'other' 及非 200 的 2xx/3xx 若由 cloud 层置 create_marker=True，则直接建标记、未经复读。材料说明中 AC-17 表述为 '写 timeout/other 后复读仍空或读失败才建'，而已批准口径一节又写 'timeout/other ⇒ 结果未知建标记'，两处口径本身不一致；若批次 B 未在 create_marker 内嵌复读逻辑，则 'other' 场景跳过了 AC-17 复读闸，会在写入实际已成功/人工已提交的情况下多余建标记并误报。请核实 cloud 层 create_marker 的语义，或将 'other' 统一收敛到 _handle_write_timeout 的复读路径。",
+    "MC-02: runner.py::_handle_write_timeout —— '已确认/已有结论则不建标记' 的正确性依赖 _confirm_state 将 JSON 布尔 isConfirm 判为 'invalid'（已批准口径：布尔不得当已确认，AC-13），但该函数定义在本片之外无法核验；若其对 True 返回 'confirmed'，布尔确认将走 AC17_CONFIRMED 分支且不建标记，违反口径。建议在 tests/publish 补一条针对 isConfirm 为 JSON 布尔时写超时复读路径的断言。",
+    "MC-03: runner.py::_handle_write_timeout —— 复读固定调用 cloud.read_domestic(task_id, task_no, \"dev\")，而空判据规格为双源（国内 task-analysis / 国际 inter-analysis）；若部署形态下 write_conclusion 的写目标与 read_domestic 非同一数据源，复读结果无法代表写侧真实状态，可能对国际部署系统性误判（空 ⇒ 建标记，或漏检人工结论）。请确认 publish 写路径仅面向国内数据源，或写与复读同源。"
+  ],
+  "minor_concerns": [
+    "MN-01: runner.py::_lock_skip —— stdout 携带脱敏后的 '原文={raw}' 而 audit_message 刻意置为固定 'holder=<unreadable>'，与 R6 'stdout 与审计共用 render_message() 一份措辞源' 的单点事实源要求不完全一致；建议注释说明审计侧裁剪的理由，避免后续维护者'修复'回不一致状态。",
+    "MN-02: runner.py::_lock_skip —— 用 state.holder.count(\",\") == 2 的魔法数判断 holder 格式，且以 Path(lock_root) / f\"{task_no}.lock\" 在 runner 内重复了锁文件命名知识；holder 格式或 TaskLock 命名约定变更时会产生错误路径展示，建议由 TaskLock 暴露格式化/路径方法（单一事实源）。",
+    "MN-03: runner.py::_handle_write_timeout —— payload = reread.payload or {} 后直接 .get()，若 cloud 层在 ok 时返回非 dict 的 payload（list/str 等）将抛 AttributeError 而非落入 shape-invalid 分支；虽有顶层 1/http_error 兜底，建议加 isinstance(payload, dict) 防御以保持理由分类一致。",
+    "MN-04: runner.py::_create_marker_or_keep —— 标记创建失败仅向 ctx.stderr 追加警告并 lock.keep()，审计 16 键与退出码均不体现 '锁已被保留为持久阻断'；仅消费审计日志的运维无法感知该状态，建议至少在文档/告警面明确该信号只在 stderr。",
+    "MN-05: runner.py::_handle_write_timeout —— AC17_CONFIRMED 消息同时覆盖 'isConfirm 已确认' 与 '仅存在人工结论（未确认）' 两种情形，对后者的措辞可能误导排查人员；建议区分文案或在测试中固定两种输入的输出。",
+    "MN-06: runner.py::_handle_write_timeout —— 复读阶段 shape-invalid 被折叠为 Reason.READ_FAILED，而探测阶段同类输入按 AC-13 记 read_shape_invalid；若属有意收敛请补充注释说明，否则两阶段理由不一致会影响审计侧的统计分析。"
+  ],
+  "summary": "本半批（runner.py 下半：未确认标记/锁/写入/编排入口）总体符合已批准口径：写超时后复读决策表、复读仍空或读失败建 .uncertain 标记、标记创建失败时 lock.keep() 持久阻断、lock_held 判 3/LOCK_HELD 且不自删、写成功 0/WRITE 均正确；_handle_write_timeout 对 shape invalid 的防御与 _create_marker_or_keep 的失败兜底处理合理。未发现可当场判假的缺陷，但存在三个需核实的关键点：(1) 非 timeout 的 create_marker 路径（transport 'other'、非200 2xx/3xx）未走复读闸，可能与 AC-17 的 'timeout/other 复读后仍空才建' 表述不符；(2) JSON 布尔 isConfirm 的归类依赖定义在另半批的 _confirm_state，本片无法验证；(3) 复读固定使用 read_domestic，与写侧数据源是否同源需确认。其余为可维护性层面的小问题。本结论仅基于本片可见代码，另一半函数不在本批判定范围。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5-3-flash-260828",
+  "channel": "external",
+  "round": 5,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

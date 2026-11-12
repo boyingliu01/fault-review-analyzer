@@ -1,0 +1,27 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 6,
+  "critical_issues": [
+    "FC-01: _run_apply（src/publish/runner.py）在持锁后直接调用 _read_domestic_all/_read_international/_check_permission/_handle_write，未在锁内重跑步骤 4~5 的空判据复核；这与材料说明中“锁内复核”“单机 O_EXCL 锁 + 锁内重跑 4~5 是既定缓解（AC-9）”以及 REQ-5 的口径直接冲突。后果：在探测（step 4/5）与写入之间若发生跨机并发或人工页面提交（AC-23 明示残余场景），本实现不会二次确认研发云侧结论仍为空即执行单次写入，存在覆盖非空结论/越权写入风险，且无对应测试面可验证该复核缺失。"
+  ],
+  "major_concerns": [
+    "FC-02: _run_apply 的锁错误分支（state.state == \"error\"）返回 Reason.LOCK_ERROR 但未设置 lock_path 字段；对比 _lock_skip 对 held/stale 路径均显式传 lock_path=str(path)。同一类锁相关终态在审计记录中字段不一致，削弱审计可追溯性与故障定位能力。",
+    "FC-03: _run_apply 的 try 块未对锁内云调用（_read_domestic_all/_read_international/_check_permission/_handle_write）做异常兜底；尽管 PublishCloud 接口声明不抛异常，但 _handle_write_timeout 内的 _create_marker_or_keep（文件系统操作）与 _make/render 路径仍可能抛错。一旦在持锁期间抛异常，finally 仅尝试 release()，若 release() 因进程异常状态失败则仅追加 stderr 告警，锁文件与可能的 .uncertain 标记将残留为持久阻断，且 orchestrate 的外层 except 会以 HTTP_ERROR/1 兜底，掩盖真实故障类别。"
+  ],
+  "minor_concerns": [
+    "FC-04: orchestrate 的外层 except 将所有未捕获异常统一映射为 Reason.HTTP_ERROR（message=type(exc).__name__），包括 ArtifactMissingError/ArtifactInvalidError 之外的本地文件系统或渲染异常；虽然 _pipeline 内部已对产物异常单独处理，但该兜底语义易误导审计排查（本地错误被记为 HTTP_ERROR）。",
+    "FC-05: _lock_skip 中对 state.holder 的解析依赖 holder.count(\",\")==2 的字符串结构约定，且对 \"<unreadable>\" 特判；该约定未在本半批内定义（TaskLock 属另一半），若 holder 格式变化将静默落入 raw 分支，建议在规格或注释中固化 holder 文法并加断言。",
+    "FC-06: _handle_write_timeout 在 reread.ok 但 payload 形状非法（state==\"invalid\" 或 conclusion 非 None/str）时选择建标记并返回 READ_FAILED；该分支与 AC-17 决策表中“写 timeout/other 后复读仍空或读失败才建”的口径边界需确认——形状非法是否等价于“读失败”值得在规格中显式写明，避免后续批次解读分歧。",
+    "FC-07: 本半批未见针对 _run_apply 锁内路径（held/stale/error/release 失败/写超时复读）的具体测试点名；材料仅称 tests/publish 全绿，但缺少可复核的关键断言清单（如：锁内复核是否被调用、release 失败时写成功不被降级、marker 创建失败时 lock.keep 被调用），建议在测试面补充显式场景断言。"
+  ],
+  "summary": "本半批（runner.py 下半：未确认标记/锁/写入/编排）整体结构清晰、终态收敛与审计单点落盘符合既定口径；但存在 1 个可判假的正确性缺陷（锁内复核被跳过，违反 AC-9 既定缓解与 REQ-5 锁内重跑口径）和 2 个主要问题（锁错误路径未审计 lock_path；锁内异常导致锁残留）。在看到另一半（含 _read_domestic_all/_read_international/_check_permission/_create_uncertain_marker/TaskLock 实现）前无法对空判据双源三角色、锁归属与标记时序给出更高置信度。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/g-ling-3.1-flash",
+  "requested_model": "g-ling-3.1-flash",
+  "resolved_model": "Ling-3.1-flash-DTMaaS",
+  "channel": "external",
+  "round": 2,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

@@ -1,0 +1,21 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 9,
+  "critical_issues": [],
+  "major_concerns": [],
+  "minor_concerns": [
+    "CI-01: `src/publish/template.py` - `_clean_evidence` 函数中，如果 `items` 列表中的某个字符串经过 `clean_text` 后变为空字符串，它会被过滤掉，但如果所有项都变空，返回的是空字符串而非 None，这在后续拼接时可能产生多余的标点符号（如 '；'）。建议在 join 前确保至少有一个非空部分，或在调用处处理空串情况。",
+    "CI-02: `src/publish/artifact.py` - `normalize_task_no` 使用 `int(task_no)` 转换。如果 `task_no` 包含非数字字符（尽管 CLI 层有校验，但作为库函数应更健壮），会抛出 ValueError。建议增加 try-except 或类型检查，明确抛出 `ArtifactInvalidError` 以保持异常语义一致。",
+    "CI-03: `src/api/client.py` - `_read_raw_body` 中捕获 `RecursionError` 是合理的防御措施，但在某些极端深嵌套 JSON 下，`json.loads` 可能在递归深度限制触发前消耗大量 CPU。考虑到 `MAX_RAW_BODY_BYTES` 限制，风险可控，但建议在文档中注明此行为是为了防止 DoS。"
+  ],
+  "summary": "批次 A（基础层）代码实现质量极高，严格遵循了故障复盘工具的安全与一致性约束。核心亮点包括：1) **安全脱敏逻辑严密**：`audit.py` 实现了复杂的文本归一化、不可见字符清洗（Cf/C1）、令牌保护及结论窗口剥离，有效防止了敏感信息泄露和正则绕过；2) **并发与状态管理健壮**：`lock.py` 正确处理了 `O_EXCL` 锁的获取、陈旧锁检测、自删失败回滚及幂等释放，避免了死锁或误删他人锁的风险；3) **网络层隔离清晰**：`client.py` 新增的 `request_raw` 正确区分了传输错误与业务错误，强制非 GET/HEAD 请求单次执行（AC-8），并限制了响应体大小以防内存溢出；4) **数据模型安全**：所有包含敏感正文的 Dataclass 字段均标记为 `repr=False`，从源头杜绝日志泄露。未发现 Critical 或 Major 级别问题，Minor 建议仅涉及极端边界下的防御性编程优化。",
+  "expert_id": "A",
+  "expert_role": "architecture",
+  "model_used": "whalecloud/local-qwen3.8-flash",
+  "requested_model": "local-qwen3.8-flash",
+  "resolved_model": "Qwen3_8-flash-next",
+  "channel": "external",
+  "round": 11,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

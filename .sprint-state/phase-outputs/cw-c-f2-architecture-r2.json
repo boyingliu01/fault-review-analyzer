@@ -1,0 +1,31 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [
+    "CI-01: _run_apply 的 finally 块中，当 lock.release() 失败且 result 为 None（例如 _read_domestic_all/_read_international/_check_permission 抛异常被 orchestrate 捕获前）时，代码走 else 分支对 result 赋值，但若 result 已非 None 且 action 非 SKIP 且 wrote 为 False（如探测命中已有结论），则既不告警也不改写，锁释放失败被静默吞掉，违反 REQ-5 锁释放失败必须可见的要求；定位 src/publish/runner.py::_run_apply。",
+    "CI-02: _run_apply 中 wrote = True 在调用 _handle_write 之前设置，导致写入实际未发生（如 _handle_write 内部因 transport_error connect 直接返回 FAIL 未发出字节）时，finally 中锁释放失败仍按 wrote 走告警分支而非 LOCK_ERROR 终态，wrote 语义应为『已发出写请求』而非『即将写入』；定位 src/publish/runner.py::_run_apply。",
+    "CI-03: _handle_write_timeout 在复读失败（reread.ok False）或形状非法（state invalid / conclusion 非 str）时返回 Reason.READ_FAILED，但该路径属于写超时后的结果未知处置，AC-17 决策表要求以 WRITE_TIMEOUT 语义表达『结果未知』并建标记；当前 reason 与 http_status 组合会让审计把该次写入归类为读失败，掩盖写超时事实；定位 src/publish/runner.py::_handle_write_timeout。"
+  ],
+  "major_concerns": [
+    "MC-01: _finalize 中 render_message 抛异常被 except Exception: pass 静默吞掉，result 保持未渲染状态，随后 build_record 可能产出缺失 message/stdout 的审计记录，破坏审计固定 16 键与脱敏前落盘契约；应至少记录 stderr 告警或降级为固定文案；定位 src/publish/runner.py::_finalize。",
+    "MC-02: orchestrate 顶层 except Exception 把所有未捕获异常映射为 Reason.HTTP_ERROR 且 message 仅为 type(exc).__name__，对非 HTTP 类异常（如 KeyError/AttributeError 编程错误）语义误导，且丢失 step 上下文；建议区分编程错误与网络错误或至少保留 step 与异常类名组合；定位 src/publish/runner.py::orchestrate。",
+    "MC-03: _run_apply 中锁内复核调用 _read_domestic_all 与 _read_international 后若 hit 非 None 直接返回，但未校验该 hit 的 reason 是否为读失败（read_failed）——若复核读失败被当作『已有结论』返回 SKIP/FAIL，会与锁外探测语义混淆；需确认 _read_* 返回 None 仅表示『确认为空』而非『读失败』，否则存在把读失败误判为已有结论而放弃写入的风险；定位 src/publish/runner.py::_run_apply 与 _read_domestic_all/_read_international 契约。"
+  ],
+  "minor_concerns": [
+    "MC-04: _lock_skip 中 holder 解析依赖 state.holder.count(',') == 2 的字符串格式耦合，若 TaskLock 未来调整 holder 序列化格式将静默降级为 <unreadable>，建议由 TaskLock 暴露结构化 holder 字段；定位 src/publish/runner.py::_lock_skip。",
+    "MC-05: _pipeline 中 task_value > _INT64_MAX 与 user_value > _INT32_MAX 分别返回 task_range/user_range，但 _audit_int 对超范围输入的行为未在本半批可见，若 _audit_int 已截断则范围检查失效；需确认 _audit_int 不做截断；定位 src/publish/runner.py::_pipeline 与 _audit_int。",
+    "MC-06: _run_apply 中 assert result is not None 使用 nosec B101，生产环境 -O 下 assert 被剥离，若逻辑分支遗漏将返回 None 给 _finalize 引发 AttributeError；建议改为显式 if result is None 兜底返回 LOCK_ERROR/HTTP_ERROR；定位 src/publish/runner.py::_run_apply。",
+    "MC-07: _handle_write_timeout 中 payload = reread.payload or {} 后对 conclusion 做 None/str 校验，但未校验 isConfirm 缺失与 conclusion 缺失同时出现时是否应视为空（当前 state 为 None 且 conclusion None ⇒ 走 AC17_EMPTY 建标记），与锁外空判据的双源三角色口径需交叉确认一致；定位 src/publish/runner.py::_handle_write_timeout。",
+    "MC-08: 测试可验证性：建议补充断言覆盖 (a) 锁释放失败且 result 为 None 时返回 LOCK_ERROR 终态、(b) 写超时后复读失败时审计 reason 为 WRITE_TIMEOUT 且建 .uncertain 标记、(c) render_message 抛异常时审计仍落盘且含降级 message；当前 tests/publish 是否覆盖上述三场景未在材料中体现，请点名对应测试文件。"
+  ],
+  "summary": "本半批编排核心总体遵循已批准口径（顺序 1→8、双源三角色空判据、锁内复核、单次写入、审计单点落盘、标记先于释放锁），但存在若干可判假缺陷：_run_apply 的 finally 中锁释放失败分支在 result 为 None 时用赋值覆盖而非返回，且 wrote 标志在写入前即置 True 导致释放失败告警语义偏差；_handle_write_timeout 复读失败/形状非法时统一报 READ_FAILED 而非 WRITE_TIMEOUT，与 AC-17 决策表语义不一致；_finalize 中 render_message 异常被静默吞掉，可能使审计 message 为空而破坏 16 键脱敏契约；orchestrate 顶层异常兜底把任意异常映射为 HTTP_ERROR 且 step 可能失真。建议修正后复审。",
+  "expert_id": "A",
+  "expert_role": "architecture",
+  "model_used": "whalecloud/s-deepseek-v4.1-flash",
+  "requested_model": "s-deepseek-v4.1-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 2,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

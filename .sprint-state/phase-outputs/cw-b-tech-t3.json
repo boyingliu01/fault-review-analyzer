@@ -1,0 +1,22 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 8,
+  "critical_issues": [],
+  "major_concerns": [],
+  "minor_concerns": [
+    "MC-01: scripts/check_publish_lock_root.py 的 check() 在 OSError 分支统一返回『锁目录 {lock_root} 不可用』，但当失败实际来自 _device(repo_root)（仓库根缺失/不可访问）时该文案具有误导性，建议区分两个步骤的失败来源以便运维定位。",
+    "MC-02: scripts/check_publish_lock_root.py 的 _probe_writable() 在 finally 中 probe.unlink() 若抛出非 FileNotFoundError 的 OSError（如 Windows 上杀软短时占用文件触发 PermissionError），会把一次可成功的探测转为整脚本失败；虽是 fail-closed 方向，但可能造成瞬时误报，可考虑对 unlink 额外 suppress OSError 或重试一次。",
+    "MC-03: scripts/check_publish_lock_root.py 的 check() 存在固有的 TOCTOU 窗口：自检通过后到 --apply 实际取锁之间，lock_root 若被替换为指向网络卷的符号链接，则 st_dev 判定失效；建议在部署文档中明确『自检通过后锁目录路径不得被替换』，或在取锁时复用同一设备号校验。",
+    "MC-04: scripts/check_publish_lock_root.py 的 check() 未显式校验 lock_root 最终解析路径不含符号链接逃逸（如 lock_root 本身是指向网络挂载的软链时，mkdir/stat 均会跟随链接并可能通过同卷判定之外的路径）；当前实现因 stat 跟随链接读目标 st_dev 实际仍能检出跨卷软链，但建议在 docstring 中补充说明该行为以固化单点事实源。"
+  ],
+  "summary": "scripts/check_publish_lock_root.py 实现与既定口径（AC-23 / 设计 §8.2）一致：以 st_dev 同卷判定 + 独占探针文件双重自检，所有可判定失败路径（目录不可建、stat 失败、跨卷、探针失败）均收敛为 exit 1 的 fail-closed 语义，且 docstring 明示 NFS 同 st_dev 残余风险并交由部署签字，边界诚实。错误处理统一捕获 OSError，探针文件用 pid+uuid 命名避免并发碰撞，unlink 仅静默 FileNotFoundError，无令牌/结论等敏感信息输出。check() 与 main() 分离、依赖注入（repo_root/lock_root 作为参数）使脚本具备良好的可测试性。未发现可判假的功能缺陷；下列为轻微改进项与既定残余风险，不构成本批阻塞。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5-3-flash-260828",
+  "channel": "external",
+  "round": 4,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

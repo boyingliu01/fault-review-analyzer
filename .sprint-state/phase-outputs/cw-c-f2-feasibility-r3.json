@@ -1,0 +1,26 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 6,
+  "critical_issues": [],
+  "major_concerns": [
+    "FC-01: _handle_write_timeout（runner.py）在写超时后调用 cloud.read_domestic(..., allow_retry=False) 做单次复读，但规格口径（AC-9/材料说明）明确'锁内重跑 4~5 是既定缓解'；本半批未见该复读与重跑次数/退避的衔接点，若复读恰好落在网络抖动窗口，会把'结果未知'误判为'仍空'并建 .uncertain，或误判为'已确认'而拒绝重试，建议在 runner 或上层明确复读失败/空结果时的重跑次数上限与触发条件，并补一条'复读 transient 失败 ⇒ 不建标记/触发重跑'的断言。",
+    "FC-02: _handle_write_timeout 中对 reread.payload 的形状判定：state == 'invalid' 或 conclusion 非 None/str 时走 READ_FAILED 并建标记，但 AC-13 口径要求'非字符串且非 null/缺失（含 JSON 布尔）⇒ read_shape_invalid'；此处把形状异常统一归为 READ_FAILED 并建 .uncertain，与空判据路径的 read_shape_invalid 终态不一致，且审计 reason 与规格表不符，建议核对 _confirm_state/_has_conclusion 与规格 AC-13 的映射，补一条'复读返回 JSON 布尔 conclusion ⇒ 终态 reason 与是否建标记'的显式断言。"
+  ],
+  "minor_concerns": [
+    "FC-03: _run_apply 的 finally 中 lock.release() 失败仅向 ctx.stderr 追加 LOCK_RELEASE_FAILED_WARNING 且不改写终态（注释引用 REQ-5），但该告警是否进入审计 16 键、是否会在 stdout 丢失（render_message 只渲染 result.message）未见本半批证据，建议补一条'锁释放失败 ⇒ 告警同时出现在 stdout 与审计'的断言，避免运维侧漏判残留锁。",
+    "FC-04: _finalize 中 render_message 抛异常被裸 except Exception: pass 吞掉，result 保持未渲染原样进入 write_audit；若 render_message 因新增 reason/action 组合而失败，将静默产出缺 stdout_lines 的审计记录，建议至少记录一条 stderr 告警或在测试中覆盖'渲染失败 ⇒ 审计仍落盘且 exit_code 不变'。",
+    "FC-05: _lock_skip 对 state.holder 的解析依赖 'count(\",\")==2' 且排除 '<unreadable>'，若 TaskLock 未来扩展 holder 格式（如含逗号的 lock_id 或时间戳）会误入 raw 分支并把 state.raw 原文写进 stdout（虽经 sanitize_message），建议把 holder 结构判定收敛到 TaskLock/LockState 单点事实源，而非在 runner 内重复解析。",
+    "FC-06: orchestrate 的未捕获异常分支用 type(exc).__name__ 作为 message 且 reason 固定 HTTP_ERROR，对非 HTTP 类异常（如 ArtifactInvalidError 漏捕、OSError）会造成 reason 误标；建议按异常类型映射 reason 或至少在测试中固化'未捕获异常 ⇒ 1/http_error + 审计落盘'的断言。",
+    "FC-07: _pipeline 步骤 1.5 中 marker 存在性检查 _lstat_exists(marker) 仅在 apply 分支阻断，dry-run 分支只追加 hint；若 .uncertain 与锁同时存在，apply 会在 1.5 直接 SKIP 而不尝试获取锁，行为正确但与'锁内重跑'口径的交互（是否应先抢锁再判标记）建议在测试中点名覆盖，避免后续批次改序时回归。"
+  ],
+  "summary": "本半批（runner.py 下半：未确认标记/锁/写入/编排）整体结构清晰、终态收敛与审计单点落盘符合既定口径，未发现会破坏'人类结论永不被覆盖'或'写失败不影响本地产物'的致命缺陷。但存在 2 个可判假的主要问题：写超时后的复读路径缺少显式重试上限/退避语义（与规格'锁内重跑 4~5'的既定缓解衔接不明确），以及 _handle_write_timeout 中对 reread 结果的 isConfirm/conclusion 形状判定与 AC-13 的严格口径存在边界不一致风险（布尔 isConfirm 被 _confirm_state 正确归为 invalid，但 conclusion 为 JSON 布尔/数字时的分支文案与审计表达需复核）。另有若干次要问题涉及锁释放失败告警不改写终态的可观测性、_finalize 吞异常导致渲染失败静默、以及 _lock_skip 中 holder 解析的健壮性。建议补齐上述断言与边界用例后再批准。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/g-ling-3.1-flash",
+  "requested_model": "g-ling-3.1-flash",
+  "resolved_model": "Ling-3.1-flash-DTMaaS",
+  "channel": "external",
+  "round": 3,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

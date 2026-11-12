@@ -1,0 +1,28 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "CI-01: _read_international 在 result.ok 为 False 时返回 Action.SKIP/Reason.INTER_UNAVAILABLE/exit 3，而国内 _read_domestic_all 读失败返回 Action.FAIL/exit 1；同一'读取失败'语义在双源间不一致，且 SKIP 语义可能被上层当作'无需写入'放行，需确认是否符合 AC 口径或统一为 FAIL。",
+    "CI-02: _mask_payload_for_audit 使用 payload[\"path\"] 与 payload[\"sha256\"] 直接下标，若 artifact 层返回缺键将抛 KeyError 而非走结构化失败路径，破坏'所有分支都返回 PublishResult'的契约；应改为 .get 并显式处理缺失。",
+    "CI-03: _confirm_state 将 None 与空串/纯空白都归 empty，但 _NEGATIVE_CONFIRM 集合又包含空串 \"\"，两处对'空'的定义重叠且分散，存在单点事实源被破坏的风险；建议统一由 _confirm_state 决定，_NEGATIVE_CONFIRM 不应再含空串。",
+    "CI-04: _marker_hint 中 `assert st is not None` 在 python -O 下被剥离，且 lstat 成功后 st 必然非 None，该断言既冗余又在优化模式下改变行为；应删除或改为显式分支。"
+  ],
+  "minor_concerns": [
+    "CI-05: _read_domestic_all 先做一轮 invalid 扫描再做一轮 confirmed 扫描，注释解释了顺序稳定性，但两次遍历 _ROLES 可合并为单次带优先级的归约，当前写法增加维护成本且易在后续改动中破坏优先级。",
+    "CI-06: _write_failure_message 中 status==200 且 create_marker 时返回 WRITE_UNKNOWN_NO_CODE，但非 200 的 2xx（如 201/204）会落入 WRITE_UNKNOWN_STATUS.format(status=status)，文案对 2xx 使用'HTTP {status}'可能让用户误以为是错误码；建议对 2xx 统一用'未取得成功业务码'文案。",
+    "CI-07: _audit_int 对超 4300 位返回 None，但 _MAX_AUDIT_DIGITS 仅约束清洗后的位数，未对原始 raw 长度做短路，超长输入仍会先 strip/fullmatch 再判断，存在不必要的 O(n) 扫描；可在 fullmatch 前先按长度快速拒绝。",
+    "CI-08: _network_kind 对 realpath 抛错直接 return None 并注释'留给第 8 步 lock_error'，但该分支与'非网络盘'不可区分，若第 8 步未覆盖此路径则网络盘可能被放行；建议在注释处点名第 8 步的具体函数以保证可追溯。",
+    "CI-09: 测试面建议补充断言：_read_international 读失败时的 action/exit_code 与国内路径对比用例、_mask_payload_for_audit 缺键时的行为用例、_confirm_state 对空串与纯空白输入的用例，以锁定上述边界。"
+  ],
+  "summary": "本半批 runner.py 的编排骨架（参数清洗、空判据双源三角色、权限检查、措辞单点源）整体与已批准规格一致，边界处理（isConfirm 类型非法优先于 confirmed、审计整数 4300 位上限、网络盘 fail-closed 探测）体现了良好的一致性意识。但存在若干可判假缺陷：_read_international 在读取失败时返回 SKIP/exit 3 而非 FAIL，与国内路径的失败语义不一致，可能把'国际不可用'误当作'已有结论'类跳过；_confirm_state 对空字符串/纯空白归为 empty 但 _NEGATIVE_CONFIRM 含空串导致语义重叠；_mask_payload_for_audit 直接下标访问 payload['path']/['sha256'] 无防御；_marker_hint 中 assert 在 -O 下失效且属可去除的冗余断言。建议修正后再批准。",
+  "expert_id": "A",
+  "expert_role": "architecture",
+  "model_used": "whalecloud/s-deepseek-v4.1-flash",
+  "requested_model": "s-deepseek-v4.1-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 3,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

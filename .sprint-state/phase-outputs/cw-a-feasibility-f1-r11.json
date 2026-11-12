@@ -1,0 +1,28 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "FC-01: _strip_conclusion 的 needle 匹配复杂度为 O(len(text)×len(needle))，且 sanitize_message 只取前 1000 码点窗口；当服务端整段回显 8000 码点正文时，needle 尾部落在窗口外会导致逐起点匹配全部失败、正文残留进 message（截断至 200 后仍可能带出片段）。建议对 needle 做长度上限或改用 KMP/滚动哈希，并对'needle 长于窗口'的情形补一条回归测试。",
+    "FC-02: build_record 对 DRY_RUN/WRITE 置 message=None，但 sanitize_for_audit 的 ⑤ 后缀逻辑（task_id=...）只在 skip/fail 分支生效；若未来新增 action 枚举而忘记同步 build_record，会静默产出 None message 而非脱敏文案。建议在 build_record 显式枚举 action 并对未覆盖值抛 AssertionError，防止枚举漂移。",
+    "FC-03: write_audit 的月分片名仅校验 record['ts'] 前 7 位为 YYYY-MM，但 ts 来自 datetime.isoformat(timespec='seconds')；若调用方传入非 datetime/字符串被外部构造（record 类型为 Mapping[str,Any]），re.fullmatch 失败时返回 False 但不区分'路径穿越防御'与'字段缺失'，排障时难以定位。建议对 ts 缺失/类型错误分别记录或抛 TypeError（落盘前）以便测试断言。"
+  ],
+  "minor_concerns": [
+    "FC-04: _protect_task_id 对每个 form 都重新编译正则（re.sub 内嵌 pattern 字符串），task_id 形态固定为 1~2 个，可考虑模块级缓存或预编译；当前性能影响可忽略，但属于可预防的重复编译。",
+    "FC-05: _EXEMPT_TOKENS 与 DEVCLOUD_[A-Z_]+ 白名单硬编码于 audit.py，新增端点/令牌前缀需改源码；建议至少在模块 docstring 标注'白名单变更需同步 R6 逐字断言测试'，降低后续维护者误改风险。",
+    "FC-06: template.py 的 MAX_CONCLUSION_CHARS=8000 与 TRUNCATION_SUFFIX 拼接在临界点（original_chars 恰为 8000）时 text[:8000-15]+suffix 长度为 8000，行为正确但依赖 len(TRUNCATION_SUFFIX) 的码点数而非字符视觉宽度；若未来后缀改为含组合字符的文案，截断长度会漂移，建议加注释或常量显式声明。",
+    "FC-07: clean_text 对 Cs（孤立代理项）直接删除而非替换为空格，与 Cc/Cf→空格的处理不一致；当前正确性无问题（避免 encode 抛错），但语义差异未在 docstring 说明，建议补一行注释解释为何 Cs 不折叠为空白。",
+    "FC-08: 材料说明中'2 条软链用例跳过'未说明跳过条件（平台/权限/挂载类型）；若 CI 在支持软链的环境也跳过，会造成 load_artifact 软链拒绝路径长期无覆盖。建议明确 skip 条件或在 CI 矩阵中补一个支持软链的 runner。",
+    "FC-09: sanitize_message 的 action 参数同时接受 str 与 Action，但内部用 == Action.FAIL 比较；若调用方误传字符串 'fail'（Reason/Action 均为 str Enum，str('fail')=='fail' 但 'fail'==Action.FAIL 为 True 依赖 str Enum 行为），行为正确但类型边界模糊，建议统一为 Action 类型并在签名上去掉 str。"
+  ],
+  "summary": "本批三文件（models/template/audit）与已批准规格口径一致：16 键审计白名单、fail-only 结论剥离、⓪→⑤ 执行序、Cf/Cs/C1 按 Unicode 类别删除、任务号保护先于长令牌脱敏且边界字符集与 _LONG_TOKEN 完全一致、write_audit 全异常吞掉不改终态、repr=False 覆盖结论/正文/stdout/stderr。已修项（逐码点窗口延伸、软链拒绝、锁复用重置、RecursionError 捕获等）方向正确。残余风险集中在规格已明确的 AC-23 范畴与少量可维护性/可观测性事项，不构成阻塞。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/g-ling-3.1-flash",
+  "requested_model": "g-ling-3.1-flash",
+  "resolved_model": "Ling-3.1-flash-DTMaaS",
+  "channel": "external",
+  "round": 11,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

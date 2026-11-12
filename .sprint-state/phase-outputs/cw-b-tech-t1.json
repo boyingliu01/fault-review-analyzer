@@ -1,0 +1,25 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: 本片在 _map_write 的最后一个 return WriteResult( 处截断，'非 200 的 2xx 与 3xx ⇒ 建 .uncertain 标记'（REQ-3/AC-17）以及 200 业务码非成功的 uncertain 取值是否正确无法在本片验证；该分支是防覆盖语义的关键路径，请在第 2 片段送达后补验并确认分支覆盖（含 307/308 等 POST 直传重定向）。"
+  ],
+  "minor_concerns": [
+    "MC-02: verify_token 中的裸 except Exception 会将编程错误（如 TypeError/AttributeError）静默映射为 HTTP_ERROR 且 http_status=None，可能掩盖缺陷并污染审计归因；建议收窄为 (httpx.HTTPError, ValueError) 或至少记录异常类型到 detail（不违反 16 键约束，可并入现有字段语义）。",
+    "MC-03: cloud.py 从 src.api.client 导入私有符号 _ENVELOPE_SUCCESS_CODES，形成对兄弟模块内部命名空间的耦合；建议在 client 侧提供公开常量名或访问器，保持单点事实源的同时降低跨模块私有依赖。",
+    "MC-04: read_domestic/read_international 返回的 conclusion 未做 strip（仅 _text 对 message 做 strip），若 runner 侧'非空'判定使用了不同的 strip 语义，会出现两处事实源不一致；建议明确空判定的 strip 责任归属（云层或 runner 层二选一）并以测试固定。",
+    "MC-05: read_international 在 transport/parse 失败路径调用 _inter_unavailable(raw, None, \"\") 丢弃了 envelope message 与 detail，审计排障信息弱于国内读路径；在 16 键约束内可考虑将安全摘要在 reason/detail 中补齐。",
+    "MC-06: read_domestic 对非 dict 的 JSON 顶层体（如列表）经 _envelope 得 code=None 走 _http_error，而语义上更接近结构异常；若 AC-13 的 shape_invalid 语义希望覆盖顶层体形状，此处归类需与规格方确认一致（当前未见规格明文，仅为归类一致性提示）。"
+  ],
+  "summary": "本片（cloud.py 第 1/2 片段）整体实现质量良好：信封判定与业务码处理正确（_code_text 显式排除 bool，避免 True==1 误判）；AC-13 空判据实现与规格一致——conclusion/isConfirm 非字符串且非 null（含 JSON 布尔）均返回 shape_invalid，布尔不会被当作'已确认'；国际读失败（含 401、transport_error、parse_error、结构异常）统一收敛为 inter_unavailable，符合 AC-19；_map_write 已见部分对 connect（零字节/熔断）不建标记、timeout/other 及 status None 建'结果未知'的分流与 REQ-3/AC-17 口径吻合，且分支顺序正确（connect 先于 status None 判定）；写请求 allow_retry=False + follow_redirects=False 符合 FC-04；权限检查 None⇒False 为 fail-closed。未发现可判假的实现缺陷。主要保留意见：本片在 _map_write 最后一个 return 处截断，非 200 的 2xx 与 3xx 是否建 .uncertain 标记（REQ-3/AC-17 的关键分支）落在未送达部分，本片无法验证，请在后续片段补齐后确认；另有若干可维护性级别的低风险问题。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5-3-flash-260828",
+  "channel": "external",
+  "round": 4,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

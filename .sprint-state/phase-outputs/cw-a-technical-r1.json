@@ -1,0 +1,29 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 8,
+  "critical_issues": [
+    "C-01: src/publish/audit.py::_protect_task_id 只使用 (?<!\\d)/(?!\\d) 数字边界，会把 `abc123defghijklmnopqrstuvwxyz` 这类长令牌中的单号数字替换成 `<task_id>`，从而在后续 `_redact` 之前切断长令牌；`_LONG_TOKEN` 可能无法再匹配完整令牌，导致令牌前缀或片段进入 stdout/审计。应改用排除字母数字/下划线的 token 边界，或先脱敏再保护单号。"
+  ],
+  "major_concerns": [
+    "M-01: src/api/client.py::APIClient.request_raw 在 ensure_client 后直接调用 `_client.stream`，没有调用既有 `request()` 在 `_run_with_retries` 前调用的 `_prepare_request()`；若该方法负责认证头、令牌刷新或公共参数注入，publish 的读/写请求会绕过准备步骤，可能 401/403 或使用过期 token。",
+    "M-02: src/publish/lock.py::TaskLock.release 在尝试 unlink 之前就设置 `_released = True`；若 unlink 因 OSError 返回 False，下一次 release 会在首行因 `_released` 直接返回 True，不再重试删除，导致锁文件残留却报告释放成功，破坏“幂等释放”语义。",
+    "M-03: src/publish/audit.py::_strip_conclusion 仅在 FAIL 时按 20 码点窗口匹配结论；由于合法结论必含固定首行且总长超过 20，任何长度小于 20 的正文行即使被服务端原样回显也不会命中窗口，可能把结论短行泄露到失败消息/审计。若要求结论全文不可泄露，需要覆盖短行或采用更强的剥离策略。"
+  ],
+  "minor_concerns": [
+    "m-01: src/publish/audit.py::write_audit 在 os.write 返回 <=0 时直接 break，并最终返回 True，没有校验 written 是否等于 len(data)，会把未完整落盘的审计行报告成成功。",
+    "m-02: src/publish/template.py::_root_cause_lines/_improvement_lines 在 emitted >= MAX_ITEMS 后使用 continue 而不是 break，遇到超大列表会继续扫描全部元素，造成不必要的 CPU 遍历。",
+    "m-03: src/publish/models.py::PublishResult 的默认 dataclass repr 包含 conclusion 全文；若该对象被日志或异常输出，会绕过 audit 脱敏泄露结论，建议对 conclusion 等敏感字段设置 repr=False 或自定义 repr。",
+    "m-04: src/publish/lock.py::TaskLock.acquire 成功获取锁后返回 LockState(state=\"free\")，与 LockState 注释中 free/held 的语义不一致，调用方容易把已持有锁误判为无人持有；建议改用 acquired/held 等明确状态。",
+    "m-05: src/publish/audit.py::AUDIT_FIELDS 声明后未用于 build_record 的键集合校验，16 键白名单只靠手工字面量维护，后续修改容易漂移。"
+  ],
+  "summary": "基础层实现整体分层清晰、边界覆盖较多，但审计脱敏存在可导致长令牌被切断后片段泄露的实质安全问题；request_raw 绕过既有请求准备步骤，锁释放的幂等语义也有缺陷。建议修复 critical/major 项后重新评审。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/local-deepseek-v4-flash",
+  "requested_model": "local-deepseek-v4-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

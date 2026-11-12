@@ -1,0 +1,27 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 8,
+  "critical_issues": [],
+  "major_concerns": [],
+  "minor_concerns": [
+    "MC-01: _create_uncertain_marker 写入标记内容后未调用 os.fsync 即 close；阻断语义依赖文件存在性所以不影响正确性，但崩溃/断电场景下 ts/pid/host 等诊断元信息可能丢失，_marker_hint 将退化为无 ts 提示（该路径已有兼容处理），建议注明这是有意取舍或补 fsync。",
+    "MC-02: _create_uncertain_marker 中 payload 的 lock_id 使用 uuid.uuid4().hex 新生成，与当前持有的锁 lock_id 无任何关联，无法用于标记↔锁的关联排查；若意图是标记自身唯一标识，建议改名 marker_id 或复用已持锁的 lock_id（需另一半代码确认锁的 lock_id 是否可得）。",
+    "MC-03: _create_uncertain_marker 在 os.open 成功但写失败（ok=False）时返回 False，但此时标记文件已存在、阻断语义已成立；调用方（本半批未见到）不得把 False 解释为'无标记'而删锁或继续写，需在另一半代码中确认该返回值仅影响退出码/提示。",
+    "MC-04: _make 尾部 **{**ctx.meta, **extra}：若 ctx.meta 中出现与命名参数同名的键（如 message、status、action），将触发 TypeError: got multiple values；extra 也会静默覆盖 meta 同名键。建议在 ctx.meta 构造处（另一半）加保留键断言或注释契约。",
+    "MC-05: _read_domestic_all 与 _read_international 直接调用 result.payload.get(...)，若 read 层在 ok=True 时可能返回非 dict payload（如 JSON 数组），将抛未捕获 AttributeError；需确认 payload 规范化（保证 dict 或 None）已在 api 层/另一半完成，否则应加 isinstance 防御。",
+    "MC-06: _marker_hint 中 assert st is not None 为不可达死代码（lstat 成功必然返回非 None，失败已走 except 分支），虽带 nosec 注释，建议删除以免误导读者认为存在可空路径。",
+    "MC-07: _read_domestic_all 对三角色串行 await（3 次 RTT 线性叠加），可用 asyncio.gather 并行探测降低延迟；顺序化是当前确定性判定的基础，若并行化需保留'全读全判'语义，属可选优化。",
+    "MC-08: _create_uncertain_marker 的 ts 使用 clock().isoformat(timespec=",
+    "MC-09: _read_international 读失败返回 SKIP/INTER_UNAVAILABLE（保守不写）符合双源口径，但建议 tests/publish 中显式覆盖'国际不可用 + 国内三角色全空'场景，断言终态为 3/inter_unavailable 且不产生写入与标记，防止后续重构误改为 FAIL 或继续写入。"
+  ],
+  "summary": "本半批（runner.py 下半）与已批准规格口径一致，未发现可判假的正确性或安全缺陷。核心状态机正确：_read_domestic_all 先全量读取三角色、再按 读失败 > invalid(AC-13) > confirmed > 已有结论 的全序判定，消除了随 _ROLES 顺序摆动终态的问题（注释与实现自洽）；_read_international 失败时保守返回 SKIP/INTER_UNAVAILABLE 符合双源口径；isConfirm 布尔经 _confirm_state 归为 invalid，符合 AC-13；_create_uncertain_marker 用 O_CREAT|O_EXCL + 短写检查 + FileExistsError 幂等处理，阻断语义（文件存在性）正确；消息渲染无结论内容泄露（CONFIRMED 仅回显 isConfirm，已有结论仅报 source）。以下为次要问题与需跨半批确认的点。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5.3-flash",
+  "channel": "external",
+  "round": 3,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

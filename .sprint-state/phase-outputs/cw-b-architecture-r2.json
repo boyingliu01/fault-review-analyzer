@@ -1,0 +1,23 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 9,
+  "critical_issues": [],
+  "major_concerns": [
+    "MA-01: `src/publish/cloud.py` 中 `_map_write` 对 HTTP 5xx 的处理直接返回 `False` 且不建 `.uncertain` 标记（`WriteResult(..., False)`），这与背景描述中“HTTP 5xx 不建标记”一致，但需确认在 runner 层是否将此类失败视为“可重试”或“终止”。若 runner 将其视为永久失败而用户误以为只是暂时故障，可能导致用户体验困惑，建议确保审计日志中明确记录 `http_error` 且退出码语义清晰（非 0）。"
+  ],
+  "minor_concerns": [
+    "MI-01: `src/cli/review_entry.py` 中的 `_edit_distance` 使用纯 Python 实现 Levenshtein 距离。虽然命令名极短（<10字符）性能无虞，但若未来命令增多或支持更复杂的别名匹配，建议考虑引入轻量级 C 扩展库或缓存机制以保持一致性，目前作为内部工具可接受。",
+    "MI-02: `scripts/check_publish_lock_root.py` 依赖 `st_dev` 判断同卷。虽然在 Linux/macOS 上可靠，但在某些特殊容器文件系统或 Windows 符号链接场景下可能存在边缘情况。鉴于文档已声明“POSIX 上某些网络挂载仍可能报同一个 st_dev...由部署签字接受”，此风险已被显式管理，建议在 CI 环境中增加一个集成测试用例验证该脚本在典型 Docker 卷挂载下的行为。",
+    "MI-03: `src/publish/cloud.py` 的 `read_international` 方法中，如果 `inter-analysis` 接口返回的数据结构不符合预期（如缺少某个角色键），统一返回 `INTER_UNAVAILABLE`。这掩盖了具体的形状错误（Shape Invalid），虽然符合 AC-19 的宽松降级策略，但在调试国际站问题时可能缺乏细节。建议在 debug 级别日志中记录原始响应片段以便排查。"
+  ],
+  "summary": "代码实现严格遵循已批准的规格口径，特别是在状态机处理（写超时/连接错误区分）、空判据逻辑（双源三角色、类型校验）以及 CLI 兼容性（argv 归一化、互斥选项透传）方面表现优异。模块边界清晰，cloud.py 仅负责协议适配与信封解析，不泄露异常给上层；CLI 层薄壳设计符合单一职责原则。锁目录自检脚本实现了 fail-closed 策略，有效缓解网络盘风险。未发现导致数据不一致、越权写入或崩溃的关键缺陷。",
+  "expert_id": "A",
+  "expert_role": "architecture",
+  "model_used": "whalecloud/local-qwen3.8-flash",
+  "requested_model": "local-qwen3.8-flash",
+  "resolved_model": "Qwen3_8-flash-next",
+  "channel": "external",
+  "round": 2,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}
