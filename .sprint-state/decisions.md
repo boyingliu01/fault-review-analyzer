@@ -171,3 +171,20 @@
   - ③`.gitleaks.toml` 新增白名单：**精确锚定** `tests/publish/test_audit.py` + `regexTarget="secret"` 的两条形态正则（`^[0-9]{3}=[a-z]{15}$`、`^(?:[A-Z][0-9][a-z][0-9]){6}$`），沿用 23632.md 那次"只写 paths 会整文件豁免"的实测教训。双向锁 `TestPublishAuditFixtureAllowlist`：夹具必须绿、同路径塞真形态 `ghp_` 高熵密钥必须仍红；夹具值在测试里运行时构造，避免门禁文件自指变红。detect-secrets 基线核对本来就通过（3 处 finding 全在基线内），未重生成基线。
 - **复验**: `tests/publish` 在 `-n 16 --cov` 下 376 passed / 2 skipped；`test_gate8_secret_gate.py` 18 passed；提交时全量 **3354 passed / 21 skipped @ 93%**，Gate 8 暂存面 305 KB 扫描 no leaks。
 - **Timestamp**: 2026-11-13T00:25+08:00
+
+## Decision DR-021
+- **Phase**: 5/6 SHIP（远端整合方式 + push 授权）
+- **Question**: 2026-11-13 `git fetch origin master` 实测远端已由 `7116bcc` 前进到 `d19572c`（另一台机器 2026-11-04 的两笔 CI 修复 `c469732`/`d19572c`），本地 master **2 behind / 10 ahead** ⇒ DR-018 当时"推 master 即 fast-forward"的前提**已失效**，直接 push 会被拒（non-fast-forward）。如何整合远端并完成推送？
+- **Options**: ①merge（保留本地 10 笔提交形状，多一个 merge commit）②rebase（线性，但改写本 sprint 全部 SHA，已归档台账引用的 `afb808d`/`8dc4577`/`fe49a29`/`233cb62`/`98380d5` 全部失效）③继续搁置不推
+- **Choice**: 用户先裁定「**远端代码pull到本地之后和本地新开发的代码合并**」⇒ 取 **①merge**；随后「**提交推送合并**」⇒ **授权提交记录并 push master**
+- **Rationale**: rebase 会让 112 份走查台账与 DR-018~DR-020 里引用的提交号全部指向不存在的对象，等于毁掉跨机复核能力；merge 保留形状且探针证明无冲突。发现前提变化时**先停下核对再动手**，未机械执行 DR-018 的 push。
+- **实测**:
+  - 只读探针 `git merge-tree --write-tree --name-only master origin/master` → rc=0、无冲突清单、结果树 `2314184a`；唯一双侧都改的 `pyproject.toml` 区域不重叠。
+  - `git merge origin/master` → **`a6afb5d`**，双亲 `98380d5`（本地）+ `d19572c`（远端），`ort` 策略，4 文件 +18 行。
+  - 合并后 `rev-list --left-right --count origin/master...master` → **`0  11`**；已跟踪面 0；`0.11.2` / `fail_under=82` / `lizard==1.21.3` / `src/publish/` 8 模块均保留。
+  - **合并树全量回归**（合并前的 3354/21 不覆盖这 2 笔远端提交）：`3354 passed / 21 skipped / 16 warnings in 230.17s`，exit 0，`TOTAL 10820 stmts / 638 miss` ⇒ **92.72%**（阈值 82 达标），7 snapshots passed。用例数与合并前一致符合预期：远端两笔对 `src/` 零改动。
+  - 合并提交**未跑 pre-commit 门禁链**（`git merge` 不触发 pre-commit；本机钩子目录只有 `pre-commit`/`pre-push`/`post-commit`/`post-merge`），其质量证据是上面那次合并后全量回归，不冒充"门禁全绿"。
+- **Gate MW 披露（push 前第二次明示）**: 推 master 会命中 `main_branch_push` 跳过 ⇒ 本次推送**未经 Gate MW 的走查校验**；**走查末轮非全票的事实不因合并或推送而消失**（架构/可行性 REQUEST_CHANGES，逐条反驳见 `cw-final-adjudication.md` §3）。这是 DR-018 之后用户的**又一次显式授权**，不是我方自行规避。
+- **URL 来源核对**: push 前重新执行 `git remote get-url --push origin` → `https://github.com/boyingliu01/fault-review-analyzer.git`，与"把合并后的 master 推回本仓"的当前目标同源；fetch/push 两侧一致，**无 routify 一类临时代理替换**。
+- **本次未处置（留待裁定，不阻断推送）**: ①SHIP→CLOSE 门禁第 1 项仍 FAIL（DR-018 选本地合并，从未建 PR）、第 4 项 WARNING（最新 release 仅 `v0.8.0`，pyproject 已 `0.11.2`）②`lizard` 钉版 `1.21.3` 与本机 PATH 上的 `1.25.1` 漂移（venv 内未装），全仓无版本锁断言 ⇒ 门禁看不见，未擅自装包/降级改环境。
+- **Timestamp**: 2026-11-13T07:35:38+08:00
