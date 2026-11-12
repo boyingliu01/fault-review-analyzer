@@ -42,8 +42,10 @@
     {
       "phase": 5,
       "phase_name": "SHIP",
-      "status": "in_progress",
-      "started_at": "2026-11-12T16:32:10.567Z"
+      "status": "completed",
+      "started_at": "2026-11-12T16:32:10.567Z",
+      "completed_at": "2026-11-12T16:35:32.328Z",
+      "duration_seconds": 202
     }
   ],
   "isolation": {
@@ -77,11 +79,32 @@
     "mypy": "src/ + scripts/ Success 188 files; hook-face 0 errors (38 cleared, annotations only)",
     "walkthrough": "external channel, 3 fixed whalecloud seats; final round NOT unanimous",
     "walkthrough_override": "DR-017 documented override; no .code-walkthrough-result.json written (validator has no override field)",
-    "gate_mw_residual": "pre-push BLOCKS this branch until a genuine unanimous walkthrough or user adjudication",
+    "gate_mw_residual": "no walkthrough evidence file; master push hits main_branch_push skip (user adjudicated)",
     "check_all": "10 passed / 7 skipped but EMPTY change face (Files checked: 0; archlint 0 of 31242) - not quality evidence",
     "browser": "N/A - CLI/backend only, no UI change",
     "real_cloud_write": "none - all HTTP mocked, dry-run default",
-    "skip_evidence_used": "no"
+    "skip_evidence_used": "no",
+    "commits": [
+      "afb808d",
+      "8dc4577",
+      "fe49a29",
+      "233cb62"
+    ],
+    "branch_decision": "DR-018 local merge to master",
+    "master_head": "233cb62",
+    "pushed": false,
+    "version_gate": "pyproject 0.11.2 single source; test_version_consistency 6 passed",
+    "full_suite": "3354 passed / 21 skipped @ 92.74%",
+    "gate8": "PASS staged 305KB no leaks",
+    "gate11": "PASS with visible stale verdict 2026-10-12 (#807 half unfixed)",
+    "upstream_issues": [
+      "xp-gate#806",
+      "xp-gate#807"
+    ],
+    "pending_manual": [
+      "push origin master needs explicit confirmation",
+      "Phase 6 USER ACCEPTANCE"
+    ]
   },
   "metrics": {}
 }
