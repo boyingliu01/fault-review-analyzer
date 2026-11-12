@@ -1,15 +1,19 @@
 {
   "$comment": [
     "本项目 Delphi 评审的席位配置（纳入版本库，项目级事实源）。",
-    "三席固定为本地模型：Qoder 原生 subagent 派发会丢弃 model 绑定，",
+    "2026-11-04 用户裁定改用 whalecloud 云端三席（内部本地算力经常调整、不稳定）：",
+    "architecture=s-deepseek-v4.1-flash / technical=s-glm-5.3-flash / feasibility=g-ling-3.1-flash。",
+    "Qoder 原生 subagent 派发会丢弃 model 绑定，",
     "只有 external 通道（scripts/delphi-external-review.cjs）能保证实际执行的模型。",
     "本文件不含密钥：api_key 从环境变量 OPENCODE_WHALECLOUD_API_KEY 读取。",
     "判据：python scripts/check_delphi_local_models.py（三席必须与固定值逐一相等）。"
   ],
-  "active_profile": "dev-local",
-  "channels": ["external"],
+  "active_profile": "dev-cloud",
+  "channels": [
+    "external"
+  ],
   "profiles": {
-    "dev-local": {
+    "dev-cloud": {
       "providers": {
         "whalecloud": {
           "base_url": "https://lab.iwhalecloud.com/gpt-proxy",
@@ -20,18 +24,21 @@
       "experts": {
         "architecture": {
           "provider": "whalecloud",
-          "model": "local-qwen3.8-flash",
-          "expected_echo": "Qwen3_8-flash-next"
+          "model": "s-deepseek-v4.1-flash",
+          "expected_echo": "s-deepseek-v4.1-flash",
+          "max_prompt_bytes": 44000
         },
         "technical": {
           "provider": "whalecloud",
-          "model": "local-deepseek-v4-flash",
-          "expected_echo": "DeepSeek-V4-Flash-0731"
+          "model": "s-glm-5.3-flash",
+          "expected_echo": "s-glm-5.3-flash",
+          "max_prompt_bytes": 44000
         },
         "feasibility": {
           "provider": "whalecloud",
-          "model": "local-qwen3.8-27b",
-          "expected_echo": "Qwen3_8-27B"
+          "model": "g-ling-3.1-flash",
+          "expected_echo": "g-ling-3.1-flash",
+          "max_prompt_bytes": 44000
         }
       }
     }

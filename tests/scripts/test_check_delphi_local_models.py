@@ -285,22 +285,30 @@ class TestProjectConfigIsPinned:
         assert ok is True, "\n".join(lines)
 
     def test_another_allowed_local_still_blocks(self, checker: Any, tmp_path: Path) -> None:
-        """换成另一个允许带内的 `local-*` 也必须判红——这就是"固定"的含义。"""
-        models = {**LOCAL_THREE, "technical": "local-qwen3.5-122b-a10b"}
+        """换成另一个允许带内的 `local-*` 也必须判红——这就是"固定"的含义。
+
+        基线取 `REQUIRED_SEAT_MODELS` 而不是历史本地三席：基线偏离固定值时三席全不符，
+        用例就退化成"随便改点什么都会红"，不再证明**单席漂移**能被抓到。
+        """
+        models = {**checker.REQUIRED_SEAT_MODELS, "technical": "local-qwen3.5-122b-a10b"}
         cfg = _write_profile_config(tmp_path / ".delphi-config.json", models)
         ok, lines = checker.check_config(cfg, require_exact=True)
-        assert ok is False, "\n".join(lines)
-        assert "local-qwen3.5-122b-a10b" in "\n".join(lines)
+        report = "\n".join(lines)
+        assert ok is False, report
+        assert "local-qwen3.5-122b-a10b" in report
+        assert "有 1 个席位" in report, f"只应有一席不符，实际报告：\n{report}"
 
     def test_domestic_cloud_still_blocks_in_project_config(
         self, checker: Any, tmp_path: Path
     ) -> None:
-        """`s-*` 云端在允许带内，但不是本项目固定的三个本地模型 ⇒ 判红。"""
-        models = {**LOCAL_THREE, "technical": "s-qwen3.8-flash"}
+        """`s-*` 云端在允许带内，但不是本项目固定的那一席 ⇒ 判红。"""
+        models = {**checker.REQUIRED_SEAT_MODELS, "technical": "s-qwen3.8-flash"}
         cfg = _write_profile_config(tmp_path / ".delphi-config.json", models)
         ok, lines = checker.check_config(cfg, require_exact=True)
-        assert ok is False, "\n".join(lines)
-        assert "s-qwen3.8-flash" in "\n".join(lines)
+        report = "\n".join(lines)
+        assert ok is False, report
+        assert "s-qwen3.8-flash" in report
+        assert "有 1 个席位" in report, f"只应有一席不符，实际报告：\n{report}"
 
     def test_main_fails_when_project_config_missing(
         self, checker: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -531,7 +539,10 @@ class TestNativeChannelGuard:
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
     ) -> None:
-        project = _write_profile_config(tmp_path / "project.json", LOCAL_THREE)
+        # 项目席位固定值随用户裁定变化，这里跟随 checker 常量而不是再写一份。
+        project = _write_profile_config(
+            tmp_path / "project.json", dict(checker.REQUIRED_SEAT_MODELS)
+        )
         monkeypatch.setattr(checker, "PROJECT_CONFIG", project)
         monkeypatch.setattr(checker, "DEFAULT_CONFIGS", (project,))
         assert checker.main(["--fix"]) == 0
@@ -545,7 +556,9 @@ class TestNativeChannelGuard:
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
     ) -> None:
-        project = _write_profile_config(tmp_path / "project.json", LOCAL_THREE)
+        project = _write_profile_config(
+            tmp_path / "project.json", dict(checker.REQUIRED_SEAT_MODELS)
+        )
         monkeypatch.setattr(checker, "PROJECT_CONFIG", project)
         monkeypatch.setattr(checker, "DEFAULT_CONFIGS", (project,))
         (isolated["home_agents"] / "delphi-architecture.md").write_text(

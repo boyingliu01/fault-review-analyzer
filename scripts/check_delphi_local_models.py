@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """在提交/推送前检查 Delphi 席位模型（fail-closed）。
 
-**2026-11-02 起：仓库根 `.delphi-config.json` 是本项目的事实源，三席必须精确等于
-三个本地模型**（architecture=local-qwen3.8-flash / technical=local-deepseek-v4-flash /
-feasibility=local-qwen3.8-27b）。用户的原话是"希望自己在开发环境里用的时候，
-能够固定使用这三个本地模型"；只查"在允许带内"挡不住换回别的 local / `s-` 型号。
+**2026-11-04 起：仓库根 `.delphi-config.json` 仍是本项目的事实源，三席必须精确等于
+用户当日指定的云端模型**（architecture=s-deepseek-v4.1-flash / technical=s-glm-5.3-flash /
+feasibility=g-ling-3.1-flash）；只查"在允许带内"挡不住换回别的 `s-` / local 型号。
+2026-11-02 的本地三席口径（local-qwen3.8-flash / local-deepseek-v4-flash /
+local-qwen3.8-27b）因本地算力不稳定已废止，历史保留在下方。
 
 ⚠️ 判据在 2026-10-27 反转过一次，改之前先读这段
 ==================================================
@@ -13,6 +14,10 @@ feasibility=local-qwen3.8-27b）。用户的原话是"希望自己在开发环�
 来自用户 2026-10-16 的硬要求"固定本地 + 免费"。**2026-10-27 用户裁定改为固定云端**：
 "本地模型有时不稳定，已经发生两次，所以后续都固定使用云端模型"。于是我方的取舍从
 "禁止一切非本地"变成"**禁止海外贵模型族**，放行国内 `s-` 云端与本地"。
+
+**2026-11-04 用户再次裁定**：内部本地算力经常调整、本地模型不稳定，改用 whalecloud
+云端三席（`s-deepseek-v4.1-flash` / `s-glm-5.3-flash` / `g-ling-3.1-flash`），
+项目根这份配置仍由本脚本逐席精确校验。以下是 2026-11-02 的本地口径原文，保留作历史：
 
 **2026-11-02 用户再次明确**：开发环境要"固定使用这三个本地模型"，并吐槽
 "config 在 code 里面总是不能正常使用"。因此：
@@ -46,7 +51,8 @@ DSH 侧的白名单只约束 **DSH 自己的 agent 调用**，对 Delphi 这条�
 一个席位**通过**当且仅当它的 `model` 值满足：
 
 1. 不在**海外贵模型族**黑名单内（`b-claude-*` / `gpt-*` / `gemini-*` / `grok-*` 等）；**且**
-2. 在**允许带**内 —— 国内云端（`^s-`）或本地（`^local[-/]` 或 `ALLOWED_LOCAL_MODELS`）。
+2. 在**允许带**内 —— 国内云端（`^s-`）或本地（`^local[-/]` 或 `ALLOWED_LOCAL_MODELS`
+   的显式条目，含 2026-11-04 指定的 `g-ling-3.1-flash`）。
 
 **为什么仍然用允许带而不是纯黑名单**：2026-10-16 实测该网关有 `gpt-6-astra` /
 `b-claude-5-fable` 这类**不含** `gpt-4`/`gpt-5` 字样的新贵模型，纯黑名单会漏；
@@ -102,11 +108,12 @@ for _std_stream in (sys.stdout, sys.stderr):
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-#: 本项目固定席位（2026-11-02 用户要求）。顺序/型号即事实源，改动需用户确认。
+#: 本项目固定席位。**2026-11-04 用户裁定改用云端三席**：内部本地算力经常调整、
+#: 本地模型不稳定（本轮 feasibility 席连续 network_error）。顺序/型号即事实源，改动需用户确认。
 REQUIRED_SEAT_MODELS: dict[str, str] = {
-    "architecture": "local-qwen3.8-flash",
-    "technical": "local-deepseek-v4-flash",
-    "feasibility": "local-qwen3.8-27b",
+    "architecture": "s-deepseek-v4.1-flash",
+    "technical": "s-glm-5.3-flash",
+    "feasibility": "g-ling-3.1-flash",
 }
 
 #: 项目级配置：**纳入版本库**的唯一事实源。
@@ -142,6 +149,9 @@ ALLOWED_LOCAL_MODELS = frozenset(
         "local-qwen3.8-27b",
         "local-qwen3.5-122b-a10b",
         "local-hunyuan-mt-7b",
+        # 2026-11-04 用户指定的可行性席：网关目录实测存在且回显同名；
+        # 前缀 `g-` 不在通配允许带内，故按显式条目放行。
+        "g-ling-3.1-flash",
     }
 )
 
@@ -373,7 +383,7 @@ def _exact_mismatch_lines(mismatches: list[tuple[str, str, str]]) -> list[str]:
     ]
     lines += [
         "",
-        "   本项目要求三席固定为以下本地模型（2026-11-02 用户要求）：",
+        "   本项目要求三席固定为以下模型（2026-11-04 用户指定）：",
         *[f"     {seat:13s} {model}" for seat, model in REQUIRED_SEAT_MODELS.items()],
         "   Qoder 原生 subagent 派发会丢弃 model 绑定；只有 external 通道能把这三席真正发出去。",
     ]
@@ -397,7 +407,7 @@ def _render_exact(lines: list[str], seats: list[tuple[str, str]]) -> tuple[bool,
     mismatches = _exact_mismatches(seats)
     if mismatches:
         return False, lines + _exact_mismatch_lines(mismatches)
-    lines.append(f"✅ {len(seats)} 个席位与项目固定值逐一相等（三个本地模型）")
+    lines.append(f"✅ {len(seats)} 个席位与项目固定值逐一相等（2026-11-04 指定）")
     return True, lines
 
 
@@ -528,7 +538,7 @@ def _missing_project_lines() -> list[str]:
     return [
         f"❌ 缺少项目级 Delphi 配置：{PROJECT_CONFIG}",
         "",
-        "   本项目要求三席固定为以下本地模型（2026-11-02 用户要求）：",
+        "   本项目要求三席固定为以下模型（2026-11-04 用户指定）：",
         *[f"     {seat:13s} {model}" for seat, model in REQUIRED_SEAT_MODELS.items()],
         "",
         "   配置文件必须纳入版本库；缺失时评审无法保证实际执行的模型。",
@@ -675,7 +685,7 @@ def main(argv: list[str] | None = None) -> int:
 
     print()
     if all_ok:
-        print("✅ PASSED - Delphi 席位模型检查（项目三席与固定本地模型一致，native 通道已关闭）")
+        print("✅ PASSED - Delphi 席位模型检查（项目三席与固定席位模型一致，native 通道已关闭）")
         return 0
     print("❌ BLOCKED - Delphi 席位模型检查（存在禁止/不符的模型，或 native 通道未关闭）")
     return 1

@@ -208,11 +208,13 @@ output/               # 生成报告 (可安全清理)
     `python scripts/sync_xp_gate.py --check`（全局层与仓库口径一致）。
   - ⚠️ **不要运行 `pre-commit install`** —— 它会覆盖 xp-gate 的 `.git/hooks/pre-commit`，导致全部质量/安全门禁（含 Gate 8 密钥扫描）失效。`.pre-commit-config.yaml` 当前为 INACTIVE 备用参考。
 
-## Delphi 评审配置（开发环境，2026-11-02 固化）
+## Delphi 评审配置（开发环境，2026-11-04 改云端三席）
 
 - **事实源 = 仓库根 [`.delphi-config.json`](.delphi-config.json)**（已入库，`.gitignore`
   用 `!/.delphi-config.json` 仅放行根目录这一份）。三席固定为
-  `local-qwen3.8-flash` / `local-deepseek-v4-flash` / `local-qwen3.8-27b`。
+  `s-deepseek-v4.1-flash`（架构）/ `s-glm-5.3-flash`（技术）/ `g-ling-3.1-flash`（可行性）。
+  2026-11-04 用户裁定改云端：内部本地算力经常调整，本地席位持续 `network_error`
+  （retryable:false）；2026-11-02 的本地三席口径已废止。
 - **只走 external 通道**：Qoder 原生 subagent 派发会丢弃 `model` 绑定（三席永远跑会话
   模型），只有 `scripts/delphi-external-review.cjs` 会把配置里的 `model` 原样发出。
   机器级 `~/.config/xp-gate/.delphi-config.json` 已置 `"channels": ["external"]`，
@@ -229,7 +231,8 @@ output/               # 生成报告 (可安全清理)
   **在该项落地前，本仓的逐席精确校验 + native 残留判红不能删**；落地后按
   `docs/delphi-model-drift-incident.md` §4.4 的撤销清单迁移（先证明 `doctor delphi` 真的在跑）。
 - **判据（只读）**：`python scripts/check_delphi_local_models.py`。项目配置按**逐席
-  精确相等**判红（换成其他 `local-*` 或 `s-*` 云端也红），缺配置也红；native agent
+  精确相等**判红（换成其他 `local-*` / `s-*` 云端也红；`g-ling-3.1-flash` 是显式
+  放行条目），缺配置也红；native agent
   残留也红（无 agent 时只提示偏好未固化，避免 CI 恒红）；全局配置只做海外模型安全网。
   CI 的 `lint` job 已跑同一条命令。
 - **密钥**：配置文件只写 `${OPENCODE_WHALECLOUD_API_KEY}`，严禁写入明文。
