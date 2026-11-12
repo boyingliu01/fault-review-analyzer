@@ -53,6 +53,9 @@ _MIN_REASON_CHARS: Final = 8
 # 归并成 1 处、`_record_relationship_error` 把主从单查询的 try 挪进 `_fetch_trunk_items`，
 # 两域复审的 `except` 保留原样（各自仍有独立理由）。**这是真实的减少，不是豁免掉了**——
 # 若将来这里的数量再涨，说明新增了 blind except，必须带理由豁免或改判更窄的异常。
+# CI 复核（2026-11-04）：master 实测值 28，与本基线一致。此前 10-27~11-03 的"29 vs 28"
+# 连红发生在**含未合并 PR 新代码的预览树**里（该 PR 新增的 1 处 blind except 自带理由豁免，合入时
+# 需要同步上调本基线）——那份树在 master 上已回落，红是门禁在正确工作，不是基线错了。
 _EXPECTED_BLIND_EXCEPTS: Final = 28
 
 

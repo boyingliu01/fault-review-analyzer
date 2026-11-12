@@ -118,6 +118,11 @@ dev = [
     #    谁生成基线就得谁校验——本机那份已记为待清（见 issue #46）。
     "detect-secrets==1.5.0",
     "types-PyYAML>=6.0.0",
+    # CI 走查（2026-11-04）：tests/scripts/test_ccn_debt_report.py::TestLiveRun 的真量具依赖。
+    # runner 上缺 lizard 时脚本起不来，三条口径锁变 JSONDecodeError/退出码假红（作者本机装了所以绿）。
+    # 锁 1.21.3 = 测试 docstring 实测记录的版本（该版 `-C 5` 不产生 Warnings 区块，解析逻辑按此写的）；
+    # 公共 PyPI 真实存在（已查证 releases），吸取 detect-secrets 1.5.47 只活在主机的教训。
+    "lizard==1.21.3",
 ]
 e2e = [
     "pytest>=7.0.0",
