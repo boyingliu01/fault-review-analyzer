@@ -188,3 +188,19 @@
 - **URL 来源核对**: push 前重新执行 `git remote get-url --push origin` → `https://github.com/boyingliu01/fault-review-analyzer.git`，与"把合并后的 master 推回本仓"的当前目标同源；fetch/push 两侧一致，**无 routify 一类临时代理替换**。
 - **本次未处置（留待裁定，不阻断推送）**: ①SHIP→CLOSE 门禁第 1 项仍 FAIL（DR-018 选本地合并，从未建 PR）、第 4 项 WARNING（最新 release 仅 `v0.8.0`，pyproject 已 `0.11.2`）②`lizard` 钉版 `1.21.3` 与本机 PATH 上的 `1.25.1` 漂移（venv 内未装），全仓无版本锁断言 ⇒ 门禁看不见，未擅自装包/降级改环境。
 - **Timestamp**: 2026-11-13T07:35:38+08:00
+
+## Decision DR-022
+- **Phase**: 5/6 SHIP（push 被 Gate MS 硬阻断后的放行裁定 + 过期对齐证据修复）
+- **Question**: 按 DR-021 执行 `git push origin master` 被 **Gate MS** 拦下（`githooks/sprint-gate.sh:222`「Branch mismatch：sprint 分支 `sprint/2026-11-03-01` vs 当前 `master`」），**不是** DR-018 预期的 Gate MW 跳过——Gate MS 在 pre-push 链里排在 MW 之前，这次 push 根本没走到 MW。Gate MS 自带豁免（`:214-217`）：`isolation.merged == true` ⇒ PASS。事实判据成立（`git merge-base --is-ancestor sprint/2026-11-03-01 master` → rc=0），但**没有任何 CLI 命令写该字段**（npm 包 lib 只读取，`sprint-init` 只在建 sprint 时写 isolation，本仓集成测试在夹具里直接赋值），而 sprint-flow 明令禁止手工写 `sprint-state.json`。同批 Gate MS 还报 Phase 4 对齐证据 `spec_hash` 失配（#57，警告级）。怎么处置？
+- **Options**: ①授权手工写 `isolation.merged=true` 后 push ②只修证据、暂不 push ③不 push、保留本地
+- **Choice**: 用户选 **①「授权写 merged 后 push」**，并对证据问题选 **「立即重生成并复核」**
+- **Rationale**: 该字段是 Gate MS 为"已合并 sprint"设计的豁免键，写入的是**已用 git 判据验证的事实**，不是伪造进度；但它确实是解锁 push 的钥匙，且与 Gate MW 的 `main_branch_push` 跳过叠加 ⇒ 属**第二处人工放行面**，超出 DR-018 已明示范围，故必须先取得显式授权再动手。
+- **实测**:
+  - **对齐证据重生成**：`python scripts/generate_alignment_report.py --spec .sprint-state/specification.yaml` → rc=0，`alignment_status=PASS`、`score=100.0`、9 REQ / 13 个 `tests/publish` 测试文件、`misaligned=[]`、`anti_pattern_detected=False`、`errors=[]`；`spec_hash=11dfcafae5e2…` **与现算一致**，`head_commit=977b52e`，`timestamp=2026-11-13T01:41:21Z`。
+  - **门禁侧复核**：`python scripts/check_alignment_evidence.py` → `✅ 对齐证据新鲜且 alignment_status=PASS`，rc=0 ⇒ #57 警告清除（不是改判据、不是跳过）。
+  - **状态写入**：仅在 `isolation` 下新增 `"merged": true` 一个字段，其余状态仍由 CLI 管；写后 `json.load` 校验通过且 `isinstance(merged, bool)` 为真（Gate MS 对非布尔值 fail-closed）。
+- **纠正前记录（必须披露）**: Phase 4/5 记录此前引用的对齐 PASS（`spec_hash=8d54cf95f381…`、`head_commit=df12e79`、`timestamp=2026-11-12T13:06:39Z`）**描述的不是当前这份规范**，作为本 sprint 证据不成立，已作废并由上述重生成报告取代。失配原因：规范在该报告生成后被改过，而报告未随之重生成。
+- **两处人工放行（叠加，不因 push 成功而消失）**: ①Gate MS 豁免键 `isolation.merged=true` 手工写入（本次授权）②Gate MW 命中 `main_branch_push` 跳过（DR-018 选定、DR-021 授权）。**走查末轮非全票的事实依旧成立**，本次推送未经走查校验。
+- **不做的事**: 不用 `--no-verify`、不手改任何门禁脚本、不伪造 `.code-walkthrough-result.json`、不放宽对齐判据。
+- **另需披露**: Gate MP 因 `check-hook-mirror.sh` 不存在而 SKIP ⇒ 本次 push **未经镜像漂移核对**。
+- **Timestamp**: 2026-11-13T09:42:06+08:00

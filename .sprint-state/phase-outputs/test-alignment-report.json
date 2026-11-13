@@ -2,9 +2,9 @@
   "alignment_status": "PASS",
   "phase": 2,
   "score": 100.0,
-  "head_commit": "df12e79c1366d7f79c1bb1c253c9644068b824ba",
-  "spec_hash": "8d54cf95f381aa02ab84fa5a10f7b0a1fcede6867f039e81f5ab6690f61c079e",
-  "timestamp": "2026-11-12T13:06:39Z",
+  "head_commit": "977b52eefff7db3278487b611c577ae7c577c5af",
+  "spec_hash": "11dfcafae5e29e55ec75db7c4685ce8fa45604a642da7b4fbbed01a128010dfb",
+  "timestamp": "2026-11-13T01:41:21Z",
   "scan_scope": "test_plan",
   "scan_paths": [
     "tests\\publish\\test_template.py",

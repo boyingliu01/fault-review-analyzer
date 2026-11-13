@@ -116,3 +116,57 @@ lizard --version   → 1.25.1                      # 远端钉的是 1.21.3
    `main_branch_push` 跳过。这是 DR-018 已明示的规避点，需本次显式确认（共享状态、不可逆）。
 2. **SHIP→CLOSE 门禁第 1/4 项**：无 PR、无 0.11.2 release。要么补做（建 PR／发 release），
    要么按 DR-012 形态记录一次人工覆盖放行，然后才进 Phase 6 的人工验收。
+
+---
+
+## 2026-11-13 后续：push 实跑被 Gate MS 拦下（DR-022）
+
+按 DR-021 授权执行 `git push origin master`（调用内先重新核对
+`git remote get-url --push origin` = `https://github.com/boyingliu01/fault-review-analyzer.git`，
+不匹配即中止）⇒ **PUSH_RC=1，远端无变更**。拦路的不是 Gate MW：
+
+```
+❌ Gate MS: Branch mismatch.
+   Sprint branch: sprint/2026-11-03-01
+   Current branch: master
+   Push must be from the sprint's isolation branch.
+⚠️  Gate MS: Phase 4 对齐证据不可信（#57，暂不阻断）：
+   spec_hash=8d54cf95f381 ≠ 现算=11dfcafae5e2
+⚠️ Gate MP: check-hook-mirror.sh not found. SKIP — 本次 push 未经镜像漂移核对。
+❌ BLOCKED - Gate MS: Sprint Flow Enforcement
+```
+
+**DR-018 的预期不完整**：Gate MS 在 pre-push 链里排在 Gate MW **之前**
+（全局 `pre-push:453` 调 `sprint-gate.sh --pre-push`，MW 的 `main_branch_push` 跳过在 `:1304`），
+所以"推 master 即命中 MW 跳过"这条路径**根本走不到 MW**。
+
+### 合规豁免与事实判据
+
+`githooks/sprint-gate.sh:214-217`：`SPRINT_MERGED=true` ⇒ `No active sprint; completed sprint is
+already merged. PASS.` + `exit 0`。该值取自 `sprint-state.json` 的 `isolation.merged`（`:103-119`，
+缺字段默认 false，非布尔值 fail-closed）。
+
+- 事实判据：`git merge-base --is-ancestor sprint/2026-11-03-01 master` → **rc=0**（确已合并）。
+- **无 CLI 可写该字段**：npm 包 `lib/` 全量检索只有 `isolation.branch`/`worktree_path` 的读取，
+  `sprint-init.js:208` 只在建 sprint 时写 isolation；本仓 `tests/integration/test_sprint_gate.py`
+  是在夹具里直接赋值。⇒ 只能手工写，与 sprint-flow"禁止手工写 sprint-state.json"冲突，
+  故**先取得用户显式授权**（DR-022），未擅自动手。
+
+### 用户裁定与已执行动作（DR-022）
+
+1. **对齐证据立即重生成并复核**（不是改判据、不是跳过）：
+   `python scripts/generate_alignment_report.py --spec .sprint-state/specification.yaml` → rc=0，
+   `PASS / score=100.0 / 9 REQ / 13 测试文件 / misaligned=[] / anti_pattern=False / errors=[]`，
+   `spec_hash=11dfcafae5e2…` 与现算一致，`head_commit=977b52e`，`timestamp=2026-11-13T01:41:21Z`。
+   门禁侧复核 `python scripts/check_alignment_evidence.py` → `✅ 对齐证据新鲜且 alignment_status=PASS`，rc=0。
+   **旧报告作废**：`spec_hash=8d54cf95…`/`head_commit=df12e79`/`2026-11-12T13:06:39Z` 那份
+   描述的不是当前规范，此前 Phase 4/5 记录把它当本 sprint 证据是不成立的，已纠正。
+2. **手工写入唯一字段** `isolation.merged = true`（其余状态仍由 CLI 管）；
+   写后 `json.load` 通过、`isinstance(merged, bool)` 为真。
+3. 随后提交记录并重跑 push（结果见下方"push 最终状态"）。
+
+### 两处人工放行叠加（不因 push 成功而消失）
+
+- Gate MS 豁免键手工写入（DR-022 授权）；
+- Gate MW 的 `main_branch_push` 跳过（DR-018 选定、DR-021 授权）。
+- **走查末轮非全票的事实依旧成立**，本次推送未经走查校验；Gate MP 亦 SKIP（无镜像核对）。
