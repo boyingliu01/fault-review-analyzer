@@ -98,7 +98,7 @@
       "233cb62"
     ],
     "branch_decision": "DR-018 local merge; DR-021 merge origin/master; DR-022 authorized isolation.merged",
-    "master_head": "e9b24c2",
+    "master_head": "6b00e20",
     "pushed": true,
     "version_gate": "test_version_consistency 6 passed after editable metadata refresh; dist 0.12.0 == src.__version__ 0.12.0",
     "full_suite": "3354 passed / 21 skipped @ 92.74%",
@@ -136,7 +136,16 @@
     "phase6_status_reason": "UAT must be manual; marking completed would fake acceptance",
     "archive_exclusion_3": "verify_batch.py excluded: archived copy enters the global hook per-changed-.py mypy face (#58) and reports a pre-existing no-any-return; cmp proves byte-identical to the tracked original; mypy exclude NOT widened (A-10)",
     "release_regression": "1 failed / 3356 passed / 18 skipped @ 92.72% in 401.78s; only red = test_gate_alignment_cli 300s subprocess TimeoutExpired under 16 workers; isolated -n0 13.59s -> skipped; direct CLI x2 4s rc=1 => load-induced budget timeout, not a functional defect (A-11); no assertion/skip/PATH tampering",
-    "emergent_a_class": "11 items: 0 Critical / 4 Major / 7 Minor"
+    "emergent_a_class": "12 items: 0 Critical / 4 Major / 8 Minor",
+    "close_commit": "6b00e20 (166 files, +9270/-187)",
+    "release_tag": "v0.12.0",
+    "release_tag_sha": "a4f2c496a8b7d84ad18d02c099082a7751b7c632",
+    "release_url": "https://github.com/boyingliu01/fault-review-analyzer/releases/tag/v0.12.0",
+    "release_status": "created, marked Latest, publishedAt 2026-11-14T14:22:51Z",
+    "release_channel": "GitHub release + tag only; internal-open-source delivery branch NOT touched; verify_delivery.py not run (A-8)",
+    "close_gate_readings": "Gate 0/1/7/8/11 PASS; Gate 5 SKIP (only docs/config/VERSION - no test run, coverage N/A, A-12); Gate 12 WARN (script missing); pre-push Gate MW Documentation-only push => no walkthrough (A-2 stands)",
+    "gate5_skip_compensation": "manual pip install -e . --no-deps + pytest tests/test_version_consistency.py -n0 => 6 passed; plus one full self-run (A-11)",
+    "a11_gate_rerun": "none - Gate 5 skipped, so no second full-suite reading exists"
   },
   "metrics": {}
 }

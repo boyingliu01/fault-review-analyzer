@@ -230,6 +230,21 @@
   - 🚫 **不动 `internal-open-source` 交付分支**：那是"内部开源脱敏交付包"另一条通道，
     runbook「构建」第 2 步仍需单独指示。本次发版与它无关，也未跑 `verify_delivery.py`
     ⇒ 交付账本可能因 publish 新增文件而需重基线，已登记为 A-8。
+- **发版执行结果（实测，非计划）**: 收尾提交 **`6b00e20`**（166 files / +9270 / −187）→
+  `git push origin master` = `e9b24c2..6b00e20`、`origin/master...master` = `0 0`；
+  annotated tag **`v0.12.0`** = `a4f2c496a8b7d84ad18d02c099082a7751b7c632` → `6b00e20`，
+  push 输出 `* [new tag]`，`git ls-remote` 与本地一致；
+  `gh release create` → <https://github.com/boyingliu01/fault-review-analyzer/releases/tag/v0.12.0>，
+  `gh release list` 实测标记 **Latest**（publishedAt `2026-11-14T14:22:51Z`）。
+  两次 push 前都在**同一次调用内**核对 `git remote get-url --push origin` 并设"不等即 abort"守卫。
+- **门禁如实读数（不冒充全绿）**: Gate 0 Version Consistency / Gate 1 ruff+mypy / Gate 7 IaC /
+  **Gate 8 密钥（gitleaks + detect-secrets 双 PASS）** / Gate 11 均 PASS；
+  🔴 **Gate 5 SKIP** —— `No code files changed (only docs/config/VERSION) — test run not needed.`
+  ⇒ 门禁**没跑测试**（`coverage: N/A%`），版本 bump 被划出测试面，登记为 **A-12**；
+  补偿是提交前手工 `test_version_consistency` 6 passed + 一次全量自跑（A-11）。
+  Gate 12 **WARN**（`gate-12-file-hygiene.sh` 缺席）；pre-push Gate MW 判
+  **`Documentation-only push (no source code files)` → `No code review required`**
+  （`pyproject.toml` 算非源码）⇒ **A-2 不因发版而消失**。
 - **SHIP→CLOSE 门禁处置（逐项，不含糊）**:
   - 第 2/3/5 项 ✓：`master`、收尾提交后已跟踪面干净、`origin/master...master` = `0 0`。
   - 第 4 项由 WARNING 转 ✓：本次创建 `v0.12.0`。

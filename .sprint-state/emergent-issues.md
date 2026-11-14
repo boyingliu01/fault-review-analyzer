@@ -140,7 +140,26 @@ E-4 DNS rebinding TOCTOU 等）**不在本文件**，原件保全在
 - **关闭条件**：拿到门禁复跑读数后定性——若门禁下不复现，记为负载型 flake 并考虑给该文件的
   子进程调用加**文件锁串行化**（pyproject 注释里已认可的机制）或改成与负载无关的预算；
   若复现，按 #58 同族向上游/本仓开单。**读数回填在本条下方。**
-- **门禁复跑读数**：_（待本次提交的 Gate 5 跑完后回填）_
+- **门禁复跑读数（实测，如实）**：**没有复跑**。本收尾提交 `6b00e20` 的 Gate 5 判
+  `⏭️ SKIPPED - No code files changed (only docs/config/VERSION) — test run not needed.`
+  ⇒ 门禁**没有**给出第二个全量读数，A-11 的唯一全量证据仍是上面那次自跑
+  （`1 failed / 3356 passed / 18 skipped @ 92.72%`）。**不得**把"门禁绿"当作该红已消失的证据。
+  下次改到 `src/` 或 `tests/` 的提交会真正跑 Gate 5，届时再取复现读数。
+
+#### A-12 版本 bump 提交会被 Gate 5 判为"无代码变更"而跳过测试（新发现，未开单）
+
+- **现象（实测）**：收尾提交 `6b00e20` 改了 `pyproject.toml` 的 `version` 与 `CHANGELOG.md`，
+  Gate 5 输出 `⏭️ SKIPPED - No code files changed (only docs/config/VERSION) — test run not needed.`，
+  随后 `ℹ️ Test run was skipped — skipping coverage check.`，汇总表记 `Gate 5 SKIP (coverage: N/A%)`。
+- **为什么是缺口**：版本串**不是**无风险的文档改动——`tests/test_version_consistency.py` 正是
+  拿它当判据（且 editable 安装过期时会判红）。"改版本号 ⇒ 不跑测试"与 #45 的
+  "解析不到覆盖率却判绿"同族：**一类真实可红的变更被划出了门禁面**。
+- **本次的补偿动作（不是门禁给的）**：提交前手工跑
+  `python -m pip install -e . --no-deps`（rc=0，dist 与 `src.__version__` 均为 `0.12.0`）
+  + `pytest tests/test_version_consistency.py -n0` → **6 passed**，另跑了一次全量（读数见 A-11）。
+- **为什么没开单**：开 issue 属对外可见动作，需用户授权（同 A-3）。证据已留档。
+- **关闭条件**：用户授权后向 `boyingliu01/xp-gate` 开单，建议判据改成
+  "`pyproject.toml` 的 `[project] version` 进 diff ⇒ 至少跑版本一致性相关测试"，而不是整关跳过。
 
 ---
 
@@ -191,4 +210,4 @@ E-4 DNS rebinding TOCTOU 等）**不在本文件**，原件保全在
 | 用户验收发现 | **0（未验收）** | 不是"没有问题"，是"还没看" |
 | 工程侧 Critical | 0 | — |
 | 工程侧 Major | 4 | A-1 真实写未验证 / A-2 走查非全票 / A-3 上游 shell 缺陷未开单 / A-11 全量回归一条负载诱发超时红 |
-| 工程侧 Minor | 7 | A-4 ~ A-10 |
+| 工程侧 Minor | 8 | A-4 ~ A-10、A-12 |

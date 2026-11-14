@@ -3,7 +3,8 @@
 **Sprint**: sprint-20261103-16（`fault-review publish`：结论回写研发云，仅云端为空时）
 **日期**: 2026-11-14
 **状态**: `user_decision_required` — **自动可做的收尾已全部完成；只剩 USER ACCEPTANCE（人工，不可代做）**
-**分支**: `master` = `e9b24c2`，`origin/master...master` = **`0 0`**（已推送，实测）
+**分支**: `master` = `6b00e20`，`origin/master...master` = **`0 0`**（已推送，实测）；
+tag `v0.12.0` = `a4f2c49` → `6b00e20`，GitHub release 已创建并标记 **Latest**
 
 ## status
 
@@ -57,7 +58,7 @@ Overall: 0 warning(s), 0 error(s)   Verdict: PASS_WITH_WARNINGS
 | 文件 | 内容 |
 |---|---|
 | `phase-outputs/retro.md` | 复盘：5 条做得好的 / 5 条坑与改进 / 返工指标 / 数据 |
-| `emergent-issues.md` | A 类工程侧缺口 11 条（0 Critical / 4 Major / 7 Minor）+ B 类 UAT 空表 |
+| `emergent-issues.md` | A 类工程侧缺口 12 条（0 Critical / 4 Major / 8 Minor）+ B 类 UAT 空表 |
 | `phase-outputs/migration-handoff.md` | **WSL + dsh 迁移交接 + 人工验收指引** |
 | `phase-outputs/sprint-summary.md` | 按模板的 Sprint 总结 |
 | `.sprint-history/learnings.md` | 跨 sprint 教训（新建） |
@@ -84,7 +85,7 @@ Overall: 0 warning(s), 0 error(s)   Verdict: PASS_WITH_WARNINGS
 | 1 | PR 已合并 | `gh pr list --head sprint/2026-11-03-01 --state merged` | 无 PR（DR-018 选本地合并，从未建） | **形式 ✗ / 实质 ✓**（见下） |
 | 2 | 当前在 main | `git rev-parse --abbrev-ref HEAD` | `master` | ✓ |
 | 3 | 工作树干净 | `git status --porcelain`（已跟踪面） | 收尾提交后为空 | ✓ |
-| 4 | release 存在 | `gh release view v0.12.0` | 本次发版创建（用户授权） | ✓ |
+| 4 | release 存在 | `gh release view v0.12.0` | **已创建**，标记 Latest（URL 见 §7） | ✓ |
 | 5 | main 最新 | `git rev-list --left-right --count origin/master...master` | `0 0` | ✓ |
 
 **第 1 项的处置（DR-023）**：该检查的**目的**是"工作已落 main，UAT 不会验错版本"。
@@ -114,7 +115,26 @@ Overall: 0 warning(s), 0 error(s)   Verdict: PASS_WITH_WARNINGS
   `gh repo view` → `boyingliu01/fault-review-analyzer`，default branch `master`。
   🚫 **`internal-open-source` 交付分支未触碰**，`verify_delivery.py` 未跑（A-8）。
 - **release notes**：`phase-outputs/release-notes-v0.12.0.md`（含"手动验收项尚未执行"与残余披露）。
-- **tag / release URL**：_（创建后回填）_
+- **tag / release（实测已创建）**:
+  - 收尾提交 **`6b00e20`**（166 files changed, 9270 insertions, 187 deletions），
+    `git push origin master` → `e9b24c2..6b00e20`，`origin/master...master` = **`0 0`**。
+  - annotated tag **`v0.12.0`** = `a4f2c496a8b7d84ad18d02c099082a7751b7c632` → 指向 `6b00e20`；
+    `git push origin v0.12.0` → `* [new tag]`；`git ls-remote --tags origin refs/tags/v0.12.0` 与本地一致。
+  - **GitHub release**: <https://github.com/boyingliu01/fault-review-analyzer/releases/tag/v0.12.0>
+    （`gh release list` 实测标记 **Latest**，publishedAt `2026-11-14T14:22:51Z` = 北京时间 22:22:51）。
+  - push 前均在**同一次调用内**重新核对 `git remote get-url --push origin`
+    = `https://github.com/boyingliu01/fault-review-analyzer.git`（不等即 abort，无代理替换）。
+- **本次提交的门禁如实读数（不冒充全绿）**:
+  - Gate 0 Version Consistency **PASS**（VERSION/CHANGELOG staged）；Gate 1 **PASS**（ruff + mypy）；
+    Gate 7 IaC **PASS**；**Gate 8 PASS**（gitleaks `No secrets detected` + detect-secrets
+    `no new secrets beyond baseline`）；Gate 11 **PASS**（仍带可见旧 verdict `2026-10-12T16:28:50Z`，A-5）。
+  - 🔴 **Gate 5 SKIP**：`No code files changed (only docs/config/VERSION) — test run not needed.`
+    ⇒ **门禁没有跑测试**，汇总表记 `coverage: N/A%`。版本 bump 被划出测试面，登记为 **A-12**；
+    补偿动作是提交前手工跑的版本一致性 6 passed + 一次全量自跑（A-11 的读数）。
+  - Gate 2/3/4/6/9/10/13 SKIP（无匹配面/工具缺席）；**Gate 12 WARN**（`gate-12-file-hygiene.sh` 不存在）。
+  - pre-push：Gate MW 判 **`Documentation-only push (no source code files)` → `No code review required`**
+    （`pyproject.toml` 被算作非源码）；tag push 判 `points at a commit already published — no new code content`。
+    ⇒ **A-2 不因发版而消失**：走查末轮非全票，且本次合并/推送同样未经走查校验。
 
 ## decisions
 
@@ -141,7 +161,10 @@ Overall: 0 warning(s), 0 error(s)   Verdict: PASS_WITH_WARNINGS
     本次以"不归档该脚本"避开，**原件缺陷未修**。
 11. **发版前全量回归有 1 条负载诱发的超时红**（A-11）：`test_gate_alignment_cli` 的 300s 子进程预算
     在 16 worker 并行下超时；同一条用例隔离跑 13.59s → skip，CLI 直呼 4s rc=1。
-    **未改断言、未删用例、未把 xp-gate 从 PATH 藏起来**。门禁复跑读数回填在 A-11。
+    **未改断言、未删用例、未把 xp-gate 从 PATH 藏起来**。
+    ⚠️ 收尾提交的 **Gate 5 判 SKIP（无代码变更）⇒ 没有复跑**，该红的唯一全量证据仍是自跑那次。
+12. **版本 bump 被 Gate 5 划出测试面**（A-12，新发现、未开单）：`only docs/config/VERSION` ⇒ 整关跳过，
+    而 `test_version_consistency.py` 正是拿版本串当判据。本次以手工跑该文件（6 passed）补偿。
 
 ## next_phase_context
 

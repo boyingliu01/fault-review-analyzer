@@ -9,7 +9,7 @@ Sprint ID: sprint-20261103-16
 日历跨度: 11 天（含跨机等待与评审轮次）
 交付版本: v0.12.0（pyproject 0.11.2 → 0.12.0，新功能按 semver MINOR）
 最终状态: user_decision_required（自动收尾已全部完成，只剩人工验收）
-master: e9b24c2（origin/master 同步，0 0）
+master: 6b00e20（origin/master 同步，0 0）；tag v0.12.0 = a4f2c49 → 6b00e20
 ```
 
 ## 阶段执行统计
@@ -70,7 +70,7 @@ master: e9b24c2（origin/master 同步，0 0）
 | 迁移交接 | `.sprint-state/phase-outputs/migration-handoff.md` | ✅ |
 | Sprint Summary | 本文件 | ✅ |
 | Release Notes | `.sprint-state/phase-outputs/release-notes-v0.12.0.md` | ✅ |
-| GitHub Release | `v0.12.0` | ⏳ 已授权；tag 指向本收尾提交，release 于 push 后创建（URL 创建后回写） |
+| GitHub Release | [`v0.12.0`](https://github.com/boyingliu01/fault-review-analyzer/releases/tag/v0.12.0) | ✅ 已创建，标记 **Latest**（2026-11-14T14:22:51Z） |
 
 ## 关键决策记录（本 sprint 新增 DR-018 ~ DR-023）
 
@@ -112,6 +112,11 @@ master: e9b24c2（origin/master 同步，0 0）
 ｜Gate ML SKIP（并暴露上游 `pre-push:1005` 的 `local:` 缺陷）。
 ⚠️ `afb808d`/`8dc4577` 两笔跑的是**子集**覆盖率（24%，明写 global floor not checked），
 交付面覆盖率证据是 `fe49a29` 全量 92.74% 与合并树 92.72%。
+
+**收尾提交 `6b00e20` 的门禁读数**：Gate 0/1/7/**8**/11 PASS｜🔴 **Gate 5 SKIP**
+（`only docs/config/VERSION — test run not needed` ⇒ **没跑测试**，`coverage: N/A%`，A-12）｜
+Gate 12 WARN（脚本缺席）｜pre-push Gate MW 判 `Documentation-only push` ⇒ **未经走查**（A-2 不消失）。
+发版执行：push `e9b24c2..6b00e20`（`0 0`）→ tag `v0.12.0`=`a4f2c49` → release 标记 **Latest**。
 
 ## 下一步行动
 

@@ -2,7 +2,8 @@
 
 **Sprint**: sprint-20261103-16
 **日期**: 2026-11-14
-**交接时状态**: 代码已合并并推送（`origin/master` = `e9b24c2`，`0 0`），本次发版 **v0.12.0**；
+**交接时状态**: 代码已合并并推送（`origin/master` = `6b00e20`，`0 0`），**v0.12.0 已发**
+（[release](https://github.com/boyingliu01/fault-review-analyzer/releases/tag/v0.12.0)，标记 Latest）；
 **唯一未完成事项 = USER ACCEPTANCE（人工）**，可在 WSL 里做。
 
 ---
@@ -10,8 +11,9 @@
 ## 1. 一句话现状
 
 `fault-review publish` 功能已实现、已测试（合并树全量 `3354 passed / 21 skipped @ 92.72%`）、
-已合并到 master 并推送；本次发版 **v0.12.0**（tag 与 GitHub release 在本收尾提交推送后创建，
-URL 回写进 `sprint-summary.md`）。**没有任何真实云端写入发生过**（默认 dry-run，
+已合并到 master 并推送、**已发 v0.12.0**
+（[release](https://github.com/boyingliu01/fault-review-analyzer/releases/tag/v0.12.0)，tag `a4f2c49` → 提交 `6b00e20`）。
+**没有任何真实云端写入发生过**（默认 dry-run，
 `DEVCLOUD_WRITEBACK_ALLOW` 实测 unset）。剩下的只有"你亲自跑一遍看输出"这件事。
 
 ---
