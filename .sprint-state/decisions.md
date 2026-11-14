@@ -204,3 +204,80 @@
 - **不做的事**: 不用 `--no-verify`、不手改任何门禁脚本、不伪造 `.code-walkthrough-result.json`、不放宽对齐判据。
 - **另需披露**: Gate MP 因 `check-hook-mirror.sh` 不存在而 SKIP ⇒ 本次 push **未经镜像漂移核对**。
 - **Timestamp**: 2026-11-13T09:42:06+08:00
+
+## Decision DR-023
+- **Phase**: 6/6 CLOSE（自动收尾范围 + 发版授权 + UAT 延后）
+- **Question**: 用户先要求「尽可能把能自动完成的任务都完成掉，只有需要我手工处理的才停下来让我处理」
+  （并说明准备把开发环境迁移到 **WSL + dsh**，想尽快收尾），随后明确指示「**把当前任务收尾后发一个新版本**」。
+  但 Phase 6 的 USER ACCEPTANCE 必须人工且尚未执行，SHIP→CLOSE 门禁第 1 项（无 PR）形式不满足、
+  第 4 项（无对应 release）为 WARNING。怎么收尾、怎么发版、Phase 6 标什么状态？
+- **Options**: ①自动面全做完 + 发版，UAT 延后到迁移后，Phase 6 保持 `in_progress`
+  ②等 UAT 做完再收尾发版 ③把 sprint 标 `completed` 以便拿到 CLI 返工指标
+- **Choice**: **①**
+- **Rationale**: ③等于谎称已验收，是 DR-013/DR-016/DR-017 明确拒绝过的造假形态，且
+  `sprint-status --rework-check` 的指标不值得用假状态去换。②会把全部收尾卡在人工环节，
+  与用户"尽快收尾以便迁移"的诉求冲突。①把**可自动的面全部做完**、把**人工面写成可执行指引**
+  （`migration-handoff.md` §2：命令、前置条件、7 条判读要点），Phase 6 如实保持 `in_progress`，
+  迁移后可直接接续。**UAT 可以在 WSL 里做**，它不绑定这台机器。
+- **发版授权与范围**:
+  - 用户「发一个新版本」是**明确指示**，满足 AGENTS.md / `docs/release-runbook.md`
+    "未经用户明确指示不得执行发布动作"的前提。
+  - 版本 `0.11.2` → **`0.12.0`**：publish 是**新功能**，按 semver 取 MINOR。
+    CHANGELOG 的 `[Unreleased]` 段转为 `[0.12.0] - 2026-11-14`。
+    版本单一事实源仍是 `pyproject.toml`（无 VERSION 文件、无 package.json、无 sync-version 链）。
+  - 通道 = **GitHub release + tag**（本仓只有 `ci.yml`，**无 release workflow**，故手工
+    `gh release create`）。仓库实测为 **PRIVATE**。
+  - 🚫 **不动 `internal-open-source` 交付分支**：那是"内部开源脱敏交付包"另一条通道，
+    runbook「构建」第 2 步仍需单独指示。本次发版与它无关，也未跑 `verify_delivery.py`
+    ⇒ 交付账本可能因 publish 新增文件而需重基线，已登记为 A-8。
+- **SHIP→CLOSE 门禁处置（逐项，不含糊）**:
+  - 第 2/3/5 项 ✓：`master`、收尾提交后已跟踪面干净、`origin/master...master` = `0 0`。
+  - 第 4 项由 WARNING 转 ✓：本次创建 `v0.12.0`。
+  - **第 1 项形式 ✗ / 实质 ✓**：从未建 PR（DR-018 用户选的就是本地合并），**结构性不可能满足**。
+    该检查的目的是"工作已落 main，UAT 不会验错版本"，实质条件已用三条 git 判据证明：
+    `merge-base --is-ancestor fe49a29 origin/master` rc=0、
+    `merge-base --is-ancestor sprint/2026-11-03-01 origin/master` rc=0、`0 0`。
+    故按 **DR-012 形态记录式放行**，**不补建一个空 PR 来凑门禁**。
+    ⚠️ 这不消除 A-2：走查末轮非全票 + Gate MW 跳过 + Gate MS 豁免键手工写入，三件事依旧成立。
+- **归档（MANDATORY）**: `.sprint-state/` → `.sprint-history/sprint-20261103-16/`，
+  **151 份已跟踪记录**（顶层 13 + phase-outputs 138，含 112 份 `cw-*.json` 台账）+ `ARCHIVE-NOTES.md`。
+  **刻意排除三类**：①`脱敏映射表/` 2 份——`.sprint-history/` **不在**
+  `delivery_policy.EXCLUDE_DIRS` 内（该清单只排除 `.sprint-state`/`.sprint-state-archive`），
+  把"真实值↔占位值"对照本体复制进去等于把脱敏密钥放到会被 token 改写且可能随包的路径上；
+  先例 `sprint-20261014-79/` 同样不含它。②546 份未跟踪可再生评审输入（承 DR-018）。
+  ③**`verify_batch.py`**——归档副本会被本机全局钩子的"逐个变更 `.py` 跑 mypy"面（#58）扫到并判红
+  （`no-any-return`，`cmp` 证明与原件 byte 一致 ⇒ 原件既有缺陷，声明面 `mypy src/ scripts/` 看不见）。
+  **不归档该脚本**（原件仍跟踪、历史可查），**不放宽 mypy exclude**、**不在发版提交里改无关 helper**；
+  登记为 A-10。理由与陈旧残留登记写进 `ARCHIVE-NOTES.md`。
+- **陈旧残留处置**: 实测 `phase-outputs/phase-6-summary.md` 与 `retro.md` 属 **sprint-20261014-79**、
+  `emergent-issues.md` 属 **sprint-20260904-37**（同目录混着三个 sprint 的产物）。
+  原件先保全进归档，再由本 sprint 新记录覆盖；新 `emergent-issues.md` 里留了指回原件的指针，
+  避免更早 sprint 的延后项（E-2/E-3②/E-4）失去可发现性。
+- **#369 返工指标**: `npx --no-install xp-gate sprint-status --rework-check` → rc=0，
+  `No closed sprints within 7 days`（**它只统计已关闭的 sprint**）⇒ CLI 未写 `metrics.rework_rate`。
+  改用 git 判据自算并标注来源：`merge_base_sha=df12e79c1366d7f79c1bb1c253c9644068b824ba`、
+  `total_sprint_commits=4`、fix 提交 1（`afb808d`，修的是**门禁工具**不是功能）⇒ 25%，
+  **功能面零返工提交**。**没有为了拿指标而提前关闭 sprint。**
+- **sprint-audit**: rc=0，`PASS_WITH_WARNINGS`，**0 warning / 0 error**，Phase Coverage 5/6。
+- **CLEANUP（按单工作树口径收窄）**: `git worktree list` 只有主仓 ⇒ **不执行任何目录删除**；
+  本地分支 `sprint/2026-11-03-01`（tip `233cb62`）用 **`git branch -d` 安全变体**删除
+  （未合并即拒绝），删除前 `merge-base --is-ancestor … origin/master` rc=0，SHA 已记入台账可恢复；
+  该分支**从未推送** ⇒ 无远程分支可删，未执行 `git push --delete`；无遗留 OPEN PR；
+  `.sprint-state/sprint.lock` **不存在** ⇒ 无需释放。状态刷新全部经 CLI `phase-transition`，
+  **未手写 `sprint-state.json`**（唯一例外仍是 DR-022 授权的那一个布尔字段）。
+- **发版前全量回归的 1 条红（A-11）**: `1 failed / 3356 passed / 18 skipped @ 92.72%`（401.78s）。
+  唯一红是 `test_gate_alignment_cli` 的 `subprocess.TimeoutExpired`（`xp-gate check-alignment`，300s，gw10）。
+  三个对照读数定性为**并行负载下的子进程预算超时**，非功能缺陷：同一条用例 `-n0` 隔离跑
+  **13.59s → skipped**（命中该用例自己的"空 spec 也产出报告"分支）；CLI 直呼 ×2 **各 4s / rc=1 / 报告产出**。
+  本次改动只有版本串 + CHANGELOG + markdown 记录，不触碰任何被测代码。
+  **处置纪律**：不改断言、不删用例、不加 skip、**不把 `xp-gate` 从 PATH 藏起来**（那会让整份
+  CLI 契约测试静默 skip = 假门禁，与 #45 同族）。门禁复跑读数回填进 A-11 后再定性是否开单。
+- **不做的事**: 不伪造 UAT、不伪造 `.code-walkthrough-result.json`、不 `--no-verify`、
+  不手改任何门禁脚本、不动交付分支、不在未授权下真实写回云端、不擅自装包/降级改环境
+  （唯一例外：`pip install -e . --no-deps` 刷新**本仓** editable 元数据，是
+  `test_version_consistency` 自己 docstring 指定的动作，不引入/升降任何第三方包）。
+- **残余披露**: `emergent-issues.md` A-1~A-9（0 Critical / 3 Major / 6 Minor）。
+  其中 **A-3 上游 `pre-push:1005` 的 `local: can only be used in a function`** 是新发现、
+  **尚未开单**（开 issue 属对外可见动作，需用户授权；证据已留档可直接引用），
+  它可能让 Gate ML 的 mock 密度恒为 0.0% 而看起来通过——与 #45 同族的"未知状态被当成通过"。
+- **Timestamp**: 2026-11-14T22:00:32+08:00

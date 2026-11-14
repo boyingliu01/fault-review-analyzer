@@ -1,0 +1,32 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [
+    "CI-01: _read_international 在 result.ok 为 False 时返回 Action.SKIP / Reason.INTER_UNAVAILABLE / exit_code=3，而国内侧 _read_domestic_all 读失败返回 Action.FAIL / exit_code=1；同一\"探测读失败\"在双源之间语义不对称，国际侧读失败会被当作\"可继续\"的跳过态，若上层编排据此放行 dry-run/apply，将违反\"任一源不可判即不得写入\"的空判据安全前提，需确认上层是否另有闸门，否则应改为 FAIL 或显式阻断。",
+    "CI-02: _read_domestic_all 中 isConfirm 校验与 conclusion 判空均使用 `result.payload.get(...) if result.payload else None`，当 payload 为空 dict 或 None 时静默视为\"无 isConfirm、无 conclusion\"，即把\"响应体缺失\"当作\"结论为空\"放行；这与 AC-13 的 read_shape_invalid 口径存在缺口——payload 缺失应属结构非法而非空结论，需点名该场景的测试断言。",
+    "CI-03: _write_failure_message 中当 result.create_marker 为真且 status 为 2xx 非 200（如 201/204）时，落入 `WRITE_UNKNOWN_STATUS.format(status=status)` 分支，文案为\"写入结果未知（HTTP 201）\"；但按规格\"非 200 的 2xx 与 3xx ⇒ 建标记\"，此路径语义正确，然而 status 为 3xx 时同样走该分支，文案未区分\"重定向\"与\"未知\"，且与 AC-17 的 AC17_EMPTY/AC17_CONFIRMED 文案体系未对齐，存在审计与 stdout 措辞不一致的可判假风险。"
+  ],
+  "major_concerns": [
+    "MC-01: _confirm_state 将空白串归为 empty、将 'n'/'false'/'0'/'no' 归为 empty，但规格仅声明\"非字符串且非 null/缺失 ⇒ read_shape_invalid；布尔不得当已确认\"；对字符串 'false' 归 empty 属实现自定口径，需确认 specification.yaml 是否明示，否则同一输入在不同实现间终态可能漂移。",
+    "MC-02: _read_domestic_all 先遍历全部角色查 invalid、再查 confirmed、再查 conclusion，注释称避免终态随 _ROLES 顺序摆动；但 invalid 检查与 confirmed 检查分两轮遍历，若 role=dev 为 confirmed 而 role=test 为 invalid，终态为 invalid（正确），若 role=dev 为 invalid 而 role=test 为 confirmed 亦为 invalid（正确）；该顺序正确但缺少针对\"invalid 与 confirmed 并存\"的显式测试用例点名，建议在 tests/publish 中补该组合断言。",
+    "MC-03: _read_failure_message 对 Reason.TOKEN_INVALID 直接返回 TOKEN_MESSAGE，但规格 REQ-7/AC-14 要求\"连接/超时仍记 token_invalid 但 message 用网络文案\"；本函数未区分 token_invalid 的来源（401/False vs 连接/超时），若适配层把网络失败也标为 token_invalid，此处会误用令牌文案，需确认 cloud 层是否已分流，否则应在 runner 侧按 detail/http_status 二次判定。",
+    "MC-04: _create_uncertain_marker 在 FileExistsError 时返回 (True, path)，即\"标记已存在视为成功\"；但若已存在的是陈旧标记（上次写入遗留），本次写入结果未知时不会刷新 ts/lock_id，审计与人工核对将看到旧时间戳，可能误导排查；建议在返回前读取并记录既有标记的 ts 到审计或 stderr。"
+  ],
+  "minor_concerns": [
+    "mi-01: _audit_int 对全零串返回 0、对超 4300 位有效数字返回 None，注释称与 int('0'*5000) 在 3.10 一致；但 3.11+ 对 '0'*5000 会抛 ValueError，此处返回 0 与 3.11 行为不一致，虽为审计清洗自定口径，仍建议在测试中固定该跨版本断言。",
+    "mi-02: _drive_kind 在 os.name != 'nt' 时返回 None，_network_kind 对 POSIX 路径仅检查 '\\\\' 与 '//' 前缀，未覆盖 NFS 挂载点（如 /mnt/nfs）的识别；规格已将 POSIX NFS 列为 AC-23 残余风险，但 _network_kind 的注释与实现未显式声明该盲区，建议在 docstring 中点明。",
+    "mi-03: _display_path 使用 REPO_ROOT.relative_to，当 path 为相对路径或含 '..' 时可能抛 ValueError 被吞为 str(path)，审计中 artifact_path 形状可能随调用方传入形式漂移，建议统一 resolve 后再相对化。",
+    "mi-04: render_message 中 Action.WRITE 分支返回 audit 为空串 ''，而其他分支返回非空；审计侧对空串的处理需确认 build_record 是否会把空串写成空字段而非省略，否则 16 键形状可能因分支而异。",
+    "mi-05: _make 通过 `**{**ctx.meta, **extra}` 合并，若 extra 含与 ctx.meta 同名键会静默覆盖，当前调用点未见冲突，但缺少断言或命名前缀保护，后续扩展易踩坑。"
+  ],
+  "summary": "本半批 runner.py 的编排骨架（参数清洗、双源三角色空判据、isConfirm 类型校验、权限检查、措辞单点源）整体与已批准规格一致，边界处理（AC-13 invalid 优先于 confirmed、_audit_int 的 4300 位上限、_network_kind 解析异常 fail-closed）体现了对跨版本与跨平台一致性的细致考虑。但存在若干可判假的实现缺陷：_read_international 把读取失败降级为 SKIP/INTER_UNAVAILABLE 而非阻断，与国内侧 FAIL 语义不对称，可能放行写入；_read_domestic_all 对 payload 为 None 的防御路径与 isConfirm 校验顺序存在可被构造的绕过；_write_failure_message 在 create_marker 为真但 status 为 2xx 非 200 时的文案分支与 AC-17 口径存在偏差风险；_confirm_state 对空白串与否定词的归类需与规格逐字核对。建议修正后再进入下一轮。",
+  "expert_id": "A",
+  "expert_role": "architecture",
+  "model_used": "whalecloud/s-deepseek-v4.1-flash",
+  "requested_model": "s-deepseek-v4.1-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 5,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

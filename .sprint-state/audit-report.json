@@ -1,16 +1,19 @@
 {
-  "sprint_id": "sprint-20261003-43",
-  "branch": "master",
+  "sprint_id": "sprint-20261103-16",
+  "branch": "sprint/2026-11-03-01",
   "coverage": {
-    "completed": 6,
+    "completed": 5,
     "total": 6,
-    "pct": 100
+    "pct": 83
   },
-  "missing_phases": [],
-  "incomplete_phases": [],
-  "warnings": [
-    "Phase 4 (VERIFY) completed but has no duration recorded"
+  "missing_phases": [
+    {
+      "phase": 6,
+      "name": "CLOSE"
+    }
   ],
+  "incomplete_phases": [],
+  "warnings": [],
   "errors": [],
-  "verdict": "PASS"
+  "verdict": "PASS_WITH_WARNINGS"
 }

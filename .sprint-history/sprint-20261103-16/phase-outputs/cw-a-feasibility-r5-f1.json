@@ -1,0 +1,28 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "FC-M1: audit.sanitize_message 仅在 action=FAIL 时执行结论剥离；如果 skip、write_disabled 或其他非 fail 服务端文案可能携带既有结论或本地结论，将绕过正文剥离，需要确认调用方是否保证非 fail 文案不含结论，或扩展剥离到所有服务端文本。",
+    "FC-M2: write_audit 在 os.write 部分成功时仅返回 False，但可能已经向 JSONL 文件留下未闭合或截断的行，后续审计解析会受影响；需要增加部分写回滚、追加前确保换行、按行校验或临时文件策略等缓解措施。",
+    "FC-M3: PublishResult.message、stdout_lines 等字段未标记 repr=False；如果调试日志、异常信息或 repr 输出 PublishResult，可能绕过 conclusion/audit_message 的单点脱敏，需要明确这些字段只能是已脱敏文案，或隐藏其 repr。",
+    "FC-M4: _strip_conclusion 使用 20 码点窗口匹配，无法剥离短于 20 码点的结论尾部或片段；若服务端回显短片段也被视为泄露，需要更完整的子串、尾部匹配或更保守的窗口策略。"
+  ],
+  "minor_concerns": [
+    "FC-N1: _single_line 只折叠 C0 和空白，未处理 Cf/C1 等不可见字符，可能影响 source 前缀豁免、结论匹配或文本归一一致性。",
+    "FC-N2: _protect_task_id 只保护数字形态，非数字 task_id_raw 不会被保护；如果 raw 可能包含字母、分隔符或前导符号，需要确认是否足够。",
+    "FC-N3: PublishResult 是 frozen dataclass，但 stdout_lines 和 stderr_lines 为可变 list，存在创建后被意外改写的风险，可能影响审计或 stdout 一致性。",
+    "FC-N4: _keep_token 的 DEVCLOUD_ 豁免不含数字，_EXEMPT_TOKENS 中的短词因长度阈值基本不会命中，白名单可再校准以减少误脱敏或漏豁免。",
+    "FC-N5: build_record 未显式校验输出键与 AUDIT_FIELDS 一致，未来字段变更可能造成审计键静默漂移。"
+  ],
+  "summary": "实现总体稳健：枚举、模板渲染和审计结构清晰，测试与静态检查通过。但审计脱敏与落盘仍有需要确认或加固的风险，尤其是非 fail 文案不剥离结论、部分写可能损坏 JSONL、PublishResult repr 可能绕过单点脱敏，以及短于 20 码点的结论片段可能残留。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/local-qwen3.8-27b",
+  "requested_model": "local-qwen3.8-27b",
+  "resolved_model": "qwen3.8-flash",
+  "channel": "external",
+  "round": 5,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

@@ -4,7 +4,7 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [Unreleased]
+## [0.12.0] - 2026-11-14
 
 ### Added — `fault-review publish`：把本地复盘结论回写研发云（默认 dry-run）
 

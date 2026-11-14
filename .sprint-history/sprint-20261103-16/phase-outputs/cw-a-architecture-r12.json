@@ -1,0 +1,20 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 9,
+  "critical_issues": [],
+  "major_concerns": [],
+  "minor_concerns": [
+    "CI-01: `src/publish/template.py` 中 `_root_cause_lines` 和 `_improvement_lines` 在达到 `MAX_ITEMS` 限制时直接 break，未向用户或审计日志提示“部分条目因数量限制被丢弃”。虽然符合正文长度限制的大目标，但建议在 `RenderedConclusion` 或后续步骤中增加一个 `items_truncated` 标志或在 message 中体现，以便区分“内容过长截断”和“条目过多截断”，提升可观测性。",
+    "CI-02: `src/publish/audit.py` 中 `_strip_conclusion` 算法的时间复杂度为 O(N*M)（N为文本长度，M为结论长度）。虽然当前限制了输入大小（<8MiB响应体，<8000码点结论），但在极端高并发或恶意构造大量短片段匹配的场景下可能存在性能热点。建议监控此路径的性能指标，若成为瓶颈可考虑使用更高效的字符串匹配算法（如 KMP 或 Boyer-Moore 变体，尽管 Python 内置 `find` 已优化，但逐字符延伸逻辑仍有开销）。"
+  ],
+  "summary": "批次 A（基础层）代码实现严谨，正确覆盖了需求中的核心约束。`models.py` 通过 `repr=False` 有效防止了敏感数据泄露；`template.py` 实现了确定性渲染与严格的字符清洗/截断逻辑；`artifact.py` 正确处理了文件/缓存回退及软链防御；`audit.py` 的脱敏流水线（归一->保护->脱敏->剥离->截断）设计精密，特别是针对 Unicode 控制符和长令牌边界的处理体现了高安全性考量；`lock.py` 实现了健壮的单机互斥锁，包含陈旧锁检测与安全自删机制；`client.py` 的 `request_raw` 严格遵循了非幂等请求不重试（AC-8）及熔断器集成要求。整体架构分层清晰，可测性良好，未发现阻断性缺陷。",
+  "expert_id": "A",
+  "expert_role": "architecture",
+  "model_used": "whalecloud/local-qwen3.8-flash",
+  "requested_model": "local-qwen3.8-flash",
+  "resolved_model": "Qwen3_8-flash-next",
+  "channel": "external",
+  "round": 12,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

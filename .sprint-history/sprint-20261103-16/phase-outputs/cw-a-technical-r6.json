@@ -1,0 +1,24 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 8,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: `src/publish/audit.py` 的 `_SOURCE_ENDPOINT` 只匹配 `inter-analysis.dev/test/mgr` 小写后缀，而材料固定契约为国际 `inter-analysis.Dev/Test/Mgr` 大写；当服务端文案为 `source=inter-analysis.Dev；...` 时 `_split_source_prefix` 不命中，`_redact` 会把整个 `source=inter-analysis.Dev` 长 token 替换成 `<redacted>`，导致固定 source 文案不再逐字保留，建议改为大小写兼容或按实际端点枚举修正。",
+    "MC-02: `src/publish/lock.py` 的 `TaskLock.acquire` 直接写入注入 `clock()` 的 `isoformat()`，而 `_inspect` 的 `_TS_RE` 只接受 `+08:00` 时区；若测试或调用方注入 UTC/其他时区时钟，写出的锁内容会被 `_inspect` 判为 `<unreadable>` 并以不 stale 的 held 状态阻断后续运行，建议在 acquire 写入前统一转换为 `+08:00` 或在 clock 契约中强制要求北京时间。"
+  ],
+  "minor_concerns": [
+    "MC-03: `src/publish/audit.py` 的 `_protect_task_id` 边界字符类包含 `=`，因此服务端文本中的 `task_id=123` 形态不会把 `123` 替换为 `<task_id>`（前一个字符 `=` 属于 `_TOKEN_CHARS`）；若该保护也期望覆盖带字段名的单号，需要单独处理，否则应在注释和测试中明确只保护独立 token。",
+    "MC-04: `src/publish/audit.py` 的 `write_audit` 对 `record[\"ts\"]` 仅取前 7 个字符作为月分片文件名，未做 `YYYY-MM` 白名单校验；公共函数收到非 `build_record` 的 `ts` 时可能路径穿越，虽然当前唯一调用方安全，建议增加格式校验或显式注释契约。",
+    "MC-05: `src/api/client.py` 的 `_read_raw_body` 在超过 `MAX_RAW_BODY_BYTES` 时提前返回，未消耗剩余响应体，可能使连接无法复用；publish 低频请求影响有限，但建议在 docstring 或测试中明确该取舍，并补一条超限路径的断言。"
+  ],
+  "summary": "批次 A 的主体逻辑（模板空判、产物文件/缓存回退、审计 16 键、锁归属比对、request_raw 重试与大小上限）基本正确，但审计的 source 白名单与锁时钟时区存在可复现的契约不一致，建议修正后再合入。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/local-deepseek-v4-flash",
+  "requested_model": "local-deepseek-v4-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 6,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

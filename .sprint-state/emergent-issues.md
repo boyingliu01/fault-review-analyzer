@@ -1,118 +1,194 @@
-# Emergent Issues — sprint-20260904-37（三场景复盘 API 适配）
+# Emergent Issues — sprint-20261103-16（`fault-review publish` 结论回写）
 
-来源：Phase 3 blind-review（read-only CodeReview subagent，explicit_target）+ 修复循环中发现的遗留边界。
-本文件记录**修复循环中主动延后**的问题——它们需要设计决策或 schema 变更，不适合在本 sprint 内临时修补。
+**日期**: 2026-11-14
+**验收状态**: ⚠️ **USER ACCEPTANCE 尚未执行**（人工，禁止自动化/跳过/伪造）
 
-## E-1 callback_state=give_up 无写入点（blind-review M5）
+## 0. 先说清楚这份文件的性质
 
-- **现象**：`job_store` 定义了 `CALLBACK_GIVE_UP` 状态，`CallbackNotifier._notify_internal` 重试序列为
-  `(*retry_delays, -1)`（最后一次无限等待语义上等同放弃），但重试耗尽后**没有任何代码把
-  callback_state 置为 give_up**，任务停留在 `sending`/`failed` 口径，重发判定
-  `callback_state not in (delivered, give_up)`（M8.4）永远不会因放弃而跳过。
-- **影响**：回调不可达的 job 每次重启恢复都会重发一轮（幂等但浪费）；状态机口径不闭合。
-- **建议方案**：notifier 重试耗尽后回调 `store.update_callback_state(job_id, CALLBACK_GIVE_UP)`；
-  或 schema 增加重试计数列，由 supervisor 在超过阈值时落 give_up。
-- **延后原因**：涉及回调状态机语义变更（谁拥有 give_up 写入权），需设计评审；当前行为安全（只会多试不会漏发）。
-- **✅ 已修复（delphi R1-C1，2026-09-04）**：schema 新增 `callback_attempts` 列（含存量库 ALTER 迁移），
-  `record_callback_failure(max_attempts=5)` 在重试耗尽时累计计数、达上限置 `give_up`；恢复路径跳过
-  delivered/give_up；URL 校验失败分支同样计入 attempts（R2 minor）。固化测试 `TestGiveUp`。
+sprint-flow 的 emergent issues 本义是**用户实际使用后**才发现的问题。本 sprint 的 UAT 还没做，
+所以**下面没有任何一条是用户验收发现**。这里记录的是两类可核实的东西：
 
-## E-2 恢复扫描串行阻塞 lifespan 启动（blind-review 讨论项）
+- **A 类：工程侧在 BUILD/VERIFY/SHIP 期间实测发现、且已明确延后或披露的缺口**（逐条带判据）。
+- **B 类：UAT 待办与判读要点**（空表，等用户填）。
 
-- **现象**：lifespan 内 `_recover_jobs` 串行处理全部 RUNNING/PENDING job。单任务复盘耗时 5-15 分钟/单
-  （用户确认值），大批量 pending（上限 1000 单/批）恢复队列本身不阻塞（submit 后 worker 并发消费），
-  但 RUNNING 断点续跑的 reset + submit 扫描与终态补导出在大体量下会拉长启动时间。
-- **影响**：极端规模下（多 job × 大批量）服务启动窗口变长；health 在 lifespan 完成前不可用。
-- **建议方案**：恢复改为后台 task（lifespan 先 yield、恢复任务异步跑），或对单 job 恢复加超时上限。
-- **延后原因**：需权衡"恢复完成前受理新 job"的语义；当前规模（单批 ≤1000、启动阶段串行扫描本身轻量）
-  实测无阻塞，先记录后按真实负载再优化。
+更早 sprint 的延后项（sprint-20260904-37 的 E-2 恢复扫描串行、E-3② zip-bomb 流式读、
+E-4 DNS rebinding TOCTOU 等）**不在本文件**，原件保全在
+`.sprint-history/sprint-20261103-16/emergent-issues.md`（归档时的原样快照）与 git 历史中。
 
-## E-3 upload 缺 Content-Length 预检与 zip-bomb 防御（blind-review 讨论项）
+---
 
-- **现象**：upload 端点先 `await file.read()` 读满 body 再判断 `_MAX_UPLOAD_BYTES`（超限 413），
-  攻击者可发送超大 body 消耗内存/带宽；xlsx 本质是 zip，`_load_sheet_matrices` 虽有行/列上限
-  （5000×100），但恶意压缩包（zip bomb）可在解压阶段放大内存占用。
-- **影响**：DoS 面（内存放大 + 带宽浪费），beta 部署在内网时可接受，公网部署前必须补。
-- **建议方案**：① 读 body 前检查 `request.headers["content-length"]` 直接 413；② load_workbook 后
-  校验 `worksheet.max_row/max_column` 超限即拒（已做），再加 `read_only=True` 流式读降低峰值内存。
-- **延后原因**：内网部署场景优先级低；read_only 模式会改变解析行为需回归验证模板 A/B 匹配。
-- **◐ 部分修复（delphi R1-C2，2026-09-04）**：① 已落地——Content-Length 预检 413 + 1MB 分块读
-  累计超限中断 + 空文件 400（`TestUploadGuard` 固化）；zip-bomb 流式读（②）仍延后，公网部署前必须补。
+## A 类：工程侧已发现并披露的缺口
 
-## E-4 回调 URL 校验的 DNS rebinding TOCTOU（blind-review 讨论项）
+### Critical
 
-- **现象**：`validate_callback_url` 在受理时做 DNS 解析校验（SSRF 防御），实际派发时
-  httpx 再次解析——两次解析之间存在 TOCTOU 窗口，攻击者可在校验后切换 DNS 记录指向内网地址。
-- **影响**：SSRF 防御可被 DNS rebinding 绕过；前提是攻击者能控制受理参数中的域名（内部用户风险）。
-- **建议方案**：完整方案为"校验时解析 IP → 派发时强制 connect 到已校验 IP（httpx transport 层固定）"；
-  轻量方案为受理时锁定 IP + 白名单域名单（`API_CALLBACK_WHITELIST`，main 已接线）双保险。
-- **延后原因**：M6 修复已把校验移入线程池且受理/派发双点校验 + 白名单可配，完整 rebinding 方案
-  需要传输层改造；beta 阶段以内网 + 白名单缓解。
+无。
 
-## 修复循环已修清单（对照 blind-review 12 项）
+### Major
 
-| 级别 | 项 | 处置 |
-|------|----|------|
-| Critical | #1 files 端点 job_id 路径穿越 | ✅ `_JOB_ID_RE` 强校验 + 400（测试 `test_malformed_job_id_rejected`） |
-| High | #2 下载端点 output_root 与导出不同源 | ✅ app.state.job_output_root 同源注入（测试 `test_custom_output_root_served_via_files_endpoint`） |
-| Medium | M3 notifier httpx client 不关闭 | ✅ `aclose()` + lifespan 关闭接线 |
-| Medium | M4 fire-and-forget task 弱引用被 GC | ✅ `_tasks` 强引用集合 + done_callback discard + drain |
-| Medium | M5 give_up 无写入点 | ✅ delphi R1-C1 已修（`callback_attempts` + `record_callback_failure`，见 E-1） |
-| Medium | M6 受理校验 getaddrinfo 阻塞事件循环 | ✅ `asyncio.to_thread`（含修复中发现的两处漏 await 补齐） |
-| Medium | M7 runner=None cancel 不落终态 | ✅ skip 后直接置 cancelled（测试 `test_cancel_without_worker_finalizes_cancelled`） |
-| Medium | M8② 损坏 xlsx 500 | ✅ BadZipFile/InvalidFileException/OSError → 422 |
-| Medium | M9 终态导出阻塞事件循环 | ✅ `_finalize_job` 导出经 `asyncio.to_thread` |
-| Low | L10 `isdigit()` Unicode 数字 | ✅ `isascii() and isdigit()` |
-| Low | L11 main() env 未接线白名单/output_root | ✅ `API_CALLBACK_WHITELIST` / `API_JOB_OUTPUT_ROOT` |
-| Low | L12 markdown 表格转义缺失 | ✅ `_escape_markdown_cell`（`\|` 与换行） |
+#### A-1 真实云端写回路径从未在真单上验证
 
-## 修复后验证证据（fix-verify）
+- **事实**：本 sprint 全部 HTTP 走 `httpx.MockTransport`，**未向
+  `POST /adAnalysis/created/task-analysis` 发过任何写请求**。`--apply` 的双钥匙、锁内重判空、
+  写一次不重试、`.uncertain` 阻断等路径都只有 mock 证据。
+- **判据**：`DEVCLOUD_WRITEBACK_ALLOW` 当前 **unset**（实测）；CI 全文不含该变量
+  （`TestCiNeverEnablesWrites` 三条锁）；全仓只有 `src/publish/runner.py` 读它。
+- **为什么延后**：属"测试期不得改生产数据"纪律的正面要求——真实写只能在用户指定测试单 +
+  显式授权下**人工**执行。不是遗漏，是设计。
+- **关闭条件**：用户在指定测试单上人工执行 `--apply` 并核对云端结果（见 B 类）。
 
-- 全量回归：**1874 passed, 9 skipped**（基线 1871 + 新增 3，精确吻合）
-- ruff check src/ tests/：All checks passed；ruff format：已格式化 job_runner.py
-- mypy src/：Success: no issues found in 127 source files
-- 目标测试（job_runner + server_recovery + reviews）：73 passed
+#### A-2 走查末轮非全票，master 的合并与推送未经走查校验
 
-## E-5 delphi code-walkthrough R2/R3 接受延后的 minor（2026-09-04）
+- **事实**：架构/可行性席 REQUEST_CHANGES，技术席 4/5 分片 APPROVED。逐条反驳见
+  `phase-outputs/cw-final-adjudication.md` §3（规格原文 AC-14/AC-17/AC-19、REQ-7/REQ-8）。
+- **两处人工放行叠加**（不因 push 成功而消失）：① Gate MS 豁免键 `isolation.merged=true`
+  手工写入（DR-022 授权）② Gate MW 命中 `main_branch_push` 跳过（DR-018 选定、DR-021 授权）。
+- **判据**：`.code-walkthrough-result.json` **不存在**（DR-016/DR-017 拒绝伪造）；
+  112 份 `cw-*.json` 真实裁决台账已入库。
+- **关闭条件**：出现真实全票走查，或用户另行裁定。停止循环有实测依据：同席同材料重跑会改判
+  （`cw-c-f1-tech-t1` r3/r4 APPROVED → r5 REQUEST_CHANGES）。
 
-来源：delphi code-walkthrough Round 2（2 Major 已在 R2 修复循环闭合）与 Round 3（3×APPROVED，
-consensus 1.0）中三位专家一致接受延后的 minor 项。完整记录见 `.code-walkthrough-result.json`
-的 `deferred_minors`：
+#### A-3 上游 `pre-push` 的 `local:` shell 缺陷（新发现，**尚未开单**）
 
-| # | 项 | 兜底/现状 | 建议时机 |
-|---|----|-----------|----------|
-| 1 | `record_callback_failure` 的 attempts 读取与状态写入间极窄并发窗口 | 最坏 give_up 被回写 failed，恢复重发自愈收敛 | beta 后按需合并单条 UPDATE |
-| 2 | 恢复批量 dispatch 无并发上限 | 启动低频 + 共享 AsyncClient | 与 `job_max_concurrency` 对齐加 Semaphore |
-| 3 | submit/cancel 窄窗口竞态 | A3 终态守卫兜底，无悬挂 | 观察真实负载再定 |
-| 4 | claim 跳过仅 info 日志，可观测性弱 | 无数据风险 | beta 反馈驱动增强 |
-| 5 | finalize 导出与 cancel fallback 毫秒级窗口 | M8 自愈兜底 | 观察真实负载再定 |
-| 6 | 取消意图仅存内存，重启丢失 | fallback + CAS claim 收敛 | 需 schema 变更，单独决策 |
-| 7 | upload 幂等与 design §2.2 措辞矛盾 | 实现更保守（幂等更安全） | 修订 design 文档措辞 |
-| 8 | C2 分块读防护缺固化测试 | 预检 413/空文件 400 已覆盖 | 补测随下个测试批次 |
-| 9 | 取消受理后导出失败再恢复可能落 completed_with_errors | 极边缘语义漂移，skipped 明细保留 | beta 后评估 |
-| 10 | shutdown 取消 supervisor 后 `_supervisors` 残留 job_id | runner 已 closed，无泄漏路径 | 纯卫生项 |
+- **现象**：全局钩子 `~/.config/xp-gate/hooks/pre-push` 第 **1005** 行在 Gate ML 的
+  mock-density 循环里报 `local: can only be used in a function`，**每个测试文件报一次**
+  （实测命中 `tests/test_dependency_hygiene.py`、`test_gate8_secret_gate.py`、
+  `test_review_entry.py`、`test_skill_docs_sync.py`），随后仍打印
+  `Mock density 0.0% (within 30% threshold)`。
+- **影响**：`local` 赋值失败 ⇒ 该循环里的变量泄漏到外层 shell，**mock 密度判据可能恒为 0.0%
+  而看起来通过**（与 #45 的"覆盖率解析不到却判绿"同族：未知状态被当成通过）。
+- **为什么没开单**：开 issue 是对外可见的共享状态动作，需用户授权。证据已在此留档，可直接引用。
+- **关闭条件**：用户授权后向 `boyingliu01/xp-gate` 开单（附行号 + 复现输出 + "0.0% 是否真判据"的质疑）。
 
-## delphi code-walkthrough 后验证证据（R2 修复循环，2026-09-04）
+### Minor
 
-- 全量回归：**1892 passed, 9 skipped**（R1 后 1887 + R2 新增 5：TestClaimTask×3 +
-  test_export_failure_discards_supervisor + test_submit_all_skipped_finalizes_cancelled）
-- ruff check：All checks passed；ruff format：287 files already formatted
-- mypy src/：Success: no issues found in 127 source files
-- delphi 终态：Round 3 三专家 3×APPROVED（confidence 9/9/9），consensus_ratio=1.0，
-  记录于 `.code-walkthrough-result.json` + `.sprint-state/delphi-reviewed.json`
+#### A-4 `lizard` 钉版漂移，门禁看不见
 
-## E-6 xp-gate 全局 pre-commit Gate 1 未过滤 .py 文件（SHIP 阶段发现，2026-09-04）
+- 仓库声明 `lizard==1.21.3`（远端 `c469732` 引入），本机 venv **未装**，PATH 上是系统 Python 的
+  **1.25.1**。全仓无版本锁断言 ⇒ 与 #46（detect-secrets 1.5.47 vs 1.5.0）同族。
+- 判据：`.venv/Scripts/python.exe -c "import importlib.metadata as m; m.version('lizard')"`
+  → `PackageNotFoundError`；`lizard --version` → 1.25.1。
+- 未擅自装包/降级（改环境需授权）。迁移到 WSL 后按 `pip install -e ".[dev]"` 自然对齐。
 
-- **现象**：commit 被 Gate 1 阻断（`RUFF ERRORS detected`）但手动 `ruff check .` 全过。
-  根因：全局 hook（`~/.config/xp-gate/hooks/pre-commit` L1016，Python 分支）执行
-  `ruff check "$CHANGED_FILES" --output-format json`，把**全部 staged 文件**（含
-  `.env.example`）显式传给 ruff；ruff 对命令行显式传入的文件一律按 Python 解析
-  （include 目录过滤不生效），`.env.example` 产生 23 个 `invalid-syntax` 误报 → exit 1 → BLOCKED。
-  baseline 分支已有 `PY_FILES=$(... grep '\.py$')` 过滤，主调用遗漏——属 xp-gate 工具缺陷。
-- **项目侧修复（已落地）**：`pyproject.toml` `[tool.ruff].exclude` 增加 `".env.example"`
-  （`force-exclude = true` 已开启，exclude 命中的显式文件会被 ruff 跳过）。
-  用 hook 精确命令复现验证：exit 0、输出 `[]`。
-- **根治建议（xp-gate 工具侧，非本项目范围）**：Python 分支主调用先过滤
-  `PY_FILES=$(echo "$CHANGED_FILES" | grep '\.py$')` 再传 ruff；其他语言适配器同理。
-  未修复前，任何项目 stage 非 Python 文本文件（.md/.json/.txt 等）都会触发同类误报。
-- **影响**：仅本机 hook 行为，不影响代码质量与 CI（CI 无此 hook）。
+#### A-5 Gate 11 拿上一个 sprint 的旧 verdict 背书（#807 前半，未修）
+
+- 实测 message：`delphi-review APPROVED (verdict timestamp 2026-10-12T16:28:50Z)`，
+  比本 sprint 开始早 **22 天**。本次只把时间戳打进 message 让它**可见**，未修判据。
+- 已开单 [#807](https://github.com/boyingliu01/xp-gate/issues/807)（OPEN）。
+
+#### A-6 Gate MP SKIP ⇒ 推送未经镜像漂移核对
+
+- `check-hook-mirror.sh` 不存在 ⇒ Gate MP 跳过。与 #45 的"改的是 `githooks/`、跑的是
+  `~/.config/xp-gate/`"错位同族。跨机判据仍是 `python scripts/sync_xp_gate.py --check`。
+
+#### A-7 `.sprint-state/` 混入更早 sprint 的记录（sprint-init 不清面）
+
+- 实测：`phase-outputs/phase-6-summary.md` 与 `retro.md` 属 **sprint-20261014-79**，
+  `emergent-issues.md` 属 **sprint-20260904-37**，而 `specification.yaml`（顶层）属本 sprint。
+  同一目录里混着三个 sprint 的产物。
+- **已处置**：三份原件保全进 `.sprint-history/sprint-20261103-16/`（见 `ARCHIVE-NOTES.md`），
+  随后由本 sprint 的新记录覆盖。
+- **根治建议**：`sprint-init` 应在开新 sprint 时把旧记录移入归档，而不是留在活动目录里。
+  未开单（同 A-3 需授权）。
+
+#### A-8 交付包（`internal-open-source`）账本可能需重基线
+
+- 本 sprint 新增 `src/publish/` 8 模块 + 13 个测试文件等，**未跑** `scripts/verify_delivery.py`。
+  按双向口径，新增未登记文件会推高"清单外 blob 不等"⇒ 下次构建交付包时 A1 可能判红。
+- **本次发版不动交付分支**（GitHub release 与内部开源交付是两条独立通道）。
+- 关闭条件：要发交付包时先跑第 1 步（只读）`build_delivery_tree.py --verify` + `verify_delivery.py`，
+  把新差异连同理由登记进 `INTENTIONAL_DIFF`。
+
+#### A-9 脱敏映射表在私有主线库内（设计如此，迁移时须注意）
+
+- `.sprint-state/脱敏映射表/`（182 真实单号 + 30 INC + 29 品牌映射）**已被 git 跟踪**
+  （`82c378d` 刻意"迁出提交载荷"放进 `.sprint-state/`）。
+- **不是泄漏**：`delivery_policy.EXCLUDE_DIRS` 整目录排除 `.sprint-state`，交付包不含它；
+  主线库为 PRIVATE 且按设计持有真实数据。
+- ⚠️ 但 `.sprint-history/` **不在**排除面内 ⇒ 本次归档**刻意排除**了映射表（先例：
+  `sprint-20261014-79/` 同样不含）。迁移后**不得**把它复制进任何对外分享物。
+
+#### A-10 `.sprint-state/verify_batch.py` 的既有类型缺陷被归档动作暴露（已避开，原件待处置）
+
+- **事实**：`verify_batch.py:33` 有 `no-any-return`（`Returning Any from function declared to return
+  "dict[Any, Any]"`）。声明的类型门禁面只有 `mypy src/` + `mypy scripts/`，**从来看不见它**。
+- **怎么暴露的**：Phase 6 归档把这份 `.py` 复制到 `.sprint-history/`，而本机实际执行的全局钩子
+  按"变更的每个 `.py`"跑 mypy（#58 病灶）⇒ 副本被拖进门禁并判红。
+  判据：`cmp` 原件与副本 **byte 一致**；对**原件**跑同一条 mypy 命令，报错路径竟解析到**副本**
+  （同模块名二义性）。⇒ 缺陷是原件既有的，归档只是让它第一次被看见。
+- **处置**：**不归档该脚本**（原件仍被跟踪、git 历史可查，无信息损失），理由与判据写进
+  `.sprint-history/sprint-20261103-16/ARCHIVE-NOTES.md` 排除 ③。
+  **没有**放宽 mypy exclude，**没有**在发版提交里顺手改无关 helper。
+- **关闭条件**：单独一笔修掉原件的 `no-any-return`（并考虑把 `.sprint-state/*.py` 纳入或明确排除
+  类型门禁面——当前是"既不在声明面内、又会被钩子面偶然扫到"的灰区）。
+
+#### A-11 全量回归有一条负载诱发的超时红（`test_gate_alignment_cli`）
+
+- **事实**：本次发版前的全量回归 `1 failed / 3356 passed / 18 skipped @ 92.72%`（401.78s）。
+  唯一红：`tests/test_gate_alignment_cli.py::TestCheckAlignmentFailClosed::test_output_required_but_missing_must_fail`
+  —— `subprocess.TimeoutExpired … xp-gate.CMD check-alignment … timed out after 300 seconds`（gw10）。
+- **三个对照读数（证明不是功能缺陷）**：
+  | 跑法 | 读数 |
+  |---|---|
+  | 全量 `-n auto --dist worksteal`（12 核 / 16 worker） | **300s 超时判红** |
+  | 同一条用例隔离 `-n0` | **13.59s → skipped**（空 spec 也产出了报告，命中该用例自己的 skip 分支） |
+  | 直呼 `xp-gate check-alignment --spec <空> --output <tmp>` ×2 | **各 4s，rc=1，报告产出** |
+- **判断**：CLI 本身 4s 完成，隔离跑也正常 ⇒ 红的是**并行负载下的 300s 子进程预算**，
+  不是 publish 功能、也不是本次版本 bump（本次只改 `pyproject` 版本串 + CHANGELOG + markdown 记录）。
+  本机有 11 个测试文件会 spawn `xp-gate`/`npx`，worksteal 下可能同时冷启动 node 子进程。
+- **纪律**：**未**为了让它绿而改断言/删用例/加 skip，也**未**把 `xp-gate` 从 PATH 藏起来
+  （那会让整份契约测试静默 skip = 假门禁）。
+- **关闭条件**：拿到门禁复跑读数后定性——若门禁下不复现，记为负载型 flake 并考虑给该文件的
+  子进程调用加**文件锁串行化**（pyproject 注释里已认可的机制）或改成与负载无关的预算；
+  若复现，按 #58 同族向上游/本仓开单。**读数回填在本条下方。**
+- **门禁复跑读数**：_（待本次提交的 Gate 5 跑完后回填）_
+
+---
+
+## B 类：USER ACCEPTANCE 待办（等用户填，AI 不得代填）
+
+### 验收日期: ____（未执行）
+
+### 验收环境
+
+- [ ] 本机 Windows（`D:\projects\故障复盘`）
+- [ ] 迁移后的 WSL + dsh
+
+### 判读要点（dry-run，零写入）
+
+| # | 看什么 | 期望 |
+|---|---|---|
+| 1 | 命令默认行为 | 不加 `--apply` 时**只打印预览**，不发写请求 |
+| 2 | 首行固定声明 | `【本结论由 AI 生成，仅供复盘参考，最终以人工复盘结论为准】` |
+| 3 | 云端已有结论时 | **拒写**并说明命中哪个源（国内 dev/test/mgr、国际 dev/test/mgr 六处） |
+| 4 | 云端已确认时 | 拒写 |
+| 5 | 正文长度 | 超 8000 码点被截断且首行声明保留 |
+| 6 | 缺 `--user-id` | 报错拒绝（无缺省来源，不从令牌/配置推断） |
+| 7 | 审计与锁 | `output/publish-audit/YYYY-MM.jsonl`、`output/publish-locks/` 形态符合预期 |
+
+### 发现的问题
+
+#### Critical
+（待填）
+
+#### Major
+（待填）
+
+#### Minor
+（待填）
+
+### 验收结论
+
+- [ ] ✅ 验收通过 → 可把 Phase 6 标 completed 并关闭本 sprint
+- [ ] ⚠️ 发现问题需 Sprint 2 迭代
+- [x] ⏸ **尚未验收**（当前状态）
+
+---
+
+## 统计（供 Sprint Summary 引用）
+
+| 类别 | 数量 | 说明 |
+|---|---|---|
+| 用户验收发现 | **0（未验收）** | 不是"没有问题"，是"还没看" |
+| 工程侧 Critical | 0 | — |
+| 工程侧 Major | 4 | A-1 真实写未验证 / A-2 走查非全票 / A-3 上游 shell 缺陷未开单 / A-11 全量回归一条负载诱发超时红 |
+| 工程侧 Minor | 7 | A-4 ~ A-10 |

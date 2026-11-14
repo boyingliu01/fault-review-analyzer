@@ -1,0 +1,27 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: 令牌双源风险：token 探测闸口直接读取环境变量 DEVCLOUD_ACCESS_TOKEN（runner.py step 2，`environ.get(\"DEVCLOUD_ACCESS_TOKEN\")`）判断存在性，而 _build_cloud() 用 ConfigManager 的 config.api.api_key 构建 APIClient 且 load(validate=False)。若 ConfigManager 未将该环境变量 overlay 进 config，则'闸口校验的令牌'与'实际用于 verify_token/写入的令牌'可能不一致（例如 env 填占位值、config 内是过期令牌，探测失败文案会误导排查）；反之若 env 为纯空白，strip 后判缺失，但 config 可能持有有效令牌。需要一条测试断言'被探测的令牌 == 实际发起写请求的令牌'，或在 _build_cloud 中显式透传已校验的 token。",
+    "MC-02: 空判据读失败的 fail-closed 契约未在本片闭环：step 4/5 编排以 `hit is None` 表示'远端为空'并继续走权限/dry-run/apply。必须确认 _read_domestic_all/_read_international 在网络错误/5xx/读失败时返回 FAIL 类 hit（而非 None），否则一次瞬时读失败会被当作'远端为空'而放行写入，存在覆盖人类结论的风险（AC-23 残余风险只覆盖探测与写入之间的竞态，不覆盖读失败）。建议在 tests/publish 中点名断言：domestic 读超时 ⇒ 全流程 FAIL，不进入 _run_apply。",
+    "MC-03: ctx.meta 存入结论全文（step 3b 后 `ctx.meta.update({\"conclusion\": rendered.text, ...})`）。规格要求 dry-run 正文只进 stdout、审计只记哈希/长度且固定 16 键。本片无法看到 _make 与 audit.py 的取值逻辑，需确认审计/落盘路径绝不会整体序列化 ctx.meta（否则结论全文可能绕过脱敏进入审计 JSONL）。"
+  ],
+  "minor_concerns": [
+    "MI-01: 产物路径单点事实源破坏：ArtifactMissingError/ArtifactInvalidError 处理器中硬编码 `output_root / \"review\" / f\"review_{task_no}.json\"`，与 load_artifact 内部路径推导重复；若产物命名方案调整，错误消息中的 artifact_path 将指向不存在路径。建议由 load_artifact 或共享 helper 提供路径。",
+    "MI-02: _build_cloud 中 `manager.load(validate=False)` 跳过配置校验，畸形配置会延迟到 verify_token/后续调用才以未捕获异常形式暴露，最终退化为通用 1/http_error，丢失精确的配置错误原因与文案。",
+    "MI-03: `\"1\"` 字面量比较 DEVCLOUD_WRITEBACK_ALLOW 在写闸与 dry-run 的 writeback_allow 字段处出现两次，建议提取常量避免口径漂移。",
+    "MI-04: token 闸口对 env 值做了 .strip() 判断，但 _build_cloud 使用 config.api.api_key 原值构建客户端；若配置中令牌含首尾空白，会导致与闸口判断不一致的 401，排查文案（TOKEN_MESSAGE）具有误导性。",
+    "MI-05: step 标号出现 \"1.5\"/\"3b\"/\"3c\" 等非连续值且为散落字符串字面量，建议以常量/枚举收敛，便于测试断言与 REQ-7 固定顺序的对照。"
+  ],
+  "summary": "本半批（runner.py 编排下半）未发现可判假的实现缺陷。编排顺序与已批准规格一致（写闸→探测→产物→本地渲染→双源空判据→权限→dry-run 分叉→_run_apply）；写闸 fail-closed（CI/GITHUB_ACTIONS、WRITEBACK_ALLOW 严格等于 \"1\"、网络卷/未知卷一律 _disabled）；.uncertain 标记命中即 SKIP/exit 3 且 dry-run 侧仅 stderr 提示，符合 AC-17 决策表方向；token 探测失败文案按 network/401 分流符合 REQ-7；conclusion_chars 用 len() 按码点计数、sha256 按 UTF-8 编码，与 8000 码点口径一致；task_value 单一规范值同源用于 taskId/taskNo/标记文件名，符合 AC-18。但有三项跨模块契约在本片内无法闭环验证，属于写安全关键路径，请在另一半批评审或集成验证中确认（见 MC），故不给满置信度。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5.3-flash",
+  "channel": "external",
+  "round": 5,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

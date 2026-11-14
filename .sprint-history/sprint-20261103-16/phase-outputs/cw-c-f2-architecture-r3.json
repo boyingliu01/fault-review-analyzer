@@ -1,0 +1,29 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: `_handle_write` 中当 `outcome.create_marker` 为真但 `outcome.reason` 不是 WRITE_TIMEOUT 时（例如 other 类 transport_error），代码建标记后返回 `_coerce_reason(outcome.reason)` 的原始 reason，而 AC-17 决策表规定 timeout/other 应统一走『结果未知』语义；若 other 未映射到 WRITE_TIMEOUT 则审计 reason 与标记语义不一致，需确认 `_coerce_reason` 对 other 的映射并补断言。",
+    "MC-02: `_run_apply` 的 finally 分支中当 `lock.release()` 失败且 `result is None` 时构造 LOCK_ERROR 结果，但该路径下 `_read_domestic_all`/`_read_international`/`_check_permission`/`_handle_write` 任一若抛未捕获异常会先被 `orchestrate` 的 except 捕获，导致 finally 中 result 仍为 None 而覆盖为 LOCK_ERROR，可能掩盖真实异常类型；需确认异常路径下 lock 释放失败时的终态优先级并补测试。",
+    "MC-03: `_lock_skip` 用 `state.holder.count(\",\") == 2` 判断 holder 格式合法性属脆弱启发式，若 lock 文件内容被篡改或格式演进（如 holder 含逗号）会误判为可读并原样输出到 stdout/审计，存在信息泄露与误报风险；建议改为结构化解析或显式校验 lock_id 格式。",
+    "MC-04: `_pipeline` 中 `token_check: TokenCheck | None = None` 赋值后仅在下方使用一次，且 `cloud is None` 分支内 `_build_cloud()` 后未重新校验 token 来源；若 `_build_cloud` 内部 config 的 api_key 为空，`verify_token` 行为依赖 PublishCloud 实现，runner 层缺少对『config 令牌为空』的显式 fail-closed 断言，建议补测试覆盖 config 令牌缺失场景。"
+  ],
+  "minor_concerns": [
+    "MC-05: `orchestrate` 的 except 分支 `ctx.step = ctx.step if ctx.step else \"1\"` 在异常发生于 step 已推进后保留原 step，但审计 step 字段与『未捕获异常 ⇒ 1/http_error』口径可能不一致，建议明确异常时 step 是否应固定为发生步或统一为 1 并补断言。",
+    "MC-06: `_finalize` 中 `render_message` 抛异常被 `except Exception: pass` 静默吞掉，导致 stdout/audit 措辞源回退到 result 原字段，可能使审计 message 未经脱敏；建议至少记录 stderr 告警或断言 render 不抛。",
+    "MC-07: `_create_marker_or_keep` 在标记创建失败时 `lock.keep()` 并追加 MARKER_FAILED_WARNING，但未在 PublishResult 中体现『锁被持久保留』的显式 reason，运维排查依赖 stderr 文本；建议在审计 reason 或 meta 中标注 lock_kept=true 以便可判假验证。",
+    "MC-08: `_handle_write_timeout` 中复读成功且 `state == \"confirmed\"` 时返回 WRITE_TIMEOUT 且不建标记，符合 AC-17；但 `_has_conclusion(conclusion)` 对空字符串与 None 的判定需与 `_confirm_state` 口径一致，建议补一条『复读返回 conclusion=\"\" 且 isConfirm=false』的用例断言建标记。",
+    "MC-09: `_pipeline` 中 dry-run 分支在 `_check_permission` 之后返回 DRY_RUN，但未在 dry-run 路径校验 `.uncertain` 标记是否应阻断（当前仅 apply 分支检查 marker），若存在残留标记 dry-run 仍报 DRY_RUN 可能误导用户；建议明确 dry-run 对 marker 的语义并补测试。",
+    "MC-10: `_build_cloud` 内 `manager.load(validate=False)` 后未检查 config 是否有效，若 base_url 为空则 `verify_token` 可能返回网络类错误而非配置错误，错误分类可能误导；建议在 runner 层对 base_url 空值 fail-closed 并补测试。"
+  ],
+  "summary": "编排核心整体结构清晰，锁内复核、标记先于释放、审计单点落盘等关键约束基本落实。但存在若干可判假的问题：写超时复读路径中 `_handle_write_timeout` 对 `isConfirm` 为布尔等非字符串非 null 值的处理与 AC-13 口径一致（invalid 建标记），但复读成功且结论为空时仍建标记并返回 WRITE_TIMEOUT，与 AC-17『复读仍空才建标记』一致，此处无缺陷；真正问题在于 `_run_apply` 的 finally 中当 `result is None` 时构造 LOCK_ERROR 但未走 `_finalize` 之外的审计语义一致性、以及 `_handle_write` 对 `outcome.reason` 非 WRITE_TIMEOUT 但 `create_marker` 为真时建标记后仍返回原 reason（可能为 http_error），与 AC-17『timeout/other 才建标记』的决策表存在潜在错配；另有 `_pipeline` 中 `token_check` 变量赋值后未使用、`_lock_skip` 中 holder 逗号计数启发式脆弱、`orchestrate` 捕获异常时 step 回退逻辑与审计 step 字段一致性存疑。建议修正后复审。",
+  "expert_id": "A",
+  "expert_role": "architecture",
+  "model_used": "whalecloud/s-deepseek-v4.1-flash",
+  "requested_model": "s-deepseek-v4.1-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 3,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

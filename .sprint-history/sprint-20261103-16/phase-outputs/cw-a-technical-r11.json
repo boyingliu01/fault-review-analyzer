@@ -1,0 +1,24 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 8,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: src/publish/audit.py 的 write_audit 中 data = line.encode('utf-8') 位于捕获 (OSError, ValueError) 的 try 之外；服务端 JSON 转义出的未配对代理项不会被 sanitize_message 清除，提交审计时 UnicodeEncodeError 会直接抛出，违反“审计任何异常都吞掉且不影响终态”，需把 encode 纳入 try 或使用可容错编码。",
+    "MC-02: src/publish/audit.py 的 _SOURCE_ENDPOINT 白名单只覆盖 inter-analysis.(dev|test|mgr)，但材料说明国际角色 source 取 role 小写（apiDev→apidev、MgrTaskAnalysis→mgrtaskanalysis）；若实际消息为 source=inter-analysis.apidev 或 source=inter-analysis.mgrtaskanalysis，会被 _LONG_TOKEN 整体替换为 <redacted>，破坏 R6 固定措辞与审计可读性，需核对并补齐白名单。",
+    "MC-03: src/publish/lock.py 的 TaskLock._inspect 在计算 age 时直接使用 self._clock() 减 moment，而 acquire 已对 clock 做 astimezone 归一化；若注入的 clock 返回 naive datetime，已有锁文件场景会抛 TypeError 而不是返回 held/LockState，需在 _inspect 同样归一化时钟。"
+  ],
+  "minor_concerns": [
+    "mc-01: src/publish/artifact.py 的 load_artifact 先 path.is_symlink()/exists() 再 read_bytes，存在 TOCTOU；检查后若路径被替换为软链，仍可能读到其他单号产物，建议用 os.open(..., O_NOFOLLOW) 或 lstat/fstat 校验同一 inode。",
+    "mc-02: src/publish/audit.py 的 write_audit 在 os.write 循环中若中途失败会留下半行 JSONL，且不同单号并发追加同一月文件时多次 write 可能交错；建议先把整行写为单次 write 或用临时文件+原子重命名/文件锁，至少保证失败不留下半行。"
+  ],
+  "summary": "整体分层和防护意识较好，但审计编码异常未完全吞掉、国际 source 脱敏白名单与角色小写口径不一致、锁 inspect 对注入 naive clock 会抛异常，均属于可复现的边界/错误路径问题，建议修复后再批准。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/local-deepseek-v4-flash",
+  "requested_model": "local-deepseek-v4-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 11,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

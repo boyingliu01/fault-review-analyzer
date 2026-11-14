@@ -1,0 +1,26 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 8,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: normalize_task_no 缺少自防御校验——Python 的 int() 接受全角/阿拉伯系 Unicode 十进制数字（如 int(\"١٢٣\") == 123），且本模块内 load_artifact 直接调用它。若上游 ^[0-9]+$ 校验被绕过或调用方遗漏（该函数是公开 API），非 ASCII 数字单号会通过规范化并进入锁/产物名/审计，违反 AC-18 的'恒为纯数字'承诺。建议在 normalize 内部加 isinstance/正则断言，使规范值保证与规格同源于一处。",
+    "MC-02: _load_cache 的 canonical JSON 序列化未设 allow_nan=False。json.dumps 默认会输出 'NaN'/'Infinity'（非法 JSON 字面量）且不抛 ValueError，导致缓存 payload 含 NaN 浮点时 sha256 建立在非法 JSON 上，artifact_sha256 指纹不可复现/不可跨实现验证。建议 dumps(..., allow_nan=False) 并将由此产生的 ValueError 并入既有的 '无法序列化' 异常路径。"
+  ],
+  "minor_concerns": [
+    "MN-01: is_symlink 检查与后续 read_bytes 之间存在 TOCTOU 窗口——路径可在检查后被替换为软链（或反之从软链替换为普通文件导致 exists() 判定翻转）。在单机 O_EXCL 锁与 AC-23 残余风险框架下属可接受，但可考虑以 open(O_NOFOLLOW) 或对打开后的 fd 做 fstat+S_ISLNK 复核收窄窗口。",
+    "MN-02: ArtifactMissingError 的消息断言'缓存 cache:analysis/{normalized} 同样为空'，但当 cache is None 时缓存从未被查询，该文案对排障有误导性。建议按 cache 是否可用区分消息（如'未提供缓存源'与'缓存亦为空'）。",
+    "MN-03: 文件在 path.exists() 与 read_bytes() 之间被删除的竞态会落为 ArtifactInvalidError（'产物文件不可读'），语义上更接近'文件不存在'（此时应继续走缓存回退而非报损坏）。触发概率低，但回退语义因此出现一个竞态漏洞。",
+    "MN-04: _load_file 对原始字节 json.loads 未拒绝 NaN/Infinity 顶层或嵌套值（Python json 默认接受），结构校验不会拦截；payload 后续若被重新序列化（如审计或模板层）可能产生非规范 JSON。当前哈希用原始字节所以指纹不受影响，但建议在 _validate 或文档中明确 NaN 的处理立场。",
+    "MN-05: _load_cache 用裸 except Exception 兜住缓存读取，注释已说明意图，可接受；但 KeyboardInterrupt/SystemExit 之外的 MemoryError 等 BaseException 子类以外、继承 Exception 的系统级错误（如某些驱动错误）也会被统一报为'缓存损坏'，与真实数据损坏不可区分。可在异常消息中保留异常类型名以便诊断（当前 {e} 已含部分信息，属锦上添花）。"
+  ],
+  "summary": "artifact.py 的文件优先、缓存兜底、软链拒绝、结构校验边界（键缺失不算损坏）设计清晰且与既定口径一致；异常类型区分（Invalid vs Missing）语义明确，两种哈希口径的差异在文档与审计语义上有意识地处理。主要遗留为防御性缺口（normalize_task_no 不做 ASCII 数字自校验、缓存 canonical JSON 未禁 NaN）与 TOCTOU 竞态类小问题，均不构成本批的阻断缺陷。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5.3-flash",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

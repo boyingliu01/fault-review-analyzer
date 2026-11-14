@@ -1,0 +1,31 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "FC-M1: normalize_task_no 与 TaskLock.acquire 使用 str(int(task_no)) 但未在模块边界执行 strip + ^[0-9]+$ 且未拒绝 0/负数/plus/underscore；若任一调用方遗漏前置校验，会产生错误锁或产物路径并绕过 AC-18 的 exit 2 + 审计口径。",
+    "FC-M2: TaskLock._inspect 对不可读或损坏锁文件返回 state=held、stale=False，导致无法计算年龄的坏锁会永久阻断后续 publish；需要明确人工清理、mtime 降级或 runner 层可见失败策略，否则运维风险较高。",
+    "FC-M3: 验证声明中 2 条软链用例被跳过，而软链拒绝是本批明确的安全边界；CI 未覆盖该行为会使 artifact 与 lock 的软链防护缺少回归证据。",
+    "FC-M4: request_raw 仅将 CircuitBreakerError 归一化为 connect，且 _request_raw_once 仅捕获 httpx.HTTPError；限速、客户端初始化、JSON 序列化或非 httpx 运行时异常仍可能外抛，违背 publish 链路传输异常不外抛的可用性目标，可能绕过审计与回滚。"
+  ],
+  "minor_concerns": [
+    "FC-N1: load_artifact 只拒绝最终产物路径为符号链接，未拒绝父目录符号链接，仍可能通过 output/review 软链读取非预期文件。",
+    "FC-N2: TaskLock.acquire 对已存在的锁路径若为符号链接，os.open 可能失败，但 _inspect 会跟随符号链接读取外部内容，存在归属或陈旧判断被外部文件影响的低风险。",
+    "FC-N3: _request_raw_once 使用 assert self._client is not None；若 _prepare_request 未初始化客户端，会抛 AssertionError 而非 RawResponse，建议改为显式 transport_error 归一化。",
+    "FC-N4: _load_cache 使用 json.dumps 默认允许 NaN/Infinity，可能生成非标准 JSON canonical 并写入审计哈希；若缓存允许非标准数值，建议设置 allow_nan=False。",
+    "FC-N5: pyproject 将 console script 入口从 app 改为 main，依赖未在本批展示的 main 实现；需要确认安装后 fault-review 单号直呼形态和 publish 子命令均通过集成测试。",
+    "FC-N6: _read_raw_body 对超过 8MiB 的响应只记录 parse_error 并停止读取，但未区分因超限导致的 parse_error 与真正 JSON 损坏；虽审计不新增字段，排障时可能需要脱敏后的内部日志上下文。",
+    "FC-N7: load_artifact 的 is_symlink 与 exists/read_bytes 之间存在 TOCTOU 窗口；单机场景风险较低，但可考虑 open 时结合 O_NOFOLLOW 或更明确的原子检查。",
+    "FC-N8: TaskLock._inspect 依赖注入 clock 与锁内 ts 比较，若本机时钟明显超前或锁 ts 在未来，stale 判断会失效；建议在文档或 runner 中明确时钟偏差处置。"
+  ],
+  "summary": "本批实现总体符合既定口径：产物文件优先、缓存兜底仅在文件不存在时生效，软链拒绝、O_EXCL 锁、RawResponse 传输异常归一化、写请求强制单次等核心行为已落地；但存在若干可行性与运维风险。主要问题集中在单号规范函数缺少防御性校验、损坏锁可能永久阻断、软链关键测试被跳过、request_raw 对非 httpx 异常覆盖不足。建议补强输入边界、损坏锁处置策略、软链回归证据和异常归一化后再批准。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/local-qwen3.8-27b",
+  "requested_model": "local-qwen3.8-27b",
+  "resolved_model": "qwen3.8-flash",
+  "channel": "external",
+  "round": 4,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

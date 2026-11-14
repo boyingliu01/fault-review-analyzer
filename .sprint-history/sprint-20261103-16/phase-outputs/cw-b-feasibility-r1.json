@@ -1,0 +1,32 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "FC-01: src/cli/review_entry.py 的 publish 命令将 --user-id 定义为可选参数（user_id: str | None = typer.Option(None, ...)），未在命令层强制必填；若 runner 校验遗漏，会直接违反 --user-id 必填约束，并可能把缺失或非十进制值带入云端写入链路。",
+    "FC-02: src/cli/review_entry.py 的 publish/_run_publish 同时接受 --apply 与 --dry-run 并原样传给 orchestrate，命令层未做互斥或优先级校验；同时传入时真实写入/预览语义依赖 runner，存在脚本误用导致非预期写入的风险。",
+    "FC-03: src/publish/cloud.py 的 PublishCloud.read_international 使用 f-string 将 task_no 直接拼接到 URL 路径，未校验 task_no 为十进制单号或做 URL 路径参数化/转义；若上游校验遗漏，可能造成路径、查询或端点注入，读取非预期国际分析接口。",
+    "FC-04: src/publish/cloud.py 的 PublishCloud.verify_token 将 APIConnectionError 映射为 Reason.TOKEN_INVALID，仅用 network=True 标记网络异常；这会把连接/网络不可用误表达为令牌无效，可能误导用户、审计和 runner 分支判断。",
+    "FC-05: scripts/check_publish_lock_root.py 的 check 仅执行 mkdir(parents=True, exist_ok=True) 并比较 st_dev，不验证锁目录实际可写（如临时 O_EXCL 文件或 os.access W_OK）；已存在但只读/不可写的锁目录会通过部署自检，运行期仍可能无法创建锁。",
+    "FC-06: src/publish/cloud.py 的 read_domestic 对 isConfirm 仅接受 str，check_permission 对 basicEdit/admin 仅接受 bool；若研发云实际返回常见布尔、数字或字符串形态（如 true/1/'true'），会被判 READ_SHAPE_INVALID 或 PERMISSION_DENIED/INTER_UNAVAILABLE，使 publish 功能整体不可用且难以定位。"
+  ],
+  "minor_concerns": [
+    "FC-07: src/publish/cloud.py 导入 _ENVELOPE_SUCCESS_CODES 私有常量，cloud 适配层与 api client 内部实现耦合；建议由 APIClient 暴露稳定成功码判定接口。",
+    "FC-08: src/publish/cloud.py 的 read_domestic 暴露 allow_retry，而 read_international/check_permission/write_conclusion 固定重试策略；重试控制面不一致，后续排障和测试矩阵需要额外记忆。",
+    "FC-09: src/publish/cloud.py 的 _map_write 将非 200 的 2xx/3xx 全部视为结果未知并建议 uncertain=True；若未来 API 使用 201/204 表示成功，会产生不必要的 .uncertain 标记和锁保留。",
+    "FC-10: src/cli/review_entry.py 新增 main 进行 argv 归一化，但材料未展示 console script entry point 是否已从 app 改为 main；若打包入口仍指向 app，D1 兼容注入将失效，需要测试或部署检查确认。",
+    "FC-11: scripts/check_publish_lock_root.py 依赖 st_dev 无法识别同设备号的网络挂载/bind mount；文档已承认该限制，但部署 checklist 应补充 mount source 或文件系统类型检查，避免仅靠该脚本形成虚假安全感。",
+    "FC-12: 材料中测试计数口径不一致：评审要求写 828 条用例/826 passed/2 skipped，材料说明写 804 passed/1 skipped；建议统一当前 CI 口径，否则可验证性结论不可靠。",
+    "FC-13: src/publish/cloud.py 的 read_domestic/read_international 保留空字符串/空白字符串原值，未在适配层统一规范化为空；空判据的最终口径依赖 runner，建议明确单点事实源以避免不同模块对非空理解不一致。"
+  ],
+  "summary": "本批 cloud.py、CLI 增量与锁目录自检脚本整体体现了 fail-closed 思路：写超时/未知结果映射到 uncertain=True，5xx 不建标记，国际读失败统一 unavailable，权限与形状异常会阻断写入。但仍存在若干可执行风险：CLI 层未强制 --user-id 必填、--apply/--dry-run 冲突未校验、国际读 URL 直接拼接 task_no、网络异常被映射为 token invalid、锁目录自检未验证可写、部分云端标志类型过窄。建议补齐入口校验、URL 安全化、网络错误语义和部署自检可写性测试后再通过。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/local-qwen3.8-27b",
+  "requested_model": "local-qwen3.8-27b",
+  "resolved_model": "qwen3.8-flash",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

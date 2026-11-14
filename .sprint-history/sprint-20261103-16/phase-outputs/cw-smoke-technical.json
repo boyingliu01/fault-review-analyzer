@@ -1,0 +1,23 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 4,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: _text()（cloud.py 约第 58 行）对非字符串输入一律返回空串，若该函数被用于双源三角色空判据的字段归一化，则 taskAnalysis/三角色结论中的非字符串值（如 JSON 布尔 true、整数 1）会被折叠为空串从而通过'结论为空'检查，直接违反已裁定口径'非字符串且非 null/缺失 ⇒ read_shape_invalid（AC-13）'；需在完整代码中核实调用点是否在 _text 之前完成 shape 校验，若否则为 critical 级缺陷。",
+    "MC-02: cloud.py 从 src.api.client 导入私有常量 _ENVELOPE_SUCCESS_CODES（约第 15 行），跨模块引用下划线私有符号破坏封装边界；建议在 api 层将其提升为公开常量（如 ENVELOPE_SUCCESS_CODES）作为信封判定的单点事实源，否则后续 api 层重构该私有名会静默破坏 publish 的成败判定。"
+  ],
+  "minor_concerns": [
+    "MN-01: _code_text 的 docstring '业务码只接受字符串或整数（bool 例外——它是 int 的子类）' 表述有歧义：代码实现是排除 bool，但'例外'一词可被误读为'bool 被接受'；建议改为'显式排除 bool（因其是 int 子类，防止 True 被当作 1）'以消除歧义。",
+    "MN-02: TokenCheck.network 与 http_status 字段在可见代码中未见消费方，若后续未按 REQ-7 要求将网络类 token_invalid 的 message 与 401/False 区分（网络文案 vs 令牌文案），该结构将无法支撑 AC-14 的断言，建议在完整实现中确认两分支文案分离。"
+  ],
+  "summary": "本批仅提供 cloud.py 前 60 行冒烟节选，可判假范围极有限。在可见代码中未发现可判假的正确性缺陷：_Envelope.ok 以业务码为唯一成败判据、不依赖 data 有无，与已批准口径一致；_code_text 正确排除 bool（防止 JSON 布尔被 str() 归一为 'True'/'False' 混入业务码，与 AC-13 精神一致）；读写分离超时（WRITE_TIMEOUT 60s）支持'写超时⇒结果未知'的语义。以下 concerns 均为需要后续批次/完整代码验证的疑点，而非已坐实的缺陷。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5-3-flash-260828",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

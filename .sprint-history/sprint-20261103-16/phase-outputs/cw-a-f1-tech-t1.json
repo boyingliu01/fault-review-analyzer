@@ -1,0 +1,25 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 8,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: MAX_CONCLUSION_CHARS=8000 按Unicode码点计数，若研发云写回接口按 UTF-8 字节（CJK 每字3字节）限长，实际负载可达约24000字节而超限；本片无法确认接口口径，建议在集成测试或规格中显式确认限长单位，否则应说明为何码点计数是安全口径。"
+  ],
+  "minor_concerns": [
+    "MN-01: 材料说明声称'按 Unicode 类别删除全部 Cf/Cs、C1'，但 clean_text 实现将 Cc（含 C1 控制区 U+0080–009F）与 Cf 映射为空格而非删除；功能上经空白折叠后等效，但文档表述与实现行为存在偏差，建议统一措辞或在注释中说明映射为空格的理由（保留词间分隔）。",
+    "MN-02: clean_text 对非结构型标量一律 str() 化，布尔值（如 description/cause_type/measure 误为 JSON 布尔）会渲染为 'True'/'False' 进入正文；与 AC-13 中'布尔不得当已确认'的读取侧口径精神不一致，建议对 bool 显式返回空串。",
+    "MN-03: render_conclusion 的截断按码点切片，可能切在行中间，留下形如'  （证据：abc'未闭合括号的残行；纯展示问题，建议截断后回退到最后一个换行符。",
+    "MN-04: ZWJ（U+200D，Cf）被映射为空格会拆散 emoji 组合序列（如 👨‍👩‍👧 变为带空格的三个独立 emoji）；不影响正确性，若证据/根因常含 emoji 可考虑对 U+200D 直接保留或删除而非置空格。",
+    "MN-05: PublishResult 中 stdout_lines/stderr_lines/conclusion 等通过 repr=False 防泄露，但 dataclasses.asdict() 或 json 序列化仍会带出全文；建议在 audit 单点脱敏的文档中显式声明'禁止对 PublishResult 做 asdict/裸序列化'，防止后续维护者绕过泄露面约束。"
+  ],
+  "summary": "本片（models.py + template.py）实现正确、风格清晰、与已批准规格口径一致。Reason 枚举 21 项与 AC-10 对应无误；敏感字段（正文、stdout/stderr、detail、payload）统一 repr=False，泄露面控制到位且注释说明了理由。template.py 的 clean_text 对 Cs（孤立代理项）删除、Cc/Cf 归空格的处理避免了 encode('utf-8') 崩溃；空结论判据（首行之外 strip 为空即抛 EmptyConclusionError）、MAX_ITEMS 计数（仅计有效 emitted 项）、截断后总长恰为 MAX_CONCLUSION_CHARS 均正确。纯函数、依赖注入少，可测试性好。未发现 critical 问题；遗留几项 minor：Cc/C1 处理方式（映射空格）与材料说明中'删除'的措辞不一致、布尔标量会被 str() 渲染进正文、截断可能切在行中间留下未闭合括号、以及 8000 上限按码点计是否与研发云接口的字节限制口径一致需确认。均为非阻塞项。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5.3-flash",
+  "channel": "external",
+  "round": 16,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

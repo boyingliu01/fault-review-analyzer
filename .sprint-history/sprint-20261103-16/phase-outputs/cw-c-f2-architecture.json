@@ -1,0 +1,31 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 8,
+  "critical_issues": [
+    "CI-01: `_run_apply` 的 `finally` 块中，当 `lock.release()` 返回 False 且 `result` 仍为 None（例如 `_read_domestic_all`/`_read_international`/`_check_permission` 抛出未捕获异常）时，会走 `else` 分支把 `result` 设为 LOCK_ERROR 结果，但若 `result` 在 `finally` 前已被设为非 None 且 `wrote` 为 False 且 action 非 SKIP，则 `result` 被覆盖为 LOCK_ERROR，丢失原始失败原因；更严重的是若 `result` 为 None 且 `released` 为 True，则 `assert result is not None` 会触发 AssertionError，被 `orchestrate` 捕获为 HTTP_ERROR，掩盖真实异常。定位：`src/publish/runner.py::_run_apply`。",
+    "CI-02: `_handle_write_timeout` 中 `state = _confirm_state(payload.get(\"isConfirm\"))` 后仅判断 `state == \"invalid\"`，但 AC-13 要求非字符串且非 null/缺失（含 JSON 布尔）⇒ `read_shape_invalid`；若 `_confirm_state` 对布尔返回非 \"invalid\"（如 \"confirmed\"），则布尔会被误当已确认，违反 AC-13。需确认 `_confirm_state` 实现并补断言。定位：`src/publish/runner.py::_handle_write_timeout`。"
+  ],
+  "major_concerns": [
+    "MC-01: `_finalize` 中 `render_message(result)` 抛异常时被 `except Exception: pass` 静默吞掉，导致 stdout_lines/audit_message 保持原值，可能使 stdout 与审计措辞源不一致（违反 R6 单点措辞源），且无任何 stderr 告警；应至少追加告警或降级为固定文案。定位：`src/publish/runner.py::_finalize`。",
+    "MC-02: `_pipeline` 在 step 4/5/6 已完成空判据与权限探测，`_run_apply` 在锁内又重复执行 `_read_domestic_all`/`_read_international`/`_check_permission`，形成双读；虽然锁内重跑是既定缓解，但两次探测之间无任何状态传递，审计 step 语义（step 4/5/6 vs step 8 内重跑）模糊，且第二次探测失败时 reason 映射可能与第一次不一致。建议在审计中显式记录“锁内复核”子步骤或复用第一次结果做差异比对。定位：`src/publish/runner.py::_pipeline` 与 `_run_apply`。",
+    "MC-03: `_pipeline` 中 `token_check: TokenCheck | None = None` 赋值后仅在 `cloud is None` 分支外使用，但 `cloud` 非 None 时 `token_check` 仍被重新赋值并用于后续判断；变量声明与使用存在冗余，且 `cloud is None` 分支内 `_build_cloud()` 后未校验 token 是否为空（仅校验 environ），若 `_build_cloud` 内部 token 为空则 `verify_token` 行为依赖下游，属隐式契约。定位：`src/publish/runner.py::_pipeline`。",
+    "MC-04: `_lock_skip` 中 `state.holder.count(\",\") == 2` 的判定依赖 holder 字符串格式（三字段逗号分隔），但未校验字段内容合法性；若 holder 被恶意构造为含两个逗号但字段为空/超长，仍会走 stdout_holder 分支并原样输出，存在信息泄露或误导风险。建议对 holder 做结构化解析与长度/字符白名单校验。定位：`src/publish/runner.py::_lock_skip`。"
+  ],
+  "minor_concerns": [
+    "mC-01: `_run_apply` 中 `wrote = True` 在调用 `_handle_write` 之前设置，若 `_handle_write` 内部在真正发出写请求前失败（如参数校验），`wrote` 仍为 True，导致 `finally` 中释放失败时误报 LOCK_RELEASE_FAILED_WARNING 而非 LOCK_ERROR；建议在 `_handle_write` 返回后根据 outcome 设置。定位：`src/publish/runner.py::_run_apply`。",
+    "mC-02: `_create_marker_or_keep` 中 `ok, _path = _create_uncertain_marker(...)` 忽略 path，若创建成功但 path 与预期不一致（如权限导致落到别处），审计无记录；建议在 ctx.meta 记录 marker 路径。定位：`src/publish/runner.py::_create_marker_or_keep`。",
+    "mC-03: `_handle_write_timeout` 中复读失败时返回 `Reason.READ_FAILED` 但 message 用 `AC17_READ_FAILED`，与 `_handle_write` 中 `_coerce_reason(outcome.reason)` 的 reason 映射可能不一致（如 outcome.reason 为 `read_failed` 时走 `_coerce_reason` 而非直接 READ_FAILED），建议统一 reason 来源。定位：`src/publish/runner.py::_handle_write_timeout` 与 `_handle_write`。",
+    "mC-04: `_pipeline` 中 `ctx.step = \"3c\"` 仅在 ArtifactInvalidError 分支设置，但 `ctx.step` 在 `_make` 前已被设为 \"3\"，审计 step 字段可能记录为 \"3c\" 而 stdout 无对应步骤说明，建议在 `_USAGE_MESSAGES` 或渲染层补充 step 3c 的语义。定位：`src/publish/runner.py::_pipeline`。",
+    "mC-05: `_run_apply` 中 `ctx.step = \"8\"` 在锁获取前设置，若锁获取失败（held/error）审计 step 仍为 \"8\"，与规格顺序 1→8 的语义（step 8 为写入）不完全对齐；建议锁获取失败时 step 回退为 \"7.5\" 或 \"8a\"。定位：`src/publish/runner.py::_run_apply`。"
+  ],
+  "summary": "本半批 runner.py 的编排骨架、锁生命周期、审计单点落盘与 AC-17 超时决策表整体与已批准口径一致，但存在若干可判假的正确性/可维护性缺陷：`_run_apply` 在 `finally` 中覆盖 `result` 的写法在 `lock.release()` 失败且 `result` 为 None 时仍可能触发 `assert`；`_handle_write_timeout` 对复读结果 `isConfirm` 为布尔等非法形状的判定与 AC-13 口径存在偏差风险；`_finalize` 中 `render_message` 异常被静默吞掉，导致 stdout/审计措辞源可能不一致且无告警；`_pipeline` 中 `token_check` 变量赋值后未使用，属死代码；`_run_apply` 内重复执行空判据/权限探测，与 `_pipeline` 已做的探测形成双读，存在 TOCTOU 窗口扩大与审计 step 语义模糊。建议修正后再批。",
+  "expert_id": "A",
+  "expert_role": "architecture",
+  "model_used": "whalecloud/s-deepseek-v4.1-flash",
+  "requested_model": "s-deepseek-v4.1-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

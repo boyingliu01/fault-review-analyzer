@@ -1,0 +1,26 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 6,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: _handle_write_timeout 中超时后对账复读硬编码为 cloud.read_domestic(task_id, task_no, \"dev\", allow_retry=False)（runner.py::_handle_write_timeout）。背景材料明确空判据为『双源三角色』，暗示写入目标可能涉及国际侧；若本次 write_conclusion 实际写的是国际端点，此处复读国内源恒为空 ⇒ 即使写入已成功也会创建 .uncertain 标记（误报），或对已存在的人工结论视而不见。请确认写入是否恒为国内单端点；若是，建议在代码或注释中将『写入目标恒为国内/dev』固化为单点事实源，否则应按写入目标选择对应复读源。",
+    "MC-02: _lock_skip（runner.py::_lock_skip）中 stdout_holder/audit_holder 为手工分支拼接，未经过材料声明共用的 render_message() 措辞源（R6）；且两分支不对称——holder 可读时审计侧携带原始 holder 内容（依赖 audit.py 二次脱敏），holder 不可读时审计侧完全丢弃经 sanitize_message 处理过的 raw。若 audit.py 的脱敏规则与 sanitize_message 不一致，同一锁内容在 stdout 与审计中呈现两套措辞，违反单点事实源口径。建议将两分支统一收敛到 render_message。"
+  ],
+  "minor_concerns": [
+    "MN-01: _handle_write_timeout（runner.py::_handle_write_timeout）中 `payload = reread.payload or {}` 后直接调用 payload.get(...)，若上游 cloud 适配层在某种错误路径下返回了非 dict payload（如 list/int），将抛 AttributeError 走未捕获异常路径（1/http_error），偏离此处应有的 READ_FAILED+marker 语义。建议加 isinstance(payload, dict) 防御或确认 payload 类型已在适配层归一化。",
+    "MN-02: _handle_write（runner.py::_handle_write）中 `outcome.reason == Reason.WRITE_TIMEOUT.value` 用字符串与枚举 value 比较，仅当 Reason 为 str Enum 时语义安全；若 Reason 为普通 Enum 则该分支永不命中、超时对账逻辑被静默旁路。建议直接比较 Reason.WRITE_TIMEOUT（str Enum）或先 _coerce 再比较，消除对枚举实现的隐式依赖。",
+    "MN-03: _lock_skip（runner.py::_lock_skip）用 `state.holder.count(\",\") == 2` 这一格式启发式判断 holder 可读性，锁归属串若合法地包含逗号数不为 2 的内容会被误判为不可读分支；同时 `state.holder != \"<unreadable>\"` 存在与哨兵值撞名的理论可能。仅影响展示文案不影响锁安全（仍不自删），但建议把 holder 的合法格式校验收敛为单一函数。",
+    "MN-04: _handle_write_timeout 中『复读读失败』与『复读形状非法』两个分支的 _create_marker_or_keep + _make(READ_FAILED) 代码几乎完全重复（约 14 行），仅可读性/维护性问题；建议提取局部辅助函数。",
+    "MN-05: _handle_write_timeout 中 conclusion 非空但 isConfirm 未确认的分支复用 AC17_CONFIRMED 文案，message 措辞（『已确认』）与实际状态（存在结论但未确认）不完全一致，可能误导运维对 .uncertain 场景的人工判读；建议区分文案或在审计中依赖 reason+http_status 即可、确认 stdout 措辞不致歧义。"
+  ],
+  "summary": "本半批（runner.py 下半：未确认标记/锁跳过/写入/超时复读/apply 编排开头）整体符合既定口径：写超时后『复读仍空或读失败才建 .uncertain』的决策表实现正确；isConfirm/conclusion 形状非法归入 READ_FAILED 并建标记，符合 AC-13/AC-17 推导；锁跳过路径 exit 3 + lock_held 且不自删，符合 REQ-5；marker 创建失败 ⇒ lock.keep() 持久阻断的兜底到位。主要保留意见有三：(1) _handle_write_timeout 的复读硬编码 read_domestic + 角色 'dev'，若写入目标可以是国际侧，超时对账读的是错误数据源，可能导致误建/漏建标记；(2) _lock_skip 中 stdout 与审计 message 的构造是手工拼接而非共用 render_message()（R6 单点措辞源），且可读/不可读两分支的审计信息不对称；(3) payload.get 假设 payload 为 dict，无 isinstance 防御。因本片仅为半批且测试面全绿，未见可判假的高危缺陷，给 APPROVED 但置信度受限。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5.3-flash",
+  "channel": "external",
+  "round": 4,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

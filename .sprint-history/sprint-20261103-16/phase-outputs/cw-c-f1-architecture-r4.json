@@ -1,0 +1,31 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [
+    "CI-01: _network_kind 在 os.path.realpath 抛 OSError/RuntimeError 时直接 return None，导致后续不判 network，网络盘被当作本地盘放行写入，违反“共享卷/网络盘 fail-closed 阻断”的固定约束；应改为返回 'unknown' 以触发 VOLUME_DISABLED_MESSAGE 阻断（定位：runner.py::_network_kind）。",
+    "CI-02: _read_domestic_all 中 `result.payload.get(...) if result.payload else None` 把 payload 为 None/空 dict 一律当作“无结论/无 isConfirm”，若适配层在响应体缺失时返回 ok=True 且 payload=None，则空判据被绕过、可能对已有结论的单据发起写入；需确认 payload 缺失是否应归 read_shape_invalid（AC-13），当前实现无此分支（定位：runner.py::_read_domestic_all 三处 payload 取值）。"
+  ],
+  "major_concerns": [
+    "MC-01: _write_failure_message 在 reason 非上述枚举、create_marker=False 且 status is None 时返回 NETWORK_MESSAGE，但按规格 connect 类 transport_error 应归 http_error 且不建标记；文案“无法连接研发云”与 reason=http_error 的审计语义不一致，且可能误导用户重跑（定位：runner.py::_write_failure_message 末尾 status is None 分支）。",
+    "MC-02: _audit_int 的 docstring 称“0/超范围照记”，但实现对 len(text.lstrip('0')) > 4300 的串返回 None，注释与行为矛盾；虽为审计清洗细节，但属单点事实源的可判假不一致（定位：runner.py::_audit_int）。",
+    "MC-03: _drive_kind 在 anchor 为空时返回 'unknown'，在 Windows 上对某些合法本地路径（如相对路径 resolve 后无盘符）会误判为 unknown 并阻断写入，需确认是否应仅对 UNC/网络盘阻断、其余放行（定位：runner.py::_drive_kind）。",
+    "MC-04: _read_international 读失败时返回 SKIP/INTER_UNAVAILABLE（exit 3），而 _read_domestic_all 读失败返回 FAIL（exit 1）；同一“读失败”在双源间终态不一致，需确认是否符合规格（国际不可用降级为 skip 是否会让用户误以为“已有结论”而放弃写入）（定位：runner.py::_read_international vs _read_domestic_all）。"
+  ],
+  "minor_concerns": [
+    "NC-01: _mask_payload_for_audit 直接 payload['path']/payload['sha256'] 取值，若 payload 缺键会抛 KeyError 而非走审计失败告警路径，建议用 .get 或显式校验（定位：runner.py::_mask_payload_for_audit）。",
+    "NC-02: _create_uncertain_marker 在 FileExistsError 时返回 (True, path) 视为成功，但未校验已存在标记的内容/归属，若为陈旧标记可能掩盖真实状态；建议在 hint 中已体现 ts，但成功语义可加注释（定位：runner.py::_create_uncertain_marker）。",
+    "NC-03: _truthy 对 'false'/'0'/'' 判假，但对 'no'/'off' 判真，与 _NEGATIVE_CONFIRM 集合口径不一致；DEVCLOUD_WRITEBACK_ALLOW 的取值语义应单点定义（定位：runner.py::_truthy）。",
+    "NC-04: render_message 中 WRITE 分支 audit 返回空串，而 FAIL/SKIP 返回 message；审计 16 键中 message 字段对成功写入为空是否符合 AC-10 需确认（定位：runner.py::render_message）。",
+    "NC-05: _read_failure_message 对 Reason.TOKEN_INVALID 直接返回 TOKEN_MESSAGE 而不带 source= 前缀，与其他分支格式不一致，可能影响审计可读性（定位：runner.py::_read_failure_message）。"
+  ],
+  "summary": "本半批（runner.py 导入→权限检查）整体结构清晰、单点事实源（render_message / _confirm_state / _audit_int）落实到位，AC-13 双源三角色空判据与 invalid 优先于 confirmed 的顺序处理正确，写失败文案在 create_marker 分支优先表达“结果未知”符合 AC-17 语义。但存在若干可判假缺陷：_read_domestic_all 对 payload 为 None 时静默当作空结论（与 AC-13 的 read_shape_invalid 口径可能不一致，需确认 payload 缺失是否应报 shape invalid）；_network_kind 在 realpath 抛错时返回 None 会把网络盘误判为可写（fail-open 与“网络盘 fail-closed”约束相悖）；_drive_kind 对 UNC 之外的映射盘（GetDriveTypeW=4 已覆盖，但 anchor 为空返回 unknown 会阻断合法本地盘，需确认）；_write_failure_message 中 status 为 None 且非 create_marker 时返回 NETWORK_MESSAGE，但 connect 类 transport_error 按规格应归 http_error 且不建标记，文案与 reason 可能不一致；_audit_int 对超 4300 位归 null 与“0/超范围照记”注释自相矛盾。建议修正后再批。",
+  "expert_id": "A",
+  "expert_role": "architecture",
+  "model_used": "whalecloud/s-deepseek-v4.1-flash",
+  "requested_model": "s-deepseek-v4.1-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 4,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

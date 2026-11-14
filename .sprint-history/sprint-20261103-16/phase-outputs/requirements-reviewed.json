@@ -1,0 +1,201 @@
+{
+  "sprint": "sprint-20261103-16",
+  "review_type": "R1 需求评审（Delphi，external 通道，三席独立模型）",
+  "mode": "requirements",
+  "source": "swagger.json 研发管理内部API文档 v1.0.0 + 用户 R1 裁定（Q1~Q8）",
+  "requirement_doc": ".sprint-state/phase-outputs/r1-requirements-input.md",
+  "requirement_doc_bytes": 42856,
+  "requirement_doc_sha256": "a49993244bcdb91ff6ce72d2a1685bc6b426d4f982b1afc3cd39748283273457",
+  "reviewed_at": "2026-11-04T09:18:01+08:00",
+  "experts": [
+    {
+      "role": "architecture",
+      "requested_model": "local-qwen3.8-flash",
+      "resolved_model": "Qwen3_8-flash-next",
+      "verdict": "APPROVED",
+      "confidence": 9,
+      "round": 65,
+      "channel": "external",
+      "critical_count": 0,
+      "major_count": 2,
+      "minor_count": 3,
+      "source": ".sprint-state/phase-outputs/r1-architecture-requirements-r65.json"
+    },
+    {
+      "role": "technical",
+      "requested_model": "local-deepseek-v4-flash",
+      "resolved_model": "DeepSeek-V4-Flash-0731",
+      "verdict": "APPROVED",
+      "confidence": 9,
+      "round": 72,
+      "channel": "external",
+      "critical_count": 0,
+      "major_count": 0,
+      "minor_count": 3,
+      "source": ".sprint-state/phase-outputs/r1-technical-requirements-r72.json"
+    },
+    {
+      "role": "feasibility",
+      "requested_model": "local-qwen3.8-27b",
+      "resolved_model": "qwen3.8-flash",
+      "verdict": "REQUEST_CHANGES",
+      "confidence": 7,
+      "round": 74,
+      "channel": "external",
+      "critical_count": 0,
+      "major_count": 6,
+      "minor_count": 6,
+      "source": ".sprint-state/phase-outputs/r1-feasibility-requirements-r74.json"
+    }
+  ],
+  "consensus": {
+    "approved": 2,
+    "total": 3,
+    "ratio": 0.667,
+    "threshold": 0.9,
+    "result": "BLOCKED",
+    "gate_rule": "三席必须各自 APPROVED；任一 REQUEST_CHANGES 即不可通过"
+  },
+  "gate_history": {
+    "note": "同一 canon 的一轮集中修复后重跑；R1 累计轮次仍远超 skill 的 5 轮上限（max_review_rounds=5）。本轮 feasibility 从 4 critical 降为 0 critical。",
+    "rounds": [
+      {
+        "round": 62,
+        "architecture": "APPROVED",
+        "technical": "REQUEST_CHANGES",
+        "feasibility": "REQUEST_CHANGES"
+      },
+      {
+        "round": 63,
+        "architecture": "APPROVED",
+        "technical": "N/A",
+        "feasibility": "N/A"
+      },
+      {
+        "round": 64,
+        "architecture": "APPROVED",
+        "technical": "N/A",
+        "feasibility": "N/A"
+      },
+      {
+        "round": 65,
+        "architecture": "APPROVED",
+        "technical": "N/A",
+        "feasibility": "N/A"
+      },
+      {
+        "round": 70,
+        "architecture": "N/A",
+        "technical": "APPROVED",
+        "feasibility": "N/A"
+      },
+      {
+        "round": 71,
+        "architecture": "N/A",
+        "technical": "REQUEST_CHANGES",
+        "feasibility": "N/A"
+      },
+      {
+        "round": 72,
+        "architecture": "N/A",
+        "technical": "APPROVED",
+        "feasibility": "N/A"
+      },
+      {
+        "round": 73,
+        "architecture": "N/A",
+        "technical": "N/A",
+        "feasibility": "REQUEST_CHANGES"
+      },
+      {
+        "round": 74,
+        "architecture": "N/A",
+        "technical": "N/A",
+        "feasibility": "REQUEST_CHANGES"
+      }
+    ]
+  },
+  "resolved_decisions": {
+    "Q1": "两份都看，任一有内容即跳过：国内 adAnalysis 三次读完后判定，全部成功且全空才读国际一次",
+    "Q2": "固定写 dev（研发页签）",
+    "Q3": "命令行显式传 --user-id，缺失即 fail-closed",
+    "Q6": "独立子命令 fault-review publish <单号>，默认 dry-run，--apply 才真写",
+    "Q5": "结论首行固定 AI 生成声明",
+    "Q4": "纯文本、8000 码点上限、截断标记 + 审计 truncated=true",
+    "Q7": "publish 失败不影响分析产物落盘",
+    "Q8": "isConfirm 已确认即使结论为空也拒写"
+  },
+  "notable_resolved_in_review": [
+    "R6 第 4 行拆为两行：业务码非成功/超时连接 ⇒ http_error；data 缺失/非对象、taskAnalysis/conclusion/isConfirm 形状异常 ⇒ read_shape_invalid（技术席 critical 关闭）",
+    "AC-4 区分 artifact_missing（产物不存在）与 empty_conclusion（内容为空，R5 规则 5）",
+    "AC-13 拆开 isConfirm 运行时类型判定与其余 DTO 字段签核（签核属流程门禁）",
+    "AC-17 增加唯一标记决策表：超时复读「仍为空/读失败」、写 3xx、非 200 的 2xx、HTTP 200 无成功码 ⇒ 建；已有结论/write_rejected/write_auth_failed/写 403/404/5xx/成功 ⇒ 不建",
+    "AC-17 dry-run 仅在标记内容可解析（合法 JSON 且 ts 为字符串）时附带 ts；否则只提示路径",
+    "AC-22 定位正文来源改为同产物 dry-run 预览或本地重建（写成功 stdout 无正文）",
+    "AC-10 ① 明确 201 滑窗 = 起点 0..200 覆盖 ④ 输出面；1MB 用例 = 服务端 message 前 1MB UTF-8；结论取实际发送正文",
+    "AC-16 内容非法补充 lock_id 非 32 位小写 hex",
+    "AC-20 缓存哈希输入 = load_analysis 返回值原样（非 dict ⇒ artifact_invalid；仅 JSON 可序列化类型；BOM/空白/键序无关）",
+    "审计落盘异常矩阵：组装/脱敏/序列化异常 ⇒ 0 行；os.open/os.write/关 fd 异常 ⇒ 0 行或半行；已写完整一行 ⇒ 成功；均不改终态与退出码",
+    "网络盘表述收敛：CLI 仅对可检出的 UNC 前缀/Windows 网络卷 fail-closed；POSIX 网络挂载不可检出，不声称 CLI 自检，由 AC-23 部署阻断"
+  ],
+  "blocking_findings": {
+    "feasibility_majors": [
+      "FC-01: AC-22 回滚依赖无删除端点下的人工页面删除；写成功后本地产物丢失/缓存过期/页面无法核对时缺少自动退路。",
+      "FC-02: AC-10 审计取值、终态优先级、异常兜底、脱敏五步与 stdout/审计差异规则密集，需要 golden 样例矩阵/决策表降低验收歧义。",
+      "FC-03: 锁目录网络路径检测在 POSIX/NFS/绑定挂载不可靠；跨机并发依赖部署签字与人工阻断，代码防护无法消除多实例误写风险。",
+      "FC-04: 写请求 3xx 被定义为结果未知并建标记，但未明确 APIClient 是否禁用重定向；若默认 follow redirect，3xx 不可观测，AC-17/R7 的「结果未知」判定不可验收。",
+      "FC-05: 契约冻结依赖真实令牌 dry-run、授权测试单 apply、页面可见与报文回归；服务端未声明字段/长度仍可能漂移。",
+      "FC-06: 若干逐字口径仍有歧义：skip 审计取「跳过：」后全文与锁审计只存 holder、国际/国内 source 是否带角色、未确认标记 ts 附带位置、AC-10 ≤0/超范围照记与示例 -1 为 null 的表述。"
+    ],
+    "disposition": {
+      "FC-01": "显式接受（AC-22/AC-23）：服务端无删除端点，回滚只能人工页面删除；定位依据已补正文来源。属流程风险，不是 CLI 缺陷。",
+      "FC-02": "BUILD/VERIFY 计划项：AC-10 已给出规则与 golden 锚点，specification 的 test_plan 将提供样例矩阵；不改验收断言。",
+      "FC-03": "显式接受（AC-23）：CLI 不声称可检出 POSIX 网络挂载；多副本/NFS 由部署门禁阻断。无法在不误判本地盘的前提下自动判定。",
+      "FC-04": "真实缺口，但属实现契约：publish 的 HTTP 客户端应显式 follow_redirects=False 才能观测 3xx。可作为 BUILD 契约测试锁定，或被用户接受为残余（默认 httpx 不跟随重定向时无影响）。",
+      "FC-05": "显式接受：契约冻结是流程门禁（三项签核），不属 CLI 断言；任一未过只交付 dry-run、不进 SHIP。",
+      "FC-06": "多数已在 canon 定义（source 不带角色后缀；skip 取「跳过：」后全文；ts 仅可解析时附带；-1 不匹配 ^[0-9]+$ 故为 null，0/00 记 0）。剩余措辞可在 specification 中固化，不改变行为。"
+    }
+  },
+  "residual_majors_accepted": [
+    "MA-01（架构）: 写超时后单次立即复读可能被极长异步落库延迟误判为「仍为空」；当前选择不重试并建不确定标记，人工核对成本显式接受。",
+    "MA-02（架构）: 网络路径检测在 Linux NFS/CIFS 与容器环境不可靠；依赖部署签字与 AC-23 显式接受。",
+    "MI-01（架构）: 脱敏五步需 VERIFY 阶段专门单测集覆盖边界。",
+    "MI-02（架构）: 文件被误删后可能静默回退缓存并写入陈旧结论；AC-20 已规定损坏不回退，误删属运维风险。",
+    "MI-03（架构）: 成功码集合 {0,200,0000,00000,9999} 较宽，需确认各端点语义一致。",
+    "MC-01（技术）: AC-10 审计清洗与 AC-18 单号清洗重复定义；两处用途不同（审计字段 vs 请求参数），保持独立。",
+    "MC-02（技术）: 写前权限复查复用第 6 步判定（R4 已写明「同第 6 步 AC-7 判定」），实现按重新执行处理。",
+    "MC-03（技术）: 标记场景在审计中的区分依赖 step/message（AC-10 已定义），无需新增字段。",
+    "FC-07: AC-22 正文不足 60 码点时按实际长度取前 60（不足即全文）。",
+    "FC-08: dry-run 提示仅枚举「已开启/未开启」，精确等于 1；缺失/空串/大小写/空格均判未开启。",
+    "FC-09: 审计落盘失败仅 stderr 警告是显式接受；运维可观察性由 SOP 补足。",
+    "FC-10: 未预期异常只记类名是安全取舍；本地调试可加日志但不进审计。",
+    "FC-11: 调用次数断言层 = mock APIClient 方法，内部 HTTP 重试不计入；总耗时预算属 VERIFY 计划。",
+    "FC-12: 时钟注入属 BUILD/VERIFY 计划，不改变 CLI 验收面。"
+  ],
+  "recommendation": "按 skill 失败处理登记 BLOCK：三席未全票（2/3，67% < 90%），feasibility 仍 REQUEST_CHANGES，但 0 critical，6 条 major 中 4 条为已显式接受的流程/部署风险、1 条为 BUILD 计划项、1 条（FC-04 重定向）为实现契约细节。请用户在「覆盖门禁继续 / 缩减为 dry-run-only（M1） / 停止」之间裁决；不得以任一单席 APPROVED 冒充全局通过。",
+  "requirement_doc_bytes_lf": 42415,
+  "prompt_budget_lf_ceiling": 42526,
+  "next_decision_point": {
+    "options": [
+      "覆盖放行：记录 FC-01~06 处置后进入 R2 设计评审与 specification；FC-04 以 follow_redirects=False 契约测试在 BUILD 锁定",
+      "缩减为 dry-run-only（M1）：只实现第 1~7 步，不交付 --apply 写路径，待后续单独评审",
+      "停止：保留当前设计材料，不进入 BUILD"
+    ],
+    "requires_user_authorization": true
+  },
+  "gate_override": {
+    "authorized_by": "user",
+    "authorization": "覆盖放行并继续（推荐）",
+    "authorized_at": "2026-11-04T09:22:00+08:00",
+    "decision_record": ".sprint-state/decisions.md#Decision DR-012",
+    "residual_handling": {
+      "FC-01": "显式接受：无删除端点，回滚人工页面删除（AC-22/AC-23）",
+      "FC-02": "BUILD/VERIFY：specification test_plan 提供审计/脱敏 golden 样例矩阵",
+      "FC-03": "显式接受：POSIX/NFS 不可检出，部署门禁阻断（AC-23）",
+      "FC-04": "BUILD 锁定：publish HTTP 客户端显式 follow_redirects=False，3xx 可观测",
+      "FC-05": "显式接受：契约冻结为流程门禁，未过只交付 dry-run",
+      "FC-06": "specification 固化逐字口径，不改变行为"
+    },
+    "write_discipline_unchanged": "自动化测试全 mock；真实写入仅指定测试单 + 显式授权后人工 --apply"
+  }
+}

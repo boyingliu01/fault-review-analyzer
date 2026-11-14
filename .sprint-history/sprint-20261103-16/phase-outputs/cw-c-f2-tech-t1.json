@@ -1,0 +1,27 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 6,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: _handle_write（src/publish/runner.py）中仅 outcome.reason == Reason.WRITE_TIMEOUT.value 时进入 _handle_write_timeout 的复读闸门；transport_error 'other' 按口径同为'结果未知'且应遵循 AC-17（复读仍空或读失败才建标记），但本片段中 'other' 走 _create_marker_or_keep 直接建标记（若 outcome.create_marker=True），未做复读验证；若适配层对 'other' 置 create_marker=False 则结果未知时完全不建标记。请核实批次 B 适配层语义并在 runner 侧统一走复读决策表，或说明 'other' 免复读的规格依据。",
+    "MC-02: _handle_write_timeout 中复读返回 isConfirm 状态非法（state=='invalid'）或 conclusion 非字符串非 null 时，返回 Reason.READ_FAILED 并建标记；而已批准口径 AC-13 规定该形态应记 read_shape_invalid。若审计 reason 单点事实源要求全路径一致，此处 reason 取值与 AC-13 相悖，请确认 timeout 复读路径是否有独立豁免口径，否则应改为 read_shape_invalid。"
+  ],
+  "minor_concerns": [
+    "MN-01: _handle_write_timeout 中'读失败'与'shape 非法'两个分支的 _make(...) 调用完全重复（message/status/code/exit 均相同），建议合并为一个失败返回辅助函数，避免后续改动漏改其一（单点事实源/DRY）。",
+    "MN-02: _handle_write_timeout 中 reread.ok 为 True 但 reread.payload 为 None 时被 `payload = reread.payload or {}` 静默当作'仍为空'处理并创建 .uncertain 标记；'读取成功但响应体缺失'与'确认为空'语义不同，是否应归入 READ_FAILED 路径建议与规格核对。",
+    "MN-03: _lock_skip 以 state.holder.count(',') == 2 作为'可读 lock_id'的启发式判定，格式脆弱：若未来 lock_id 编码调整（如增加字段或转义逗号）会误判为 unreadable；建议在 TaskLock 层提供结构化的 holder 解析结果而非在编排层数字符。",
+    "MN-04: _handle_write_timeout 复读固定调用 cloud.read_domestic(...)，若部署为国际站（inter-analysis 三角色判空），写入超时后复读的是国内端点，空判据来源与探测阶段可能不一致；若 cloud 封装内部已按站点路由请忽略，否则需确认国际路径的复读目标正确。",
+    "MN-05: _create_marker_or_keep 在建标记失败时仅 ctx.stderr.append(MARKER_FAILED_WARNING) 并 lock.keep()，返回的 PublishResult（由调用方构造）中未体现'标记创建失败、锁已持久保留'这一状态，审计侧无法区分'标记已建'与'标记失败锁保留'两种结局，建议在审计 message 或 reason 附加维度中体现（不新增键的前提下用 message 表达）。",
+    "MN-06: _handle_write 中 outcome.reason 与 Reason.WRITE_TIMEOUT.value 以裸字符串比较而非枚举相等比较，若适配层以字符串透传 reason，类型安全弱；建议统一以 Reason 枚举比较或提供 outcome.is_timeout 属性。"
+  ],
+  "summary": "本片段（runner.py 下半：未确认标记/锁/写入/编排前段）整体结构清晰，依赖注入（clock/cloud）良好、可测试性强；写超时后复读、marker 失败保锁、锁被持有返回 3/lock_held 不自删等核心口径与 AC-17/REQ-5 相符。但发现一处需要澄清/修正的主要疑点：_handle_write 仅对 reason==WRITE_TIMEOUT 走 _handle_write_timeout 的'复读仍空才建标记'闸门，而 spec 口径明确 timeout/other 均为'结果未知'且需按 AC-17 复读决策表处理——'other' 路径直接依赖 cloud 适配层的 outcome.create_marker 标志创建标记，跳过了复读验证，存在与 AC-17 决策表不符的风险（若适配层对 other 置 create_marker=True 则未复读就建标记；若置 False 则结果未知时永远不建标记，两种情况均偏离口径）。另有 timeout 复读中 shape 非法分支返回 READ_FAILED 而非 AC-13 规定的 read_shape_invalid 的一致性问题。因仅见文件一半且 cloud 适配层属批次 B，MC-01 需跨片核实后判定。未发现 critical 级问题。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5-3-flash-260828",
+  "channel": "external",
+  "round": 2,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

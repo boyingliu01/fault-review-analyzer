@@ -1,0 +1,27 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: orchestrate() 在 try 块之前构造 _Context 时调用 _audit_int(task_arg)/_audit_int(user_id_arg)，其内部 int(text) 对超长纯数字串（Python 3.11+ 默认 4300 位上限）会抛 ValueError，异常逃出 try 之外的构造语句，导致整个 orchestrate 未捕获、不返回 PublishResult 且不落审计，违反“未捕获异常 ⇒ 1/http_error 且仍审计”的硬约束（把构造移入 try 或先做长度/异常保护）。",
+    "MC-02: _write_failure_message() 在 status is None 时提前 return NETWORK_MESSAGE，位于 result.create_marker 判断之前；对于 other 传输错误（create_marker=True、http_status=None）会：已创建 .uncertain 标记阻断再次 apply，却输出“无法连接研发云，请检查网络后重跑”的误导文案，且 _handle_write 用 _coerce_reason 把未知 reason 归为 http_error，使审计 reason 显示为可重试的 http_error，而非“结果未知”，与 AC-10/AC-17 口径冲突（该路径应由 create_marker 优先表达结果未知）。",
+    "MC-03: _pipeline() 中 cloud is None 时仅对 DEVCLOUD_ACCESS_TOKEN 做存在性/非空校验，随后 _build_cloud() 却用 config.api.api_key 建客户端；若 ConfigManager 未把该环境变量映射为 api_key，则“被校验的令牌”与“实际用于 verify_token/写入的令牌”不是同一来源，可能校验通过却用另一令牌写入或反之，请确认二者同源或显式传入已验证的 token。"
+  ],
+  "minor_concerns": [
+    "MC-04: 标记存在性仅在 step 1.5（apply 预检，锁外）检查一次，_run_apply 取锁后未再次 lstat .uncertain；在单机上存在“检查通过→另一进程建标记并释放锁→本进程取锁写入”的 check-then-lock 竞态窗口，虽有锁内重跑 4~5 的最终一致性缓解（AC-23 残余风险），但在锁内补一次标记复核可闭合该同机竞态。",
+    "MC-05: _run_apply finally 中当 lock.release() 返回 False 且 result.action 为 FAIL 且 wrote 为 False 时，会用 LOCK_ERROR/LOCK_RELEASE_FAILED_MESSAGE 覆盖原有语义（如权限拒绝、读失败），丢失真实终态原因；建议保留原 FAIL 仅追加 stderr 警告。",
+    "MC-06: 当 _create_marker_or_keep 因标记写失败而调用 lock.keep() 后，finally 里 lock.release() 据 TaskLock 语义可能返回 False，从而追加“锁释放失败，请人工删除锁文件”警告；但此锁是被有意保留以实现持久阻断，该警告文案会误导用户删除本应保留的锁，请按 keep 状态区分文案。",
+    "MC-07: _finalize() 用 `except Exception: pass` 包裹 render_message()，渲染异常被静默吞掉，可能导致 stdout_lines/audit_message 缺失而审计仍以旧值落盘；建议至少记录到 stderr 或在审计中体现渲染失败。",
+    "MC-08: _read_domestic_all()/_check_permission() 直接用 Reason(result.reason) 构造（非法值会抛 ValueError 被上层归 http_error 并丢原因），与 _coerce_reason 的统一兜底不一致；建议统一使用 _coerce_reason 以保持 reason 归一化的单点事实源。"
+  ],
+  "summary": "runner.py 的分支覆盖、锁顺序（先建 .uncertain 再释放锁）、dry-run/apply 分流与审计单点落盘整体符合已批准口径，状态机与优先级（读失败 > 已确认 > 已有结论）基本正确。但发现两处可判假缺陷：(1) orchestrate 在 try 之外的 _Context 构造里调用 _audit_int，对超长十进制串在 Python 3.11+ 会因 int() 的 4300 位限制抛 ValueError，未捕获异常将逃出 orchestrate，既不返回 PublishResult 也不落审计，直接违反“未捕获异常 ⇒ 1/http_error 且仍审计”；(2) _write_failure_message 在 status 为 None 时提前返回 NETWORK_MESSAGE，覆盖了 create_marker=True 的“结果未知”语义，导致 other 传输错误虽已建阻断标记，却给出“检查网络后重跑”的误导文案，且审计 reason 被 _coerce_reason 归为 http_error，与 AC-10/AC-17 的“结果未知由 reason + http_status 表达”不一致。另有令牌来源一致性与锁内未复核标记等需确认项。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/local-deepseek-v4-flash",
+  "requested_model": "local-deepseek-v4-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 2,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

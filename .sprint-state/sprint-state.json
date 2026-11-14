@@ -3,7 +3,7 @@
   "evidence_schema_version": 2,
   "id": "sprint-20261103-16",
   "task_description": "将单个故障复盘的分析结论回写研发云（仅当研发云侧复盘结论为空时），作为人工复盘参考依据",
-  "phase": 5,
+  "phase": 6,
   "status": "in_progress",
   "started_at": "2026-11-03T06:55:34.709Z",
   "phase_history": [
@@ -46,6 +46,12 @@
       "started_at": "2026-11-12T16:32:10.567Z",
       "completed_at": "2026-11-12T16:35:32.328Z",
       "duration_seconds": 202
+    },
+    {
+      "phase": 6,
+      "phase_name": "CLOSE",
+      "status": "in_progress",
+      "started_at": "2026-11-14T14:14:15.780Z"
     }
   ],
   "isolation": {
@@ -83,7 +89,7 @@
     "gate_mw_residual": "no walkthrough evidence file; master push hits main_branch_push skip (user adjudicated)",
     "check_all": "10 passed / 7 skipped but EMPTY change face (Files checked: 0; archlint 0 of 31242) - not quality evidence",
     "browser": "N/A - CLI/backend only, no UI change",
-    "real_cloud_write": "none - all HTTP mocked, dry-run default",
+    "real_cloud_write": "none - 0 writes, DEVCLOUD_WRITEBACK_ALLOW unset",
     "skip_evidence_used": "no",
     "commits": [
       "afb808d",
@@ -91,10 +97,10 @@
       "fe49a29",
       "233cb62"
     ],
-    "branch_decision": "DR-018 local merge to master",
-    "master_head": "233cb62",
-    "pushed": false,
-    "version_gate": "pyproject 0.11.2 single source; test_version_consistency 6 passed",
+    "branch_decision": "DR-018 local merge; DR-021 merge origin/master; DR-022 authorized isolation.merged",
+    "master_head": "e9b24c2",
+    "pushed": true,
+    "version_gate": "test_version_consistency 6 passed after editable metadata refresh; dist 0.12.0 == src.__version__ 0.12.0",
     "full_suite": "3354 passed / 21 skipped @ 92.74%",
     "gate8": "PASS staged 305KB no leaks",
     "gate11": "PASS with visible stale verdict 2026-10-12 (#807 half unfixed)",
@@ -103,9 +109,34 @@
       "xp-gate#807"
     ],
     "pending_manual": [
-      "push origin master needs explicit confirmation",
-      "Phase 6 USER ACCEPTANCE"
-    ]
+      "Phase 6 USER ACCEPTANCE (dry-run recipe in migration-handoff.md §2)",
+      "real --apply on a designated test ticket with explicit authorization",
+      "file upstream pre-push:1005 local: defect (A-3)",
+      "delivery package re-baseline (A-8)"
+    ],
+    "close_archive": ".sprint-history/sprint-20261103-16 (151 tracked records + ARCHIVE-NOTES = 152 files; excluded: mapping table 2, untracked regenerable review inputs, verify_batch.py)",
+    "close_records": [
+      "emergent-issues.md",
+      "phase-outputs/retro.md",
+      "phase-outputs/phase-6-summary.md",
+      "phase-outputs/migration-handoff.md",
+      "phase-outputs/sprint-summary.md",
+      "phase-outputs/release-notes-v0.12.0.md",
+      ".sprint-history/learnings.md"
+    ],
+    "rework_metrics_source": "git judges (CLI --rework-check only counts closed sprints)",
+    "merge_base_sha": "df12e79c1366d7f79c1bb1c253c9644068b824ba",
+    "total_sprint_commits": 4,
+    "fix_commits": 1,
+    "rework_rate_self_computed": "25% (gate tooling fix afb808d, zero feature rework)",
+    "sprint_audit": "PASS_WITH_WARNINGS 0 warning 0 error, Phase Coverage 5/6",
+    "cleanup": "single worktree: no dir removal; git branch -d sprint/2026-11-03-01 (was 233cb62, ancestry rc=0); never pushed so no remote delete; no sprint.lock",
+    "release_authorized": "v0.12.0 (DR-023); pyproject 0.11.2 -> 0.12.0; CHANGELOG Unreleased -> [0.12.0] 2026-11-14; tag+gh release after this commit; internal-open-source delivery branch NOT touched",
+    "ship_close_gate_item1": "form FAIL (no PR, structurally impossible under DR-018) / substance PASS via 3 git judges; DR-012-style documented override",
+    "phase6_status_reason": "UAT must be manual; marking completed would fake acceptance",
+    "archive_exclusion_3": "verify_batch.py excluded: archived copy enters the global hook per-changed-.py mypy face (#58) and reports a pre-existing no-any-return; cmp proves byte-identical to the tracked original; mypy exclude NOT widened (A-10)",
+    "release_regression": "1 failed / 3356 passed / 18 skipped @ 92.72% in 401.78s; only red = test_gate_alignment_cli 300s subprocess TimeoutExpired under 16 workers; isolated -n0 13.59s -> skipped; direct CLI x2 4s rc=1 => load-induced budget timeout, not a functional defect (A-11); no assertion/skip/PATH tampering",
+    "emergent_a_class": "11 items: 0 Critical / 4 Major / 7 Minor"
   },
   "metrics": {}
 }

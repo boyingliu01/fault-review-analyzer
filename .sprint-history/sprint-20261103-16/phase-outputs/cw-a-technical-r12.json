@@ -1,0 +1,26 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 6,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-M1: src/publish/audit.py 的 _SOURCE_ENDPOINT 仅允许 `adAnalysis.(dev|test|mgr)`、`inter-analysis(.(dev|test|mgr))?`、`task-analysis(-priv)?`；但材料背景称国际 inter-analysis 的 source 用 role 小写（apiDev/Test/MgrTaskAnalysis → apidev/test/mgrtaskanalysis）、国内 task-analysis 用 dev/test/mgr。若实际标注为 `source=inter-analysis.apidev；` 或 `source=task-analysis.dev；`，整段 ≥20 码点会被 _LONG_TOKEN 命中而 _SOURCE_TOKEN/_SOURCE_PREFIX 均不匹配，从而被替换成 `<redacted>`，破坏 R6 的逐字断言并过度脱敏；用一个单元测试断言 sanitize_message('source=inter-analysis.apidev；已有结论') 是否以 `source=inter-analysis.apidev；` 开头即可判假。",
+    "MC-M2: src/publish/template.py 的 clean_text 只把 Cc/Cf 换成空格，未处理 Cs（代理项）。artifact 经 json.loads 可解析出 `\\ud800` 这类孤立代理项，clean_text 会原样保留，render_conclusion 输出的正文含孤立代理项，后续结论 sha256（text.encode('utf-8')）或 httpx 的 JSON 编码（ensure_ascii=False→utf-8）会抛 UnicodeEncodeError；用 render_conclusion({'root_causes':[{'description':'\\ud800'}]}) 再对返回的 text 执行 encode('utf-8') 即可复现。"
+  ],
+  "minor_concerns": [
+    "MC-m1: src/publish/lock.py 的 release() 在锁文件已被外部删除时，path.read_bytes() 抛 FileNotFoundError 被 `except (OSError, ValueError): return False` 吞掉并返回 False（语义是“本进程持有的锁文件仍在”），与实际“文件已不存在”相反，可能让调用方误报未释放并给出错误退出码；先 acquire 成功、再手工删除锁文件、然后 release() 即可复现。",
+    "MC-m2: src/publish/audit.py 的 _EXEMPT_TOKENS 中 'CI'（2 字符）与 'GITHUB_ACTIONS'（14 字符）永远无法匹配 _LONG_TOKEN（要求 ≥20 码点），是死代码且误导读者，真正生效的只有 DEVCLOUD_ 正则与 _SOURCE_TOKEN；可断言不存在任何 ≥20 码点的 _LONG_TOKEN 命中值会等于这两个字符串。",
+    "MC-m3: src/api/client.py 的 request_raw 在 self.retry<=0 时 for 循环一次都不执行，直接返回构造的 RawResponse(None, None, True, 'other')，与真实传输失败不可区分（可能被误判为“结果未知”而走 .uncertain 分支）；把 retry 设为 0 调一次即可复现“未发出任何请求却报 other”，建议把 attempts 下限钳到 1。",
+    "MC-m4: src/publish/artifact.py 的 load_artifact 软链防护是 TOCTOU（is_symlink()→exists()→read_bytes() 之间路径可被替换成软链），本地单用户场景风险低但非不可判假的防护；且只检查末级文件名，未检查 output_root/review 等父目录是否软链。",
+    "MC-m5: src/publish/template.py 的 clean_text 对布尔/数值标量走 str()，会把非字符串的 cause_type/priority 等渲染成 'True'/'False' 等垃圾文本进入正文，而非按空处理；用一个 cause_type=False 的 root_causes 项即可断言渲染结果中是否出现 'False'。"
+  ],
+  "summary": "批次 A 整体设计稳健：结果类型敏感字段 repr=False、结论窗口逐码点延伸、Cf/C1 删除、request_raw 对非幂等方法强制单次、锁复用前重置与 _self_delete 语义、write_audit 吞 ValueError/编码异常、naive clock 兼容等均已到位，审计 16 键与枚举一致，O_EXCL 锁与文件/缓存来源区分清晰。仍有两处可判假的主要风险：一是 audit._SOURCE_ENDPOINT 与“国际 source 用 role 小写、国内 task-analysis 用 dev/test/mgr”的描述不一致，会过度脱敏 source 段（破坏 R6 逐字断言）；二是 template.clean_text 未处理孤立代理项（Cs），json.loads 产出的 \\ud800 会穿透到正文并在后续 UTF-8 编码处抛 UnicodeEncodeError。另有 release() 在锁文件已消失时误报未释放、审计豁免集死代码、self.retry<=0 时伪造 'other' 传输错误、软链 TOCTOU、布尔标量渲染成 'True/False' 等次要问题。建议补齐上述两点并补关键断言后再通过。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/local-deepseek-v4-flash",
+  "requested_model": "local-deepseek-v4-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 12,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

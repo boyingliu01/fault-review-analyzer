@@ -1,0 +1,31 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: `_strip_conclusion` 以 20 码点窗口在正文中逐起点匹配结论片段，若结论本身较短（<20 码点）或服务端回显被截断/改写，窗口可能匹配不到而让结论正文残留在审计 message 中；该路径仅在 action==FAIL 且 conclusion 非空时触发，但缺少对“剥离后仍含结论片段”的兜底检测或断言。",
+    "MC-02: `_SOURCE_PREFIX`/`_SOURCE_TOKEN` 白名单放行 `source=<端点>；` 前缀不参与 ②③①，若服务端文案恰好以该固定前缀开头但后续拼接了敏感内容（如 `source=inter-analysis.dev；<token>`），前缀被豁免后 body 仍会走 ③，风险可控；但白名单端点集合与 runner 实际取值（`inter-analysis.<role>`/`adAnalysis.<role>`）的耦合仅靠注释维系，缺少单测锁定两端一致性，未来端点改名会静默退化为整段 `<redacted>` 或误豁免。",
+    "MC-03: `sanitize_message` 先 `_single_line(message)[:_STRIP_WINDOW_CHARS]` 截 1000 再脱敏，若敏感长令牌跨越第 1000 码点边界被截断，截断后的残段可能短于 20 码点而逃过 `_LONG_TOKEN`；虽然最终还会截 200，但 1000→200 之间的窗口内存在边界绕过面，建议先脱敏后截断或对截断点做重叠窗口。",
+    "MC-04: `build_record` 对 `dry_run`/`write` 固定 message=null，但 `PublishResult.stdout_lines` 在 dry-run 下含结论正文预览；当前仅靠 `repr=False` 防泄露，若调用方（runner/CLI）在异常路径把 result 直接 `str()` 或日志化，仍可能带出正文——缺少对 stdout_lines 的显式脱敏或“仅终端输出”约束的运行时保证。",
+    "MC-05: `write_audit` 吞掉所有 OSError/ValueError 返回 False，但调用方是否据此改变终态未在本批可见；若上层把 False 当作可忽略，审计丢失将静默发生，与“审计 16 键必落盘”的预期存在可观测性缺口（需 runner 侧确认）。"
+  ],
+  "minor_concerns": [
+    "NC-01: `_EXEMPT_TOKENS` 仅含 `CI`/`GITHUB_ACTIONS` 与 `DEVCLOUD_[A-Z_]+`，豁免面窄且硬编码；若未来新增环境变量名形态（如 `FAULT_REVIEW_*`）需同步维护，建议集中为常量表并加注释说明豁免理由。",
+    "NC-02: `_protect_task_id` 仅对 `form.isdigit()` 的形态做替换，`task_id_raw` 若含前导零（如 `007`）会与规范值 `7` 同时进入 forms 集合，替换顺序按长度倒序，行为正确但缺少单测覆盖“raw 带前导零 + 正文同时出现两种形态”的组合。",
+    "NC-03: `clean_text` 对 `bool` 走 `str(value)` 得到 `True`/`False`，与 AC-13“布尔不得当已确认”在 template 层无冲突（isConfirm 判定在别处），但若未来模板复用 clean_text 处理布尔字段需注意语义。",
+    "NC-04: `render_conclusion` 截断按码点而非字素簇，`text[:MAX-len(suffix)]` 可能切断组合字符或 emoji ZWJ 序列，产生视觉乱码；对审计无影响，仅影响云端展示。",
+    "NC-05: `_conclusion_needles` 在 `redacted in (raw, _REDACTED)` 时只返回 `[raw]`，注释解释了退化形态跳过，但 `_REDACTED` 作为通用占位符仍可能被 `_strip_conclusion` 当作针匹配正文中无关的 `<redacted>`，建议对 needle 长度设下限或要求 needle 含非占位符字符。",
+    "NC-06: `build_record` 的 `ts` 用 `datetime.now(_BEIJING)`，`write_audit` 用 `record['ts'][:7]` 拼月分片；跨月边界（23:59:59.999 落盘）可能写入上一个月分片，属可接受但值得在文档注明。",
+    "NC-07: `_C1` 正则删除 U+0080-U+009F 除 NEL 外的字符，但未处理 U+2028/U+2029（行/段分隔符，类别 Zl/Zp），`\\.` 不匹配它们，`_single_line` 的 `\\s+` 在 Python 中匹配 Zl/Zp，行为正确但依赖 `\\s` 语义，建议注释点明。"
+  ],
+  "summary": "本半批三个文件（models/template/audit）实现与已裁定规格口径一致，脱敏执行序、16 键白名单、repr 泄露面收敛、Unicode 类别级 Cf/Cs/C1 处理、结论窗口逐码点延伸等关键点均有针对性实现与注释说明；未发现与 AC-10/AC-13/REQ-6/REQ-7 相悖的实现缺陷。剩余风险集中在 sanitize 的启发式性质（长令牌阈值、source 前缀白名单、结论剥离窗口）与 AC-23 明示残余，属既定取舍而非本批回归。",
+  "expert_id": "A",
+  "expert_role": "architecture",
+  "model_used": "whalecloud/s-deepseek-v4.1-flash",
+  "requested_model": "s-deepseek-v4.1-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 14,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

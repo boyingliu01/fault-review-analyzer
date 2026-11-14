@@ -1,0 +1,27 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: src/api/client.py 的 RawResponse.body_json 未加 repr=False（同批 ReadResult.payload、RenderedConclusion.text、WriteResult.detail 均已加），云端原始响应体（含三份结论原文，可能含令牌）会进入默认 repr，任何 logger.debug(repr(resp))、pytest 断言失败输出或异常包装都会带出正文，泄露面与已被封堵的三处同源，建议改为 field(repr=False) 并补一条 repr 断言单测。"
+  ],
+  "minor_concerns": [
+    "MC-02: src/publish/lock.py::TaskLock._inspect 用 self._clock() - moment 计算 age，而 moment 由 datetime.fromisoformat(\"...+08:00\") 得到必为 aware；acquire 已对写盘时间 astimezone(_BEIJING) 归一但 _inspect 未归一，TaskLock(root, clock=lambda: datetime(2024,1,1)) 且锁文件已存在时会抛 TypeError: can't subtract offset-naive and offset-aware datetimes（而非返回 LockState error），把\"锁被占用\"变成未捕获异常。",
+    "MC-03: src/publish/lock.py::TaskLock.release 在锁文件已被外部删除时 path.read_bytes() 抛 FileNotFoundError 导致返回 False，与 docstring \"返回 False = 本进程持有的锁文件仍在\" 矛盾，会让调用方对已不存在的锁告警或判错，建议把 FileNotFoundError 视为已释放。",
+    "MC-04: src/publish/audit.py 的 AUDIT_FIELDS 与 build_record 内手写的 16 键字典是两份事实源且互不校验，任一侧增删字段不会报错（只会让下游解析或测试断言悄悄错位），建议以 AUDIT_FIELDS 构建或在 build_record 内断言 set(record) == set(AUDIT_FIELDS)。",
+    "MC-05: src/publish/audit.py 的 _EXEMPT_TOKENS = {\"CI\", \"GITHUB_ACTIONS\"} 是死豁免——_keep_token 只对 _LONG_TOKEN（≥20 码点）的匹配调用，而两者长度为 2/14，永远命中不到，建议删除或注释说明保留意图，避免后人误以为短令牌受保护。",
+    "MC-06: src/publish/artifact.py::normalize_task_no 与 src/publish/lock.py::TaskLock.acquire 里的 str(int(task_no)) 对非数字输入抛 ValueError（非 PublishError），整条链路依赖 CLI 前置校验才不被穿透，一旦库调用或后续子命令复用就走未捕获异常路径，建议在 normalize_task_no 内改抛 ArtifactInvalidError 级别的异常。",
+    "MC-07: src/api/client.py::APIClient.request_raw 的 docstring 声明\"传输层异常不外抛\"，但 _prepare_request() 除 CircuitBreakerError 外的异常仍会外抛（材料 MC-B 已按 REQ-7 接受），措辞与实现不一致，易让后续调用方省略 try，建议改为\"除准备期异常外\"。",
+    "MC-08: 从 diff 看不到 _request 拿到响应后是否有熔断器成功/失败计数与指标上报，request_raw 全程未调用同类后置钩子；若 _request 中存在此类调用，publish 流量将不参与熔断状态更新（失败不计数、成功不重置），与注释\"三道闸与 _request 同源\"不符，需确认后在同源处补齐或注明有意为之。"
+  ],
+  "summary": "批次 A 五个模块与 APIClient.request_raw 增量的主体实现正确：模板截断按码点、首行固定、空结论走 EmptyConclusionError；artifact 只在文件不存在时回退缓存且两种来源哈希口径分列审计；audit 的 ⓪②③①④⑤ 执行序、source 端点白名单、task_id 独立 token 保护与 200 码点截断自洽；lock 用 O_CREAT|O_EXCL + lock_id 归属令牌 + fstat/stat inode 比对自删，fail-closed 语义符合 REQ-5；request_raw 写请求单发、读请求复用指数退避、分块读上限 8MiB 且传输异常转 RawResponse，边界（超限/非 JSON/字面 null/非对象/ConnectTimeout 顺序）处理到位。未发现阻断合入的正确性缺陷，剩余问题集中在与已被封堵的同类泄露面保持一致（RawResponse 默认 repr 未屏蔽）、注入 clock 未归一导致的未捕获 TypeError、release() 对文件已消失的语义与 docstring 不一致，以及审计字段表与 build_record 双份事实源。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/local-deepseek-v4-flash",
+  "requested_model": "local-deepseek-v4-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 8,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

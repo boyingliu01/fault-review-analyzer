@@ -1,0 +1,35 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: 本次 diff 只改了 src/cli/review_entry.py，但 main() 的 docstring 声称 console script 已走归一化路径；若 pyproject 的 [project.scripts] 仍指向 src.cli.review_entry:app（旧注释正是这么写的），则 app 因新增 publish 变成命令组后 `fault-review 123` 会被 Click 判为未知命令，D1 向后兼容直接回归——请给出 pyproject 的 diff，并在 test_cli_compat 里断言入口点解析到 main 且 `main([\"123\"])` 走 review 路径。",
+    "MC-02: 空判据（read_domestic/read_international/check_permission）与 write_conclusion 之间是纯客户端 TOCTOU：写入请求体只有 taskId/analysisRole/conclusion + userId，没有『仅当为空才写』的服务端前置条件或乐观并发字段，人类在 read 与 write 之间提交的结论会被覆盖，与『人类结论永不被覆盖』的硬约束存在窗口——请确认写入端点是否支持条件写入（如版本号/ifEmpty 参数），并在 audit 或测试里点名『并发人类写入』场景的处置。",
+    "MC-03: publish 命令同时接受 --apply 与 --dry-run，CLI 层不拒绝这一矛盾组合，优先级完全交给未在本批出现的 orchestrate；若 runner 以 apply 优先，用户本想预览却触发真实写入——请在 CLI 或 runner 明确『--dry-run 压过 --apply / 两者同时出现即报错』并补一条单测。",
+    "MC-04: scripts/check_publish_lock_root.py 里 DEFAULT_LOCK_DIR = \"output/publish-locks\" 是独立字面量，没有从批次 A 的锁模块（src.publish.lock/config）导入；一旦 runner 的锁根改名或改默认值，自检脚本会检查另一个目录并仍打印 OK，fail-closed 保证静默失效——请改为引用单一事实源并补一条『runner 实际锁路径 == 脚本检查路径』的断言。",
+    "MC-05: verify_token 把 APIConnectionError 归为 Reason.TOKEN_INVALID（仅靠 network=True 区分），若消费方直接展示 reason，网络故障会被报成『令牌无效』并引导用户重新登录；请点名一条测试证明 runner 在 network=True 时输出网络类文案而不是 token_invalid，或改用独立 reason。"
+  ],
+  "minor_concerns": [
+    "MC-06: cloud.py 从 src.api.client 导入下划线私有的 _ENVELOPE_SUCCESS_CODES，跨模块使用私有名会在 client 侧重构时静默破坏业务码判据，建议提升为公开常量。",
+    "MC-07: read_domestic 要求 isConfirm 必须是 str，若接口实际返回布尔 true/false 会整条读被打成 READ_SHAPE_INVALID 并以『形状非法』阻断写入，而不是给出『已确认』的可读结论；请确认契约或显式接受 bool。",
+    "MC-08: _map_write 中 `if 200 <= status < 300 or 300 <= status < 400:` 等价于 `200 <= status < 400`，冗余子条件会让读者误以为 3xx 与 2xx 走了不同分支，建议化简。",
+    "MC-09: _map_write 把 transport_error == \"other\" 也判为 uncertain=True，这包括 TLS 握手失败等零字节发出的情形，会留下 .uncertain 标记并长期持锁，需要人工清理；请对照批次 A 的 transport_error 取值表确认 \"other\" 是否可能发生在请求发出之前。",
+    "MC-10: read_international 直接把 task_no 拼进 URL 路径（f\"{code_api_prefix}/{task_no}/inter-analysis\"）不做任何转义，安全性完全依赖上游的数字校验；建议在方法内校验或 quote，并补一条含 '/'、'..' 的入参用例。",
+    "MC-11: _normalize_argv 与 _typo_hint 只看 argv[0] 且对以 '-' 开头的首参直接放行，`fault-review --apply 123` 会被归一化成 `review --apply 123` 并报『No such option: --apply』，不会提示用户其实想用 publish；建议对 publish 专属选项（--apply/--user-id）给出定向提示。",
+    "MC-12: _GROUP_OPTIONS 收录了 --install-completion/--show-completion，但 app 构造时 add_completion=False，这两个选项根本不存在，命中时会被透传并报未知选项，属于死条目，容易让维护者误判补全能力。",
+    "MC-13: check_publish_lock_root.check() 在校验失败（st_dev 不同或后续判失败）时已经把 lock_root mkdir 出来，检查动作带持久副作用；另外 --lock-root 传相对路径时是按 CWD 解析而不是相对 REPO_ROOT，建议对齐并在文档里写明。",
+    "MC-14: KNOWN_COMMANDS 是手写 frozenset，与 app 注册命令是两处事实源；请点名 test_cli_compat 里具体哪条用例断言它与 app.registered_commands 的名称集合相等，否则新增命令时会被静默当作单号注入 review。",
+    "MC-15: verify_token 的 `except Exception` 会把 AttributeError/TypeError 这类编程错误收敛成 http_error，掩盖真实缺陷；建议至少保留可区分的 reason 或日志标记。",
+    "MC-16: _read_failure 在非 200 分支把 business_code 固定为 None，若网关以 4xx + JSON 信封返回诊断码，审计与 detail 会丢失该码，排障时无法区分限流与权限拒绝。"
+  ],
+  "summary": "cloud.py 的四种云端动作与 _map_write 状态机整体正确：connect/超时/3xx/200-业务码/5xx 的 .uncertain 判定与规格一致（5xx 与 4xx 不建标记、connect 不建标记、parse_error 与缺码建标记），_read_failure 与 _shape_invalid 的分层清晰，读侧对 401/403/404 的 reason 映射和『国际读一律 inter_unavailable』符合 AC-19；CLI 增量把 D1 归一化放在 main()、用 _GROUP_OPTIONS 保护组级帮助、注入点选首位避免 --apply 吞值，_edit_distance/Levenshtein 实现正确，publish 是真正的薄壳；check_publish_lock_root.py 用 st_dev 做 fail-closed 判据、异常路径转 FAIL 正确。未发现可判定的 critical 缺陷，但存在若干需要证据/补测的风险点：控制台脚本入口是否已改为 main（否则 D1 直接回归）、空判据与写入之间的 TOCTOU 覆盖窗口、--apply 与 --dry-run 同时给出时 CLI 层未拒绝、锁目录缺省值在脚本里另写一份常量。828 条用例全绿只能证明已覆盖路径，上述四点请按点名场景补断言或给出 diff 证据后再合并。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/local-deepseek-v4-flash",
+  "requested_model": "local-deepseek-v4-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

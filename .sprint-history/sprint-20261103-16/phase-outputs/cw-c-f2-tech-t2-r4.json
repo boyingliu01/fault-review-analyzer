@@ -1,0 +1,26 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 6,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: runner.py 编排函数的 finally 块无条件执行 `if not lock.release(): ...`。规格要求「写超时（结果未知）必须建 .uncertain 标记并保留锁」「标记创建失败 ⇒ lock.keep() 且锁保留为持久阻断」，这两条路径的锁保留完全依赖 lock.release() 在 keep() 之后表现为 no-op（返回 False 且不删除锁文件）。本片代码与注释均未体现对 keep 场景的认知，且 lock 实现在另一片。若 release() 无条件删除锁文件，则 uncertain 写入后的下一次运行会复读到空结论并再次写入，直接违反「人类结论不被覆盖/不重复写入」的核心安全目标。要求：补一条显式测试（模拟 _handle_write 调用 keep() 后走 finally），断言锁文件仍在且 release() 返回 False；并在 finally 注释中写明该依赖。",
+    "MC-02: _finalize() 中 `try: stdout, audit = render_message(result); ... except Exception: pass` 静默吞掉渲染异常后，仍用未经 replace 的原 result 调用 build_record 写审计。两种后果都不符合 R6（stdout 与审计共用一份措辞源）的精神：若 build_record 容忍 audit_message 为 None，会落盘一条缺渲染 message 的「成功」审计记录（ok=True）且无 AUDIT_FAILED_WARNING；若 build_record 抛异常则审计静默失败仅剩固定告警。两种情况下异常对象均被丢弃，无任何根因痕迹。建议：渲染失败单列分支，至少将异常类型名（非内容，避免泄露）追加到 stderr 或审计 reason，并补「render_message 抛异常时审计行为」的测试。",
+    "MC-03: _pipeline 的校验分支（task_value/user_value 经 `_audit_int` 判 None 后仅查 <=0 与上限）隐式依赖 _audit_int 拒绝一切非纯十进制输入。规格口径明确「非纯十进制 ⇒ 2」（AC-11/AC-18），但 Python int() 会接受 \"1_0\"（下划线）、\"＋5\"/\" 5\"（符号与空白）、全角\"１２３\"（Unicode 十进制数字）。_audit_int 定义在本文件另一半，本片无法证实其严格性。要求：确认 _audit_int 以 `^[0-9]+$` 或等价方式校验，并补负向用例：\"1_0\"、\"+5\"、\"１２３\"、\" 5\" 必须返回 2 且审计，不得进入后续管线（否则带异常字符的原始串可能沿 task_id_raw 传播）。"
+  ],
+  "minor_concerns": [
+    "MN-01: 编排函数以 `assert result is not None`（nosec B101）作兜底，在 `python -O` 下会被剥离；未来新增分支若漏赋值 result，将在 _finalize 内以更隐蔽的 AttributeError 失败且丢失 ctx 上下文。建议改为显式兜底分支（返回 http_error 终态）或至少记录一条 stderr 告警。",
+    "MN-02: orchestrate 的 `except Exception` 不覆盖 BaseException：Ctrl-C/SystemExit 若恰好落在写请求已发出但标记未建的窗口内，将跳过审计、不建 .uncertain（锁文件因 O_EXCL 残留倒会阻断后续运行）。与「未捕获异常 ⇒ 1/http_error 且仍审计」口径存在边界分歧，至少应在文档或测试中明确 SIGINT 路径的预期行为。",
+    "MN-03: _finalize 中 `ok = False` 初始化与 `except Exception: ok = False` 重复冗余；且 write_audit 失败时 stderr 只有固定 AUDIT_FAILED_WARNING，无失败原因（如磁盘满 vs 权限），排障成本高。建议记录异常类别（不记敏感内容）。",
+    "MN-04: 「锁目录不可用」映射为 1/LOCK_ERROR，与规格「非法/不可读锁 ⇒ 3/lock_held 且不自删」的边界（目录级失败 vs 锁文件级失败）应在本批测试中有显式用例固化；本片只见实现未见对应断言，请确认 tests/publish 中覆盖了锁目录不可创建与锁文件不可读两个不同路径的退出码区分。"
+  ],
+  "summary": "本半批编排逻辑整体质量高：终态分支齐全、锁释放失败不降级终态的注释论证正确（防止上层重试导致重复写）、未捕获异常只记 type(exc).__name__ 避免令牌/结论泄露、参数校验顺序与规格口径（mutex 先于 task/user，int32>0）一致、审计在唯一出口 _finalize 尝试单次落盘符合 AC-10/AC-11。但存在三个必须闭环的问题：(1) finally 中无条件 lock.release() 与「写超时/标记创建失败 ⇒ 锁保留为持久阻断」不变量的交互完全依赖 release() 尊重 keep()，本片无任何证据且注释未提及 keep 场景，若 release() 不尊重 keep() 会直接打开重复写入窗口——这是本特性最高风险的安全不变量；(2) _finalize 中 render_message 失败被 except Exception: pass 静默吞掉后仍用未渲染的 result 写审计，可能落盘缺渲染 message 的审计记录且无任何告警，且根因异常被完全丢弃；(3) 「非纯十进制 ⇒ 2」口径的正确性完全押在 _audit_int 的严格性上（int() 会接受 1_0/+5/全角数字/空白），需确认其实现并补负向测试。以上均可通过补测试或小改修复，不否定整体设计。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5.3-flash",
+  "channel": "external",
+  "round": 4,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

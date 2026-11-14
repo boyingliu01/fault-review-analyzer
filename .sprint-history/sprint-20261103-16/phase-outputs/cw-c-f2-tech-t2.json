@@ -1,0 +1,27 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: runner.py 编排函数的 finally 块无条件调用 lock.release()。若 _handle_write 在 HTTP 请求已发出但结果未知的窗口内抛出未捕获异常（而非走'建 .uncertain 标记 + lock.keep()'的既定路径），锁仍会被释放，违反 AC-17/REQ-3 '写超时（结果未知）必须建标记并保留锁'的不变式，存在重跑导致重复写入的风险。该不变式目前完全依赖下半批 _handle_write 的内部实现保证，建议在本函数以显式状态（write_attempted + result_known 标志）固化，或至少以注释/断言声明该契约。",
+    "MC-02: runner.py 编排函数 finally 中，当 released 为 False 且 result 为 None（即 try 块异常正在传播）时，新建的 FAIL/LOCK_ERROR 结果会被仍在传播的异常立即覆盖——orchestrate 的 except 会将其统一改写为 1/HTTP_ERROR，锁释放失败的诊断信息丢失，该 _make 分支在异常传播场景下实际是死代码。若规格要求锁错误优先于 http_error 呈现，此为缺陷；若接受 http_error 优先，则该分支应删除或加注释说明，避免误导维护者。"
+  ],
+  "minor_concerns": [
+    "MN-01: _finalize 对 render_message 使用裸 'except Exception: pass' 静默吞掉渲染失败，随后 build_record 仍以缺失 audit_message/stdout_lines 的 result 落盘，且 stderr 无任何提示。这削弱了'审计 16 键单点落盘'的可诊断性，建议至少追加一条 stderr 警告或回退措辞。",
+    "MN-02: runner.py 中 'wrote = True' 在调用 _handle_write 之前置位，实际语义是'进入写阶段'而非'已完成写入'，与 finally 中 'result.action == Action.SKIP or wrote' 的判断耦合后易误导后续维护者对锁保留条件的理解，建议改名为 write_attempted/entered_write_phase。",
+    "MN-03: _pipeline 中 task 与 user 的校验是结构完全重复的三连分支（None/≤0/超上限），仅上限常量（_INT64_MAX vs _INT32_MAX）与 usage 原因码不同，建议提取为公共校验函数，防止两处边界条件日后漂移不一致。",
+    "MN-04: _finalize 中 'stderr = [*result.stderr_lines, *ctx.stderr]' 的正确性依赖 _make 不把同一 message 同时写入 ctx.stderr 这一未见契约；若 _make 也向 ctx.stderr 追加，将产生重复告警行。建议以注释或断言固化'ctx.stderr 只放管线级告警、result.stderr_lines 只放终态 message'的单点事实源。",
+    "MN-05: orchestrate 的 cache 参数类型为 Any，削弱 mypy 对该注入点的检查收益，建议定义最小 Protocol（如具备所需读写方法的结构化类型）。",
+    "MN-06: 建议补两条直接单测场景：(a) write_audit 抛异常时仍返回终态结果且 stderr 含 AUDIT_FAILED_WARNING（审计失败不改变主流程退出码）；(b) render_message 抛异常时审计仍尝试落盘且进程不崩溃——当前材料测试面未明确点名这两条 _finalize 的失败路径。"
+  ],
+  "summary": "本半批（runner.py 下半：锁释放/编排/终态落盘）整体结构清晰：所有分支返回终态、审计在出口恰尝试一次、未捕获异常统一收敛为 1/http_error 且 message 仅用异常类名避免泄露结论/令牌，符合规格口径。主要保留意见集中在两处：(1) finally 中无条件 lock.release()，'结果未知必须保留锁'的不变式完全依赖下半批 _handle_write 内部先调用 lock.keep()，本函数未做本地防御；(2) finally 里 released=False 且 result=None（异常传播中）时新建的 FAIL/LOCK_ERROR 结果会被仍在传播的异常丢弃，最终被 orchestrate 归为 http_error，锁错误诊断丢失。均为可判假的逻辑问题但属边缘路径，且部分依赖未在本片的另一半实现，不构成阻塞。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5.3-flash",
+  "channel": "external",
+  "round": 2,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

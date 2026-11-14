@@ -1,0 +1,26 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 8,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-1: _map_write 中 `if 200 <= status < 300 or 300 <= status < 400` 可简化为 `if 200 <= status < 400`；当前写法虽与 REQ-3/AC-17 口径一致（非 200 的 2xx 与 3xx ⇒ 建标记），但拆分形式易让后续维护者误以为两类状态有不同处理意图，建议合并或加一行注释说明这是刻意枚举。"
+  ],
+  "minor_concerns": [
+    "FC-01: read_international 对三份角色结论只校验 conclusion 的类型，不校验 isConfirm（国内读会校验）。若国际响应未来带 isConfirm 字段且为布尔，按 AC-13 口径应判 read_shape_invalid；当前实现会静默忽略该字段。建议要么显式忽略并在注释中说明（国际侧无 isConfirm 语义），要么同样校验以保持双源口径一致。",
+    "FC-02: _probe_writable 的 finally 块在 unlink 失败（如只读目录中 probe 创建成功但删除失败）时不报告失败，check() 仍可能返回 True；虽然后续 mkdir 探针已覆盖大部分只读场景，但建议在 finally 中捕获 unlink 异常并返回失败，使 fail-closed 更彻底。",
+    "FC-03: _typo_hint 的 Levenshtein 距离阈值 <=2 对短命令名偏宽松（如 'pub' 到 'publish' 距离为 4 不会提示，但 'publis' 到 'publish' 距离为 1 会提示），建议补充一条测试断言 'publis' → 提示 publish、'xyz' → 不提示，以锁定阈值行为。",
+    "FC-04: review_entry.py 中 KNOWN_COMMANDS 与 _GROUP_OPTIONS 为模块级常量，但 _normalize_argv 对未知选项（如 '--verbose'）会注入 review 并触发 typo_hint；若未来新增组级选项（如 '--version'）需同步更新 _GROUP_OPTIONS，建议在 test_cli_compat 中增加对 _GROUP_OPTIONS 与 Typer 实际注册组选项的一致性断言，防止漂移。",
+    "FC-05: write_conclusion 将 userId 放在 query params 而 conclusion 放在 json body，规格未明确该端点的参数位置约定；建议在 cloud.py 注释或 spec 中补充一句'userId 经 query 传递为研发云既定契约'，避免后续维护者误改为 body 字段。",
+    "FC-06: 建议在 tests/publish 中显式补充一条 write_conclusion 的 3xx 用例（如 302 + Location 头），断言 uncertain=True 且 follow_redirects=False 未被 httpx 自动跟随，以对应 REQ-3/AC-17 的'非 200 的 2xx 与 3xx ⇒ 建标记'口径；当前材料未列出该断言。"
+  ],
+  "summary": "本批（cloud.py / review_entry.py 增量 / 锁目录自检脚本）与已批准规格口径一致，关键安全性质（写不重试、connect 不建 uncertain、3xx 可观测、人类结论不覆盖、--user-id 命令体校验）均有代码落点且可测试。未发现可判假的正确性或安全缺陷。以下为可维护性/测试面建议，不阻断合入。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/g-ling-3.1-flash",
+  "requested_model": "g-ling-3.1-flash",
+  "resolved_model": "Ling-3.1-flash-DTMaaS",
+  "channel": "external",
+  "round": 3,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

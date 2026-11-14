@@ -1,0 +1,253 @@
+# 故障复盘结论回写研发云（fault-review publish）— 规格说明书 (sprint-20261103-16)
+# 唯一需求事实源：.sprint-state/phase-outputs/r1-requirements-input.md（AC-1~AC-24 + R4~R7）
+#   R1 收口 canon：raw CRLF sha256 a49993244bcdb91ff6ce72d2a1685bc6b426d4f982b1afc3cd39748283273457
+# R1 门禁：2/3 APPROVED（0.667）→ 用户 DR-012「覆盖放行并继续」，FC-01~06 处置见 requirements-reviewed.json
+# 设计文档：docs/plans/2026-11-03-publish-review-conclusion-design.md（已同步 canon）
+
+goal: >-
+  新增独立子命令 `fault-review publish <单号> --user-id <id> [--apply]`：把本地分析产物按固定模板
+  渲染成初始复盘结论，仅在研发云该单「结论为空 ∧ 未确认」（国内 adAnalysis dev/test/mgr + 国际
+  inter-analysis 双源）时写入 dev 页签；默认 dry-run，`--apply` 需 DEVCLOUD_WRITEBACK_ALLOW=1
+  双钥匙；不覆盖人工内容、写失败不影响产物、全程审计。
+
+requirements:
+  - id: REQ-1
+    title: 正文模板与字段清洗（template.py，R5 / AC-15）
+    detail: >-
+      固定模板：首行声明（恒输出、不计入判空）+ 根因段 + 改进建议段 + 可选复核行；
+      root_causes 条目 description 为空/缺失/结构型 ⇒ 跳过，improvements 条目 measure 同法（字段见
+      src/report/generator.py:344-357），各取前 5 条；evidence 按「str → Cc/Cf 清洗 → 连续空白（含 U+3000）
+      合一 → 丢空 → `；` 连接 → 直切 300 码点」渲染（非 str/list 按空）；conclusion_review 缺失/非 dict
+      或 verdict 非 str ⇒ 按空；段标题后无条目则整段省略；正文（首行之外）strip 为空 ⇒ empty_conclusion
+      （evidence/verdict 任一有内容即非空）。
+      8000 为 Unicode 码点（含首行），超限取前 7994 + `…（已截断）`（共 8000）；
+      original_chars 为截断前码点数，truncated 当且仅当截断。
+  - id: REQ-2
+    title: 产物定位与合法性（artifact.py，AC-4 / AC-20）
+    detail: >-
+      默认读 output/review/review_<规范单号>.json（与 review 命令的 review_{task_id}.json、
+      task_id: int 同口径，src/cli/review_entry.py:353；review 若用 -o 写到别处则文件不存在而回退）；
+      仅文件不存在才回退
+      CacheManager.load_analysis(int(task_id))（dict|null，null 按无产物；非 dict、含非 JSON 可序列化类型、
+      root_causes/improvements 键存在但非列表 ⇒ artifact_invalid，与文件同口径）。
+      两处皆无 ⇒ artifact_missing（退出 1）；文件非法/不可读、缓存读异常 ⇒ artifact_invalid 且
+      artifact_sha256=null；文件存在但损坏不回退缓存。artifact_sha256：文件=原始字节；
+      缓存源输入 = load_analysis(int(task_id)) 返回值原样（仅 JSON 可序列化类型），取其 canonical
+      JSON 字节（ensure_ascii=False/sort_keys/separators=(",",":") 的 UTF-8；BOM/空白/键序无关）。
+      缺失键不算损坏；结构不符仅指顶层非对象或两条列表键存在但非列表。
+      产物缺失 ⇒ 1/artifact_missing；渲染后无可写内容 ⇒ 1/empty_conclusion（两者互斥）。
+  - id: REQ-3
+    title: APIClient.request_raw + 云端四动作（client.py / cloud.py，AC-1/3/6/7/13/14/19）
+    detail: >-
+      新增 request_raw(method, endpoint, json_body?, params?, timeout?, allow_retry) → RawResponse
+      （status_code|None、body_json、parse_error=body_json is None（空体/非 JSON/解码失败/字面 null）、
+      transport_error=timeout/connect/other|None）；client.stream 分块读取、累计 ≤8MiB（超限即停读、
+      parse_error=True，内存与响应体大小无关）；传输层异常不外抛；
+      写侧 timeout/other ⇒ write_timeout（结果未知、建标记）、connect（零字节发出）⇒ http_error
+      且不建标记，读侧一律 http_error；重试循环只在 request_raw 内，_request 不叠加。
+      国内读三次（adAnalysis dev/test/mgr）、国际读一次（get_fault_analysis）、权限 dry-run 一次 /
+      apply 写前复查一次
+      （task-analysis-priv，固定顺序 HTTP→业务码→形状）、写一次（created/task-analysis?userId=，
+      body 恰好 taskId/analysisRole=dev/conclusion；仅 HTTP 200 才读业务码，非 200 的 2xx 一律 http_error）。
+      信封判定上移到 cloud.py，成功码 0/200/0000/00000/9999（code 仅字符串/整数，原文精确匹配）。
+      写请求必须逐请求 follow_redirects=False（FC-04：否则 3xx 不可观测，AC-17 结果未知不可验收；
+      httpx 默认即 False，但不依赖默认；APIClient 构造未传该参数 ⇒ 读侧同样不跟随、3xx 可观测），
+      契约测试锁 status_code=302 原样。
+      国内读两类失败严格分离（R6 第 4 行拆两行）：业务码非成功（含缺 code/null/类型异常）/超时/
+      连接失败 ⇒ http_error；data 缺失/非对象、taskAnalysis 非 null 且非对象、conclusion/isConfirm
+      非字符串且非 null/缺失 ⇒ read_shape_invalid —— 同一输入只落一个 reason。
+  - id: REQ-4
+    title: 空判据与已确认判定（runner 第 4~5 步，AC-2 / AC-13 / R4）
+    detail: >-
+      国内固定读三次后按 a>b>c 判定（**三份读完再判，不因已确认短路**：否则后两份读失败会把
+      fail 误报成 skip）：任一读失败 ⇒ 1；任一 isConfirm 已确认 ⇒ 3/confirmed；任一 conclusion
+      strip() 后非空 ⇒ 3/existing_conclusion（空 = null/缺失或 strip()==""，含 Unicode 空白）。
+      同一响应内已确认优先于已有结论。国际失败 ⇒ 3/inter_unavailable；
+      国际 conclusion 非字符串且非 null/缺失 ⇒ inter_unavailable（null/缺失按空）；
+      任一非空 ⇒ 3/existing_conclusion。isConfirm 运行时必判类型：null/缺失/否定集合
+      {"n","false","0","no",""}（strip+lower）⇒ 未确认，其余非空字符串 ⇒ 已确认，非字符串且非
+      null/缺失（含 JSON 布尔）⇒ read_shape_invalid（1，不写）。国内 conclusion 非字符串且非
+      null/缺失同样 ⇒ read_shape_invalid；国际 ⇒ inter_unavailable。其余 DTO 字段类型签核属
+      --apply 准入的流程门禁（CLI 不校验，不新增 reason）。
+  - id: REQ-5
+    title: 单号级锁（lock.py，AC-9 / AC-16 / AC-23）
+    detail: >-
+      lock_root 为构造参数（生产默认 REPO_ROOT/output/publish-locks，不随 cwd；测试注入 tmp_path）；
+      REPO_ROOT 解析失败/符号链接循环/目录不可建或不可写 ⇒ lock_error（realpath 失败不在 step 1.5 判
+      write_disabled，留至 step 8）。<规范单号>.lock，O_CREAT|O_EXCL；内容 {pid,host,ts,lock_id}
+      （lock_id 必须为 uuid4().hex 即 32 位小写 hex；ts 与审计同格式 YYYY-MM-DDTHH:MM:SS+08:00，
+      到秒无毫秒，Z/毫秒变体一律非法）循环写完并校验字节数；短写/写失败 ⇒ 自删 + lock_error，零写请求。
+      锁存在（含陈旧 ≥1800s、含非法/空/缺键/ts 非 ISO/lock_id 非 32 位小写 hex）⇒ 3/lock_held，
+      绝不删他人锁；非法锁不进入 stale 分支（holder=<unreadable>）；合法陈旧仅在 stdout 追加
+      stale=true 确认后手动删除（审计只记 stale=true）。同根目录的 <规范单号>.uncertain 为不确定态
+      标记（AC-17）：**必须在释放锁之前创建**，创建失败 ⇒ lock.keep()（finally 不 unlink，锁保留为
+      持久阻断，后续 --apply 落 lock_held）+ stderr 强警告；存在性只判 lstat 成功（不可读也算存在），
+      无自动过期；不参与锁判定、只在 step 1.5④ 检查。取锁成功后按 R4 重跑 4~5，finally 释放
+      （lock_id 归属校验，_keep 或重复 release 幂等且不删他人的锁）。取锁失败后不发任何请求。
+  - id: REQ-6
+    title: 审计落盘与脱敏（audit.py，AC-10 / AC-21 / R7）
+    detail: >-
+      audit_root 为构造参数（生产默认 REPO_ROOT/output/publish-audit，测试注入 tmp_path）；
+      <audit_root>/YYYY-MM.jsonl 每次进入命令体的执行最多一行（单次写入点：全部终态在命令体
+      出口统一落盘；写入失败 ⇒ 0 行、不重试、不改退出码；消费端跳过畸形尾行），
+      16 键齐备、缺值 null；ts 北京时间 YYYY-MM-DDTHH:MM:SS+08:00
+      （`isoformat(timespec="seconds")`，与锁同格式）；序列化
+      ensure_ascii=False/sort_keys/separators=(",",":")。脱敏执行序（编号为规则名，不代表次序）：
+      ⓪单行归一 → ②task_id 保护（仅当前单号两形态）→ ③Bearer/≥20 长串 ⇒ <redacted>
+      （`DEVCLOUD_[A-Z_]+`/`GITHUB_ACTIONS`/`CI` 整词豁免）→ ①正文剥离（fail 且已生成结论，
+      作用域 = `source=<端点>；` 前缀之后的正文，前缀不参与匹配/不被替换；先截 ⓪ 后前 1000 码点，
+      在这 1000 上执行 ②③，再对结果每个起点 0..len-20 匹配并整体替换为
+      <server-msg-withheld>（含起点在 181–199、
+      前半截跨 200 边界的匹配，各 min(20,len) 码点），再 ④ 截 200；前 1000 内至多 50 个
+      ≥20 码点长串，替换缩短 ≤500、占位符膨胀 ≤50，故 1000 外内容不可能进入前 200；跨 1000 边界的半串随尾部丢弃；
+      1MB 用例 ≤1s、无 OOM）→ ④截 200 → ⑤fail 且非 usage_error
+      追加后缀（上限 200+后缀，不参与 ⓪~④）。
+      写响应判成功后即固定 write 终态，
+      之后审计组装/脱敏/序列化异常不得改写为 fail（落盘仍可能 0 行，退出码不变 0）。
+      落盘异常矩阵：组装/脱敏/序列化异常 ⇒ 0 行、不改终态与退出码；os.open/循环 os.write（校验
+      字节数、短写重试）/关 fd 异常 ⇒ 0 行或半行、不改退出码；已写完整一行 ⇒ 成功。dry-run
+      不建锁目录；写前不探测审计可写性。
+  - id: REQ-7
+    title: 管线编排、stdout 措辞与退出码（runner.py，R4 / R6 / AC-5/11/17/18/24）
+    detail: >-
+      固定顺序 1 → 1.5 → 2 → 3/3c/3b → 4 → 5 → 6 → 7(dry-run) → 8(apply)；参数校验顺序
+      apply/dry-run 互斥 → 单号 → user-id；写开关精确 `== "1"` 且 CI/GITHUB_ACTIONS 为真即拒、
+      锁目录命中可检出的 UNC/Windows 网络卷（字面/realpath 前缀，Windows 另查 DRIVE_REMOTE，查询异常
+      fail-closed）或卷类型不可判 ⇒ write_disabled（POSIX 网络挂载不可检出 ⇒ CLI 不自检，由 AC-23
+      部署阻断）、存在 .uncertain 标记 ⇒ 3/write_uncertain；dry-run 只读路径与 lstat 提示，
+      不查这些、不建锁目录、不取锁、不二次读、不写但仍要权限通过。
+      apply 在锁内重跑 4~5 命中任一失败/已确认/已有结论（含国际非空）⇒ 释放锁、按该步终态退出、不写；
+      否则写之前再复查一次权限（失败 step=8）。写失败不重试；建标记布尔由
+      WriteResult.create_marker 显式给出，runner 不按 reason/http_status 反推；
+      超时按 AC-17 复读国内 dev 一次（持锁内完成）出三条固定文案。stdout 固定措辞见 R6。
+      .uncertain 决策表（AC-17，均在释放锁之前判定）：建 = AC-17「仍为空」「读失败」、
+      写 3xx/非 200 的 2xx/HTTP 200 无成功码/timeout 或 other 后复读仍空或读失败；不建 = 「已有结论」/
+      write_rejected/write_auth_failed/写 connect/403/404/5xx/成功/写 timeout 或 other 后复读已有结论
+      （结论非空天然阻断）；
+      step 为字符串，business_code=null 时省略 code=；读类失败 message 以 `source=<端点>；` 开头
+      （权限读的 read_shape_invalid/permission_denied 亦带 source=task-analysis-priv；）；
+      所有 401 的 message 固定为本仓文案「令牌无效或已过期，请重新申请令牌后重跑」（不取服务端 msg；国际 401 见 AC-19，AC-17 复读 401 见该表）。令牌探测复用 verify_token()：返回 False/AuthenticationError/APIConnectionError ⇒ token_invalid，ServerError ⇒ http_error（异常在 cloud.py 统一翻译，不外抛）。连接/超时仍记 token_invalid，但 message 用「无法连接研发云，请检查网络后重跑」，仅 401/False 用令牌文案（TECH-MC-01）。未捕获异常 ⇒ 1/http_error 且仍审计。
+  - id: REQ-8
+    title: CLI 接线与兼容（src/cli/review_entry.py，D1 / AC-18）
+    detail: >-
+      main() 预处理 argv：无参数 ⇒ ["review"]（保持缺 TASK_ID 退出 2）；首参为已知命令
+      （KNOWN_COMMANDS={review,publish}）或组级选项（--help/--install-completion/
+      --show-completion）⇒ 原样；其余**把 review 注入到首位**（不插在选项后，否则 --apply 123 /
+      --user-id 7 123 会被吞值）。首参不在已知命令/组级选项内且与某命令编辑距离 ≤2 时，
+      由 `_normalize_argv` 向 stderr 提示「是否想用 publish？」，不改退出码/reason
+      （命令体不会执行：Click 层多位置实参已退出 2）。KNOWN_COMMANDS 与注册命令一致性由单测锁。
+      publish 命令体：TASK_ID/user_id 声明为 str 由命令体校验（strip + ^[0-9]+$，
+      user_id 1..2^31-1、task_id 1..2^63-1），用法错误退出 2 且审计。--help 列出 publish；
+      skill 不暴露 publish。DEPLOYMENT.md/CHANGELOG.md 同步（默认 dry-run、共享卷禁用 --apply、
+      审计/锁目录、误写四步处置）。
+  - id: REQ-9
+    title: 测试纪律与分层（tests/publish/ 与纪律约束）
+    detail: >-
+      全部 HTTP 走 httpx.MockTransport（替换 APIClient._client），禁止真实请求
+      /adAnalysis/created/task-analysis；断言「发不发请求」与「报文内容」两类事实。CI 不设
+      DEVCLOUD_WRITEBACK_ALLOW。P0：空判据/权限/锁/审计脱敏/退出码；P1：模板逐字、HTTP 分级、
+      调用次数、审计 golden。真实写入只在用户指定测试单并显式授权后人工手跑 --apply。
+      发布硬门禁（设计 §8.2）：workflow 全文不含 DEVCLOUD_WRITEBACK_ALLOW（测试断言）、代码无自动开启、
+      §8.1 第 1 项签核前只发布 dry-run、`scripts/check_publish_lock_root.py` 比较 REPO_ROOT 与锁目录
+      st_dev（不一致/不可判 exit 1）。
+
+acceptance_criteria:
+  - id: AC-1
+    scenario: 双源空判据
+    expected: "国内 dev/test/mgr 与国际 api{Dev|Test|Mgr}TaskAnalysis.conclusion 均 strip 后为空才算空；null/缺失按空"
+  - id: AC-2
+    scenario: 只在空时写
+    expected: "读成功 ∧ 未确认 ∧ 双源全空 才发写请求；任一非空 ⇒ 零写、退出 3 并说明源"
+  - id: AC-3
+    scenario: 国内读失败
+    expected: "401/403/404/超时/连接中断/业务码非成功/形状异常 ⇒ 退出 1、零写"
+  - id: AC-4
+    scenario: 内容可追溯
+    expected: "conclusion 由本地产物确定性生成；产物缺失 ⇒ 1/artifact_missing、渲染后内容为空 ⇒ 1/empty_conclusion（互斥）；审计记 artifact_path/artifact_sha256/conclusion_sha256"
+  - id: AC-5
+    scenario: 默认 dry-run
+    expected: "执行 1~6 步（跳过 1.5），全通过打印两行提示+正文、退出 0、零写；仍要求权限通过"
+  - id: AC-6
+    scenario: 最小写入面
+    expected: "body 键恰好 taskId/analysisRole/conclusion；userId 仅 query"
+  - id: AC-7
+    scenario: 写入权限前置
+    expected: "HTTP→业务码→形状；basicEdit/admin 任一 true 允许；形状异常 read_shape_invalid；其余 permission_denied"
+  - id: AC-8
+    scenario: 写不重试
+    expected: "写请求仅 1 次；读沿用既有重试"
+  - id: AC-9
+    scenario: 幂等与并发
+    expected: "单号级 O_EXCL 锁内条件式重跑 4~5，仍空才写；锁存在 ⇒ 3/lock_held；预读不复用为写决策"
+  - id: AC-10
+    scenario: 审计
+    expected: "每次命令体执行最多一行（组装/脱敏/序列化异常 ⇒ 0 行；os.open/循环 os.write/关 fd 异常 ⇒ 0 行或半行；均已写完整一行 = 成功；均不改终态/退出码），16 键白名单，脱敏规则按执行序 ⓪/②/③/①/④/⑤（⓪ 后先取前 1000 码点，对这 1000 码点每个起点 0..len-20 匹配并替换，含起点 181–199 跨 200 边界，再截 200；缩短不把窗口外内容移入输出；1MB 用例 ≤1s）"
+  - id: AC-11
+    scenario: 凭据 fail-closed
+    expected: "缺 DEVCLOUD_ACCESS_TOKEN ⇒ 1；--user-id 缺失/非纯十进制/≤0/超 int32 ⇒ 2 且审计"
+  - id: AC-12
+    scenario: 退出码
+    expected: "0 成功（含 dry-run 预览）/ 1 失败 / 2 用法错误（typer 层或命令体）/ 3 跳过"
+  - id: AC-13
+    scenario: 已确认拒写
+    expected: "isConfirm 三份逐查；null/缺失/否定集合 {n,false,0,no,\"\"}（strip+lower）⇒ 未确认，其余非空字符串 ⇒ 已确认；已确认 ⇒ 3/confirmed 即使结论为空；非字符串且非 null/缺失（含 JSON 布尔）⇒ read_shape_invalid；同一响应已确认优先；其余 DTO 字段类型签核属 --apply 流程门禁（CLI 不校验）"
+  - id: AC-14
+    scenario: 令牌探测
+    expected: "命令体早期 verify_token() 一次；401/连接/超时 ⇒ token_invalid，5xx ⇒ http_error，3xx/403/404 ⇒ 视为可用；连接/超时用网络文案（请检查网络），仅 401/False 用令牌文案；探测判可用后，后续任一国读/权限读/写 401 仍按端点映射（无需人工切换）"
+  - id: AC-15
+    scenario: 截断口径
+    expected: "8000 码点含首行；超限前 7994 + …（已截断）；original_chars 为截断前码点数"
+  - id: AC-16
+    scenario: 锁
+    expected: "lock_root 可注入（生产默认 REPO_ROOT/output/publish-locks）；O_EXCL 内容 {pid,host,ts,lock_id}（lock_id 为 32 位小写 hex；ts 为 YYYY-MM-DDTHH:MM:SS+08:00）；陈旧/非法（含 ts 非 ISO、lock_id 非 32 位小写 hex）按 lock_held 且不删，非法锁不判 stale；OSError ⇒ lock_error"
+  - id: AC-17
+    scenario: 写超时不确定态
+    expected: "复读国内 dev 一次；三条固定文案均退出 1；决策表：建 = 仍为空/读失败/写 3xx/非 200 的 2xx/HTTP 200 无成功码/写 timeout 或 other 后复读仍空或读失败，不建 = 已有结论/write_rejected/write_auth_failed/写 connect/403/404/5xx/成功/写 timeout 或 other 后复读已有结论；标记在释放锁之前创建，创建失败 ⇒ lock.keep()（finally 跳过 unlink，锁保留为持久阻断，下次落 lock_held），只判 lstat 存在、无自动过期；阻断后续 --apply（3/write_uncertain）"
+  - id: AC-18
+    scenario: 单号映射
+    expected: "国内 taskId 与国际 taskNo 同源；strip+^[0-9]+$；锁/产物/审计用去零规范值；非法 ⇒ 2"
+  - id: AC-19
+    scenario: 两侧读失败分级
+    expected: "国内失败 ⇒ 1；国际失败（含 401）⇒ 3/inter_unavailable；read_shape_invalid 只用于国内"
+  - id: AC-20
+    scenario: 产物来源
+    expected: "文件优先、仅不存在回退缓存；损坏不回退；sha256 按来源（文件=原始字节、缓存=load_analysis 返回值原样的 canonical JSON，BOM/空白/键序无关）；缺失键不算损坏；缓存非 dict/非 JSON 可序列化/root_causes 或 improvements 非列表 ⇒ artifact_invalid"
+  - id: AC-21
+    scenario: 输出面
+    expected: "dry-run 正文只进 stdout，日志不出现可命中正文；审计只记哈希/长度"
+  - id: AC-22
+    scenario: 回退
+    expected: "无删除端点；按页面可核对的 task_id/ts/conclusion_chars+正文首行后前 60 码点定位（写成功 stdout 无正文，取同产物 dry-run 预览或本地重建；哈希仅本地对账），管理员页面手工删除"
+  - id: AC-23
+    scenario: 残余风险
+    expected: "跨机并发/时钟/网络盘（POSIX NFS 无通用探测）/最终一致性/无 whoami 显式接受并写入文档与 SOP"
+  - id: AC-24
+    scenario: 双钥匙
+    expected: "DEVCLOUD_WRITEBACK_ALLOW 精确 == \"1\" 才允许 apply；CI 不设置"
+
+test_plan:
+  - tests/publish/test_template.py: "R5 模板逐字（含换行）、emoji 码点截断、非法条目跳过、空结论拒写、evidence 300 直切"
+  - tests/publish/test_artifact.py: "文件/缓存优先级、损坏不回退、sha256 两来源（缓存 canonical：BOM/空白/键序无关）、缺失键、缓存 None/异常/非 dict/列表键非列表"
+  - tests/publish/test_cloud.py: "MockTransport 断言调用序列/次数与 body/query；信封/HTTP 分级（含国内读 3xx ⇒ http_error）；request_raw 非 JSON/空体/非法 UTF-8/body>8MiB 不解析/超大 msg；FC-04 写 302/307 不跟随（status_code 原样、零二次请求、http_error+建标记）；传输异常 timeout/other 写侧 write_timeout、connect 写侧 http_error 且不建标记、读侧 http_error（TECH-M-01）"
+  - tests/publish/test_runner_emptiness.py: "AC-1/2/3/5/19；a>b>c 优先级；三次读完再判定"
+  - tests/publish/test_runner_confirmed.py: "AC-13 否定集合/非字符串/布尔；已确认拒写"
+  - tests/publish/test_lock.py: "O_EXCL、短写自删（先比对 fstat/stat 的 st_dev/st_ino，且不走 release() 的 lock_id 比对）、lock_id 归属、陈旧 1799/1800、非法锁、release 幂等、keep() 后 finally 不 unlink；uncertain 标记不干扰锁"
+  - tests/publish/test_runner_apply.py: "AC-8/9；写一次、锁内重跑命中已确认或非空 ⇒ 释放锁退出不写、锁失败零请求、AC-17 三文案、未知终态建标记、标记存在 3+零请求、写前权限复查"
+  - tests/publish/test_runner_gates.py: "1.5 四条（CI/开关/网络锁目录/标记）；Windows 卷类型异常 fail-closed；lock_root/audit_root 注入生效（不落仓库默认目录）"
+  - tests/publish/test_audit.py: "16 键、脱敏执行序 ⓪/②/③/①/④/⑤（⓪ 后前 1000 每个起点匹配、含起点 181–199 跨 200 边界、多条长串同时缩短不泄漏、1MB ≤1s）、落盘异常矩阵（组装/序列化 0 行；open/write/close 0 或半行）、审计目录不可写、跨月分片"
+  - tests/publish/test_cli.py: "退出码与 stdout golden（dry-run 两行/写成功/五种跳过/四类失败）；--user-id 缺失 2+零请求+审计 null"
+  - tests/publish/test_cli_compat.py: "D1 argv 矩阵（无参数 ⇒ review 缺参 2、--help 组级帮助列 publish、publish 123、123、--apply 123 ⇒ review --apply 123、--user-id 7 123 ⇒ review --user-id 7 123、publsh 由 `_normalize_argv` 提示且退出 2）；KNOWN_COMMANDS 与注册命令一致"
+  - tests/publish/test_release_gate.py: "workflow 不含 DEVCLOUD_WRITEBACK_ALLOW；代码无自动开启；check_publish_lock_root st_dev 判定"
+  - tests/publish/test_integration_golden.py: "全链路 golden：真实 PublishCloud/APIClient（MockTransport）+ 真实 render/lock/audit/orchestrate；写成功三面事实（请求报文/stdout 逐字/审计 16 键）与锁及 uncertain 标记终态、审计 JSONL 紧凑键序、已有结论跳过且零写零国际读、dry-run 首行免责声明且不建锁目录、ts 为北京时间"
+  - 纪律: "全部 mock，CI 不设 DEVCLOUD_WRITEBACK_ALLOW；真实写仅在授权测试单人工执行"
+
+backward_compatibility:
+  - "fault-review <单号> 行为不变（argv 预处理注入 review）；--help 变为命令组并列出 publish"
+  - "APIClient 既有方法与前缀属性不变；仅新增 request_raw"
+  - "产物 schema 与 cache analysis 表不改；publish 只读"
+  - "skill 分发面不暴露 publish（避免自动化误触写回）"
+
+constraints:
+  - "严格遵循 AC-10 字段白名单与 R6 固定文案；文案漂移即判红"
+  - "禁止为通过测试放宽契约（如把 8000 码点改字节、把 isConfirm 布尔当已确认）"
+  - "契约冻结三项（字段形状签核 / 授权测试单 apply+页面可见 / 报文回归）未过 ⇒ 只交付 dry-run、不进 SHIP"

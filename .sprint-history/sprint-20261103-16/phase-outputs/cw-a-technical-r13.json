@@ -1,0 +1,23 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 8,
+  "critical_issues": [],
+  "major_concerns": [],
+  "minor_concerns": [
+    "MC-01: src/publish/artifact.py::load_artifact 的软链检查只覆盖最终文件，未检查 output_root/review 等父目录；若父目录本身是符号链接，path.is_symlink() 为 False，仍会通过软链读取目标文件。建议至少对默认输出目录逐段校验，或显式文档化只防最终段软链。",
+    "MC-02: src/publish/models.py::PublishResult.stderr_lines 未设置 repr=False，而 stdout_lines/message/audit_message/conclusion 均已屏蔽；若上层把含服务端回显或结论片段的 stderr 行放入该字段，repr(result) 会绕过审计脱敏面。",
+    "MC-03: src/publish/artifact.py::normalize_task_no 与 src/publish/lock.py::TaskLock.acquire 直接调用 str(int(task_no))，非数字或超长单号会抛未捕获 ValueError，而不是 ArtifactInvalidError/LockState(error)；建议在边界处捕获并转成可预期错误。",
+    "MC-04: src/publish/audit.py::write_audit 的异常兜底只覆盖 KeyError/TypeError/ValueError/OSError，json.dumps 对极端深嵌套记录可能抛 RecursionError，仍会改变终态/退出码，与“任何异常都吞掉”的注释不完全一致。",
+    "MC-05: src/publish/audit.py::_strip_conclusion 对极短结论（如 1-4 码点）会按窗口替换正文中任意同子串，可能把大量无关文本替换成 <server-msg-withheld>，造成审计 message 过度脱敏；建议对过短结论加最小长度或按完整边界处理。"
+  ],
+  "summary": "基础层实现整体正确：模板渲染、审计脱敏顺序、锁状态机与 request_raw 的单次写语义均与描述一致；未发现阻断性缺陷。剩余为防御性/边界性小问题，不改变 825 passed 的结论。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/local-deepseek-v4-flash",
+  "requested_model": "local-deepseek-v4-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 13,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

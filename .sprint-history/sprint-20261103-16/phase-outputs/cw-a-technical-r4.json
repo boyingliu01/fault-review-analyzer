@@ -1,0 +1,28 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 9,
+  "critical_issues": [
+    "C-01: src/publish/audit.py::_strip_conclusion 以固定 20 码点窗口替换匹配段，窗口不足 20 的尾段不会替换；当 conclusion 长度非 20 的倍数且服务端在 fail message 中完整回显时，尾部 len(conclusion)%20 个字符会原样进入审计 message，导致结论泄露（例：25 个 'A' 会残留 5 个 'A'）。"
+  ],
+  "major_concerns": [
+    "MC-01: src/publish/audit.py::_keep_token 对 re.fullmatch(r'DEVCLOUD_[A-Z_]+', token) 全量豁免，任何以 DEVCLOUD_ 开头且长度≥20 的大写下划线串（可能是令牌/敏感值）都会原样保留，绕过 _LONG_TOKEN 脱敏；应改为有限白名单或删除该豁免。",
+    "MC-02: src/publish/audit.py::write_audit 在 os.write 短写/部分写后返回 False，但已写入的残行会留在 JSONL 文件中，后续追加会产生不可解析的半行记录，破坏审计完整性；应使用临时文件/整行原子追加，或失败时截断回滚。",
+    "MC-03: src/publish/audit.py::_strip_conclusion 的匹配条件 text[index:index+size] in conclusion 会把正文中任何与结论共享 20 字符片段的合法文本替换为 <server-msg-withheld>，造成过度脱敏和审计信息丢失；应改为按完整结论出现位置匹配。"
+  ],
+  "minor_concerns": [
+    "mc-01: src/publish/audit.py::_single_line 只替换 C0 控制字符和折叠空白，未处理 Unicode Cf（零宽格式字符），审计 message 可能保留不可见字符，与 template.clean_text 的清洗口径不一致。",
+    "mc-02: src/publish/artifact.py::load_artifact 在 path 存在但为目录时 path.is_file() 为 False，会静默回退缓存或报“未找到”，与模块 docstring 声明的“文件存在却读不动不静默改用缓存”不一致。",
+    "mc-03: src/publish/lock.py::TaskLock.acquire 和 src/publish/artifact.py::normalize_task_no 直接 int(task_no) 未捕获 ValueError，非数字单号会以未包装异常外抛而非 LockState/Artifact 错误。",
+    "mc-04: src/publish/audit.py::write_audit 直接用 str(record['ts'])[:7] 拼文件名，未校验 YYYY-MM；若 record 被外部构造为绝对路径或含 .. 前缀，可导致审计文件写出 audit_root 之外（当前唯一调用方 build_record 可降低风险，但函数本身无防御）。"
+  ],
+  "summary": "批次 A 的主体结构、枚举、模板截断、锁获取/释放语义和 request_raw 的重试/熔断路径基本符合约束，799 条测试全绿也说明常规路径覆盖较好。但 audit.py 的结论剥离存在可判假的安全缺陷：_strip_conclusion 对非 20 倍数长度的结论会残留尾部字符，导致 fail message 泄露结论片段；此外 _keep_token 的 DEVCLOUD_ 全量豁免过宽，write_audit 短写会留下污染 JSONL 的半行。建议修复后补充针对性测试（结论长度非 20 倍数、DEVCLOUD_ 前缀敏感串、短写失败后的文件完整性）。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/local-deepseek-v4-flash",
+  "requested_model": "local-deepseek-v4-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 4,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

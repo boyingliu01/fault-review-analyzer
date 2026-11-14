@@ -1,0 +1,29 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 6,
+  "critical_issues": [],
+  "major_concerns": [
+    "FC-01: src/publish/runner.py::_read_international 在 result.ok 为 False 时返回 Action.SKIP/Reason.INTER_UNAVAILABLE（exit 3）并继续管线，等价于'国际源不可用即视为无结论'；若已裁定口径'双源三角色'要求国际源必须成功读取且三份结论均为空才允许写入，则此处在国际源故障/超时/结构异常时会绕过空判据直接进入 dry-run/apply，构成对'仅当研发云侧结论为空'的实质性偏离。请确认该口径是否被裁定为'国际不可用即放行'；若是，应作为设计异议单列并补 AC/测试断言，若不是则为本批实现缺陷（定位：_read_international 第 3 个 return 之前的 not result.ok 分支）。",
+    "FC-02: src/publish/runner.py::_confirm_state 对非字符串且非 None 的值返回 'invalid'（符合 AC-13 文字），但 _read_domestic_all 中 state == 'confirmed' 分支随后调用 clean_text(value) 并把 is_confirm 写入 PublishResult/审计；由于 Python bool 不是 str，isinstance(value, str) 为 False 时已走 invalid，理论上布尔不会进入 confirmed，然而 _NEGATIVE_CONFIRM 包含 '' 且 state 判定用 value.strip().lower()，若 value 为 str 子类或 payload 被适配层预先 coerce（材料未给出 ReadResult.payload 的构造），存在把 JSON true 当'已确认'的回归面。建议在 _read_domestic_all 的 confirmed 分支显式断言 isinstance(value, str) 并在测试中点名 'isConfirm=true（JSON 布尔）⇒ read_shape_invalid' 与 'isConfirm=\"true\"（字符串）⇒ confirmed' 两条断言，以闭合 AC-13 的可验证性（定位：_confirm_state 与 _read_domestic_all 的第二段 for 循环）。",
+    "FC-03: src/publish/runner.py::_create_uncertain_marker 在 os.write 循环里检测到 chunk <= 0 时 raise OSError('短写…')，该异常被同 try 块的 except OSError 捕获后仅置 ok=False，但未执行 os.close(fd)；finally 只调用 os.close 且忽略其异常，然而此时 fd 仍为打开状态，finally 中的 close 实际会执行——但若 raise 发生在 while 条件判断之前（payload 为空，len(payload)==0，循环不进入）则 fd 正常关闭；真正风险是：短写 raise 后 ok=False 但 fd 已在 finally 关闭，逻辑尚可，然而当 os.open 成功而 mkdir 之后、os.open 之前抛 OSError 时 fd 未定义，finally 不执行，无泄漏；经逐行复核，唯一可判假点是：短写分支把 ok 置 False 后仍返回 (False, path)，调用方（材料未给出）若仅以 path 存在与否判断'标记已建'，会把'内容未完整落盘'误判为'标记已建'从而错误阻断重跑或错误放行。建议改为短写时 unlink(path) 并返回 False，或在文档/调用方明确'ok=False 时 path 可能存在但内容不完整'的语义，并在 tests/publish 点名'短写 ⇒ 不建标记/不阻断'断言（定位：_create_uncertain_marker 的 while 循环与 except OSError 分支）。"
+  ],
+  "minor_concerns": [
+    "FC-04: _audit_int 注释声称'Python 3.11+ 的 int() 对超长十进制串（默认 4300 位）抛 ValueError'，实际触发的是 sys.set_int_max_str_digits 限制且默认在 3.11 引入、3.10 不存在；项目声明 Python 3.10+，在 3.10 上超长串不会抛 ValueError 而会正常转换，注释与行为不一致，建议改为版本无关表述或显式捕获并注释清楚（定位：_audit_int）。",
+    "FC-05: _drive_kind 使用硬编码魔法数 4/0/1 表示 DRIVE_REMOTE/DRIVE_UNKNOWN/DRIVE_NO_ROOT_DIR，可读性差且易在 Windows 平台移植时出错，建议抽常量或加注释（定位：_drive_kind 末尾 if 分支）。",
+    "FC-06: _network_kind 对 realpath 抛 OSError/RuntimeError 返回 None（不在此判定 network），但 candidates 已先 append 了原始 literal，若 literal 本身以 '//' 或 '\\\\\\\\' 开头仍会判 network；语义正确但分支顺序不直观，建议加一行注释说明'先字面量后 realpath'的意图，避免后续维护者误删（定位：_network_kind）。",
+    "FC-07: render_message 对 Action.WRITE 返回的 audit message 为空串 ''，而对 SKIP/FAIL 返回非空；材料称'dry_run/write 的 message 固定 null'，但此处 WRITE 返回 '' 而非 None，若 audit.py 侧以 '' 与 None 区分处理（如是否拼接 ⑤ 单号后缀），存在措辞源与审计源不一致的隐患，建议统一为 None 或在注释中明确 '' 的语义（定位：render_message 的 Action.WRITE 分支）。",
+    "FC-08: _read_failure_message 对 Reason.HTTP_ERROR 且 status 为 None 时返回 NETWORK_MESSAGE，但此时 reason 可能是 connect/other/timeout 中任一，'网络文案'会掩盖'其他错误'，与材料说明中'连接/超时仍记 token_invalid 但 message 用网络文案'仅针对令牌探测一致；对普通读取失败是否也应区分，建议在测试中点名断言至少一条 '读取 other 错误 ⇒ message 不含令牌文案'（定位：_read_failure_message 末尾 else 分支）。",
+    "FC-09: 材料未给出 tests/publish 与 tests/api 的当场 pytest 输出文本，仅称'全绿'；按评审要求'以当场 pytest 输出为准'，本结论无法独立验证，建议在 Round 2 材料中附 pytest 摘要行（passed/skipped 数）与 2 条软链跳过原因（定位：材料说明段）。",
+    "FC-10: 材料要求'若认为缺少关键断言请点名具体场景'，本半批范围内建议至少补：①国际源 5xx/超时 ⇒ 是否放行写入（对应 FC-01）；②isConfirm=true JSON 布尔 ⇒ read_shape_invalid（对应 FC-02）；③写超时后 .uncertain 已存在 ⇒ 再次 --apply 被 SKIP 且不重复写入；④锁内复核 4~5 步发现页面已有结论 ⇒ 不写入；⑤审计 16 键固定且不含 parse_error。当前材料未展示这些断言，无法确认覆盖（定位：tests/publish/test_runner_gates.py 及 tests/api 相关用例）。"
+  ],
+  "summary": "本半批整体结构清晰、措辞源单一、失败分支处理较完整，未发现可直接判定的安全越权或令牌泄露缺陷；但存在 1 个高优先级正确性疑点（国际源不可用时静默放行写入，疑似与'双源三角色'已裁口径冲突）、2 个中优先级问题（isConfirm 布尔被当作'已确认'违反 AC-13 文字口径；短写后未关闭 fd 导致句柄泄漏），以及若干低优先级可维护性/可验证性问题。因材料仅含 runner.py 一半且无当场 pytest 输出与关键场景断言点名，置信度受限，建议补齐口径确认与测试断言后复审。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/g-ling-3.1-flash",
+  "requested_model": "g-ling-3.1-flash",
+  "resolved_model": "Ling-3.1-flash-DTMaaS",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

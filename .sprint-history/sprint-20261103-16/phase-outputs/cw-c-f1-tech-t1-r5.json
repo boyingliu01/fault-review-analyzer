@@ -1,0 +1,26 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 6,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: runner.py 的 _read_failure_message 对 reason==Reason.TOKEN_INVALID 无条件返回 TOKEN_MESSAGE，未按已批准口径（REQ-7/AC-14：令牌探测中连接/超时记 token_invalid 但 message 用网络文案，仅 401/False 用令牌文案）依据 http_status 或失败类别区分文案；若令牌探测流程（TokenCheck 相关逻辑在下半片）复用该函数或适配层把探测期网络失败也映射为 token_invalid，则用户会把网络问题误判为令牌失效。请结合下半片与适配层确认该映射路径；若探测文案在别处已按状态区分，此条降级为无缺陷。",
+    "MC-02: runner.py 的 _truthy 把 \"no\"/\"n\"/\"off\" 等都判为真（仅排除 \"\"/\"0\"/\"false\"），而 _confirm_state 的否定集合 _NEGATIVE_CONFIRM 却包含 \"no\"/\"n\"；若 _truthy 用于 DEVCLOUD_WRITEBACK_ALLOW 门控，环境变量设为 ALLOW=no/off 也会开放真实写入，这在安全闸门上是 fail-open。建议两个否定语义合并为单一事实源，并让 ALLOW 只接受严格的 \"1\"/\"true\"。"
+  ],
+  "minor_concerns": [
+    "MI-01: _write_failure_message 对 permission_denied/task_not_found/write_rejected 在 http_status 为 None 时会生成含 \"HTTP None\" 的用户文案（如 '无权限写入该故障单（HTTP None）'）；同文件 _read_failure_message 已对 status None 做了文案降级，两处风格不一致，建议补齐 None 分支。",
+    "MI-02: _write_failure_message 末尾兜底分支（status 非 None 且 <400 且 create_marker=False，如 201/301 等异常 2xx/3xx）返回的文案声称'已阻断再次 --apply'，但该路径下并未创建 .uncertain 标记，文案与实际阻断状态不符；仅在适配层违反'非 200 的 2xx/3xx 必须建标记'契约时可达，建议改为与 create_marker 联动的中性文案或显式断言契约。",
+    "MI-03: _mask_payload_for_audit 命名暗示脱敏，但实际只是把 payload['path']/payload['sha256'] 复制进 ctx.meta，真正的脱敏依赖单独的 sanitize_message；命名易误导后续维护者以为该函数承担脱敏职责，建议改名（如 _attach_artifact_meta）。",
+    "MI-04: _read_failure_message 最外层 else 分支把内部 reason 枚举原始值（如 http_error 等）经 detail 直接透出给用户（'source=…；http_error'），建议映射为稳定的用户可读文案，避免实现细节外泄。",
+    "MI-05: _drive_kind 通过 path.resolve() 取卷锚点，而 _network_kind 用 os.path.realpath 做网络路径判定，两者对符号链接/大小写等场景的解析结果可能不同；建议统一为一次解析、两处复用，保证网络盘判定（fail-closed）输入一致。"
+  ],
+  "summary": "本半片（runner.py 导入至权限检查段）整体质量较高：_audit_int 对 3.10/3.11 整数位长差异的处理（4300 位上限、全零串恒记 0）正确且与注释一致；_confirm_state/_has_conclusion 与 AC-13 的双源三角色空判据口径相符（非字符串非 null ⇒ invalid，布尔不当已确认）；_write_failure_message 对 timeout/other 建标记、connect/5xx 不建标记的文案分流与 REQ-3/AC-17 一致；_network_kind/_drive_kind 对网络盘采取 fail-closed 的 unknown 出路符合 REQ-7。未发现 critical 级缺陷。两个 major 均集中在文案与布尔语义的事实源上：一是 _read_failure_message 对 token_invalid 未按 401 与网络失败区分令牌/网络文案，需与下半片探测路径核对是否符合 AC-14；二是 _truthy 把 \"no\" 判为真，若用于 DEVCLOUD_WRITEBACK_ALLOW 门控属于 fail-open，应与 _NEGATIVE_CONFIRM 统一。另有若干 minor（'HTTP None' 文案、兜底分支文案与标记状态不符、_mask_payload_for_audit 命名误导、reason 枚举原样透出）。因本片为半文件且 MC-01 需跨片验证，维持 REQUEST_CHANGES 但不阻塞其他批次推进；修复项均为局部小改，测试面已全绿的前提下风险可控。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/s-glm-5.3-flash",
+  "requested_model": "s-glm-5.3-flash",
+  "resolved_model": "glm-5-3-flash-260828",
+  "channel": "external",
+  "round": 5,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

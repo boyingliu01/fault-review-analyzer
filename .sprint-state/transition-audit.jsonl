@@ -10,3 +10,5 @@
 {"phase":4,"phase_name":"VERIFY","from_phase":4,"from_status":"in_progress","to_status":"completed","timestamp":"2026-11-12T13:16:26.240Z"}
 {"phase":5,"phase_name":"SHIP","from_phase":4,"to_status":"in_progress","timestamp":"2026-11-12T16:32:10.570Z"}
 {"phase":5,"phase_name":"SHIP","from_phase":5,"from_status":"in_progress","to_status":"completed","timestamp":"2026-11-12T16:35:32.332Z"}
+{"phase":6,"phase_name":"CLOSE","from_phase":5,"to_status":"in_progress","timestamp":"2026-11-14T14:14:15.805Z"}
+{"phase":6,"phase_name":"CLOSE","from_phase":6,"from_status":"in_progress","to_status":"in_progress","timestamp":"2026-11-14T14:19:06.129Z"}

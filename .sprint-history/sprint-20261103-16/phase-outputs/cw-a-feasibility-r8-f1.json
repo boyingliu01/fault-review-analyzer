@@ -1,0 +1,34 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 8,
+  "critical_issues": [
+    "FC-C1: audit._CF 只匹配常见 Cf 子集，未删除 U+0600/U+06DD/U+070F/U+08E2/U+110BD/U+110C2-U+110CD/U+13430-U+13438/U+1BCA0-U+1BCA3 等 Unicode 格式字符；服务端文本可用未覆盖的不可见 Cf 切断 ≥20 码点令牌，绕过 _LONG_TOKEN 脱敏。"
+  ],
+  "major_concerns": [
+    "FC-M1: PublishResult.stderr_lines 未设置 repr=False；若 stderr_lines 包含服务端消息、结论片段或令牌，PublishResult 的 repr 可绕过 stdout/message/conclusion 的脱敏面。",
+    "FC-M2: audit._single_line 未删除 Unicode category Cs（孤立代理项），服务端 JSON 解码出的未配对代理项会留在 sanitize_message 返回值中；write_audit 虽会因 encode 失败吞掉，但可能导致审计丢失，并在 stdout 编码时产生额外失败面。",
+    "FC-M3: _LONG_TOKEN 仅匹配 ASCII 令牌字符集，非 ASCII 字母/数字/全角字符构成的秘密不会被 ≥20 规则脱敏；若威胁模型包含非 ASCII 令牌，存在残余泄露面。",
+    "FC-M4: 未做 Unicode NFC/NFKC 归一化；服务端回显若使用组合字符或兼容字符，结论窗口匹配和令牌识别可能失效，导致脱敏/剥离退化。",
+    "FC-M5: _protect_task_id 只保护纯数字形态；task_id_raw 若含非数字字符则不会被替换，可能残留原始单号或单号变体。",
+    "FC-M6: write_audit 使用 O_APPEND 并可能多次 os.write，若多个进程/线程并发写审计且无锁，长行可能交错；当前特性依赖单机锁，但审计路径本身未声明互斥或原子性。",
+    "FC-M7: template._clean_evidence 只接受 str 列表项，dict/数字/布尔证据会被静默丢弃，可能导致结论信息损失且 EmptyConclusionError 判定过严。"
+  ],
+  "minor_concerns": [
+    "FC-N1: PublishResult 为 frozen dataclass 但包含可变 list 字段（stdout_lines/stderr_lines），实际不可变性和可哈希性弱于预期。",
+    "FC-N2: sanitize_for_audit 在 200 截断后追加 task_id 后缀，使审计 message 可超过 200；若下游断言严格长度需确认。",
+    "FC-N3: _keep_token 豁免 DEVCLOUD_[A-Z_]+ 与 source 端点，可能保留固定端点名；若端点名被视为敏感，需要白名单复核。",
+    "FC-N4: _SOURCE_PREFIX 只识别全角分号；若契约未来使用 ASCII 分号，固定前缀保护不会生效，但 source token 仍可能因白名单保留。",
+    "FC-N5: write_audit 不做 fsync，崩溃时可能丢失最后一条审计；若审计要求强持久需补充。",
+    "FC-N6: _strip_conclusion 对短结论（<20 码点）使用整段结论作为窗口，可能误替换正文中相同短串；当前模板首行使结论通常超过 20，风险较低。"
+  ],
+  "summary": "本半批代码整体与既定特性一致：模板渲染确定性较强，结果类型对正文/预览字段做了 repr=False，审计 16 键与 JSONL 落盘路径也基本符合 AC-10/R7。主要问题集中在脱敏鲁棒性：audit._CF 只覆盖常见 Unicode 格式字符子集，未删除全部 Cf，服务端文本可用未覆盖的不可见格式字符切断长令牌并绕过 _LONG_TOKEN；此外 PublishResult.stderr_lines 未设置 repr=False，存在 repr 泄露面。建议修复 Unicode Cf/Cs 归一、收紧敏感字段 repr，并补充并发审计与 token 字符集残余风险后再批准。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/local-qwen3.8-27b",
+  "requested_model": "local-qwen3.8-27b",
+  "resolved_model": "qwen3.8-flash",
+  "channel": "external",
+  "round": 8,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

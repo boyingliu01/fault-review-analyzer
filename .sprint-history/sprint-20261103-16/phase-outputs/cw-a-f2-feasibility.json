@@ -1,0 +1,31 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 6,
+  "critical_issues": [
+    "FC-C1: 本批未包含 runner.py/cloud.py/CLI 入口与测试文件，而规格的核心承诺（写超时建 .uncertain 并保留锁、锁内重跑 4~5、审计固定 16 键、--user-id 命令体校验且审计、--apply/--dry-run 互斥第 1 步判定、token_invalid 网络文案与 401 文案分流、reason+http_status 表达结果未知）全部落在这些模块，无法在本批内验证是否与已批准口径一致，存在实现与口径脱节的不可判定风险。"
+  ],
+  "major_concerns": [
+    "FC-M1: TaskLock._inspect 的陈旧判定用 self._clock()（可注入）与锁内 ts（已归一 +08:00）相减，但 acquire 写入用的是同一 _clock；生产路径 clock 为真实北京时间没问题，可一旦调用方注入固定/漂移时钟（如测试或未来调度场景），stale 判定会系统性偏斜，导致锁被误判为可重入或永久 held，而材料未说明集成层是否统一了时钟来源。",
+    "FC-M2: DEFAULT_LOCK_DIR=output/publish-locks 位于 output/ 下，未在本批看到任何清理/容量/权限策略：长期运行下每单一把锁文件（即使 release 成功也会留下目录），若历史陈锁未清理，目录无限增长且与产物目录混放，部署侧阻断（AC-23）之外缺少本地运维兜底说明。",
+    "FC-M3: request_raw 对 5xx 的重试在写请求路径被 allow_retry=False 短路为单次，但读路径（GET）重试时 _read_raw_body 已消费流；若某次尝试在 aiter_bytes 中途抛 TimeoutException，httpx 流上下文会关闭连接但响应体已部分读取，重试语义正确，然而材料未说明集成层如何区分'读超时建标记'与'读 5xx 重试后仍 5xx'的 reason 取值，存在 reason/http_status 映射口径不一致的风险。",
+    "FC-M4: _read_raw_body 在 size>MAX_RAW_BODY_BYTES 时立即返回 parse_error=True 但保留 status_code；若该响应是 200 且体超大（异常网关），集成层会把它当作'拿到响应但解析失败'，材料未说明此时 cloud.py 应映射为 read_shape_invalid 还是 transport_error/other，规格 AC-13/REQ-3 未覆盖此分支，存在归类歧义。",
+    "FC-M5: pyproject 入口由 app 改为 main()，材料称 main() 会把 `fault-review <单号>` 归一化成 `review <单号>`，但 main() 实现不在本批；若归一化逻辑对带子命令前缀的参数（如 `fault-review publish ...`）误判为单号，将导致命令路由错误，且既有用户脚本 `fault-review 12345` 的兼容性只能靠未展示的代码保证。"
+  ],
+  "minor_concerns": [
+    "FC-m1: artifact.py 的 _load_cache 对 cache.load_analysis 抛任何 Exception 都归一为 ArtifactInvalidError，但材料未说明缓存层是否可能抛 CancelledError/KeyboardInterrupt 等基类 Exception 的非业务异常，过度宽泛的 except 可能掩盖取消信号。",
+    "FC-m2: lock.py 的 acquire 在 mkdir 失败时返回 state=error 但不区分权限/磁盘满/只读挂载，集成层若只按 state!='free' 处理会把可恢复与不可恢复错误混为一谈，运维定位成本上升。",
+    "FC-m3: _inspect 对 ts 的正则严格要求 '+08:00' 字面量，若未来锁格式升级或跨时区部署（虽规格钉死北京时间），旧锁文件会被判 <unreadable> 永久阻断，缺少迁移/兼容说明。",
+    "FC-m4: RawResponse 的 transport_error 字段在 parse_error=True 且连接成功时为 None，但 status_code 可能为 None（连接未建立），集成层需同时判断两个字段才能区分 connect/timeout/other，材料未给出该真值表，调用方易误用。",
+    "FC-m5: 材料说明提到'write_audit 吞编码/ValueError'但本批未包含 write_audit 实现，无法核对其吞异常后是否仍保证审计文件落盘路径的可观测性（如返回码或日志），属于验证链缺口。"
+  ],
+  "summary": "本批实现整体质量高：锁的归属令牌与自删竞态处理、产物文件优先且拒绝软链、request_raw 的非幂等强制单发与熔断归 connect 等都体现了对既定口径的准确落实，且材料说明已回应多数历史发现。但本批未包含 runner/cloud/CLI 等关键集成文件，'写超时建 .uncertain 并保留锁'、'锁内重跑 4~5'、'审计 16 键'、'--user-id 命令体校验'、'--apply/--dry-run 互斥第 1 步判定'等规格承诺只能在本批之外验证；加之锁陈旧判定依赖注入时钟与真实时钟混用、锁目录无容量上限、8MiB 截断对 5xx 重试语义的影响未明示等残余风险，当前不足以 APPROVED，需补交集成材料或补充验证证据。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/g-ling-3.1-flash",
+  "requested_model": "g-ling-3.1-flash",
+  "resolved_model": "Ling-3.1-flash-DTMaaS",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

@@ -52,9 +52,15 @@ completed
 
 - 本项目**无 VERSION 文件、无 package.json**，版本单一事实源 `pyproject.toml`（`0.11.2`），
   无 sync-version 同步链 ⇒ 不存在双写漂移面。
-- 判据：`tests/test_version_consistency.py` **6 passed**（含 CHANGELOG 顶部条目与 pyproject 一致性）。
+- 判据：`tests/test_version_consistency.py` **6 passed**。
+  🔴 **本行原文有误，已于 Phase 6 更正**：曾写"含 CHANGELOG 顶部条目与 pyproject 一致性"——
+  实读该文件 **6 条测试全部与 CHANGELOG 无关**（校的是 `pyproject` ↔ 已安装 dist 元数据 ↔
+  `src.__version__` ↔ tag 形态）。CHANGELOG 顶部一致性**没有任何自动判据**，是人工纪律。
 - 本次变更登入 `CHANGELOG.md` 的 `[Unreleased]` 段，**未过早 bump 版本号**（留待实际 release 统一处理）。
 - ⚠️ 远端最新 release 仅 `v0.8.0`，与 `0.11.2` 不同步 ⇒ SHIP→CLOSE 门禁第 4 项 WARNING，未处置。
+- **后续（Phase 6 / DR-023 已处置）**：用户指示"发一个新版本"⇒ bump `0.11.2` → **`0.12.0`**、
+  `[Unreleased]` 转 `[0.12.0] - 2026-11-14`、重装 editable 使 dist 元数据对齐、发 tag + GitHub release。
+  第 4 项 WARNING 因此消除；详见 `phase-6-summary.md`。
 
 ### 交付形态（安全边界，未因合并而改变）
 

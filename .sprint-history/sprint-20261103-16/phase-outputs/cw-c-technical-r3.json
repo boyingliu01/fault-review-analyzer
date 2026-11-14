@@ -1,0 +1,27 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 8,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: _read_failure_message 中 `result.reason == Reason.PERMISSION_DENIED/TASK_NOT_FOUND/READ_SHAPE_INVALID/HTTP_ERROR` 直接与枚举比较，而同函数首行及 _write_failure_message 均用 `Reason.X.value` 比较；若 Reason 不是 str 子类枚举，这四处分支恒假、读失败文案会退化为裸 reason 字符串，属可判假内部不一致，建议统一为 `.value` 或复用 _coerce_reason。",
+    "MC-02: _pipeline 第 2 步用 `Reason(token_check.reason)` 直接构造，未走 _coerce_reason，若适配层返回未知 reason 会抛 ValueError 并被 orchestrate 兜底成 http_error，丢失真实探测结果，且与 _read_domestic_all/_check_permission 的防御写法不一致。",
+    "MC-03: _audit_int 对超过 4300 位的纯数字串在 Python 3.11+ 会因 int 转换上限返回 None，导致超 int64 的单号被判为 usage `task`（“单号必须为正整数”）而非 `task_range`，与“超出 int64 范围 ⇒ 2 task_range”口径在极端输入下不一致。"
+  ],
+  "minor_concerns": [
+    "MN-01: _handle_write_timeout 复读发现已确认/已有结论（说明写入实际已成功）时返回 Action.FAIL/WRITE_TIMEOUT exit 1 且不建 marker，成功写入却以失败码退出，脚本化调用方可能误判为失败并重试（虽会被锁内复核 skip），返回语义可再精确。",
+    "MN-02: _finalize 中 `render_message` 的异常被 `except Exception: pass` 静默吞掉，一旦渲染出现 bug 将无声丢失 stdout 且无任何痕迹，难以排查。",
+    "MN-03: _mask_payload_for_audit 名称暗示脱敏，实际只写入 artifact_path/artifact_sha256，artifact_path 可能携带绝对或相对目录结构，需确认审计落盘脱敏口径覆盖该字段。",
+    "MN-04: _create_marker_or_keep 建标记失败时仅靠 ctx.stderr 追加 warning 并 lock.keep()，最终 _make 的 message 仍是写超时文案，未体现“标记未建但锁已保留为持久阻断”的状态，用户可能困惑。",
+    "MN-05: _run_apply 在写入成功但 lock.release() 失败时保留 exit 0 且只在 stderr 追加 LOCK_RELEASE_FAILED_WARNING，锁文件残留易被忽略，建议在主消息中也提示锁残留。"
+  ],
+  "summary": "runner.py 整体符合已批准规格：管线顺序（参数→写闸→探测→产物→空判据→权限→dry-run/apply→锁内复核→单次写入→审计）、--user-id 命令体校验（exit 2 且审计）、双源三角色空判据与 isConfirm 布尔 invalid、写超时复读决策表（读失败/仍空建标记并 keep、已确认/已有结论不建标记）、connect 不建标记而 timeout/other 建标记、审计恰在出口落盘一次、未捕获异常归 http_error 且仍审计、clock/env/cloud/cache 全注入可测，均与口径一致，没有发现 critical 缺陷。主要遗留是一致性与极端边界：错误文案里 Reason 比较风格混用、verify_token 失败分支未走 _coerce_reason、超长纯数字单号被归为 usage 而非 task_range，以及若干可维护性/提示信息问题，建议澄清或小修但不阻断本批。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/local-deepseek-v4-flash",
+  "requested_model": "local-deepseek-v4-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 3,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

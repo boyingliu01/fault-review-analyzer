@@ -1,0 +1,23 @@
+{
+  "verdict": "APPROVED",
+  "confidence": 8,
+  "critical_issues": [],
+  "major_concerns": [],
+  "minor_concerns": [
+    "MC-01: scripts/check_publish_lock_root.py::_probe_writable 在 os.open 因 FileExistsError 失败时仍会在 finally 中 unlink 探针路径，极端情况下可能删除非本进程创建的同名文件；建议仅在成功创建后清理。",
+    "MC-02: src/publish/cloud.py::_code_text 对字符串业务码未做 strip，而 _text 对 message 做了 strip；若上游返回带空白的 code 会被误判为未知/失败，建议统一规范化。",
+    "MC-03: src/publish/cloud.py 直接导入 src.api.client 的私有 _ENVELOPE_SUCCESS_CODES，增加与内部实现的耦合；建议在 api 层暴露只读判断函数或常量别名。",
+    "MC-04: scripts/check_publish_lock_root.py 直接以脚本方式运行时依赖 src 包已在 sys.path；若未安装或未设置 PYTHONPATH，会在自检前以 ImportError 退出（虽 fail-closed），建议脚本内显式加入仓库根路径或改为 -m 入口。",
+    "MC-05: src/cli/review_entry.py::_GROUP_OPTIONS 未包含 -h，fault-review -h 会落到 review 子命令帮助而非命令组帮助；不影响 D1 单号用法，但建议与 --help 对齐。"
+  ],
+  "summary": "批次 B 的 cloud.py、publish CLI 与锁目录自检脚本总体与已批准口径一致：读侧空判据/isConfirm 形状校验、国际读失败收敛、写侧 connect/timeout/3xx/5xx 分支、CLI 透传与 D1 argv 归一化均未见阻断性缺陷。残余风险与已接受项一致；仅列少量可维护性/边界建议。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/local-deepseek-v4-flash",
+  "requested_model": "local-deepseek-v4-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 2,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

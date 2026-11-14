@@ -1,0 +1,23 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 8,
+  "critical_issues": [],
+  "major_concerns": [
+    "MC-01: src/publish/lock.py 的 TaskLock.acquire 未在入口重置 _acquired/_released/_keep/_lock_id；同一实例完成 acquire('1')+release() 后再 acquire('2')，release() 会因 _released 仍为 True 直接返回 True，不会 unlink 第二个锁文件，留下孤儿锁并阻塞后续运行。需在 acquire 开始重置状态或显式禁止复用，并补复用单测。",
+    "MC-02: src/publish/lock.py 的 TaskLock.acquire 写锁失败路径无条件设置 _released=True，即使 _self_delete 因 st_fd 为 None、stat 不匹配或 unlink OSError 被抑制而未删除文件；之后 release() 会误报已释放并留下锁文件，与 release docstring 的返回值契约矛盾。_self_delete 应返回是否确认删除，只有确认删除才置 _released。"
+  ],
+  "minor_concerns": [
+    "MN-01: src/publish/audit.py 的 _single_line 仅清理 ASCII C0 与选定 Cf 字符，未处理 C1 控制符（U+0080-U+009F）；这类不可见 Cc 可把 ≥20 码点令牌切成短片段，使 _LONG_TOKEN 只脱敏前半段、后半段原样进入审计。建议将非空白 Cc 一并归一，并补 C1 用例。",
+    "MN-02: src/api/client.py 的 _read_raw_body 只捕获 ValueError；json.loads 对深层嵌套 JSON 可抛 RecursionError，会越过 RawResponse.parse_error 契约向外传播。建议捕获 (ValueError, RecursionError) 或限制嵌套深度。"
+  ],
+  "summary": "基础层整体分层清晰，脱敏与审计设计较完整，但 TaskLock 的实例状态管理存在可复现缺陷：同一锁对象复用时会跳过第二次锁释放，且写锁失败路径可能在未确认删除时误报已释放。建议修复锁状态机并补充复用/删除失败单测后再审。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/local-deepseek-v4-flash",
+  "requested_model": "local-deepseek-v4-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 9,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

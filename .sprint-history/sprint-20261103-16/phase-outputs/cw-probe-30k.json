@@ -1,0 +1,28 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [
+    "FC-C1: src/publish/audit.py `_protect_task_id` 与 `_LONG_TOKEN` 的 token 边界定义不一致：`_LONG_TOKEN` 将 `-`、`.`、`=`、`/`、`+` 等字符视为长令牌组成部分，但 `_protect_task_id` 仅排除 `[0-9A-Za-z_]` 作为边界；当服务端文本中存在包含当前 task_id 且以这些标点分隔的 ≥20 字符令牌时，task_id 会被替换为 `<task_id>`，导致 `_LONG_TOKEN` 无法匹配完整令牌，可能残留未脱敏片段。"
+  ],
+  "major_concerns": [
+    "FC-M1: src/publish/audit.py `write_audit` 在 `os.write` 部分写入后遇到 `OSError` 或 `chunk <= 0` 时仅返回 False，但已写入的不完整 JSONL 行仍留在文件中；缺少原子追加、临时文件 rename 或截断补偿，可能污染后续审计解析。",
+    "FC-M2: src/publish/artifact.py `normalize_task_no` 对空字符串、非十进制、非法数字等输入直接抛出 `ValueError`，而不是转换为 `PublishError`/`USAGE_ERROR`；若上游调用未捕获，会导致 CLI 以未预期异常退出，违背可预期失败路径。",
+    "FC-M3: src/publish/audit.py `write_audit` 接受任意 `Mapping[str, Any]` 并直接序列化，不校验是否严格等于 `AUDIT_FIELDS` 的 16 键；当前仅依赖 `build_record` 保证字段，未来调用方或测试注入错误 record 时可能写出额外敏感字段，破坏审计单点事实源。"
+  ],
+  "minor_concerns": [
+    "FC-m1: src/publish/models.py `PublishResult` 为 frozen dataclass，但 `stdout_lines`、`stderr_lines` 仍是可变 list；如果实例被复用或 repr/日志打印时包含未脱敏文本，存在状态漂移或泄露面，建议明确这些 list 只允许一次性构造或也加入 repr=False/只读封装。",
+    "FC-m2: src/publish/audit.py `_strip_conclusion` 对长结论采用任意 20 字符窗口命中即替换，可能误伤与服务端 message 无关但恰好出现在结论中的 20 字符片段；这是可接受的保守脱敏，但会降低诊断可读性，建议测试覆盖并文档化该权衡。",
+    "FC-m3: src/publish/template.py `clean_text` 对未知非 dict/list/tuple/set 对象使用 `str(value)`，如果 payload 混入自定义对象，其 repr 可能进入结论；虽然 artifact 校验会限制 JSON 结构，但模板层可考虑对非标量类型显式拒绝或转为空。",
+    "FC-m4: src/publish/artifact.py `load_artifact` 先 `path.is_file()` 再 `_load_file(path)`，存在 TOCTOU：文件在检查后被删除或权限变化时会被归类为 `ArtifactInvalidError`，而不是更准确的 `ArtifactMissingError` 或缓存回退；本地状态不一致场景下可接受，但建议补充测试说明该行为。"
+  ],
+  "summary": "批次 A 基础层整体设计较清晰：模板渲染、产物文件/缓存回退、审计脱敏主路径与固定约束基本一致，且对结论、审计文案的 repr 泄露有显式防护。但评审发现至少一个可判假的安全脱敏边界问题，以及审计落盘原子性、异常输入路径、审计字段白名单强制等风险；建议修复后再批准。",
+  "expert_id": "C",
+  "expert_role": "feasibility",
+  "model_used": "whalecloud/local-qwen3.8-27b",
+  "requested_model": "local-qwen3.8-27b",
+  "resolved_model": "qwen3.8-flash",
+  "channel": "external",
+  "round": 1,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}

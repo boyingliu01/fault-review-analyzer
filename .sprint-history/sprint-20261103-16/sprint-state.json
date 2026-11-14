@@ -1,0 +1,111 @@
+{
+  "_schema_version": 1,
+  "evidence_schema_version": 2,
+  "id": "sprint-20261103-16",
+  "task_description": "将单个故障复盘的分析结论回写研发云（仅当研发云侧复盘结论为空时），作为人工复盘参考依据",
+  "phase": 5,
+  "status": "in_progress",
+  "started_at": "2026-11-03T06:55:34.709Z",
+  "phase_history": [
+    {
+      "phase": 1,
+      "name": "PREP",
+      "status": "completed",
+      "started_at": "2026-11-03T06:55:34.709Z",
+      "completed_at": "2026-11-03T06:55:45.299Z",
+      "duration_seconds": 11
+    },
+    {
+      "phase": 2,
+      "phase_name": "DESIGN",
+      "status": "completed",
+      "started_at": "2026-11-03T12:12:27.807Z",
+      "completed_at": "2026-11-04T04:35:31.071Z",
+      "duration_seconds": 58983
+    },
+    {
+      "phase": 3,
+      "phase_name": "BUILD",
+      "status": "completed",
+      "started_at": "2026-11-04T04:36:00.509Z",
+      "completed_at": "2026-11-04T05:10:42.442Z",
+      "duration_seconds": 2082
+    },
+    {
+      "phase": 4,
+      "phase_name": "VERIFY",
+      "status": "completed",
+      "started_at": "2026-11-12T13:16:12.691Z",
+      "completed_at": "2026-11-12T13:16:26.237Z",
+      "duration_seconds": 14
+    },
+    {
+      "phase": 5,
+      "phase_name": "SHIP",
+      "status": "completed",
+      "started_at": "2026-11-12T16:32:10.567Z",
+      "completed_at": "2026-11-12T16:35:32.328Z",
+      "duration_seconds": 202
+    }
+  ],
+  "isolation": {
+    "worktree_path": "D:\\projects\\故障复盘",
+    "branch": "sprint/2026-11-03-01",
+    "merged": true
+  },
+  "outputs": {
+    "delphi_gate": "OVERRIDDEN_BY_USER",
+    "consensus": "2/3 (67%)",
+    "review_record": ".sprint-state/phase-outputs/requirements-reviewed.json",
+    "canon_sha256": "a49993244bcdb91ff6ce72d2a1685bc6b426d4f982b1afc3cd39748283273457",
+    "canon_lf_bytes": 42415,
+    "override_decision": "DR-012",
+    "next": "R2 design review",
+    "delphi_review": "delphi-reviewed.json",
+    "r1_override": "DR-012",
+    "r2_round": 11,
+    "r2_verdict": "3/3 APPROVED",
+    "r2_consensus": 1,
+    "spec": "specification.yaml",
+    "design_doc": "docs/plans/2026-11-03-publish-review-conclusion-design.md",
+    "evidence_skip": "DR-013",
+    "uncommitted_gate": "SKIP_UNCOMMITTED_GATE=1 (415 sprint artifacts from same sprint; no unrelated code changes)",
+    "scope": "dry-run-only delivery, all HTTP mocked",
+    "slices": "S1-S8",
+    "tests": "3334 passed / 21 skipped",
+    "lint": "ruff check + format green (417 files)",
+    "publish_tests": "407 passed / 2 skipped",
+    "alignment": "PASS score=100 (9 REQ / 13 test files)",
+    "coverage": "92.72% (fail_under=82)",
+    "mypy": "src/ + scripts/ Success 188 files; hook-face 0 errors (38 cleared, annotations only)",
+    "walkthrough": "external channel, 3 fixed whalecloud seats; final round NOT unanimous",
+    "walkthrough_override": "DR-017 documented override; no .code-walkthrough-result.json written (validator has no override field)",
+    "gate_mw_residual": "no walkthrough evidence file; master push hits main_branch_push skip (user adjudicated)",
+    "check_all": "10 passed / 7 skipped but EMPTY change face (Files checked: 0; archlint 0 of 31242) - not quality evidence",
+    "browser": "N/A - CLI/backend only, no UI change",
+    "real_cloud_write": "none - all HTTP mocked, dry-run default",
+    "skip_evidence_used": "no",
+    "commits": [
+      "afb808d",
+      "8dc4577",
+      "fe49a29",
+      "233cb62"
+    ],
+    "branch_decision": "DR-018 local merge to master",
+    "master_head": "233cb62",
+    "pushed": false,
+    "version_gate": "pyproject 0.11.2 single source; test_version_consistency 6 passed",
+    "full_suite": "3354 passed / 21 skipped @ 92.74%",
+    "gate8": "PASS staged 305KB no leaks",
+    "gate11": "PASS with visible stale verdict 2026-10-12 (#807 half unfixed)",
+    "upstream_issues": [
+      "xp-gate#806",
+      "xp-gate#807"
+    ],
+    "pending_manual": [
+      "push origin master needs explicit confirmation",
+      "Phase 6 USER ACCEPTANCE"
+    ]
+  },
+  "metrics": {}
+}

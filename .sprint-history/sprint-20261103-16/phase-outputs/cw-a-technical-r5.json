@@ -1,0 +1,27 @@
+{
+  "verdict": "REQUEST_CHANGES",
+  "confidence": 7,
+  "critical_issues": [],
+  "major_concerns": [
+    "lock.py `TaskLock._inspect`/`_invalid`：无法解析的锁文件（pid/host/ts/lock_id 任一不合规、JSON 损坏、空文件）返回 `state=held, stale=False`，而 stale 只对结构合法的锁计算，因此进程在 `os.open(O_EXCL)` 成功后、写完锁内容前被 SIGKILL/掉电，或未来锁 schema 发生版本漂移，都会留下永久锁并让后续所有运行 fail-closed 阻塞，代码中没有任何自动过期或降级路径，必须人工 rm。",
+    "client.py `APIClient.request_raw`：仅 `except CircuitBreakerError` 包裹 `_prepare_request()`，若 `_prepare_request` 因令牌获取/限速/鉴权等原因抛出非 CircuitBreakerError 异常，会直接穿透 request_raw 抛给 publish 调用方，违反该方法 docstring 承诺的'传输层异常不外抛'，应与 `_request_raw_once` 同样收敛为 RawResponse（如 transport_error='other'/'connect'）。"
+  ],
+  "minor_concerns": [
+    "lock.py `TaskLock.acquire` 写失败分支：无条件 `self._released = True`，但当 `_self_delete` 因 `st_fd is None`（两次 fstat 均失败）或 (st_dev,st_ino) 不匹配而未真正 unlink 时，锁文件仍在而对象已标记为已释放，后续 `release()` 不再尝试清理，留下无主锁。",
+    "lock.py `_TS_RE = +08:00` 硬编码：`clock` 可注入却要求产出的 ts 必须是 +08:00 形态，注入非 +08 时钟（如 UTC）时自身 `acquire` 写出的锁会被 `_inspect` 判为 `<unreadable>`，等于把测试时钟与固定时区强耦合，也让任何时区表示不同的生产者产生的锁永久不可过期。",
+    "models.py `PublishResult`：FC-09 给 `conclusion`/`audit_message` 加了 `repr=False`，但 `stdout_lines`/`stderr_lines` 未加；dry-run 的 stdout 极可能承载渲染后的结论正文，一旦它们进入 repr/日志就绕过 audit 的单点脱敏，与 FC-09 的防护目标不一致（需确认 stdout_lines 的填充是否含正文）。",
+    "audit.py `AUDIT_FIELDS` 常量在 `build_record` 中未被引用（返回 dict 为硬编码 16 键），二者若发生漂移只能靠测试发现而非结构约束，建议 `build_record` 返回后按 AUDIT_FIELDS 断言键集或由常量派生。",
+    "artifact.py `load_artifact` 用 `path.exists()` 判定是否存在：Round4 已用其捕获'同名目录占用'，但 `Path.exists()` 对悬空符号链接返回 False，路径是指向缺失目标的软链时会静默回退缓存，仍与模块 docstring '只在文件不存在时回退'不一致（应改判 `path.is_symlink() or path.exists()` 后按不可读处理）。",
+    "artifact.py `_load_cache` 用 `except Exception` 包裹 `cache.load_analysis(task_id)`：会把 AttributeError/TypeError 等编程错误一并转成 `ArtifactInvalidError`，掩盖真实缺陷，建议收窄到预期的 I/O/数据类异常。"
+  ],
+  "summary": "本轮修复项（C-01 结论尾部延伸、Round4 exists()、_protect_task_id 边界、request_raw 熔断分类、release 幂等、FC-08 短写返回、repr=False）经逐行复核均与描述一致，主路径（dry-run/写成功/写 5xx/已有结论拒绝）未见破坏性正确性缺陷。仍存在两类需处理的风险：lock.py 对'不可读/非法锁'没有任何过期路径（崩溃于 O_EXCL 创建与写完之间、或锁格式版本漂移，都会造成永久 require 人工删文件的阻断）；client.py request_raw 仅在 _prepare_request 抛 CircuitBreakerError 时兜底，其它准备阶段异常会外抛，破坏 publish '不外抛' 契约。其余为边界/可维护性/可测性小项。",
+  "expert_id": "B",
+  "expert_role": "technical",
+  "model_used": "whalecloud/local-deepseek-v4-flash",
+  "requested_model": "local-deepseek-v4-flash",
+  "resolved_model": "deepseek-v4-1-flash-261017",
+  "channel": "external",
+  "round": 5,
+  "mode": "code-walkthrough",
+  "result_type": "delphi_expert_result"
+}
