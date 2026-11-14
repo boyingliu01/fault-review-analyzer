@@ -9,7 +9,8 @@ Sprint ID: sprint-20261103-16
 日历跨度: 11 天（含跨机等待与评审轮次）
 交付版本: v0.12.0（pyproject 0.11.2 → 0.12.0，新功能按 semver MINOR）
 最终状态: user_decision_required（自动收尾已全部完成，只剩人工验收）
-master: 6b00e20（origin/master 同步，0 0）；tag v0.12.0 = a4f2c49 → 6b00e20
+发版提交: 6b00e20；tag v0.12.0 = a4f2c49 → 指向它（本文之后另有 docs-only 回填提交，
+  HEAD 不在此钉住；判据 git log --oneline -1 与 git rev-list --left-right --count origin/master...master）
 ```
 
 ## 阶段执行统计

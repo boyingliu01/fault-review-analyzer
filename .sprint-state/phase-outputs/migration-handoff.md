@@ -2,7 +2,7 @@
 
 **Sprint**: sprint-20261103-16
 **日期**: 2026-11-14
-**交接时状态**: 代码已合并并推送（`origin/master` = `6b00e20`，`0 0`），**v0.12.0 已发**
+**交接时状态**: 代码已合并并推送，**v0.12.0 已发**
 （[release](https://github.com/boyingliu01/fault-review-analyzer/releases/tag/v0.12.0)，标记 Latest）；
 **唯一未完成事项 = USER ACCEPTANCE（人工）**，可在 WSL 里做。
 

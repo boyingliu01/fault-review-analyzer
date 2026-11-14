@@ -3,8 +3,10 @@
 **Sprint**: sprint-20261103-16（`fault-review publish`：结论回写研发云，仅云端为空时）
 **日期**: 2026-11-14
 **状态**: `user_decision_required` — **自动可做的收尾已全部完成；只剩 USER ACCEPTANCE（人工，不可代做）**
-**分支**: `master` = `6b00e20`，`origin/master...master` = **`0 0`**（已推送，实测）；
-tag `v0.12.0` = `a4f2c49` → `6b00e20`，GitHub release 已创建并标记 **Latest**
+**发版提交**: `6b00e20`；tag `v0.12.0` = `a4f2c49` → 指向它；GitHub release 已创建并标记 **Latest**
+**HEAD / 远端同步**: 本文之后还有 docs-only 的记录回填提交，故**不在此钉住 HEAD**（AGENTS.md：
+不写会随提交漂移的事实）。当场判据：`git log --oneline -1` 与
+`git rev-list --left-right --count origin/master...master`（发版当时实测 `0 0`）。
 
 ## status
 
