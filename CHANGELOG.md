@@ -4,6 +4,43 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.12.1] - 2026-11-16
+
+### Added — 可分发：wheel 构建脚本 + Windows 一键安装
+
+- `scripts/build_wheel.py`：`pip wheel` 产出 wheel 并**自校验**——规范库 14 份
+  `*_standards.json` 全部在包内 `src/data/standards/production/`、`entry_points.txt` 含
+  `fault-review` 与 `fault-review-check`、METADATA 存在；打印路径/大小/sha256。
+- `install/install.py` + `install.cmd`：一条命令建专用 venv（`%LOCALAPPDATA%\fault-review`）、
+  装 wheel、写 `bin\fault-review.cmd` / `fault-review-check.cmd` shim、把 `bin` 追加到**
+  当前用户** PATH。shim 不 `cd`，所以 `.env` 与 `output/` 仍落在调用者目录。
+  PATH 通过注册表原始值（`winreg.QueryValueEx`，不展开 `%VAR%`）读、按原 value kind 写回，
+  **不用 `setx`**（1024 字符静默截断且会把 `REG_EXPAND_SZ` 降级）。支持
+  `--index-url` / `--find-links` / `--prefix` / `--no-path` / `--force`。
+  `install.cmd` 只负责"找到 Python 3 → 转交 `install.py`"。
+- `uninstall.cmd`（= `install.py uninstall`）：只删安装目录与该条 PATH；目标目录最后一级不是
+  `fault-review` 时拒绝执行。
+- `tests/test_packaging_contract.py`：锁 force-include 覆盖全部规范库、两个入口点、
+  cmd 外壳形态、调用点不用 `shell=True`（AST 判据，注释不算）、PATH 读改写保留 value kind、
+  shim 不 `cd`、卸载拒绝外来前缀，以及 PATH 合并/去重、版本门槛、wheel 选择等纯函数行为。
+  > 安装器用 Python 而非 `.ps1`：本仓没有 Pester 测试，而 Gate 5 对任何 staged `.ps1`
+  > 都要求 `coverage.xml`（缺则硬阻断），见 `.sprint-state/emergent-issues.md` A-17。
+
+### Fixed
+
+- **wheel 安装态的锁与审计默认目录**：`src/publish/runner.py` 原先默认
+  `REPO_ROOT/output/publish-{locks,audit}`，而 wheel 安装下 `REPO_ROOT` 是 `site-packages`
+  ⇒ 锁与审计会写进不可写/共享位置，产物却按 `--output-dir` 落在 cwd。现两者默认随
+  `--output-dir` 同根，源码检出与安装态语义一致。判据：`tests/publish/test_default_roots.py`
+  （把 `REPO_ROOT` 指向 site-packages 形态）+ 安装态实跑（审计落 cwd，site-packages 下无 `output/`）。
+
+### Changed
+
+- 安装文案改为真实渠道：本仓库**未发布到 PyPI**（实测 404、仓库 PRIVATE），
+  `pip install fault-review-analyzer` 不再出现在 README / DEPLOYMENT / SKILL.md /
+  安装指南 / 使用说明 / SKILL_DISTRIBUTION 里，统一指向"wheel 路径"或
+  `install\install.cmd`。
+
 ## [0.12.0] - 2026-11-14
 
 ### Added — `fault-review publish`：把本地复盘结论回写研发云（默认 dry-run）

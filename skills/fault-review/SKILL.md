@@ -15,7 +15,7 @@ description: 单个故障复盘分析。输入一个研发云故障单号，产�
 
 | 项 | 要求 |
 | --- | --- |
-| 安装 | `pip install fault-review-analyzer`（核心依赖集，**不含** torch/聚类族） |
+| 安装 | 仓库内跑 `install\install.cmd`（一键：建 venv + 装 wheel + 写 PATH shim）；已有 Python 环境可 `pip install <wheel>`。**本仓库未发布到 PyPI**，没有 `pip install fault-review-analyzer` 这条渠道 |
 | 凭据 | 当前工作目录的 `.env`：`API_BASE_URL`、`DEVCLOUD_ACCESS_TOKEN`；走 LLM 再加 `LLM_API_KEY` + `LLM_BASE_URL` |
 | 规范库 | **随 wheel 分发**（#48 方案 A）：源码检出与 pip 安装都会自动探测到非空规范库，通常无需设置；仅换库时才用 `STANDARDS_DATA_DIR` 指向含 `*_standards.json` 的目录 |
 | Python | >= 3.10 |

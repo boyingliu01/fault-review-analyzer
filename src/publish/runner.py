@@ -21,7 +21,7 @@ from src.config.manager import REPO_ROOT
 from src.publish.artifact import load_artifact
 from src.publish.audit import build_record, sanitize_message, write_audit
 from src.publish.cloud import PublishCloud, TokenCheck
-from src.publish.lock import DEFAULT_LOCK_DIR, LockState, TaskLock
+from src.publish.lock import LockState, TaskLock
 from src.publish.models import (
     Action,
     ArtifactInvalidError,
@@ -768,8 +768,12 @@ async def orchestrate(
     """R4 管线入口；所有分支返回终态结果，审计恰在出口尝试落盘一次。"""
     moment = clock if clock is not None else _clock_default
     environ = env if env is not None else os.environ
-    lock_root = Path(lock_root) if lock_root is not None else REPO_ROOT / DEFAULT_LOCK_DIR
-    audit_root = Path(audit_root) if audit_root is not None else REPO_ROOT / "output/publish-audit"
+    # 默认挂到 `--output-dir` 下（产物 review/、锁 publish-locks/、审计 publish-audit/ 同根）。
+    # 曾经默认 `REPO_ROOT / "output/..."`：源码检出时等于 cwd 的 output/，看不出问题；
+    # 但 wheel 安装态的 REPO_ROOT 是 site-packages ⇒ 锁与审计会写到不可写/共享的位置，
+    # 而产物按 --output-dir 落在 cwd。改为随产物根走，两种安装形态语义一致。
+    lock_root = Path(lock_root) if lock_root is not None else output_root / "publish-locks"
+    audit_root = Path(audit_root) if audit_root is not None else output_root / "publish-audit"
     ctx = _Context(
         task_id=_audit_int(task_arg),
         task_id_raw=task_arg,

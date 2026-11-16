@@ -33,7 +33,9 @@ fault-review-analyzer (pip 包)
 
 所以**给 Agent 装 skill = 两件事，缺一不可**：
 
-1. **装程序**：`pip install fault-review-analyzer`（让 `fault-review` 命令可执行）
+1. **装程序**：Windows 跑 `install\install.cmd`（自动建 venv + 装 wheel + 写 PATH shim）；
+   已有 Python 环境则 `pip install <wheel>`。**本仓库未发布到 PyPI**（实测 404），
+   wheel 由 `python scripts/build_wheel.py` 构建
 2. **放 skill**：把 `skills/fault-review/` 目录放到目标 Agent 的 skill 目录
 
 `SKILL.md` 只是告诉 Agent"有 `fault-review <单号>` 这条命令可用、用它做什么"——Agent 执行时
@@ -78,6 +80,7 @@ pip install -e ".[dev]"                             # 含全部 extras，便于�
 # 1. 把 wheel 分发给目标机器（规范库已随包，#48 方案 A）
 pip install fault_review_analyzer-<版本>-py3-none-any.whl
 #    核心即可跑 fault-review；需要批量聚类再加 [batch]，需要 Streamlit 再加 [ui]
+#    Windows 不想让用户装 Python 环境：改为跑 install\install.cmd（自动建 venv + 写 shim）
 
 # 2. 验证命令可用
 fault-review --help     # 应看到 Usage: fault-review [OPTIONS] TASK_ID
@@ -88,8 +91,12 @@ fault-review --help     # 应看到 Usage: fault-review [OPTIONS] TASK_ID
 以 WorkBuddy 类 Agent 平台（skill 放 `~/.workbuddy/skills/` 或项目 `.workbuddy/skills/`）为例：
 
 1. **装程序**（在上述任一机器上）：
+   ```bat
+   install\install.cmd
+   ```
+   或已有 Python 环境时：
    ```bash
-   pip install fault-review-analyzer
+   pip install fault_review_analyzer-<版本>-py3-none-any.whl
    ```
 
 2. **放 skill 目录**：把 `skills/fault-review/` 整个目录复制到目标 skill 目录。

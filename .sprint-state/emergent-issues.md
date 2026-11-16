@@ -199,6 +199,92 @@ E-4 DNS rebinding TOCTOU 等）**不在本文件**，原件保全在
   ② PyInstaller/Nuitka 打成 Windows exe（零 Python，体积与杀软是代价）；③ 暂不做，先按源码安装用。
 - **关闭条件**：建成任一分发面 ⇒ 7 处文案同步成该渠道的真实命令 ⇒ 在"无源码目录、无预设 venv"的
   干净机器上按文案跑通 `fault-review --help`（退出 0）。
+- **进展（2026-11-16，用户裁定路线 ①）**：渠道与文案两侧已落地——
+  `scripts/build_wheel.py`（构建 + 自校验规范库/入口点）、`install/install.py` +
+  `install.cmd` / `uninstall.cmd` 一键装/卸（安装器最初写成 `.ps1`，因 A-17 改为 Python），
+  `tests/test_packaging_contract.py` 锁契约；7 处文案已改为"wheel 路径 / `install\install.cmd`"。
+  安装链路在本机沙箱实测：rc=0、43 包、shim 从外部 cwd 可调、用户 PATH 逐字节未变、卸载只删目标目录。
+  **仍未关闭的只剩一条**：在**没有源码目录、没有预设 venv**的干净机器上按文案跑通
+  `fault-review --help`（本机验证仍借着仓库与已装 Python，不构成该判据）。
+
+#### A-15 wheel 安装态把锁/审计默认写到 `site-packages`（**已修，留档**）
+
+- **现象**：`src/publish/runner.py` 的默认根是 `REPO_ROOT / "output/publish-{locks,audit}"`，
+  而 `REPO_ROOT = Path(__file__).resolve().parents[2]`。源码检出时它等于仓库根（≈cwd，看不出问题）；
+  **wheel 安装态实测** `REPO_ROOT` = `…\venv\Lib\site-packages` ⇒ 锁与审计写进不可写/共享位置，
+  而产物按 `--output-dir` 落在 cwd，三种产物分居两处。
+- **判据**：在沙箱 venv 里 `python -c "from src.config.manager import REPO_ROOT; print(REPO_ROOT)"`
+  → `…\venv\Lib\site-packages`。
+- **修复**：默认改为 `output_root / "publish-locks"`、`output_root / "publish-audit"`（随产物根同源）。
+  双层验证：① `tests/publish/test_default_roots.py`（把 `REPO_ROOT` 指向 site-packages 形态，
+  dry-run 必产 `publish-audit/`、apply 必取 `publish-locks/`）；② 安装态实跑
+  `fault-review publish 900011 --user-id 7`（无 token ⇒ 早退但**审计先落盘**）→
+  cwd 下 `output/publish-audit/2026-11.jsonl`，`site-packages/output` **不存在**。
+
+#### A-16 Gate 1 的 PowerShell 发现面不排除 `.venv`（诊断保留；处置已随安装器改写撤销）
+
+- **现象（实测，2026-11-16）**：加入 `install/install.ps1` 后，pre-commit 的 Gate 1 报
+  `❌ BLOCKED - PSScriptAnalyzer violations`，命中文件是
+  `.venv/Lib/site-packages/playwright/driver/package/bin/reinstall_chrome_beta_win.ps1`
+  ——**第三方 vendored 脚本**。适配器 `~/.config/xp-gate/adapters/powershell.sh` 的
+  `find` 排除表里有 `.git/node_modules/dist/coverage/.worktrees/.sprint-state/.qoder/...`，
+  **没有 `.venv`**；于是本仓从"零 `.ps1` ⇒ 整关 SKIP"变成"扫全树含 venv ⇒ 必红"。
+- **第二层病灶（更值得记）**：第一次加 scope 文件**没有生效**——仓库自带的
+  `githooks/adapters/powershell.sh` 是 #571 **之前**的快照（`Invoke-ScriptAnalyzer -Path . -Recurse`，
+  无 scope/settings/理由协议），而适配器解析顺序是 project 层优先（`hook-module-resolution.sh`
+  的 `HOOK_ADAPTER_TIERS`）⇒ 本机那份新适配器**根本没有机会被 source**。
+  这与 #45「改的是 `githooks/`、跑的是全局层」是同一族的**反向**错位。
+  判据：`grep -c analysis-paths githooks/adapters/powershell.sh` 当时为 **0**。
+- **本次曾做的绕行（已撤销）**：同步适配器到已安装版本、加
+  `.xp-gate-powershell-analysis-paths` 与 `PSScriptAnalyzerSettings.psd1`、
+  `tests/test_gate_powershell_scope.py`。**A-17 让这条路整体作废**（同批 `.ps1` 在 Gate 5
+  另有硬阻断），安装器改为 Python 后本仓重新回到"零 `.ps1`"，上述文件全部删除。
+  若要复活：`PSScriptAnalyzerSettings.psd1` 与 scope 文件内容可从本文件 git 历史取回，
+  且必须先解决 A-17，否则 Gate 1 过了也会被 Gate 5 拦住。
+- **仍未修的上游面**：发现面只要还从 cwd 递归，任何"`.venv` 里有 `.ps1`"的仓都会撞同一堵墙。
+  关闭条件：授权后向 `boyingliu01/xp-gate` 开单（建议把 `.venv`/`venv`/`site-packages`
+  加入排除表，或在有 `requirements`/`pyproject` 时默认排除）；建议与 A-17 同一批提。
+
+#### A-17 Gate 5 对 staged `.ps1` 无出口：仓库没有 Pester 测试也硬要 `coverage.xml`（未修，上游缺陷）
+
+- **现象（实测，2026-11-16，run 2026-11-16-063754）**：暂存两个 `.ps1` 后，Gate 5 的
+  PowerShell 分支打印 `No Pester tests found for coverage measurement`（适配器已确认无测试），
+  随后仍走 `❌ BLOCKED - coverage.xml not found, so the 82% PowerShell coverage floor cannot be
+  verified`。同一轮 Python 侧是绿的（`Python coverage: 93% ✅ (≥ 82%)`）。
+- **为什么是死结**：`gate-5-entry.sh` 的 `powershell)` 分支只认 `coverage.xml`（JaCoCo 形态的
+  `<counter type="LINE">`）；没有文件就 `return 1`（#570 fail-closed）。它**不跑**任何覆盖率命令，
+  也不区分"这仓压根没有 PowerShell 测试"与"Pester 忘了跑"。语言面由 staged 扩展名决定
+  （`gate-0-entry.sh` 的 `.ps1`→`powershell`），所以任何 Python 仓只要**提交一个 `.ps1`**
+  就被要求先建起一套 Pester 覆盖率（本机 Pester 6.2.0 在，但要覆盖到 82% 需把安装器拆成
+  可 mock 的函数簇，代价远超交付本身）。
+- **判据命令**：`grep -n "coverage.xml not found" -B6 ~/.config/xp-gate/hooks/gate-entries/gate-5-entry.sh`
+  + 上述报告 JSON 的 `gate5_tests`（`"actual": {"coverage": "N/A"}`、`status: SKIP`，
+  但钩子体 exit 1 —— 报告与实际裁决不一致，本身是第二条可报面）。
+- **本次处置**：不绕门禁，改**不交付 `.ps1`**——安装器改写为 `install/install.py`（只用标准库，
+  解释器探测/venv/pip/shime/PATH 全在 Python 里），`install.cmd`/`uninstall.cmd` 只做
+  "找 Python 3 → 转交"的薄壳。这样安装逻辑进入现有 pytest 覆盖面（93%），且不再触发
+  powershell 语言面。**撤销条件**：上游把"无 Pester 测试"识别为 not-applicable（或提供
+  按语言的覆盖率豁免）之后，`.ps1` 路线可以重新评估——但届时仍须先解决 A-16。
+- **关闭条件**：向 `boyingliu01/xp-gate` 开单（建议判据：仓库内不存在 `*.Tests.ps1` 时，
+  该语言分支应报 not-applicable 而非 BLOCK；或至少与 Python 的 `PY_TEST_SKIPPED` 同构）。
+
+#### A-18 同一工作树并发跑 pytest 时 xdist 分片会被对方 combine 抢走（实测一次，重跑即绿）
+
+- **现象（实测，2026-11-16）**：第一次提交时本树同时有另一会话在跑测试并提交
+  （`9e981d7`）。Gate 5 的 pytest 打印 `3390 passed` 完整汇总，却报
+  `❌ BLOCKED - Could not determine Python coverage percentage`；现场只剩 9 个
+  `.coverage.<host>.<pid>.<rand>` 分片、无合并后的 `.coverage`，随后还出现一份 24% 的
+  `.coverage`（另一会话的子集运行写的）。清掉残留后原样重跑，同一 Gate 5 打印
+  `Python coverage: 93% ✅ (≥ 82%)`。
+- **机理（推断，未被单独复现）**：pytest-cov 的 controller 在 `sessionfinish` 里
+  `combine()` 当前目录下**所有** `.coverage.*` 并删除它们；两个进程同时跑时，先到者的
+  combine 会把后到者仍在使用的分片一起吃掉/删掉，后到者于是没有可合并的数据。
+- **操作结论（写进本仓工作流）**：**提交门禁跑测试期间，不要在同一工作树再起 pytest**
+  （包括子集 `--cov` 跑）。concurrent commit 也建议避免；遇到 `Could not determine`
+  先确认没有别的进程在跑，再重跑一次，不要急着改门禁。
+- **仍然成立的经验**：`--cov-fail-under` 与 `[tool.coverage.report] fail_under` 同源（82），
+  Gate 5 读 `.coverage` 只认仓库根的**合并文件**；残留的低百分比 `.coverage` 会直接判红，
+  排查前先 `coverage report --format=total` 看它到底是谁的读数。
 
 ---
 
@@ -249,4 +335,4 @@ E-4 DNS rebinding TOCTOU 等）**不在本文件**，原件保全在
 | 用户验收发现 | **0（未验收）** | 不是"没有问题"，是"还没看" |
 | 工程侧 Critical | 0 | — |
 | 工程侧 Major | 4 | A-1 真实写未验证 / A-2 走查非全票 / A-3 上游 shell 缺陷未开单 / A-11 全量回归一条负载诱发超时红 |
-| 工程侧 Minor | 10 | A-4 ~ A-10、A-12、A-13、A-14 |
+| 工程侧 Minor | 13（+A-15 已修留档） | A-4 ~ A-10、A-12、A-13、A-14、A-17、A-18（A-16 诊断保留、处置已撤销）；A-15 同日修复，不计入未关闭项 |

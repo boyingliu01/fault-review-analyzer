@@ -36,15 +36,29 @@ pip install -e ".[dev]"
 pip install fault_review_analyzer-<版本>-py3-none-any.whl
 ```
 
-规范库已随 wheel 分发（#48 方案 A），安装态自动探测，无需额外设置。按功能面拆依赖：
+规范库已随 wheel 分发（#48 方案 A），安装态自动探测，无需额外设置。
+
+> ⚠️ 本仓库**未发布到 PyPI**（实测 404，且仓库为 PRIVATE），所以 `pip install fault-review-analyzer`
+> 在别的机器上不成立。渠道只有两条：自己构建 wheel（`python scripts/build_wheel.py`）或
+> 用别人构建好的 `dist\*.whl`。
+
+按功能面拆依赖（`<wheel>` 指上面那个 `.whl` 的路径）：
 
 ```bash
-pip install fault-review-analyzer               # 核心
-pip install "fault-review-analyzer[batch]"      # + 批量聚类（含 torch 约 2GB）
-pip install "fault-review-analyzer[ui]"         # + Streamlit 界面
+pip install <wheel>              # 核心
+pip install "<wheel>[batch]"     # + 批量聚类（含 torch 约 2GB）
+pip install "<wheel>[ui]"        # + Streamlit 界面
 ```
 
-详细部署说明见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)。
+Windows 上不想让用户碰 Python 的，用一键安装脚本（现建 venv、装 wheel、写 PATH shim，
+卸载只删一个目录）：
+
+```bat
+install\install.cmd
+```
+
+详细部署说明见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)；镜像/离线/自定义目录等参数见
+[install/README.md](install/README.md)。
 
 ## 快速开始
 

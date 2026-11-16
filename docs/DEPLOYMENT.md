@@ -100,7 +100,10 @@ pip install fault_review_analyzer-<版本>-py3-none-any.whl
 
 ### 依赖分层 extras
 
-按功能面拆分依赖，**默认 `pip install` 只装核心依赖集**（不含 torch 聚类族）：
+按功能面拆分依赖，**默认安装只装核心依赖集**（不含 torch 聚类族）。下表中 `<wheel>` 指
+`dist\fault_review_analyzer-<版本>-py3-none-any.whl`：本仓库**未发布到 PyPI**（实测 404），
+所以不存在 `pip install fault-review-analyzer` 这种写法，必须先拿到 wheel 文件
+（`python scripts/build_wheel.py` 自己构建，或用别人构建好的）。
 
 | extra | 内容 | 何时装 |
 | --- | --- | --- |
@@ -110,11 +113,20 @@ pip install fault_review_analyzer-<版本>-py3-none-any.whl
 | `[dev]` | 开发+测试依赖（自引用 `[batch]`+`[ui]`） | 开发/跑测试时 |
 
 ```bash
-pip install fault-review-analyzer               # 核心
-pip install "fault-review-analyzer[batch]"      # + 批量聚类
-pip install "fault-review-analyzer[ui]"         # + Streamlit 界面
-pip install -e ".[dev]"                          # 开发态（含全部）
+pip install <wheel>              # 核心
+pip install "<wheel>[batch]"     # + 批量聚类
+pip install "<wheel>[ui]"        # + Streamlit 界面
+pip install -e ".[dev]"          # 开发态（含全部）
 ```
+
+Windows 一键安装（自动建 venv、装 wheel、写 PATH shim，用户不需要懂 Python）：
+
+```bat
+install\install.cmd
+```
+
+参数（内网镜像 `--index-url`、离线 `--find-links`、自定义目录 `--prefix`、不改 PATH `--no-path`）
+与卸载见 [install/README.md](../install/README.md)。
 
 > 版本命名：wheel 内网文件名是下划线形式 `fault_review_analyzer-0.8.0-py3-none-any.whl`，
 > pip 安装时两者均可（`fault-review-analyzer` 是正常发行名）。
