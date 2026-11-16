@@ -181,6 +181,25 @@ E-4 DNS rebinding TOCTOU 等）**不在本文件**，原件保全在
   §2.3 加判读第 8 条（空结论护栏）。护栏行为本身**符合设计**，不是缺陷。
 - **关闭条件**：用户补齐 LLM 凭据并按 §2.2 跑通 ①②，把结果填进 B 类。
 
+#### A-14 文档承诺的安装指令不成立：`pip install fault-review-analyzer` 没有任何可解析渠道（实测，未修）
+
+- **触发**：2026-11-16 用户问"CLI 是不是要用户自己装 Python 虚拟环境"——顺着追查发现更上游的问题：
+  **根本没有可分发的包**，只有"仓库源码 + 源码安装"。
+- **实测（三条，均可重跑）**：
+  - `curl -s -o /dev/null -w '%{http_code}' https://pypi.org/pypi/fault-review-analyzer/json` → **HTTP 404**
+  - `.venv/Scripts/python.exe -m pip index versions fault-review-analyzer`（本机 `index-url` = 阿里云镜像，
+    是 PyPI 的超集）→ **`ERROR: No matching distribution found`**
+  - `gh repo view boyingliu01/fault-review-analyzer --json visibility` → **PRIVATE**
+- **受影响文案（`git grep` 7 处 / 5 文件）**：`skills/fault-review/SKILL.md:18`、
+  `skills/fault-review/安装指南.md:30,206`、`README.md:42`、`docs/DEPLOYMENT.md:113`、
+  `docs/SKILL_DISTRIBUTION.md:36,92`。
+- **为什么本次不改文案**：这 7 行描述的是**分发渠道**，渠道当前不存在。逐处改成"暂无渠道"等于把缺陷
+  写进文档而不解决它，且下一轮无论选哪条打包路线这些行都要重写一遍。**修的是渠道，不是措辞。**
+- **候选路线（待用户裁定，未开工）**：① 发布 wheel + 一键安装脚本（自动建 venv、写 shim / PATH）；
+  ② PyInstaller/Nuitka 打成 Windows exe（零 Python，体积与杀软是代价）；③ 暂不做，先按源码安装用。
+- **关闭条件**：建成任一分发面 ⇒ 7 处文案同步成该渠道的真实命令 ⇒ 在"无源码目录、无预设 venv"的
+  干净机器上按文案跑通 `fault-review --help`（退出 0）。
+
 ---
 
 ## B 类：USER ACCEPTANCE 待办（等用户填，AI 不得代填）
@@ -230,4 +249,4 @@ E-4 DNS rebinding TOCTOU 等）**不在本文件**，原件保全在
 | 用户验收发现 | **0（未验收）** | 不是"没有问题"，是"还没看" |
 | 工程侧 Critical | 0 | — |
 | 工程侧 Major | 4 | A-1 真实写未验证 / A-2 走查非全票 / A-3 上游 shell 缺陷未开单 / A-11 全量回归一条负载诱发超时红 |
-| 工程侧 Minor | 9 | A-4 ~ A-10、A-12、A-13 |
+| 工程侧 Minor | 10 | A-4 ~ A-10、A-12、A-13、A-14 |

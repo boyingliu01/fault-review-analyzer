@@ -136,7 +136,7 @@
     "phase6_status_reason": "UAT must be manual; marking completed would fake acceptance",
     "archive_exclusion_3": "verify_batch.py excluded: archived copy enters the global hook per-changed-.py mypy face (#58) and reports a pre-existing no-any-return; cmp proves byte-identical to the tracked original; mypy exclude NOT widened (A-10)",
     "release_regression": "1 failed / 3356 passed / 18 skipped @ 92.72% in 401.78s; only red = test_gate_alignment_cli 300s subprocess TimeoutExpired under 16 workers; isolated -n0 13.59s -> skipped; direct CLI x2 4s rc=1 => load-induced budget timeout, not a functional defect (A-11); no assertion/skip/PATH tampering",
-    "emergent_a_class": "13 items: 0 Critical / 4 Major / 9 Minor",
+    "emergent_a_class": "14 items: 0 Critical / 4 Major / 10 Minor",
     "close_commit": "6b00e20 (166 files, +9270/-187)",
     "release_tag": "v0.12.0",
     "release_tag_sha": "a4f2c496a8b7d84ad18d02c099082a7751b7c632",
@@ -150,7 +150,8 @@
     "backfill_commits": "def0677 (release facts + A-10/A-11/A-12) + follow-up removing drift-prone HEAD pins from records",
     "head_pin_discipline": "records no longer pin master HEAD sha (AGENTS.md: do not write facts that drift with commits); release commit sha and tag sha remain pinned because they are immutable",
     "a13_cli_availability": "fault-review.exe installed via [project.scripts] and runs (rc=0, review+publish); Qoder skill skills/fault-review/SKILL.md is docs for AI, not an installable prerequisite; bare shell has it NOT on PATH - activate venv first",
-    "a13_missing_llm_creds": "fault-review-check: ok token / skip llm-connect / skip embedding => UAT step 1 yields degraded artifact, step 2 hits EmptyConclusionError before lock+write (exit 1). dry-run preview text not verifiable on this box until LLM_API_KEY+LLM_BASE_URL are filled by the user"
+    "a13_missing_llm_creds": "fault-review-check: ok token / skip llm-connect / skip embedding => UAT step 1 yields degraded artifact, step 2 hits EmptyConclusionError before lock+write (exit 1). dry-run preview text not verifiable on this box until LLM_API_KEY+LLM_BASE_URL are filled by the user",
+    "a14_no_distribution_channel": "pip install fault-review-analyzer is unresolvable: PyPI HTTP 404, pip index (aliyun mirror) No matching distribution, repo PRIVATE; 7 doc lines in 5 files promise it. Not reworded - the fix is a channel, not wording. Candidates (user to decide): wheel+install script / PyInstaller exe / defer"
   },
   "metrics": {}
 }

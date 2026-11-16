@@ -60,7 +60,7 @@ Overall: 0 warning(s), 0 error(s)   Verdict: PASS_WITH_WARNINGS
 | 文件 | 内容 |
 |---|---|
 | `phase-outputs/retro.md` | 复盘：5 条做得好的 / 5 条坑与改进 / 返工指标 / 数据 |
-| `emergent-issues.md` | A 类工程侧缺口 13 条（0 Critical / 4 Major / 9 Minor）+ B 类 UAT 空表 |
+| `emergent-issues.md` | A 类工程侧缺口 14 条（0 Critical / 4 Major / 10 Minor）+ B 类 UAT 空表 |
 | `phase-outputs/migration-handoff.md` | **WSL + dsh 迁移交接 + 人工验收指引** |
 | `phase-outputs/sprint-summary.md` | 按模板的 Sprint 总结 |
 | `.sprint-history/learnings.md` | 跨 sprint 教训（新建） |
