@@ -2,6 +2,7 @@ import gc
 import os
 import subprocess
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -9,6 +10,21 @@ import pytest
 from src.api.models import CommitInfo, DevelopmentInfo, ProductionInfo, TaskInfo
 from src.config.manager import ConfigManager
 from src.preprocessor.processor import DataPreprocessor
+from tests.pytest_basetemp_guard import validate_basetemp
+
+
+# --- 仓内 --basetemp 命名守卫（2026-11-16）---
+# 仓内 basetemp 只允许固定名（见 tests/pytest_basetemp_guard.py）；换后缀的一轮
+# 会留下一份永不清理的临时目录，`.gitignore` 又让它对 git status 隐形。
+def pytest_configure(config: pytest.Config) -> None:
+    message = validate_basetemp(
+        config.option.basetemp,
+        cwd=Path.cwd(),
+        repo_root=Path(__file__).resolve().parents[1],
+    )
+    if message:
+        raise pytest.UsageError(message)
+
 
 # --- 子进程文本编码（Windows 中文环境可移植性，2026-11-02）---
 # 本测试集会大量起 `python scripts/...` 子进程，并读取它们的中文/emoji 输出。

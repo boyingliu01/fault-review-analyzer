@@ -155,6 +155,12 @@ output/               # 生成报告 (可安全清理)
       只锁**仓库**那份，锁不到全局层，`xp-gate doctor` 也只报"gitleaks available"、不报旗标。
     ② 覆盖时**不要**连 `adapter-common.sh` 一起拷——全局那份（Sep 22）比仓库那份（Sep 14）新，
       仓库的 `python.sh`/`gate-8.sh` 靠 `source … || true` 兜底，函数仍从全局 adapter-common 取得。
+  - 🟢 **xp-gate 0.35+（本机 0.38.4）把门禁判定拆到 `hooks/gate-entries/`**（2026-11-16 实测）：
+    `pre-commit` 只剩调度，#45 那批渲染默认值 / PARTIAL / WARN-FAIL 计数 / DEGRADED 与 #554 的
+    PASS 守卫都改由上游在 `gate-13-entry.sh` / `gate-5-entry.sh` 实现。`scripts/patch_xp_gate_hooks.py`
+    因此**按代分派**：探测到 `gate-entries/` 就只做行为复验、不写文件；仍撞上单体布局才打补丁。
+    判据仍是 `python scripts/patch_xp_gate_hooks.py --check`（4 个目标全绿，pre-commit 那条打印
+    "已实现…无需打补丁"）。**别按版本号写死路径**：判据要跟着读者位置走，否则升级一次就整组假红。
   - 🔴 **#58：实际执行的全局钩子会按"变更的每个 `.py`"跑 mypy，`tests/` 因此在面内**（2026-10-06 提交
     #64 时当场撞红）。`~/.config/xp-gate/hooks/pre-commit` 的 mypy 分支写作
     `PY_MYPY_FILES=$(echo "$CHANGED_FILES" | grep "\.py$")` → `mypy --ignore-missing-imports $PY_MYPY_FILES`，
@@ -447,6 +453,14 @@ with patch.object(pipeline, "_fetch_task", new_callable=AsyncMock) as mock_fetch
   那是**执行仓库适配器**时的实测；现在实际执行的全局层钩子带着 #45/#58 的病灶（复验判据
   `python scripts/sync_xp_gate.py --check` **现 exit 1**），同批日志还出现
   `Could not determine Python coverage percentage` **却判 PASS**。调阈值或核对门禁时以**自己实际跑的命令**为准。
+- 🧹 **仓内 `--basetemp` 只允许固定名 `.pytest-tmp`（2026-11-16 立规，防临时目录增殖）**：
+  `pyproject` 的 `addopts` 已默认带 `--basetemp=.pytest-tmp`，pytest 每次启动会清空**同名**旧目录
+  ⇒ 不再按后缀累积。仓内换任何其他名字（`-gate2`/`-verify7` 式随手后缀、`.pytest-bt-*` 等）会被
+  `tests/conftest.py` 的 `pytest_configure` 在**创建目录之前**直接拒绝（exit 4，消息里带合规名字）。
+  **要并发跑两份，把 `--basetemp` 指到仓库外**；`scripts/verify_ci_locally.py` 的 `.pytest-tmp-ci`
+  是显式放行的第二个名字（xdist 的 `<basetemp>/popen-gwN` 子目录自然放行）。判据：
+  `tests/test_pytest_basetemp_policy.py`。由来：2026-11-16 一次清理出 25 个 `.pytest-tmp*`、约 177MB
+  ——每轮随手换后缀，而 pytest 只清理同名目录，`.gitignore` 又让它们对 `git status` 隐形。
 - 排除: `src/cli/*`, `src/ui/*`, `tests/*`, 所有 `__init__.py`
 - 使用 `pytest -v --cov=src` 验证
 
@@ -619,7 +633,8 @@ docs(readme): update installation instructions
     `[100%]` **之后**、汇总行**之前**被宿主 harness 的 safe-delete 守卫杀掉，表现为
     `[exit code: 1]` 且**没有** `passed` 汇总行（stderr 里是
     `[safe-delete][SAFE_DELETE_BULK_CONFIRM_REQUIRED] {"count":…,"threshold":50}`）。
-    已在 `git stash` 干净树上复现过 ⇒ **与任何改动无关**。加 `--basetemp=<仓内目录>` 即可拿到完整汇总行。
+    已在 `git stash` 干净树上复现过 ⇒ **与任何改动无关**。`addopts` 现已默认
+    `--basetemp=.pytest-tmp`（见 Testing 段），无需再手加。
 - 🚦 **`docs/release-runbook.md`「构建」小节的第 2 步（移动交付分支指针）是发布动作：未经用户明确
   指示不得执行。** 第 1 步（构建 + 验收）只读、随时可跑。交付树由
   `python scripts/build_delivery_tree.py`（策略清单 `scripts/delivery_policy.py`）构建，

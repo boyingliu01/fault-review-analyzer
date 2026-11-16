@@ -137,5 +137,12 @@ review/*.png
 .workbuddy/
 uv.lock
 
+# Delphi 走查的可再生分片（decisions.md 已登记"549 份分片材料 .md/.err 属可再生输入，
+# 未入库"）：只忽略 `cw-*.md` 分片与 `*.err` 重定向；`cw-*.json` 台账是记录在案的
+# 复核依据，仍应入库，所以不做目录级通配。
+.sprint-state/phase-outputs/*.err
+.sprint-state/phase-outputs/cw-*.md
+.sprint-state/phase-outputs/cw-*.txt
+
 # archlint 的本地分析缓存（跑 gate-arch 就会变，属机器产物，不该进版本库）
 .archlint-cache/

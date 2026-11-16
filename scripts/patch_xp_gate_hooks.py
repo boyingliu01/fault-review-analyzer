@@ -20,6 +20,11 @@
   * **只做精确文本替换**：不打补丁 hunk、不按行号，避免上游微调后错位。
   * **每次替换都断言命中数**：命中 0 说明上游改写了该处（需人工复核），命中数与预期
     不符说明假设已不成立 —— 两种情况都必须停下来，不能"尽力而为"地继续。
+  * **按"代"分派，不按版本号**：xp-gate 0.35+ 把门禁判定从单体 `pre-commit` 拆到
+    `hooks/gate-entries/gate-N-entry.sh`。`pre-commit` 上那四处补丁的锚点在分片布局下
+    已不存在，但**行为**由上游实现。因此 pre-commit 目标先做一次结构探测：门禁落在
+    `gate-entries/` 就改为行为复验（`_absorbed_precommit_problems`），不再写文件；
+    仍撞上单体布局时才走原来的打补丁路径。两条路径都必须"缺失即判红"。
 """
 
 from __future__ import annotations
@@ -491,6 +496,70 @@ _TARGET_RELPATHS: dict[str, pathlib.Path] = {
 #: 住在 `hooks_dir/lib/` 下的目标（不是 npm 包内）。
 _HOOKS_LIB_TARGETS = frozenset({"coverage-total.sh"})
 
+#: xp-gate 0.35+ 的分片布局：每道门一个入口脚本，`pre-commit` 只剩调度。
+#: 报告渲染在 gate-13，Gate 5 判定在 gate-5；pre-commit 那组补丁的行为都住在里面。
+GATE_ENTRIES_DIRNAME = "gate-entries"
+REPORT_ENTRY = "gate-13-entry.sh"
+GATE5_ENTRY = "gate-5-entry.sh"
+
+
+def _gate_entries_dir(hooks_dir: pathlib.Path) -> pathlib.Path:
+    return hooks_dir / GATE_ENTRIES_DIRNAME
+
+
+def _absorbed_precommit_problems(hooks_dir: pathlib.Path) -> list[str] | None:
+    """分片布局下复验上游是否已实现 pre-commit 那组修复。
+
+    返回 None 表示"不是分片布局"（调用方回落到单体补丁路径）；返回列表表示
+    布局适用，列表为空即行为齐备、列表非空即上游回退/改写需人工复核。
+
+    这里**只断言行为**，不钉文本：上游将来把这些逻辑再挪一层时，判据应跟着
+    读者的新位置走，而不是因为路径变了就整组判红（0.30.5 那次就是这么红的）。
+    """
+    entries = _gate_entries_dir(hooks_dir)
+    if not entries.is_dir():
+        return None
+    report_path = entries / REPORT_ENTRY
+    gate5_path = entries / GATE5_ENTRY
+    missing = [p.name for p in (report_path, gate5_path) if not p.is_file()]
+    if missing:
+        return [f"{GATE_ENTRIES_DIRNAME}/ 下缺少 {', '.join(missing)}（上游换了布局？需人工复核）"]
+    report = report_path.read_text(encoding="utf-8", errors="replace")
+    gate5 = gate5_path.read_text(encoding="utf-8", errors="replace")
+    problems = []
+    if 'VERDICT="PARTIAL"' not in report:
+        problems.append("PARTIAL verdict 缺失（有门禁跳过时仍会宣称 PASS）")
+    if _G5_OLD in report:
+        problems.append("Gate 5 仍有渲染默认值为 PASS")
+    if '"gatesWarned"' not in report or '"gatesFailed"' not in report:
+        problems.append("报告未发布 gatesWarned / gatesFailed 计数")
+    if "DEGRADED) DEGRADED_COUNT=" not in report:
+        problems.append("DEGRADED 没有独立成支（gatesDegraded 成了 WARN 的副本）")
+    guarded_pass = re.search(
+        r'if \[ -z "\$GATE_5_STATUS" \]; then\s*\n\s*GATE_5_STATUS="PASS"', gate5
+    )
+    if guarded_pass is None:
+        problems.append(
+            "Gate 5 的 PASS 赋值不在 `if [ -z ... ]` 守卫内（会覆盖 docs-only 的 SKIP）"
+        )
+    return problems
+
+
+def _report_absorbed(hook_path: pathlib.Path, problems: list[str]) -> int:
+    """分片布局下的结论输出。--check / --apply 都只读，语义一致。"""
+    total = sum(1 for _, target, _fn in PATCHES if target == "pre-commit")
+    if problems:
+        print(f"❌ {hook_path.name}: {GATE_ENTRIES_DIRNAME}/ 分片布局下 {total} 处修复未全部成立：")
+        for problem in problems:
+            print(f"   - {problem}")
+        print("   上游可能回退了某条修复：需人工复核，并把对应补丁重新加回 PATCHES。")
+        return 1
+    print(
+        f"✅ {hook_path.name}: 上游 {GATE_ENTRIES_DIRNAME}/ 已实现本仓 {total} 处修复"
+        "（行为复验通过），无需打补丁"
+    )
+    return 0
+
 
 def _npm_package_root() -> pathlib.Path | None:
     """定位全局安装的 `@boyingliu01/xp-gate` 包根；找不到返回 None。
@@ -718,6 +787,10 @@ def _all_targets() -> list[str]:
 def process_hook(args: argparse.Namespace, hook: str) -> int:
     """处理单个目标文件，返回退出码。"""
     hook_path = _resolve_target(args, hook)
+    if hook == "pre-commit":
+        absorbed = _absorbed_precommit_problems(hook_path.parent)
+        if absorbed is not None:
+            return _report_absorbed(hook_path, absorbed)
     text, code = _load_hook(hook_path)
     if text is None:
         return code

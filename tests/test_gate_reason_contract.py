@@ -35,8 +35,19 @@ import pytest
 REPO_ROOT: Final = Path(__file__).resolve().parents[1]
 GITHOOKS: Final = REPO_ROOT / "githooks"
 
-# 钩子里的读取点（覆盖率矩阵）。用与 install 无关的形态匹配，避免把整段抄进测试。
-_HOOK = Path.home() / ".config" / "xp-gate" / "hooks" / "pre-commit"
+# 钩子里的读取点（覆盖率矩阵）。xp-gate 0.35+ 把它从单体 `pre-commit` 搬进了
+# `hooks/gate-entries/gate-13-entry.sh`，所以按"代"收集，不钉单一文件。
+_HOOKS_DIR = Path.home() / ".config" / "xp-gate" / "hooks"
+
+
+def _installed_precommit_sources() -> list[Path]:
+    """pre-commit 执行面：单体钩子 + 门禁分片 + lib 库（分片布局）。"""
+    sources = [_HOOKS_DIR / "pre-commit"]
+    for name in ("gate-entries", "lib"):
+        sub = _HOOKS_DIR / name
+        if sub.is_dir():
+            sources += sorted(sub.glob("*.sh"))
+    return [p for p in sources if p.is_file()]
 
 
 def _assignments(text: str, var: str) -> list[str]:
@@ -88,12 +99,17 @@ class TestReasonContract:
 class TestHookStillReadsThem:
     """反向锁：钩子若不再读这两个变量，本仓补 REASON 就变成死代码。"""
 
-    @pytest.mark.skipif(not _HOOK.is_file(), reason="本机未安装 xp-gate 全局钩子")
     def test_installed_hook_consumes_reason_via_classify(self) -> None:
-        hook = _HOOK.read_text(encoding="utf-8", errors="replace")
-        assert "classify_coverage_reason" in hook, (
+        sources = _installed_precommit_sources()
+        if not sources:
+            pytest.skip("本机未安装 xp-gate 全局钩子")
+        combined = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in sources)
+        assert "classify_coverage_reason" in combined, (
             "已安装钩子不再使用 classify_coverage_reason —— 覆盖率矩阵实现变了，"
             "请复核 githooks/gate-3.sh 的 GATE_3_REASON 是否还有读者"
         )
         for var in ("GATE_3_REASON", "GATE_4_REASON"):
-            assert var in hook, f"已安装钩子不再读 {var}；本仓补的 REASON 已成死代码"
+            assert re.search(rf"classify_coverage_reason\b[^\n]*\b{var}\b", combined), (
+                f"已安装钩子不再把 {var} 交给 classify_coverage_reason 判定；"
+                "本仓补的 REASON 已成死代码"
+            )

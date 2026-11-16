@@ -27,7 +27,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING
 
 import pytest
 
@@ -38,6 +38,11 @@ REPO = pathlib.Path(__file__).resolve().parents[1]
 HOOKS = pathlib.Path.home() / ".config" / "xp-gate" / "hooks"
 PRE_COMMIT = HOOKS / "pre-commit"
 PRE_PUSH = HOOKS / "pre-push"
+#: xp-gate 0.35+ 把门禁判定从单体 `pre-commit` 拆到 `hooks/gate-entries/`：
+#: 报告渲染在 gate-13、Gate 5 判定在 gate-5。判据按"代"分派，路径跟着读者走。
+GATE_ENTRIES = HOOKS / "gate-entries"
+REPORT_ENTRY = GATE_ENTRIES / "gate-13-entry.sh"
+GATE5_ENTRY = GATE_ENTRIES / "gate-5-entry.sh"
 #: xp-gate 0.31.1（#523）起 Python 覆盖率的解析与裁决住在这里，钩子 `source_gate_lib` 它。
 COVERAGE_LIB = HOOKS / "lib" / "coverage-total.sh"
 PATCH_SCRIPT = REPO / "scripts" / "patch_xp_gate_hooks.py"
@@ -48,11 +53,42 @@ requires_hooks = pytest.mark.skipif(
 )
 
 
+def _report_sources() -> list[pathlib.Path]:
+    """报告渲染点：单体 `pre-commit`（0.34-）或全部分片入口（0.35+）。"""
+    paths = [PRE_COMMIT] if PRE_COMMIT.is_file() else []
+    if GATE_ENTRIES.is_dir():
+        paths += sorted(GATE_ENTRIES.glob("*.sh"))
+    return paths
+
+
+def _gate5_sources() -> list[pathlib.Path]:
+    """Gate 5 判定的读者位置，同上按"代"取。"""
+    return [p for p in (PRE_COMMIT, GATE5_ENTRY) if p.is_file()]
+
+
+def _assignment_is_guarded(lines: list[str], idx: int) -> bool:
+    """PASS 赋值必须落在某个分支体内：上一处非注释代码行是分支开头。
+
+    接受 `if ...; then` / `else` / `elif ...; then` 三种形态；顶格写在 `fi`、`done`
+    或普通命令之后的赋值就是 #554 的复发（无条件覆盖先前写好的 SKIP）。
+    """
+    j = idx - 1
+    while j >= 0:
+        stripped = lines[j].strip()
+        if stripped and not stripped.startswith("#"):
+            break
+        j -= 1
+    if j < 0:
+        return False
+    prev = lines[j].strip()
+    return prev.endswith("then") or prev.startswith("else") or prev.startswith("elif ")
+
+
 def _text(p: pathlib.Path) -> str:
     return p.read_bytes().decode("utf-8", errors="replace")
 
 
-def _lock_acquire(handle: object) -> None:
+def _lock_acquire(handle: IO[bytes]) -> None:
     """在非阻塞模式给锁文件加排他锁；拿不到锁由调用方重试。
 
     POSIX / Windows 两套 API 分叉放在这里：它们是"怎么加锁"的实现细节，混在重试循环里
@@ -69,7 +105,7 @@ def _lock_acquire(handle: object) -> None:
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
-def _lock_release(handle: object) -> None:
+def _lock_release(handle: IO[bytes]) -> None:
     """释放 `_lock_acquire` 加上的排他锁（失败静默：解锁失败不该盖住用例本身的异常）。"""
     try:
         if sys.platform == "win32":
@@ -85,7 +121,7 @@ def _lock_release(handle: object) -> None:
         pass
 
 
-def _wait_for_lock(handle: object, deadline: float) -> None:
+def _wait_for_lock(handle: IO[bytes], deadline: float) -> None:
     """轮询直到拿到锁；超过 `deadline` 仍被占用就原样抛出最后一次的 OSError。"""
     while True:
         try:
@@ -140,16 +176,6 @@ def _run_bash(script: str) -> subprocess.CompletedProcess[str]:
 
 def _is_if_open(stripped: str) -> bool:
     return stripped == "if" or stripped.startswith("if ") or stripped.startswith("if[")
-
-
-def _first_index(lines: list[str], needle: str) -> int:
-    """该行必须存在（缺失即断言失败，说明上游结构变了）。"""
-    return next(i for i, ln in enumerate(lines) if ln.strip() == needle)
-
-
-def _optional_index(lines: list[str], needle: str) -> int | None:
-    """该行可能不存在（不存在时调用方 skip）。"""
-    return next((i for i, ln in enumerate(lines) if ln.strip() == needle), None)
 
 
 def _is_if_close(stripped: str) -> bool:
@@ -308,19 +334,32 @@ class TestPatchesAreReplayable:
 @requires_hooks
 class TestGateFiveVerdictHonesty:
     def test_skip_is_not_overwritten_after_the_docs_only_branch(self) -> None:
-        """#554：PASS 赋值写在 if/else 之外，会把 docs-only 分支刚设的 SKIP 冲掉。"""
-        lines = _text(PRE_COMMIT).splitlines()
-        skip_idx = _first_index(lines, 'GATE_5_STATUS="SKIP"')
-        pass_idx = _optional_index(lines, 'GATE_5_STATUS="PASS"')
-        if pass_idx is None:
-            pytest.skip("该版本没有无条件的 PASS 赋值")
-        between = "\n".join(lines[skip_idx:pass_idx])
-        assert re.search(r"^\s*(else|fi)\b", between, re.MULTILINE), (
-            "PASS 赋值没有收在非 docs-only 分支里，它会把 SKIP 覆盖掉"
-        )
+        """#554：PASS 赋值写在分支之外，会把 docs-only 分支刚设的 SKIP 冲掉。
+
+        xp-gate 0.35+ 把 Gate 5 判定搬进 `gate-entries/gate-5-entry.sh`，所以这里
+        按**赋值位置**而不是行号先后判：每处 PASS 赋值都必须落在条件分支体内。
+        上游 #554 follow-up 的形态是 `if [ -z "$GATE_5_STATUS" ]; then PASS; fi`。
+        """
+        checked = 0
+        for path in _gate5_sources():
+            lines = _text(path).splitlines()
+            for i, line in enumerate(lines):
+                if line.strip() != 'GATE_5_STATUS="PASS"':
+                    continue
+                checked += 1
+                assert _assignment_is_guarded(lines, i), (
+                    f"{path} 第 {i + 1} 行的 PASS 赋值不在条件分支里 ——"
+                    "它会把 docs-only 分支设的 SKIP 覆盖成 PASS"
+                )
+        if not checked:
+            pytest.skip("该版本没有 PASS 赋值")
 
     def test_report_never_defaults_a_missing_status_to_pass(self) -> None:
-        defaults = re.findall(r"\$\{GATE_5_STATUS:-([A-Z]+)\}", _text(PRE_COMMIT))
+        defaults: list[str] = []
+        for path in _report_sources():
+            defaults += re.findall(r"\$\{GATE_5_STATUS:-([A-Z]+)\}", _text(path))
+        if not defaults:
+            pytest.skip("未找到 GATE_5_STATUS 的默认值展开，无法判定")
         assert "PASS" not in defaults, (
             f"未赋值的 Gate 5 状态被渲染成 {defaults}；没有判据不能读作通过"
         )
