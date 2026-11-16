@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -82,6 +83,36 @@ def _run_scanner_json() -> dict[str, Any]:
         assert result.stdout.strip(), f"扫描脚本无输出；stderr={result.stderr}"
         _SCANNER_PAYLOAD = json.loads(result.stdout)
     return _SCANNER_PAYLOAD
+
+
+class TestHumanReportEncoding:
+    """人类可读报告在 cp936 控制台下也必须能打印（2026-11-16 实测缺陷）。
+
+    `--json` 分支不含 emoji，所以 CI 与只用 `--json` 的测试都看不见这个问题：
+    Windows 上裸跑脚本会直接 `UnicodeEncodeError: 'gbk' codec can't encode '\u2705'`。
+    """
+
+    def test_gbk_console_does_not_crash_on_emoji(self) -> None:
+        driver = (
+            "import scripts.scan_zero_reader_assets as s\n"
+            "s.scan = lambda: s.ScanResult()\n"
+            "raise SystemExit(s.main([]))\n"
+        )
+        result = subprocess.run(  # noqa: S603 - 固定脚本，无用户输入
+            [sys.executable, "-c", driver],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            env={**os.environ, "PYTHONIOENCODING": "gbk"},
+            timeout=60,
+        )
+        stderr = result.stderr.decode("utf-8", errors="replace")
+        assert "UnicodeEncodeError" not in stderr, (
+            "脚本没有把 stdio 切到 UTF-8；cp936 控制台下人类可读报告会崩：\n" + stderr[-800:]
+        )
+        assert result.returncode == 0, stderr[-800:]
+        assert "✅" in result.stdout.decode("utf-8", errors="replace"), (
+            "人类可读报告缺少预期标记，判据可能已失效"
+        )
 
 
 class TestNoNewDeadModules:

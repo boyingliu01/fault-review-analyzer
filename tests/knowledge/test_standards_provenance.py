@@ -291,6 +291,37 @@ def prov(tmp_path: Path) -> Any:
     return _load_script(PROVENANCE_SCRIPT, f"g63_provenance_{tmp_path.name}".replace("-", "_"))
 
 
+class TestSubprocessDecodingIsPinned:
+    """子进程输出必须按 UTF-8 解码，不能交给宿主 locale（2026-11-16 实测缺陷）。
+
+    `parse_standards.py` 会打印中文/emoji；在 cp936 宿主上 `text=True` 不带
+    `encoding` 会用 GBK 解码 UTF-8 字节，reader 线程抛 `UnicodeDecodeError`。
+    致命之处是**退出码仍是 0**——判据看起来绿了，只在 stderr 里冒一段 traceback。
+    """
+
+    def test_both_subprocess_calls_pin_utf8(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        module = _load_script(PROVENANCE_SCRIPT, "g63_provenance_encoding")
+        seen: list[dict[str, Any]] = []
+
+        def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            seen.append(kwargs)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        monkeypatch.setattr(module.subprocess, "run", fake_run)
+        assert module._git_tracked("docs/规范库内容.txt", REPO_ROOT) is True
+        module._parse_once(REPO_ROOT / "docs" / "规范库内容.txt")
+
+        assert len(seen) == 2, f"应覆盖两个 subprocess 调用点，实际 {len(seen)} 处"
+        for kwargs in seen:
+            assert kwargs.get("encoding") == "utf-8", (
+                f"子进程输出未按 UTF-8 解码（kwargs={kwargs}）——"
+                "cp936 宿主上 reader 线程会抛 UnicodeDecodeError 而退出码仍为 0"
+            )
+            assert kwargs.get("errors") == "replace", (
+                f"子进程输出解码未设 errors=replace（kwargs={kwargs}）"
+            )
+
+
 class TestRegistryIsFailClosed:
     """C 组：登记表不全 / 现实变化时，`--write` 与 `--check` 必须判红并点名下一步。"""
 

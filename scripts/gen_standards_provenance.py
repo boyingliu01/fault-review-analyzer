@@ -260,6 +260,8 @@ def _git_tracked(rel: str, root: Path) -> bool:
         cwd=str(root),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return proc.returncode == 0
 
@@ -591,6 +593,8 @@ def _parse_once(source: Path) -> dict[str, str] | None:
             [sys.executable, str(PARSE_SCRIPT), "--input", str(source), "--output-dir", td],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         if proc.returncode != 0:
             print(f"❌ 解析脚本退出码 {proc.returncode}：{proc.stderr[-500:]}")

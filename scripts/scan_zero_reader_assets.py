@@ -72,6 +72,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+# Windows 中文环境的默认 stdio 编码是 cp936；人类可读报告里有 ✅/❌，
+# 不切 UTF-8 会在 print 处 UnicodeEncodeError（--json 分支恰好看不出来）。
+for _std_stream in (sys.stdout, sys.stderr):
+    _reconfigure = getattr(_std_stream, "reconfigure", None)
+    if _reconfigure is not None:
+        _reconfigure(encoding="utf-8", errors="replace")
+
 REPO_ROOT: Final = Path(__file__).resolve().parents[1]
 
 # ---------------------------------------------------------------------------
