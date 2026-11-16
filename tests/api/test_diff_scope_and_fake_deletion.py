@@ -166,6 +166,40 @@ class TestFakeDeletionIsNotSilent:
         )
 
 
+class TestUnreliableDiffIsExcludedFromAnalysis:
+    """#84：假 diff 不得进入 commit.diff / diff_stats / LLM 输入。"""
+
+    async def test_unreliable_file_diff_is_not_joined(self, client: APIClient) -> None:
+        """整文件删除 hunk 不得出现在 commit.diff，CodeChange 仍保留原因。"""
+        commits = await _commits(client, _branch_payload(FAKE_DELETION_FILE))
+        commit = commits[0]
+
+        assert commit.diff == "", "不可信文件的 diff 已在数据层剔除"
+        change = commit.code_changes[0]
+        assert change.file_path == FAKE_DELETION_FILE["filePath"]
+        assert change.diff_unreliable is True
+        assert change.diff_unreliable_reason
+
+    async def test_mixed_commits_keep_only_trusted_diff(self, client: APIClient) -> None:
+        """可信 + 不可信混合：可信文件照常进 diff，不可信文件被排除。"""
+        trusted = {
+            "filePath": "src/Trusted.java",
+            "operType": "modify",
+            "headCommitId": "5227a690",
+            "latestCommitId": "a429a38e",
+            "headContent": "class Trusted { int a; }",
+            "latestContent": "class Trusted { int a; int b; }",
+            "diffContent": "@@ -1,1 +1,1 @@\n-class Trusted { int a; }\n+class Trusted { int a; int b; }",
+        }
+        commits = await _commits(client, _branch_payload(FAKE_DELETION_FILE, trusted))
+
+        commit = commits[0]
+        assert "Trusted.java" not in commit.diff
+        assert "+class Trusted { int a; int b; }" in commit.diff
+        assert "VoucherCouponServiceImpl" not in commit.diff
+        assert commit.diff_unreliable is True
+
+
 class TestDiffScopeAlwaysStatesTheBaseline:
     """AC3：口径标注是**常态**，不是只在出错时才出现。"""
 

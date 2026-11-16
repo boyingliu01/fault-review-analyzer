@@ -9,6 +9,7 @@
 
 import json
 import re
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -16,6 +17,12 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 STANDARDS_TXT = PROJECT_ROOT / "docs" / "规范库内容.txt"
 OUTPUT_DIR = PROJECT_ROOT / "data" / "standards" / "production"
+
+sys.path.insert(0, str(PROJECT_ROOT))
+
+# 入库期文本质量告警。它只服务这两个脚本，故不放在 src/（见模块 docstring）。
+# 按 `scripts.` 绝对导入（同 build_delivery_tree 的既有写法）：mypy 也认这条路径。
+from scripts.standards_text_quality import format_report, summarize_findings  # noqa: E402
 
 # 标题续行起始字符（PDF硬换行截断的强信号，如"必须作"+"为单例复用"）
 _CONT_STARTERS = (
@@ -477,6 +484,9 @@ def main() -> None:
     # 1. 解析 Java 编码规范
     java_data = parse_java_standards(lines)
     java_file = args.output_dir / "java_coding_standards.json"
+    java_report = format_report(summarize_findings(java_data["rules"]), java_file.name)
+    if java_report:
+        print(java_report)
     java_file.write_text(
         json.dumps(java_data, ensure_ascii=False, indent=2),
         encoding="utf-8",
@@ -491,6 +501,9 @@ def main() -> None:
 
     security_data = parse_security_standards(lines)
     security_file = args.output_dir / "security_standards.json"
+    security_report = format_report(summarize_findings(security_data["rules"]), security_file.name)
+    if security_report:
+        print(security_report)
     security_file.write_text(
         json.dumps(security_data, ensure_ascii=False, indent=2),
         encoding="utf-8",

@@ -654,7 +654,8 @@
           "content": "text"
         },
         "J000020": {
-          "content": "text"
+          "content": "text",
+          "title": "text"
         },
         "J000021": {
           "content": "text"
@@ -1000,7 +1001,6 @@
         "shipped_ids": [
           "J000000",
           "J000012",
-          "J000020",
           "J000053",
           "J000068",
           "J000074",

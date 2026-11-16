@@ -4,6 +4,30 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [Unreleased]
+
+### Fixed
+
+- **不可信 diff 不再驱动分析（#84）**：`operType=modify` + 空 `latestContent` 的文件，
+  其 diffContent 是"整文件删除"假事实。#52 只在展示层标注 `diff_unreliable`，假删除仍进入
+  `diff_stats`、违规初筛与 LLM 根因（实测真实 3 插入 1 删除，产物记 -1573 行）。现由
+  client 在数据层把这类文件的 diff 剔出 `commit.diff`（`CodeChange` 保留以说明原因），
+  `diff_provenance` 新增 `diff_unreliable_files` 列出被排除文件；全部文件都被排除时登记
+  `code_analysis.diff_unreliable` 降级并使该阶段 `degraded`，混合场景保持 `success`。
+  判据：`tests/analyzer/test_diff_unreliable_excluded.py`（清单/真实分析器 diff_stats/
+  pipeline 降级与 stage_status 三层）、`tests/api/test_diff_scope_and_fake_deletion.py`。
+- **规范 J000020 文本损坏（#90）**：库内条目是 PDF 提取残骸——标题被硬换行切断（"要么在应"）、
+  说明被拼进 `content` 且尾部带"版权所有 第 25/121 页"、夹着康熙部首码位（⼀/⽤/⻚），
+  "冲突概率 <20% 用乐观锁、重试 ≥3 次"这段判据整段丢失。按登记的在线源重写 title/content；
+  新增 `scripts/standards_text_quality.py`（页脚噪声/部首码位/截断标题识别，住在 `scripts/`
+  因为它只在入库期被解析脚本调用），两个 parse 脚本落盘前打印告警（不阻断）——截断判据
+  排除以「检查方式/查询方法/引用/启动参数」等独立块开头的正文，否则干净 markdown 分册会整批
+  误报（实测 VUE 35/40、RN 42/48）；`standards_provenance.json` 重生成。判据：
+  `tests/knowledge/test_standards_text_quality.py` + `gen_standards_provenance.py --check/--stability`。
+- **api 测试缓存泄漏导致全量并行跑的偶发假红**：`tests/api/routes/test_clusters.py` 往模块级
+  `_cluster_cache` 写畸形数据后不还原，同一 xdist worker 里后续命中 `GET /clusters` 的测试
+  （`test_middleware*`）拿到 500。加 autouse fixture 逐测备份/还原；判据：`-n0` 下两文件同跑全绿。
+
 ## [0.12.1] - 2026-11-16
 
 ### Added — 可分发：wheel 构建脚本 + Windows 一键安装

@@ -18,11 +18,18 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SRC = PROJECT_ROOT / "data" / "standards" / "online-source" / "docs"
 DEFAULT_OUT = PROJECT_ROOT / "data" / "standards" / "production"
+
+sys.path.insert(0, str(PROJECT_ROOT))
+
+# 入库期文本质量告警。它只服务这两个脚本，故不放在 src/（见模块 docstring）。
+# 按 `scripts.` 绝对导入（同 build_delivery_tree 的既有写法）：mypy 也认这条路径。
+from scripts.standards_text_quality import format_report, summarize_findings  # noqa: E402
 
 #: 原文可能出现的"等级"字样。
 LEVEL_WORDS = ("强制", "推荐", "参考", "建议", "禁止")
@@ -386,6 +393,10 @@ def main() -> None:
     families: dict[str, dict] = {}
     args.out.mkdir(parents=True, exist_ok=True)
     families = _ingest_docs(args.src)
+    for fam, doc in families.items():
+        report = format_report(summarize_findings(doc["rules"]), f"{fam}_standards.json")
+        if report:
+            print(report)
     total = _write_families(families, args.out)
     print(f"\n合计 {total} 条规则，输出到 {args.out}")
 

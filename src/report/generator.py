@@ -202,7 +202,7 @@ DEFAULT_TEMPLATE = """# 故障复盘分析报告
 {{ code_change_analysis.analysis_text }}
 {% endif %}
 {% if code_change_analysis.diff_unreliable %}
-> ⚠️ **本次 diff 口径不可靠**{% if code_change_analysis.diff_scope %}（scope: {{ code_change_analysis.diff_scope }}）{% endif %}{% if code_change_analysis.diff_unreliable_reason %}：{{ code_change_analysis.diff_unreliable_reason }}{% endif %}。基于该 diff 的代码结论请人工核对。
+> ⚠️ **本次 diff 口径不可靠**{% if code_change_analysis.diff_scope %}（scope: {{ code_change_analysis.diff_scope }}）{% endif %}{% if code_change_analysis.diff_unreliable_reason %}：{{ code_change_analysis.diff_unreliable_reason }}{% endif %}。不可信文件的 diff 已从代码分析中排除，相关代码结论请人工核对。
 {% elif code_change_analysis.diff_scope %}
 - diff 口径: {{ code_change_analysis.diff_scope }}
 {% endif %}
@@ -572,7 +572,7 @@ h3 { color: #4a5568; }
 <p>{{ code_change_analysis.analysis_text }}</p>
 {% endif %}
 {% if code_change_analysis.diff_unreliable %}
-<p class="violation">⚠️ <strong>本次 diff 口径不可靠</strong>{% if code_change_analysis.diff_scope %}（scope: {{ code_change_analysis.diff_scope }}）{% endif %}{% if code_change_analysis.diff_unreliable_reason %}：{{ code_change_analysis.diff_unreliable_reason }}{% endif %}。基于该 diff 的代码结论请人工核对。</p>
+<p class="violation">⚠️ <strong>本次 diff 口径不可靠</strong>{% if code_change_analysis.diff_scope %}（scope: {{ code_change_analysis.diff_scope }}）{% endif %}{% if code_change_analysis.diff_unreliable_reason %}：{{ code_change_analysis.diff_unreliable_reason }}{% endif %}。不可信文件的 diff 已从代码分析中排除，相关代码结论请人工核对。</p>
 {% elif code_change_analysis.diff_scope %}
 <p class="meta">diff 口径: {{ code_change_analysis.diff_scope }}</p>
 {% endif %}</div>

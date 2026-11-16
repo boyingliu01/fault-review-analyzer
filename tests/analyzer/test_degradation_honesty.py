@@ -17,7 +17,7 @@ import json
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -30,6 +30,9 @@ from src.report.generator import ReportFormat, ReportGenerator, build_single_rep
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TEMPLATES_DIR = REPO_ROOT / "src" / "report" / "templates"
+
+if TYPE_CHECKING:
+    from src.api.models import TaskInfo
 
 
 @pytest.fixture
@@ -269,13 +272,19 @@ class TestImagePlaceholderDetectionIsTwoWay:
 
         assert (
             PreprocessHandler._has_image_placeholders(
-                SimpleNamespace(description="", images=["a"], attachments=None)
+                cast(
+                    "TaskInfo",
+                    SimpleNamespace(description="", images=["a"], attachments=None),
+                )
             )
             is True
         )
         assert (
             PreprocessHandler._has_image_placeholders(
-                SimpleNamespace(description="", images=None, attachments=["b"])
+                cast(
+                    "TaskInfo",
+                    SimpleNamespace(description="", images=None, attachments=["b"]),
+                )
             )
             is True
         )
@@ -284,7 +293,9 @@ class TestImagePlaceholderDetectionIsTwoWay:
         """老缓存记录/替身对象没有这些字段时保守返回 False（不登记），且不抛。"""
         from src.analyzer.handlers.preprocess import PreprocessHandler
 
-        assert PreprocessHandler._has_image_placeholders(SimpleNamespace()) is False
+        assert (
+            PreprocessHandler._has_image_placeholders(cast("TaskInfo", SimpleNamespace())) is False
+        )
 
 
 class TestDegradationReachesProducts:
@@ -501,6 +512,14 @@ class TestDiffUnreliableIsShown:
         assert "diff 口径不可靠" in out
         assert self._CCA["diff_scope"] in out
         assert self._CCA["diff_unreliable_reason"] in out
+
+    @pytest.mark.parametrize("fmt", [ReportFormat.HTML, ReportFormat.MARKDOWN])
+    def test_unreliable_section_says_diff_was_excluded(self, fmt: ReportFormat) -> None:
+        """#84：只说"不可信"会让人以为假删除仍参与了分析——必须写明已排除。"""
+        out = ReportGenerator().generate_single(
+            {"task_id": 1, "title": "t"}, format=fmt, code_change_analysis=self._CCA
+        )
+        assert "已从代码分析中排除" in out
 
     @pytest.mark.parametrize("fmt", [ReportFormat.HTML, ReportFormat.MARKDOWN])
     def test_reliable_scope_shows_scope_without_alarm(self, fmt: ReportFormat) -> None:

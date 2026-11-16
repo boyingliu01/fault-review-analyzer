@@ -14,6 +14,20 @@ def client():
     return TestClient(app)
 
 
+@pytest.fixture(autouse=True)
+def _restore_cluster_cache():
+    """本模块会写入模块级 `_cluster_cache`（含畸形数据），跑完必须还原。
+
+    不还原时畸形缓存会泄漏给同一 worker 里后续的文件（命中 `GET /clusters`
+    的中间件测试会拿到 500），表现为只在全量并行跑里偶发的假红。
+    """
+    import src.api.routes.clusters as cluster_routes
+
+    original = cluster_routes._cluster_cache
+    yield
+    cluster_routes._cluster_cache = original
+
+
 def _headers() -> dict[str, str]:
     return {"X-API-Token": "test-token-123"}
 

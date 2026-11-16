@@ -12,12 +12,16 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import MagicMock
 
 import pytest
 
 from src.analyzer.handlers.cluster import ClusterHandler
+
+if TYPE_CHECKING:
+    from src.api.models import TaskInfo
+    from src.preprocessor.models import ProcessedTask
 
 
 class _FakeMeta:
@@ -34,19 +38,27 @@ class _FakeTask:
         self.development = kw.get("development")
 
 
+def _tasks(*items: _FakeTask) -> list[TaskInfo]:
+    return cast("list[TaskInfo]", list(items))
+
+
+def _meta(*items: _FakeMeta) -> list[ProcessedTask]:
+    return cast("list[ProcessedTask]", list(items))
+
+
 class TestClusterTitleFallbacks:
     """标题口径的越界回落：`tasks` 给空串，`noise_tasks` 回落任务本身。"""
 
     def test_noise_title_falls_back_to_task_title_when_no_processed(self) -> None:
         handler = ClusterHandler()
-        tasks = [_FakeTask(task_id=7, title="任务标题")]
+        tasks = _tasks(_FakeTask(task_id=7, title="任务标题"))
         # processed_tasks 为空 ⇒ 走 tasks_data[index].title 回退
         assert handler._noise_title(tasks, [], 0) == "任务标题"
 
     def test_noise_title_uses_processed_metadata_when_present(self) -> None:
         handler = ClusterHandler()
-        tasks = [_FakeTask(task_id=7, title="任务标题")]
-        processed = [_FakeMeta({"title": "预处理标题"})]
+        tasks = _tasks(_FakeTask(task_id=7, title="任务标题"))
+        processed = _meta(_FakeMeta({"title": "预处理标题"}))
         assert handler._noise_title(tasks, processed, 0) == "预处理标题"
 
     def test_processed_title_returns_empty_when_out_of_range(self) -> None:
@@ -62,8 +74,8 @@ class TestClusterTitleFallbacks:
         `_processed_title` 给空串，`_noise_title` 回落任务本身的标题。
         """
         handler = ClusterHandler()
-        tasks = [_FakeTask(task_id=7, title="任务标题")]
-        processed = [_FakeMeta({})]  # 有元数据但没有 title 键
+        tasks = _tasks(_FakeTask(task_id=7, title="任务标题"))
+        processed = _meta(_FakeMeta({}))  # 有元数据但没有 title 键
         noise = handler._noise_tasks(tasks, processed, [-1])
         result = handler._result_tasks(tasks, processed, [""], [-1])
         assert noise[0]["title"] == ""
@@ -72,8 +84,8 @@ class TestClusterTitleFallbacks:
     def test_noise_title_out_of_range_uses_task_title(self) -> None:
         """processed 长度不足时，noise 路径回落任务标题。"""
         handler = ClusterHandler()
-        tasks = [_FakeTask(task_id=7, title="任务标题"), _FakeTask(task_id=8, title="第二单")]
-        processed = [_FakeMeta({"title": "预处理标题"})]
+        tasks = _tasks(_FakeTask(task_id=7, title="任务标题"), _FakeTask(task_id=8, title="第二单"))
+        processed = _meta(_FakeMeta({"title": "预处理标题"}))
         # 下标 1 越界 ⇒ 回落 tasks_data[1].title
         assert handler._noise_title(tasks, processed, 1) == "第二单"
 
@@ -147,7 +159,7 @@ def test_llm_analyze_code_diff_failure_notes_degradation(degradations) -> None:
 
     provider = MagicMock()
     provider.generate = boom
-    handler._resolve_llm_provider = lambda: provider  # type: ignore[method-assign]
+    handler._resolve_llm_provider = lambda: provider
 
     commits = [{"diff": "+ int a = 1;", "message": "m", "files_changed": ["A.java"]}]
     result = asyncio.run(handler.llm_analyze_code_diff(commits, degradations))
@@ -163,7 +175,7 @@ def test_llm_analyze_code_diff_returns_empty_without_provider() -> None:
     from src.analyzer.handlers.code_analysis import CodeAnalysisHandler
 
     handler = CodeAnalysisHandler()
-    handler._resolve_llm_provider = lambda: None  # type: ignore[method-assign]
+    handler._resolve_llm_provider = lambda: None
     assert asyncio.run(handler.llm_analyze_code_diff([{"diff": "x"}])) == ""
 
 
@@ -175,7 +187,7 @@ def test_llm_analyze_code_diff_returns_empty_without_diff() -> None:
     provider = MagicMock()
     provider.generate = MagicMock()
     handler = CodeAnalysisHandler()
-    handler._resolve_llm_provider = lambda: provider  # type: ignore[method-assign]
+    handler._resolve_llm_provider = lambda: provider
     assert asyncio.run(handler.llm_analyze_code_diff([{"message": "无 diff"}])) == ""
 
 
@@ -190,7 +202,7 @@ def test_llm_analyze_code_diff_truncates_result_to_500() -> None:
     provider = MagicMock()
     provider.generate = long_answer
     handler = CodeAnalysisHandler()
-    handler._resolve_llm_provider = lambda: provider  # type: ignore[method-assign]
+    handler._resolve_llm_provider = lambda: provider
 
     result = asyncio.run(handler.llm_analyze_code_diff([{"diff": "+a", "files_changed": []}]))
     assert len(result) == 500
@@ -211,7 +223,7 @@ def test_llm_analyze_code_diff_caps_at_five_commits() -> None:
     provider = MagicMock()
     provider.generate = capture
     handler = CodeAnalysisHandler()
-    handler._resolve_llm_provider = lambda: provider  # type: ignore[method-assign]
+    handler._resolve_llm_provider = lambda: provider
 
     commits = [{"diff": f"+c{i}", "message": f"m{i}", "files_changed": []} for i in range(8)]
     asyncio.run(handler.llm_analyze_code_diff(commits))
@@ -224,7 +236,7 @@ class TestDiffProvenanceDegradation:
     def test_unreliable_reasons_dedupe_preserving_order(self) -> None:
         from src.analyzer.handlers.code_analysis import CodeAnalysisHandler
 
-        commits = [
+        commits: list[dict[str, Any]] = [
             {
                 "diff_unreliable": True,
                 "code_changes": [
@@ -251,6 +263,7 @@ class TestDiffProvenanceDegradation:
             "diff_scope": "",
             "diff_unreliable": False,
             "diff_unreliable_reason": "",
+            "diff_unreliable_files": [],
         }
 
     def test_first_scope_picks_first_non_empty(self) -> None:

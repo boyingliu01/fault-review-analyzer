@@ -1404,7 +1404,32 @@ class AnalysisPipeline:
 
         llm_analysis = await self._llm_diff_analysis(commits_data, handler, result)
         result.code_change_analysis = handler.build_analysis(commits_data, llm_analysis)
+        self._record_excluded_diff_degradation(result, commits_data)
         self._merge_violations(all_diff_content, task_data, result)
+
+    @staticmethod
+    def _record_excluded_diff_degradation(
+        result: PipelineResult, commits_data: list[dict[str, Any]]
+    ) -> None:
+        """全部文件 diff 不可信时登记降级（#84）。
+
+        client 已把不可信文件的 diff 置空（假删除不再进分析）；这里补上"产物侧
+        说明"，否则读者只看到 diff_stats 为 0，会误以为本次没有代码变更。
+        """
+        handler = CodeAnalysisHandler
+        excluded = handler.unreliable_diff_files(commits_data)
+        if not excluded or handler.has_raw_diff(commits_data):
+            return
+        result.degradations.append(
+            DegradationNote(
+                step="code_analysis.diff_unreliable",
+                reason=(
+                    f"{len(excluded)} 个文件 diff 不可信"
+                    "（operType=modify 但 latestContent 为空），已从代码分析中排除"
+                ),
+                impact="这些文件未进入 diff 统计、违规初筛与 LLM 代码语义分析，代码结论需人工核对",
+            )
+        )
 
     def _check_and_generate_report(
         self, task_data: TaskInfo, _preprocessed: Any, result: PipelineResult

@@ -270,6 +270,10 @@ def _build_code_change(fd: dict[str, Any], *, with_content: bool) -> tuple[CodeC
         diff_unreliable=bool(reason),
         diff_unreliable_reason=reason,
     )
+    # #84：不可信文件的 diff **不进** 合并 diff。只在展示层标注等于让假删除继续
+    # 驱动 diff_stats / 违规初筛 / LLM 根因；CodeChange 本身保留以说明"为什么被排除"。
+    if reason:
+        return change, ""
     return change, _collect_diff(diff_content, wanted=with_content)
 
 
