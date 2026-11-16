@@ -1,6 +1,8 @@
 """ViolationDetector 扩展测试 - 边界场景"""
 
+import json
 import re
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -527,3 +529,65 @@ class TestWeakEncryptionPattern:
         assert re.search(info["pattern"], "crypto.createHash('md5')", flags)
         assert not re.search(info["pattern"], "list.includes(eventTypeId)", flags)
         assert not re.search(info["pattern"], "const des = value;", flags)
+
+
+_LIBRARY_DIR = Path(__file__).resolve().parents[2] / "data" / "standards" / "production"
+
+# 内置检测模式 → 规范库条目标题里必须出现的语义片段。
+# 只断言"ID 存在"锁不住原缺陷：旧映射用的都是库里真实存在的 ID，只是含义对不上。
+_EXPECTED_LIBRARY_SEMANTICS = {
+    "empty_catch": ("J000096", "空的 try/catch"),
+    "print_stack_trace": ("J000095", "System.out"),
+    "system_out_println": ("J000095", "System.out"),
+    "database_connection_leak": ("J000043", "finally 块必须对资源对象"),
+    "non_thread_safe_collection": ("J100114", "线程安全的集合类"),
+    "static_simple_date_format": ("J000017", "SimpleDateFormat"),
+    "string_concat_in_loop": ("J000120", "字符串连接"),
+    "sql_injection": ("SEC-J00002", "拼接 SQL语句"),
+    "sql_string_concat": ("SEC-J00002", "拼接 SQL语句"),
+    "command_injection": ("SEC-J00006", "Runtime.exec()"),
+    "path_traversal": ("SEC-J00007", "标准化"),
+    "sensitive_info_in_log": ("SEC-J00033", "敏感数据"),
+    "hardcoded_secret": ("SEC-J00036", "硬编码"),
+}
+
+
+def _library_titles() -> dict[str, str]:
+    titles: dict[str, str] = {}
+    for name in ("java_coding_standards", "security_standards"):
+        payload = json.loads((_LIBRARY_DIR / f"{name}.json").read_text(encoding="utf-8"))
+        for rule in payload["rules"]:
+            titles[rule["id"]] = rule["title"]
+    return titles
+
+
+class TestRuleIdLibraryAlignment:
+    """内置模式的 rule_id 必须指向规范库中语义一致的条目（issue #89）"""
+
+    def test_every_mapped_pattern_matches_library_semantics(self):
+        titles = _library_titles()
+
+        for key, (rule_id, fragment) in _EXPECTED_LIBRARY_SEMANTICS.items():
+            info = VIOLATION_PATTERNS[key]
+            assert info["rule_id"] == rule_id, f"{key} 的 rule_id 漂移: {info['rule_id']}"
+            assert rule_id in titles, f"{key} 引用了规范库不存在的条目 {rule_id}"
+            assert fragment in titles[rule_id], (
+                f"{key} → {rule_id} 语义不符：标题为 {titles[rule_id]!r}，不含 {fragment!r}"
+            )
+            assert rule_id in info["description"], f"{key} 的 description 未携带 rule_id"
+
+    def test_no_library_id_reused_for_other_semantics(self):
+        titles = _library_titles()
+        by_id: dict[str, list[str]] = {}
+        for key, info in VIOLATION_PATTERNS.items():
+            rule_id = info.get("rule_id", "")
+            if rule_id:
+                by_id.setdefault(rule_id, []).append(key)
+
+        for rule_id, keys in by_id.items():
+            if len(keys) < 2:
+                continue
+            # 共用同一 ID 必须是同一语义（J000095 同时覆盖 System.out 与 printStackTrace）
+            semantics = {_EXPECTED_LIBRARY_SEMANTICS[k][1] for k in keys}
+            assert len(semantics) == 1, f"{rule_id} 被不同语义的模式共用: {keys}"
+            assert semantics.pop() in titles[rule_id], f"{rule_id} 与共享模式语义不符"

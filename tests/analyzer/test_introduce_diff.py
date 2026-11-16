@@ -5,7 +5,7 @@
 实现臆测"可能存在的业务逻辑"。修复后：
 - 引入单（introduceTaskNo，引入此缺陷的任务单）的代码变更作为缺陷引入的
   直接候选证据，注入普通/深度两条根因链路
-- 拉取失败/无单号/非数字单号时降级为空串，不阻断主流程
+- 拉取失败/无单号/非数字单号时降级，不阻断主流程（#91：降级带 status/reason 留痕）
 - 普通链路 prompt 增加变更意图识别与禁止臆测未读代码纪律条款
 
 本测试锁定：
@@ -18,7 +18,13 @@ from datetime import datetime
 from unittest.mock import AsyncMock
 
 from src.analyzer.handlers.analyze import AnalyzeHandler
-from src.analyzer.introduce_diff import MAX_INTRODUCE_DIFF_CHARS, fetch_introduce_task_diff
+from src.analyzer.introduce_diff import (
+    INTRODUCE_STATUS_DEGRADED,
+    INTRODUCE_STATUS_NO_MATERIAL,
+    INTRODUCE_STATUS_SUCCESS,
+    MAX_INTRODUCE_DIFF_CHARS,
+    fetch_introduce_task_diff,
+)
 from src.analyzer.reasoning.generator import (
     SYSTEM_PROMPT,
     USER_PROMPT_TEMPLATE,
@@ -37,47 +43,63 @@ def _make_commit(diff: str) -> CommitInfo:
 
 
 class TestFetchIntroduceTaskDiff:
-    """fetch_introduce_task_diff 降级矩阵"""
+    """fetch_introduce_task_diff 降级矩阵（#91：status/reason 必须可判）"""
 
-    async def test_no_introduce_task_no_returns_empty(self):
-        """单据未填写引入单号（None/缺失）→ 空串，不调用 API"""
+    async def test_no_introduce_task_no_returns_degraded(self):
+        """单据未填写引入单号（None/缺失）→ degraded + 原因，不调用 API"""
         api = AsyncMock()
-        result = await fetch_introduce_task_diff(api, {"task_id": 11757372})
-        assert result == ""
+        outcome = await fetch_introduce_task_diff(api, {"task_id": 11757372})
+        assert outcome.text == ""
+        assert outcome.status == INTRODUCE_STATUS_DEGRADED
+        assert "未解析到引入单号" in outcome.reason
         api.get_commits.assert_not_awaited()
 
-    async def test_empty_string_no_returns_empty(self):
-        """引入单号为空串 → 空串"""
+    async def test_empty_string_no_returns_degraded(self):
+        """引入单号为空串 → degraded"""
         api = AsyncMock()
-        result = await fetch_introduce_task_diff(api, {"introduce_task_no": ""})
-        assert result == ""
+        outcome = await fetch_introduce_task_diff(api, {"introduce_task_no": ""})
+        assert outcome.text == ""
+        assert outcome.status == INTRODUCE_STATUS_DEGRADED
 
-    async def test_api_client_none_returns_empty(self):
-        """API 客户端不可用 → 空串（不抛异常）"""
-        result = await fetch_introduce_task_diff(None, {"introduce_task_no": "11758001"})
-        assert result == ""
+    async def test_api_client_none_returns_degraded(self):
+        """API 客户端不可用 → degraded（不抛异常）"""
+        outcome = await fetch_introduce_task_diff(None, {"introduce_task_no": "11758001"})
+        assert outcome.text == ""
+        assert outcome.status == INTRODUCE_STATUS_DEGRADED
+        assert "API 客户端" in outcome.reason
 
-    async def test_non_digit_no_returns_empty(self):
-        """引入单号非数字单号 → 空串，不调用 API"""
+    async def test_non_digit_no_returns_degraded(self):
+        """引入单号非数字单号 → degraded，不调用 API"""
         api = AsyncMock()
-        result = await fetch_introduce_task_diff(api, {"introduce_task_no": "REQ-abc"})
-        assert result == ""
+        outcome = await fetch_introduce_task_diff(api, {"introduce_task_no": "REQ-abc"})
+        assert outcome.text == ""
+        assert outcome.status == INTRODUCE_STATUS_DEGRADED
         api.get_commits.assert_not_awaited()
 
-    async def test_api_error_returns_empty(self):
-        """API 拉取失败（单号不存在等）→ 空串，不抛异常"""
+    async def test_api_error_returns_degraded(self):
+        """API 拉取失败（单号不存在等）→ degraded，不抛异常"""
         api = AsyncMock()
         api.get_commits = AsyncMock(side_effect=RuntimeError("404 not found"))
-        result = await fetch_introduce_task_diff(api, {"introduce_task_no": "11758001"})
-        assert result == ""
+        outcome = await fetch_introduce_task_diff(api, {"introduce_task_no": "11758001"})
+        assert outcome.text == ""
+        assert outcome.status == INTRODUCE_STATUS_DEGRADED
 
     async def test_success_returns_diff(self):
-        """正常拉取 → 返回引入单 diff 内容"""
+        """正常拉取 → success + diff 内容"""
         api = AsyncMock()
         api.get_commits = AsyncMock(return_value=[_make_commit("- old; + new check")])
-        result = await fetch_introduce_task_diff(api, {"introduce_task_no": "11758001"})
-        assert "new check" in result
+        outcome = await fetch_introduce_task_diff(api, {"introduce_task_no": "11758001"})
+        assert outcome.status == INTRODUCE_STATUS_SUCCESS
+        assert "new check" in outcome.text
         api.get_commits.assert_awaited_once_with(11758001)
+
+    async def test_no_commits_is_no_material(self):
+        """接口成功但无提交 → no_material（与取数失败的 degraded 区分）"""
+        api = AsyncMock()
+        api.get_commits = AsyncMock(return_value=[])
+        outcome = await fetch_introduce_task_diff(api, {"introduce_task_no": "11758001"})
+        assert outcome.text == ""
+        assert outcome.status == INTRODUCE_STATUS_NO_MATERIAL
 
     async def test_diff_truncated_to_limit(self):
         """超长 diff 截断到 MAX_INTRODUCE_DIFF_CHARS"""
@@ -85,15 +107,15 @@ class TestFetchIntroduceTaskDiff:
         api.get_commits = AsyncMock(
             return_value=[_make_commit("x" * (MAX_INTRODUCE_DIFF_CHARS + 100))]
         )
-        result = await fetch_introduce_task_diff(api, {"introduce_task_no": "11758001"})
-        assert len(result) == MAX_INTRODUCE_DIFF_CHARS
+        outcome = await fetch_introduce_task_diff(api, {"introduce_task_no": "11758001"})
+        assert len(outcome.text) == MAX_INTRODUCE_DIFF_CHARS
 
     async def test_camel_case_key_supported(self):
         """API 原始数据（camelCase introduceTaskNo）也能取到单号"""
         api = AsyncMock()
         api.get_commits = AsyncMock(return_value=[_make_commit("diff-body")])
-        result = await fetch_introduce_task_diff(api, {"introduceTaskNo": "11758001"})
-        assert "diff-body" in result
+        outcome = await fetch_introduce_task_diff(api, {"introduceTaskNo": "11758001"})
+        assert "diff-body" in outcome.text
 
 
 class TestNormalChainPromptDiscipline:

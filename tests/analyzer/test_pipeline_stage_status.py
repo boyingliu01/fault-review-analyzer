@@ -18,16 +18,24 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from src.analyzer.introduce_diff import (
+    INTRODUCE_STATUS_DEGRADED,
+    INTRODUCE_STATUS_NO_MATERIAL,
+    INTRODUCE_STATUS_SUCCESS,
+    IntroduceDiffOutcome,
+)
 from src.analyzer.pipeline import (
     STAGE_ANALYSIS,
     STAGE_CODE_CHANGE,
     STAGE_DELPHI_REVIEW,
     STAGE_FETCH,
+    STAGE_INTRODUCE_DIFF,
     STAGE_PREPROCESS,
     STAGE_RULES,
     STAGE_STANDARDS_MATCH,
     AnalysisPipeline,
     PipelineConfig,
+    PipelineResult,
     aggregate_stage_status,
 )
 from src.api.models import TaskInfo
@@ -242,3 +250,63 @@ class TestRunSingleStageStatus:
 
         assert result.stage_status[STAGE_RULES] == "success"
         assert result.stage_status[STAGE_STANDARDS_MATCH] == "success"
+
+
+class TestIntroduceDiffEvidenceTrace:
+    """引入侧代码变更取数必须留痕（issue #91，实测单 12069971）。"""
+
+    @staticmethod
+    def _pipeline() -> AnalysisPipeline:
+        return AnalysisPipeline(_config_manager(), _pipeline_config(use_llm=True))
+
+    @pytest.mark.asyncio
+    async def test_degraded_outcome_registers_degradation_and_status(self) -> None:
+        pipeline = self._pipeline()
+        outcome = IntroduceDiffOutcome(
+            status=INTRODUCE_STATUS_DEGRADED,
+            reason="未解析到引入单号（平台未回显 introduce_task_no）",
+        )
+        result = PipelineResult(task_id=12345)
+        with (
+            patch.object(pipeline, "_fetch_introduce_task_diff", return_value=outcome),
+            patch.object(pipeline, "_run_labeling"),
+            patch.object(pipeline, "_try_reuse_related_conclusion", return_value=True),
+        ):
+            await pipeline._analyze_with_llm(
+                _task_info(),
+                MagicMock(segments=[]),
+                result,  # type: ignore[arg-type]
+            )
+
+        assert result.stage_status[STAGE_INTRODUCE_DIFF] == "degraded"
+        notes = [d for d in result.degradations if d.step == "analysis.introduce_diff"]
+        assert len(notes) == 1
+        assert "未解析到引入单号" in notes[0].reason
+        assert "引入侧代码证据缺失" in notes[0].impact
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "outcome,expected",
+        [
+            (IntroduceDiffOutcome(status=INTRODUCE_STATUS_SUCCESS, text="diff"), "success"),
+            (IntroduceDiffOutcome(status=INTRODUCE_STATUS_NO_MATERIAL), "no_material"),
+        ],
+    )
+    async def test_available_or_absent_evidence_has_no_degradation(
+        self, outcome: IntroduceDiffOutcome, expected: str
+    ) -> None:
+        pipeline = self._pipeline()
+        result = PipelineResult(task_id=12345)
+        with (
+            patch.object(pipeline, "_fetch_introduce_task_diff", return_value=outcome),
+            patch.object(pipeline, "_run_labeling"),
+            patch.object(pipeline, "_try_reuse_related_conclusion", return_value=True),
+        ):
+            await pipeline._analyze_with_llm(
+                _task_info(),
+                MagicMock(segments=[]),
+                result,  # type: ignore[arg-type]
+            )
+
+        assert result.stage_status[STAGE_INTRODUCE_DIFF] == expected
+        assert not [d for d in result.degradations if d.step == "analysis.introduce_diff"]

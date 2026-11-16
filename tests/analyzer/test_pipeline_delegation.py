@@ -449,6 +449,51 @@ class TestPrepareTaskDataOrderContract:
         assert "s.metadata" not in source
 
 
+class TestReviewAndImprovementOrderContract:
+    """改进建议必须读**复审后**的违规集合（issue #92，实测单 12069971）。"""
+
+    @pytest.mark.asyncio
+    async def test_improvements_run_after_violation_review(self) -> None:
+        pipeline = _make_pipeline()
+        result = PipelineResult(task_id=1)
+        order: list[str] = []
+
+        async def _conclusion(_task: Any, _result: Any) -> str:
+            order.append("conclusion_review")
+            return "success"
+
+        async def _standards(_task: Any, _result: Any) -> None:
+            order.append("standards")
+
+        async def _rules(_task: Any, _result: Any) -> None:
+            order.append("rules")
+
+        async def _violations(_task: Any, _result: Any) -> str:
+            order.append("violation_review")
+            _result.violations = [{"rule_id": "J000096", "rule_name": "空捕获"}]  # 复审保留集
+            return "success"
+
+        def _improvements(_result: Any) -> None:
+            order.append(f"improvements:{[v['rule_id'] for v in _result.violations]}")
+
+        with (
+            patch.object(pipeline, "_run_conclusion_review_stage", _conclusion),
+            patch.object(pipeline, "_run_standards_stage", _standards),
+            patch.object(pipeline, "_run_rules_stage", _rules),
+            patch.object(pipeline, "_run_violation_review_stage", _violations),
+            patch.object(pipeline, "_generate_improvements", _improvements),
+        ):
+            await pipeline._run_review_and_rules_stages({"task_id": 1}, result)
+
+        assert order == [
+            "conclusion_review",
+            "standards",
+            "rules",
+            "violation_review",
+            "improvements:['J000096']",
+        ]
+
+
 class TestCodeAnalysisOrchestration:
     """`_analyze_code_changes` 只留编排：判断该不该做、按什么顺序做、结果怎么合并。"""
 

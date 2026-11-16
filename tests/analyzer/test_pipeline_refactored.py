@@ -511,10 +511,10 @@ class TestAnalysisPipelineRefactored:
         violations = pipeline._detect_violations(diff, sample_task_info)
 
         by_id = {v["rule_id"]: v for v in violations}
-        assert {"J000080", "SEC-J00033"} <= set(by_id)
-        assert "System.out" in by_id["J000080"]["message"]
+        assert {"J000095", "SEC-J00033"} <= set(by_id)
+        assert "System.out" in by_id["J000095"]["message"]
         assert "日志中输出敏感信息" in by_id["SEC-J00033"]["message"]
-        assert by_id["SEC-J00033"]["message"] != by_id["J000080"]["message"]
+        assert by_id["SEC-J00033"]["message"] != by_id["J000095"]["message"]
         assert any("logger.info" in line for line in by_id["SEC-J00033"]["evidence"])
 
     def test_detect_violations_empty_when_clean(self, config_manager, sample_task_info):

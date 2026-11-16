@@ -15,7 +15,7 @@ from loguru import logger
 from src.analysis.root_cause import ExistingFaultAnalysis, FaultAnalysisInput, RequirementContext
 from src.analysis.root_cause import RootCauseAnalyzer as DeepRootCauseAnalyzer
 from src.analysis.root_cause.prompts import ROOT_CAUSE_SYSTEM_PROMPT, render_incident_context
-from src.analyzer.introduce_diff import fetch_introduce_task_diff
+from src.analyzer.introduce_diff import IntroduceDiffOutcome, fetch_introduce_task_diff
 from src.analyzer.labeling import LabelGenerator
 from src.analyzer.reasoning import RootCauseAnalyzer
 from src.analyzer.requirement_context import degrade_requirement_gaps, fetch_requirement_context
@@ -144,11 +144,11 @@ class AnalyzeHandler:
             for label in result.labels
         ]
 
-    async def fetch_introduce_task_diff(self, task_data: dict[str, Any]) -> str:
-        """拉取引入缺陷任务单的代码变更 diff（辅助代码走查，失败时降级为空串）。
+    async def fetch_introduce_task_diff(self, task_data: dict[str, Any]) -> IntroduceDiffOutcome:
+        """拉取引入缺陷任务单的代码变更 diff（辅助代码走查）。
 
-        API 客户端拿不到（未配置 / 构造失败）同样降级为空串 —— 该守卫此前只存在于
-        pipeline 那份副本里，本副本没有，两边行为不一致。
+        API 客户端拿不到（未配置 / 构造失败）时返回 degraded 结果而非抛异常 ——
+        该守卫此前只存在于 pipeline 那份副本里，本副本没有，两边行为不一致。
         """
         return await fetch_introduce_task_diff(self._resolve_api_client(), task_data)
 

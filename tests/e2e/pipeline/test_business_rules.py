@@ -338,12 +338,12 @@ class TestClusterNoisePointHandling:
 class TestImprovementSuggestionsWithRuleIds:
     """Spec Rule 4: 改进建议需关联具体开发规范条款.
 
-    ViolationDetector 的 VIOLATION_PATTERNS 使用 J000066 等规则 ID。
+    ViolationDetector 的 VIOLATION_PATTERNS 使用 J000096 等规则 ID。
     """
 
     @pytest.fixture
     def task_with_empty_catch(self) -> TaskInfo:
-        """包含空 catch 反模式的任务 — 触发 J000066 违规。"""
+        """包含空 catch 反模式的任务 — 触发 J000096 违规。"""
         return TaskInfo(
             task_id=50001,
             title="空 catch 导致异常被吞",

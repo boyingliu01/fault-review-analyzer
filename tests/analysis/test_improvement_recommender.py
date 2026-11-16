@@ -687,3 +687,54 @@ class TestIssue73PerformanceDbCategory:
         assert improvements
         assert improvements[0]["category"] == "性能/数据库类"
         assert "索引" in improvements[0]["measure"]
+
+
+class TestRevokedViolationsExcludedFromEvidence:
+    """Delphi 违规域复审撤销的编号不得进入 improvements[*].rule_ids（issue #92）。"""
+
+    _REVOKED = {
+        "revoked": [
+            {"rule_id": "J100114", "rule_name": "非线程安全集合", "final_verdict": "false_positive"}
+        ]
+    }
+
+    def test_revoked_violation_rule_id_not_cited(self):
+        """违规被撤销后，其 rule_id 与展示名都不进证据；标准匹配编号照常保留。"""
+        rec = {
+            "root_causes": [{"cause_type": "并发问题"}],
+            "violations": [{"rule_id": "J100114", "rule_name": "非线程安全集合"}],
+            "standard_matches": [{"rule_id": "DBDESIGN-REDIS-0014", "category": "database_design"}],
+            "delphi_review": self._REVOKED,
+        }
+
+        improvements = regenerate_improvements(rec)
+
+        assert improvements
+        for item in improvements:
+            assert "J100114" not in item["rule_ids"]
+            assert "DBDESIGN-REDIS-0014" in item["rule_ids"]
+
+    def test_revoked_rule_id_filtered_from_standard_matches_too(self):
+        """「关联规范」整体不能挂撤销编号——标准匹配侧同编号也剔除。"""
+        rec = {
+            "root_causes": [{"cause_type": "并发问题"}],
+            "violations": [{"rule_id": "J100114"}],
+            "standard_matches": [{"rule_id": "J100114", "category": "java_coding"}],
+            "delphi_review": self._REVOKED,
+        }
+
+        rule_ids = [rid for item in regenerate_improvements(rec) for rid in item["rule_ids"]]
+
+        assert "J100114" not in rule_ids
+
+    def test_no_review_record_keeps_evidence(self):
+        """无复审记录（离线旧快照）不改变既有口径。"""
+        rec = {
+            "root_causes": [{"cause_type": "并发问题"}],
+            "violations": [{"rule_id": "J100114", "rule_name": "非线程安全集合"}],
+        }
+
+        improvements = regenerate_improvements(rec)
+
+        assert improvements
+        assert "J100114" in improvements[0]["rule_ids"]

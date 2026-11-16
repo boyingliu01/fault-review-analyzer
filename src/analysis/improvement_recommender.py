@@ -691,15 +691,31 @@ def _standard_matches_of(rec: dict[str, Any]) -> list[dict[str, Any]]:
     return cast("list[dict[str, Any]]", rec.get("standard_matches") or [])
 
 
+def _revoked_rule_ids(rec: dict[str, Any]) -> set[str]:
+    """Delphi 违规域复审已撤销的 rule_id 集合（无复审记录时为空）。
+
+    在线流水线在违规域复审**之后**才生成改进建议，正常不会有撤销项残留；
+    本过滤是给离线重算脚本兜底——它们直接吃 progress 文件里的历史快照，
+    其中的 `violations` 可能仍带着复审前的候选（issue #92）。
+    """
+    review = rec.get("delphi_review") or {}
+    revoked = review.get("revoked") if isinstance(review, dict) else None
+    return set(_keep_str([_violation_rule_id(v) for v in revoked or [] if isinstance(v, dict)]))
+
+
 def _collect_rule_evidence(rec: dict[str, Any]) -> tuple[list[str], list[str]]:
     """从 violations / standard_matches 收集 (violation 名称, rule_id 列表)。
 
     rule_id 口径：先 violations（保序），再 standard_matches；去重保序由调用方做。
+    被 Delphi 违规域复审撤销的 rule_id 一律不进证据——「关联规范」不能挂一条
+    系统自己判为误报的条款；共享同一编号的保留项一并剔除（宁可少挂）。
     """
-    violations = _violations_of(rec)
+    revoked = _revoked_rule_ids(rec)
+    violations = [v for v in _violations_of(rec) if _violation_rule_id(v) not in revoked]
     names = _keep_str([_violation_name(v) for v in violations])
     rule_ids = _keep_str([_violation_rule_id(v) for v in violations])
-    rule_ids += _keep_str([_rule_id_of(m) for m in _standard_matches_of(rec)])
+    matches = [m for m in _standard_matches_of(rec) if _rule_id_of(m) not in revoked]
+    rule_ids += _keep_str([_rule_id_of(m) for m in matches])
     return names, rule_ids
 
 

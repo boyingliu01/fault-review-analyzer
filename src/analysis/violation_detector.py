@@ -18,22 +18,22 @@ VIOLATION_PATTERNS: dict[str, dict[str, Any]] = {
         "pattern": r"catch\s*\([^)]+\)\s*\{\s*\}",
         "category": "java_coding",
         "subcategory": "异常处理",
-        "description": "捕获异常后不做任何处理（J000066）",
-        "rule_id": "J000066",
+        "description": "捕获异常后不做任何处理（J000096）",
+        "rule_id": "J000096",
     },
     "print_stack_trace": {
         "pattern": r"\.printStackTrace\s*\(\)",
         "category": "java_coding",
         "subcategory": "异常处理",
-        "description": "使用printStackTrace输出异常（应使用Logger）",
-        "rule_id": "J000066",
+        "description": "使用printStackTrace输出异常（应使用Logger，J000095）",
+        "rule_id": "J000095",
     },
     "database_connection_leak": {
         "pattern": r"(Connection|Statement|ResultSet|PreparedStatement).*getConnection\(\)",
         "category": "java_coding",
         "subcategory": "资源管理",
-        "description": "数据库连接未关闭（J000076）",
-        "rule_id": "J000076",
+        "description": "数据库连接未关闭（J000043）",
+        "rule_id": "J000043",
     },
     "non_thread_safe_collection": {
         # 负向 lookbehind 排除 ConcurrentHashMap / CopyOnWriteArrayList /
@@ -41,7 +41,7 @@ VIOLATION_PATTERNS: dict[str, dict[str, Any]] = {
         # 会把「已用线程安全集合」经子串反向误判成「用了非线程安全集合」
         # （12049314 的 new ConcurrentHashMap<>() 即被 J000025 误报）。
         "pattern": r"\b(new\s+)?(?<!Concurrent)(?<!CopyOnWrite)(HashMap|ArrayList|HashSet)<",
-        # 集合创建本身不构成违规，只有处于多线程上下文时才违反 J000025；
+        # 集合创建本身不构成违规，只有处于多线程上下文时才违反 J100114；
         # 旧逻辑不看上下文导致大量单线程场景误报（修正前 16/181 单命中
         # 多数不可信）。context_pattern 命中才检测主 pattern。
         # 注意：并发信号**不含**线程安全集合名（ConcurrentHashMap/CopyOnWrite*/
@@ -55,29 +55,29 @@ VIOLATION_PATTERNS: dict[str, dict[str, Any]] = {
         ),
         "category": "java_coding",
         "subcategory": "并发处理",
-        "description": "多线程环境下使用非线程安全集合（J000025）",
-        "rule_id": "J000025",
+        "description": "多线程环境下使用非线程安全集合（J100114）",
+        "rule_id": "J100114",
     },
     "system_out_println": {
         "pattern": r"System\.(out|err)\.(print|println)",
         "category": "java_coding",
         "subcategory": "日志规约",
-        "description": "使用System.out输出日志（J000080）",
-        "rule_id": "J000080",
+        "description": "使用System.out输出日志（J000095）",
+        "rule_id": "J000095",
     },
     "static_simple_date_format": {
         "pattern": r"static\s+.*SimpleDateFormat\s+",
         "category": "java_coding",
         "subcategory": "并发处理",
-        "description": "SimpleDateFormat定义为静态变量（线程不安全）",
-        "rule_id": "J000025",
+        "description": "SimpleDateFormat定义为静态变量（线程不安全，J000017）",
+        "rule_id": "J000017",
     },
     "string_concat_in_loop": {
         "pattern": r"(for|while)\s*\(.*\{[\s\S]*?\w+\s*\+=\s*[\"']",
         "category": "java_coding",
         "subcategory": "集合处理",
-        "description": "循环中使用字符串拼接（应使用StringBuilder）",
-        "rule_id": "J000010",
+        "description": "循环中使用字符串拼接（应使用StringBuilder，J000120）",
+        "rule_id": "J000120",
     },
     # === 安全编码规范 ===
     "sql_injection": {

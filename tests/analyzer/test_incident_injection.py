@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from src.analyzer.introduce_diff import IntroduceDiffOutcome
 from src.analyzer.pipeline import AnalysisPipeline, PipelineConfig, PipelineResult
 from src.analyzer.reasoning.generator import build_segment_details
 from src.analyzer.reasoning.models import RootCauseAnalysisResult
@@ -186,7 +187,9 @@ class TestAnalyzeWithLlmPassthrough:
         pipeline._root_cause_analyzer = root_fake  # type: ignore[assignment]
         pipeline._deep_root_cause_analyzer = deep_fake  # type: ignore[assignment]
         _stub_deep_dependencies(pipeline)
-        pipeline._fetch_introduce_task_diff = AsyncMock(return_value="")  # type: ignore[method-assign]
+        pipeline._fetch_introduce_task_diff = AsyncMock(  # type: ignore[method-assign]
+            return_value=IntroduceDiffOutcome()
+        )
         result = PipelineResult(task_id=1)
         task_info = SimpleNamespace(
             model_dump=lambda: {"task_id": 1, "title": "t", "description": "d"}

@@ -30,6 +30,10 @@ from src.analyzer.handlers import (
     StandardsHandler,
 )
 from src.analyzer.image_evidence import ImageEvidenceExtractor
+from src.analyzer.introduce_diff import (
+    INTRODUCE_STATUS_DEGRADED,
+    IntroduceDiffOutcome,
+)
 from src.analyzer.labeling import LabelGenerator
 from src.analyzer.llm_provider import create_llm_provider
 from src.analyzer.review import ConclusionReviewer, DelphiViolationReviewer
@@ -121,7 +125,7 @@ class PipelineResult:
     #: （批次4 已立"缺字段以确定性空值表达"的先例），否则读产物的人要同时处理
     #: "没有降级"与"字段缺失"两种空形状。
     degradations: list[DegradationNote] = field(default_factory=list)
-    #: 六阶段执行状态元信息（#26 REQ-3）：键 = 阶段名（七键，见 STAGE_FETCH 等常量），
+    #: 六阶段执行状态元信息（#26 REQ-3）：键 = 阶段名（见 STAGE_FETCH 等常量），
     #: 值 = `success | no_material | degraded | failed`。
     #:
     #: 与 `degradations` 互补不重复：stage_status 是**机器可判**的枚举（Agent 按它
@@ -159,6 +163,7 @@ STAGE_SQL_EVIDENCE = "sql_evidence"
 STAGE_ANALYSIS = "analysis"
 STAGE_DELPHI_REVIEW = "delphi_review"
 STAGE_STANDARDS_MATCH = "standards_match"
+STAGE_INTRODUCE_DIFF = "introduce_diff"
 
 
 def _all_no_material(statuses: list[str]) -> bool:
@@ -808,17 +813,19 @@ class AnalysisPipeline:
     async def _run_review_and_rules_stages(
         self, task_data: TaskInfo, result: PipelineResult
     ) -> None:
-        """复审 + 规范匹配 + 改进建议 + 规则 + 违规域复审。
+        """复审 + 规范匹配 + 规则 + 违规域复审 + 改进建议。
 
         顺序即依赖：结论域复审在**前**——被撤销的复盘结论不再传导至规范匹配与
         改进建议（两者读 result.root_causes）；违规域复审在**后**——它要吃规则
-        初筛的候选。两域状态最后聚合到 delphi_review 一键。
+        初筛的候选，而改进建议必须读**复审后**的 result.violations（#92：旧顺序
+        会把 Delphi 已撤销的误报写进改进建议的规则证据）。两域状态最后聚合到
+        delphi_review 一键。
         """
         conclusion_stage = await self._run_conclusion_review_stage(task_data, result)
         await self._run_standards_stage(task_data, result)
-        self._generate_improvements(result)
         await self._run_rules_stage(task_data, result)
         violation_stage = await self._run_violation_review_stage(task_data, result)
+        self._generate_improvements(result)
         result.stage_status[STAGE_DELPHI_REVIEW] = aggregate_stage_status(
             [conclusion_stage, violation_stage]
         )
@@ -1251,9 +1258,10 @@ class AnalysisPipeline:
         # reasoning 与 labeling 两条 prompt 链路经同一份 segments 吃到；
         # sql_scripts 为空（含取数失败/全空）时为空串 → 不注入空段。
         self._inject_sql_evidence_segment(preprocessed, result)
-        # 引入单 diff 拉取一次，普通/深度两条根因链路共用
-        # （无引入单号、API 不可用或拉取失败时为空串，不阻断主流程）
-        introduce_diff = await self._fetch_introduce_task_diff(task_dict)
+        # 引入单 diff 拉取一次，普通/深度两条根因链路共用（#91：结果带 status/reason，
+        # 取不到时登记 degradations + stage_status，不再静默空串）
+        introduce = await self._fetch_introduce_task_diff(task_dict)
+        self._record_introduce_diff_outcome(result, introduce)
 
         await self._run_labeling(task_dict, preprocessed, result)
 
@@ -1262,7 +1270,23 @@ class AnalysisPipeline:
         if await self._try_reuse_related_conclusion(task_dict, result):
             return
         await self._run_root_cause_chain(
-            task_dict, preprocessed, result, introduce_diff, incident_context
+            task_dict, preprocessed, result, introduce.text, incident_context
+        )
+
+    @staticmethod
+    def _record_introduce_diff_outcome(
+        result: PipelineResult, outcome: IntroduceDiffOutcome
+    ) -> None:
+        """引入侧证据的留痕：阶段状态恒记，degraded 时补一条降级登记（#91）。"""
+        result.stage_status[STAGE_INTRODUCE_DIFF] = outcome.status
+        if outcome.status != INTRODUCE_STATUS_DEGRADED:
+            return
+        result.degradations.append(
+            DegradationNote(
+                step="analysis.introduce_diff",
+                reason=outcome.reason or "未取到引入侧代码变更",
+                impact="缺陷引入侧代码证据缺失，根因结论仅基于修复动作",
+            )
         )
 
     def _sql_evidence_text(self, result: PipelineResult) -> str:
@@ -1841,8 +1865,8 @@ class AnalysisPipeline:
         """Generate labels for task (implementation: AnalyzeHandler.generate_labels)."""
         return await self._get_analyze_handler().generate_labels(task_data, preprocessed)
 
-    async def _fetch_introduce_task_diff(self, task_data: dict[str, Any]) -> str:
-        """拉取引入缺陷任务单的代码变更 diff（实现: AnalyzeHandler，失败降级为空串）。"""
+    async def _fetch_introduce_task_diff(self, task_data: dict[str, Any]) -> IntroduceDiffOutcome:
+        """拉取引入缺陷任务单的代码变更 diff（实现: AnalyzeHandler，带 status/reason）。"""
         return await self._get_analyze_handler().fetch_introduce_task_diff(task_data)
 
     async def _analyze_root_cause(
