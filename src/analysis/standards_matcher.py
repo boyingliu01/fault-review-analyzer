@@ -1,9 +1,20 @@
 """规范匹配器 - 将故障分析结论与研发规范库做语义匹配。
 
-匹配流程（embedding召回 + LLM精排）：
-1. 召回：对故障分析结论文本与全部规范条款计算 embedding 余弦相似度，取 Top-K 候选
-2. 精排：LLM 逐条判定候选条款与故障结论的关系（违反/相关/无关），给出证据与置信度
+匹配流程（双通道召回 + LLM精排）：
+1. 召回：稠密通道（embedding 余弦 Top-K）与词面通道（CJK 二字组/英文词 BM25 Top-K）
+   用 RRF 融合，去重后最多 2×Top-K 条候选
+2. 精排：LLM 逐条判定候选条款与故障结论的关系（违反/相关/无关），给出证据
 3. 降级：无 LLM 时按相似度阈值标记；无 embedding 时用关键词重叠打分
+
+为什么是双通道（issue #88）：1036 条规范的余弦分布被压在很窄的带内（实测 Top-12 落在
+0.8676~0.8946），纯全局 Top-K 会让词汇邻域更近的条款把真正对口的整族条款挤出去。
+真实单里 J000020（并发修改同一记录需加锁，强制级）排在 **563/1036**，同族 J000018/19/22
+分别排 48/113/24，Top-8 一条都进不来 —— LLM 精排根本没机会看到它们。
+词面通道给"查询与分析结论共享具体术语"的条款一条独立入口；融合用 RRF（按名次而非
+原始分数相加），因为余弦与 BM25 的分数量纲不可比。
+
+⚠️ `StandardMatch.similarity` **始终是稠密余弦**，词面通道只决定"进不进候选"。
+否则被词面救回的条款会带着 BM25 分数冒充"相似度"，报告里的"相似度: 0.xx"就失去语义。
 
 典型用途：
 - 单故障复盘时识别"该故障违反了哪些规范条款"
@@ -14,7 +25,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -35,9 +48,14 @@ RELATION_RELATED = "related"  # 与故障相关但非直接违反（如改进方
 RELATION_UNRELATED = "unrelated"  # 无关
 
 # 默认参数
-DEFAULT_TOP_K = 8
+DEFAULT_TOP_K = 8  # 每条召回通道的宽度
+MAX_RULES_FOR_LLM = 2 * DEFAULT_TOP_K  # 送LLM精排的候选上限（双通道融合后的去重上限）
+RRF_K = 60  # RRF 平滑常数（原论文取 60；它让名次差异在头部更敏感）
 SIMILARITY_THRESHOLD = 0.55  # 降级模式下判定"相关"的相似度下限
-MAX_RULES_FOR_LLM = 8  # 送LLM精排的候选上限
+
+# 词面通道的分词：CJK 连续段取二字组，ASCII 取 2 字符以上词
+_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
+_ASCII_TERM_RE = re.compile(r"[a-z0-9_]{2,}")
 
 
 class _RecallMode(Enum):
@@ -263,10 +281,14 @@ class StandardsMatcher:
     async def _retrieve_candidates(
         self, query_text: str
     ) -> tuple[list[StandardMatch], _RecallMode]:
-        """embedding召回Top-K候选规范；无embedding/召回失败时用关键词降级。
+        """双通道召回：稠密 Top-K ∪ 词面 BM25 Top-K，RRF 融合；失败时关键词降级。
 
         返回 `(候选, 实际通道)`——**通道要带出去**，下游的降级判定才能如实描述来源
         （issue #75：此前下游只能看"配没配 embedding"，配了但失败与成功同形）。
+
+        ⚠️ 词面通道只在稠密通道真的跑成功时参与。稠密失败/不可用时走的是
+        `_retrieve_by_keywords` 那条老降级路径（阈值语义与自称方式由 #56/#75 锁定），
+        不能悄悄混入两套不同语义的分数。
         """
         rules = [
             rule
@@ -278,13 +300,26 @@ class StandardsMatcher:
 
         by_embedding = await self._retrieve_by_embedding_or_none(query_text, rules)
         if by_embedding is not None:
-            return by_embedding, _RecallMode.EMBEDDING
+            lexical_ids = self._rank_by_lexical(query_text, rules)
+            # 封顶跟着**实际证据**走：词面一条都没召回时不该把稠密候选凭空扩到 2 倍
+            cap = min(self._top_k + len(lexical_ids), self._top_k * 2)
+            fused = self._fuse_rrf(by_embedding, lexical_ids, cap=cap)
+            logger.info(
+                f"规范召回候选{len(fused)}（稠密Top{self._top_k} ∪ 词面Top{len(lexical_ids)}）: "
+                + ", ".join(f"{m.rule_id}({m.similarity:.3f})" for m in fused[:5])
+            )
+            return fused, _RecallMode.EMBEDDING
         return self._retrieve_by_keywords(query_text, rules), self._fallback_mode()
 
     async def _retrieve_by_embedding(
         self, query_text: str, rules: list[Any]
     ) -> list[StandardMatch]:
-        """向量召回：query与全部规范条款计算余弦相似度，取Top-K。"""
+        """稠密通道：query 与全部规范条款的余弦相似度，**按分降序返回全部**。
+
+        不在本方法内截断：RRF 需要每条规则的稠密**名次**，截断只能发生在融合之后
+        （`_retrieve_candidates`）。返回的 `similarity` 是融合后候选的对外"相似度"，
+        因此词面通道救回的条款也必须带上它真实的余弦值。
+        """
         rule_texts = [self._rule_to_document(r) for r in rules]
         embeddings = await self._get_rule_embeddings(rules, rule_texts)
 
@@ -307,12 +342,95 @@ class StandardsMatcher:
             )
 
         scored.sort(key=lambda m: m.similarity, reverse=True)
-        top = scored[: self._top_k]
-        logger.info(
-            f"规范召回Top{len(top)}: "
-            + ", ".join(f"{m.rule_id}({m.similarity:.3f})" for m in top[:5])
-        )
-        return top
+        return scored
+
+    # ------------------------------------------------------------------
+    # 词面通道与融合（issue #88）
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _lexical_tokens(text: str) -> set[str]:
+        """词面通道的分词：CJK 二字组 + ASCII 词。
+
+        不用 `_extract_terms` 的"连续汉字最大段"：它要求整段完全相等，查询里写
+        「并发覆盖」就召不回标题里的「并发修改同一记录」。二字组是字面重合的
+        最小可判单位，且不依赖分词库。CJK 兼容区字符（U+2F00–U+2FDF）落在正则外，
+        只起分隔作用——它们与正常汉字的差异由 #90 的数据治理负责，不在召回层掩盖。
+        """
+        tokens: set[str] = set()
+        for run in _CJK_RUN_RE.findall(text):
+            if len(run) == 1:
+                tokens.add(run)
+            else:
+                tokens.update(run[i : i + 2] for i in range(len(run) - 1))
+        tokens.update(_ASCII_TERM_RE.findall(text.lower()))
+        return tokens
+
+    @staticmethod
+    def _bm25_score(
+        query_tokens: set[str],
+        doc_tokens: set[str],
+        doc_freq: Counter[str],
+        doc_count: int,
+        avg_doc_len: float,
+    ) -> float:
+        """单条规则对查询的 BM25 分（k1=1.2, b=0.75，词频按集合计 1）。
+
+        IDF 的作用正是 #88 需要的：像「使用」「数据」这类到处都有的二字组权重接近 0，
+        而「并发」「丢失」这类稀有术语才有区分度。
+        """
+        if not doc_tokens or avg_doc_len <= 0:
+            return 0.0
+        k1, b = 1.2, 0.75
+        length_norm = k1 * (1 - b + b * len(doc_tokens) / avg_doc_len)
+        score = 0.0
+        for token in query_tokens:
+            if token not in doc_tokens:
+                continue
+            df = doc_freq.get(token, 0)
+            idf = math.log(1 + (doc_count - df + 0.5) / (df + 0.5))
+            score += idf * (k1 + 1) / (1 + length_norm)
+        return score
+
+    def _rank_by_lexical(self, query_text: str, rules: list[Any]) -> list[str]:
+        """词面通道：按 BM25 取 Top-K 的 rule_id（零分不入候选）。"""
+        query_tokens = self._lexical_tokens(query_text)
+        if not query_tokens:
+            return []
+        doc_tokens = [self._lexical_tokens(self._rule_to_document(rule)) for rule in rules]
+        doc_freq: Counter[str] = Counter()
+        for tokens in doc_tokens:
+            doc_freq.update(tokens)
+        doc_count = len(doc_tokens)
+        avg_doc_len = sum(len(t) for t in doc_tokens) / doc_count if doc_count else 0.0
+
+        scored = []
+        for rule, tokens in zip(rules, doc_tokens, strict=True):
+            score = self._bm25_score(query_tokens, tokens, doc_freq, doc_count, avg_doc_len)
+            if score > 0:
+                scored.append((score, rule.id))
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        return [rule_id for _, rule_id in scored[: self._top_k]]
+
+    @staticmethod
+    def _fuse_rrf(
+        dense: list[StandardMatch], lexical_ids: list[str], cap: int
+    ) -> list[StandardMatch]:
+        """RRF 融合：`Σ 1/(RRF_K + 名次)`，去重后取前 `cap` 条。
+
+        RRF 只吃名次，不吃原始分数——余弦（0~1）与 BM25（0~几十）量纲不可比，
+        直接相加会让词面通道彻底盖住稠密通道。候选用**稠密对象**承载，
+        因此 `similarity` 始终是真实余弦（词面只在决定"进不进候选"）。
+        """
+        by_id = {m.rule_id: m for m in dense}
+        fused: dict[str, float] = {}
+        for rank, match in enumerate(dense, 1):
+            fused[match.rule_id] = fused.get(match.rule_id, 0.0) + 1.0 / (RRF_K + rank)
+        for rank, rule_id in enumerate(lexical_ids, 1):
+            if rule_id in by_id:
+                fused[rule_id] = fused.get(rule_id, 0.0) + 1.0 / (RRF_K + rank)
+        ordered = sorted(fused.items(), key=lambda item: (-item[1], item[0]))
+        return [by_id[rule_id] for rule_id, _ in ordered[:cap]]
 
     def _retrieve_by_keywords(self, query_text: str, rules: list[Any]) -> list[StandardMatch]:
         """关键词重叠降级召回。"""
