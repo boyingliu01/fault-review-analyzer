@@ -161,6 +161,26 @@ E-4 DNS rebinding TOCTOU 等）**不在本文件**，原件保全在
 - **关闭条件**：用户授权后向 `boyingliu01/xp-gate` 开单，建议判据改成
   "`pyproject.toml` 的 `[project] version` 进 diff ⇒ 至少跑版本一致性相关测试"，而不是整关跳过。
 
+#### A-13 人工验收指引未说明"命令怎么才可解析"，且本机缺 LLM 凭据（用户提问当场暴露，已修文档）
+
+- **触发**：2026-11-16 用户问"fault-review 是个 skill，不是 pwsh 里能执行的命令，是不是要先安装？"
+  ⇒ 说明 §2 写的 `fault-review <单号>` 没交代命令来源，读者会以为要么缺东西、要么要装 skill。
+- **实测澄清（两条都可重跑）**：
+  - `pyproject.toml` `[project.scripts]` 有 `fault-review = "src.cli.review_entry:main"`，
+    `.venv/Scripts/fault-review.exe` **已存在**；`fault-review --help` → **rc=0**，
+    列出 `review` / `publish`；`fault-review publish --help` → **rc=0**。**不需要"安装 skill"**——
+    `skills/fault-review/SKILL.md` 是给 AI 的说明文档，与可执行命令同名但不同物。
+  - 裸 shell（未加 venv PATH）里 `command -v fault-review` → **NOT on PATH**。这就是用户撞到的现象。
+- **实测暴露的第二件事（比 PATH 更要紧）**：`fault-review-check` 输出
+  `ok token` / `skip llm-connect LLM_API_KEY 未配置` / `skip embedding EMBEDDING_API_KEY 未配置`，
+  且 `output/review/*.json` 实测 **0 份**。⇒ 本机现状下验收第①步只会出降级产物，
+  第②步会命中"无可写入结论"护栏（`template.py:119` → `runner.py:912`，FAIL + exit 1，**在取锁与写入之前**），
+  拿不到 dry-run 预览正文。**要验收 happy path 必须先补 `LLM_API_KEY` + `LLM_BASE_URL`**（凭据只能用户填）。
+- **处置**：migration-handoff §2.1 加两行前置（命令可解析 / LLM 凭据）+ 同名辨析注记，
+  §2.2 加第 ⓪ 步（PowerShell 与 Bash 两种激活写法）与 `fault-review-check`，
+  §2.3 加判读第 8 条（空结论护栏）。护栏行为本身**符合设计**，不是缺陷。
+- **关闭条件**：用户补齐 LLM 凭据并按 §2.2 跑通 ①②，把结果填进 B 类。
+
 ---
 
 ## B 类：USER ACCEPTANCE 待办（等用户填，AI 不得代填）
@@ -210,4 +230,4 @@ E-4 DNS rebinding TOCTOU 等）**不在本文件**，原件保全在
 | 用户验收发现 | **0（未验收）** | 不是"没有问题"，是"还没看" |
 | 工程侧 Critical | 0 | — |
 | 工程侧 Major | 4 | A-1 真实写未验证 / A-2 走查非全票 / A-3 上游 shell 缺陷未开单 / A-11 全量回归一条负载诱发超时红 |
-| 工程侧 Minor | 8 | A-4 ~ A-10、A-12 |
+| 工程侧 Minor | 9 | A-4 ~ A-10、A-12、A-13 |

@@ -24,15 +24,37 @@
 
 | 条件 | 怎么确认 |
 |---|---|
+| **命令可解析** | `.venv/Scripts/fault-review.exe` 由 `pip install -e ".[dev]"` 生成，**已在仓库 venv 里**；它**不在系统 PATH 上**，须先激活 venv 或用全路径（见 §2.2 第 0 步）。判据：`fault-review --help` 退出 0 并列出 `review` / `publish` 两个子命令 |
 | 内网可达 | 能访问研发云 API（WSL 里注意公司代理拦内网，见 §4.9） |
 | `DEVCLOUD_ACCESS_TOKEN` | 在 `.env` 或环境变量里（**`.env` 不随 git 迁移，须重建**） |
+| **`LLM_API_KEY` + `LLM_BASE_URL`** | ⚠️ **本机实测未配置**（`fault-review-check` 输出 `skip llm-connect`）。缺它时第 ① 步产物是降级的（根因/复核为空），`publish` 会命中"无可写入结论"护栏而不是给你一份能预览的结论。**要验收 happy path 必须先补这两项** |
 | 本地复盘产物 | `output/review/review_<单号>.json` 必须存在。**本机实测为 0 份**（`output/` 只有 `jobs/`、`publish-locks/`），所以要先跑一次 review |
 | 你的 userId | 研发云写入人 userId，**十进制正整数**；命令无缺省来源、不从令牌或配置推断 |
 
+> ⚠️ **`fault-review` 这个名字有两个东西，别混**：`skills/fault-review/SKILL.md` 是 Qoder
+> **Skill**（给我的说明文档，本会话已加载，它本身不产生可执行命令）；`pyproject.toml`
+> `[project.scripts]` 里的 `fault-review = "src.cli.review_entry:main"` 才是**命令行程序**。
+> 装了包（`pip install -e .`）就有命令，**不需要"安装 skill"**；反之 skill 在也命令不在。
+
 ### 2.2 步骤（全程零写入）
+
+```powershell
+# ⓪ 让命令可解析（PowerShell）——二选一
+.\.venv\Scripts\Activate.ps1                                  # 激活 venv（推荐）
+# 或本次会话临时加 PATH：
+$env:PATH = "$PWD\.venv\Scripts;$env:PATH"
+fault-review --help                                           # 判据：退出 0，列出 review / publish
+```
+
+```bash
+# ⓪ 同上（Git Bash / WSL）
+export PATH="$PWD/.venv/Scripts:$PATH"        # WSL 里改成 source .venv/bin/activate
+```
 
 ```bash
 # ① 先产出本地复盘结论（会调 LLM，耗时数分钟）
+#    跑之前先自检（只读，不写任何数据）；token 或 llm-connect 失败就别往下跑
+fault-review-check
 fault-review <单号>
 
 # ② dry-run 预览：不加 --apply 就是只预览，不发写请求
@@ -58,6 +80,7 @@ python scripts/check_publish_lock_root.py
 | 5 | 超长正文 | 截到 8000 码点，首行声明保留 |
 | 6 | 缺 `--user-id` | 报错拒绝 |
 | 7 | 产物 | `output/publish-audit/YYYY-MM.jsonl`（16 键白名单、脱敏、北京时间分片）、`output/publish-locks/` |
+| 8 | 本地结论为空 | **不发写请求**，报错退出 1：`本次分析没有可写入的结论（根因/改进建议/复核均为空）`（判据 `src/publish/template.py:119` → `runner.py:912`，在取锁与写入**之前**）。缺 `LLM_API_KEY` 跑①后再跑②，正常就会落到这一条 |
 
 ### 2.4 真实写入（**另行授权，不在本次验收范围**）
 

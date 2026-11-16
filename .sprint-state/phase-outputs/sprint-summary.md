@@ -49,7 +49,7 @@ Sprint ID: sprint-20261103-16
 | **用户验收发现** | **0（尚未验收）** | 不是"没有问题"，是"还没看" |
 | 工程侧 Critical | 0 | — |
 | 工程侧 Major | 4 | A-1 真实写未验证 / A-2 走查非全票 / A-3 上游 shell 缺陷未开单 / A-11 全量回归一条负载诱发超时红 |
-| 工程侧 Minor | 7 | A-4 lizard 漂移 / A-5 旧 verdict 背书 / A-6 Gate MP SKIP / A-7 状态目录混 sprint / A-8 交付账本 / A-9 映射表 / A-10 verify_batch 既有类型缺陷 |
+| 工程侧 Minor | 9 | A-4 lizard 漂移 / A-5 旧 verdict 背书 / A-6 Gate MP SKIP / A-7 状态目录混 sprint / A-8 交付账本 / A-9 映射表 / A-10 verify_batch 既有类型缺陷 / A-12 版本 bump 被 Gate 5 划出测试面 / A-13 验收指引未说明命令如何解析 + 本机缺 LLM 凭据 |
 
 详见 `emergent-issues.md`。**Sprint 2 触发：none（待 UAT 结果再定）**。
 

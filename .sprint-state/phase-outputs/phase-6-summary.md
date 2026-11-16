@@ -60,7 +60,7 @@ Overall: 0 warning(s), 0 error(s)   Verdict: PASS_WITH_WARNINGS
 | 文件 | 内容 |
 |---|---|
 | `phase-outputs/retro.md` | 复盘：5 条做得好的 / 5 条坑与改进 / 返工指标 / 数据 |
-| `emergent-issues.md` | A 类工程侧缺口 12 条（0 Critical / 4 Major / 8 Minor）+ B 类 UAT 空表 |
+| `emergent-issues.md` | A 类工程侧缺口 13 条（0 Critical / 4 Major / 9 Minor）+ B 类 UAT 空表 |
 | `phase-outputs/migration-handoff.md` | **WSL + dsh 迁移交接 + 人工验收指引** |
 | `phase-outputs/sprint-summary.md` | 按模板的 Sprint 总结 |
 | `.sprint-history/learnings.md` | 跨 sprint 教训（新建） |
@@ -167,6 +167,11 @@ Overall: 0 warning(s), 0 error(s)   Verdict: PASS_WITH_WARNINGS
     ⚠️ 收尾提交的 **Gate 5 判 SKIP（无代码变更）⇒ 没有复跑**，该红的唯一全量证据仍是自跑那次。
 12. **版本 bump 被 Gate 5 划出测试面**（A-12，新发现、未开单）：`only docs/config/VERSION` ⇒ 整关跳过，
     而 `test_version_consistency.py` 正是拿版本串当判据。本次以手工跑该文件（6 passed）补偿。
+13. **本机 `.env` 缺 `LLM_API_KEY` / `EMBEDDING_API_KEY`**（A-13，用户提问当场暴露）：
+    `fault-review-check` 实测 `ok token` + `skip llm-connect` + `skip embedding` ⇒ 验收第①步只会出
+    **降级产物**，第②步落在"无可写入结论"护栏上（写请求前 exit 1）。**dry-run 预览正文这项
+    在当前 Windows 环境下尚未可验**，须先补凭据；命令本身可用已实测（`--help` rc=0，
+    `review` / `publish` 两个子命令齐全，`.venv/Scripts/fault-review.exe` 已装，无需装 skill）。
 
 ## next_phase_context
 
