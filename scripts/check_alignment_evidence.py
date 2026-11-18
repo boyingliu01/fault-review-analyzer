@@ -159,6 +159,11 @@ def _head_problem(recorded_head: str, head_commit_ref: str | None, root: Path) -
             "无法确定当前 HEAD（git rev-parse 失败）——核对不了证据归属，"
             "不是证据的错（未知状态按红，#45 AC2 同口径）"
         )
+    return _relation_problem(recorded_head, head_commit_ref, root)
+
+
+def _relation_problem(recorded_head: str, head_commit_ref: str, root: Path) -> str | None:
+    """`recorded_head` 与 HEAD 的祖先关系判定（无法判定也算问题）。"""
     related = _is_ancestor(recorded_head, head_commit_ref, root=root)
     if related is None:
         return (

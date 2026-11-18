@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
     from src.api.models import SqlScript
 
@@ -333,15 +333,23 @@ SCRIPT_HEAD_CHARS = 1900  # 走查 arch-R2-2：脚本单段独立注入后仍留
 
 def _summary_line(summary: SqlChangeSummary) -> str:
     """解析摘要那一行（类别计数 / 表 / 列 / 回滚数 + 类别全集说明）。"""
-    counts = "、".join(f"{k}×{v}" for k, v in summary.category_counts.items() if v) or "无"
     return (
-        f"解析摘要：语句 {summary.statement_count} 条（{counts}）；"
-        f"涉及表：{'、'.join(summary.tables) or '无'}；"
-        f"涉及列：{'、'.join(summary.columns) or '无'}；"
+        f"解析摘要：语句 {summary.statement_count} 条（{_counts_text(summary.category_counts)}）；"
+        f"涉及表：{_join_or_none(summary.tables)}；"
+        f"涉及列：{_join_or_none(summary.columns)}；"
         f"回滚脚本 {summary.rollback_count} 条。"
         "类别全集：add_column/modify_column/alter_type/drop_column/create_index/"
         "drop_index/add_constraint/update_backfill/create_table/drop_table/other"
     )
+
+
+def _join_or_none(values: Iterable[str]) -> str:
+    return "、".join(values) or "无"
+
+
+def _counts_text(counts: Mapping[str, int]) -> str:
+    """`{类别: 条数}` → `类别×条数、…`（零计数的类别不打印）。"""
+    return _join_or_none([f"{key}×{value}" for key, value in counts.items() if value])
 
 
 def _script_line(index: int, script: SqlScript) -> str:

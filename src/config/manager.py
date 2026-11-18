@@ -1,5 +1,6 @@
 import json
 import os
+from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,34 @@ def _first_existing(candidates: list[Path]) -> Path | None:
         if candidate.is_file():
             return candidate
     return None
+
+
+def _parse_custom_path_env(value: str) -> list[str]:
+    # 延迟导入：rules.engine 依赖配置层，模块级导入会成环。
+    from src.rules.engine import _parse_custom_paths
+
+    return _parse_custom_paths(value)
+
+
+def _parse_owner_list(value: str) -> list[str]:
+    return [item.strip() for item in value.replace(";", ",").split(",") if item.strip()]
+
+
+#: 目标字段不是标量的环境变量：必须显式拆分，不能走"int → float → str"的通路。
+_SPECIAL_ENV_PARSERS: dict[str, Callable[[str], Any]] = {
+    "RULES_CUSTOM_PATH": _parse_custom_path_env,
+    "INTERNAL_MODEL_OWNERS": _parse_owner_list,
+}
+
+
+def _number_or_text(value: str) -> Any:
+    """按 int → float → str 依次尝试（`"3.5"` 落到 float，`"abc"` 原样返回）。"""
+    for caster in (int, float):
+        try:
+            return caster(value)
+        except ValueError:
+            continue
+    return value
 
 
 def _load_env_file() -> Path | None:
@@ -369,23 +398,12 @@ class ConfigManager:
         时抛 `list_type` —— 那不是"配置生效"，只是把错误推后。列表型旋钮在此显式
         按分隔符拆项（空项丢弃），与 `_parse_custom_paths` 同口径。
         """
-        if env_key == "RULES_CUSTOM_PATH":
-            from src.rules.engine import _parse_custom_paths
-
-            return _parse_custom_paths(value)
-        if env_key == "INTERNAL_MODEL_OWNERS":
-            return [item.strip() for item in value.replace(";", ",").split(",") if item.strip()]
+        special = _SPECIAL_ENV_PARSERS.get(env_key)
+        if special is not None:
+            return special(value)
         if value.lower() in ("true", "false"):
             return value.lower() == "true"
-        try:
-            return int(value)
-        except ValueError:
-            pass
-        try:
-            return float(value)
-        except ValueError:
-            pass
-        return value
+        return _number_or_text(value)
 
     def load(self, validate: bool = True) -> AppConfig:
         """Load and return AppConfig instance.

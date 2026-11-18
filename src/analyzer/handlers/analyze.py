@@ -38,6 +38,21 @@ def _resolve_task_no(task_data: dict[str, Any]) -> str:
     )
 
 
+def _note_image_gap(degradations: list[DegradationNote] | None, reason: str, impact: str) -> None:
+    """登记一条截图证据缺口（`None` = 调用方不收集）。"""
+    if degradations is not None:
+        degradations.append(
+            DegradationNote(step="analyze.deep_image_evidence", reason=reason, impact=impact)
+        )
+
+
+def _with_image_evidence(description: str, evidence: str) -> str:
+    """有证据就追加一段，没有就原样返回描述。"""
+    if not evidence:
+        return description
+    return f"{description}\n\n## 故障单截图证据\n{evidence}"
+
+
 class _LLMClientAdapter:
     """Adapter that converts generate(system, user) to generate(prompt)."""
 
@@ -275,31 +290,17 @@ class AnalyzeHandler:
         except ImageServiceNotConfigured as gap:
             # #83：与 preprocess 的登记同口径——配置缺失必须写进产物降级清单，
             # 而不是被下面的兜底改写成"注入失败"。
-            if degradations is not None:
-                degradations.append(
-                    DegradationNote(
-                        step="analyze.deep_image_evidence",
-                        reason=gap.reason,
-                        impact="深度结论缺少 COS 截图内容支撑",
-                    )
-                )
-            if not gap.partial_text:
-                return description
-            return f"{description}\n\n## 故障单截图证据\n{gap.partial_text}"
+            _note_image_gap(degradations, gap.reason, "深度结论缺少 COS 截图内容支撑")
+            return _with_image_evidence(description, gap.partial_text)
         except Exception as e:  # noqa: BLE001 截图证据是增强项（提取器内部已逐图降级），失败退化为纯文本描述
             logger.warning(f"图片证据注入失败(忽略，降级为纯描述): {str(e)[:80]}")
-            if degradations is not None:
-                degradations.append(
-                    DegradationNote(
-                        step="analyze.deep_image_evidence",
-                        reason="深度根因链路的截图证据注入失败，本次按纯文字描述分析",
-                        impact="深度结论缺少截图内容支撑",
-                    )
-                )
+            _note_image_gap(
+                degradations,
+                "深度根因链路的截图证据注入失败，本次按纯文字描述分析",
+                "深度结论缺少截图内容支撑",
+            )
             return description
-        if not evidence:
-            return description
-        return f"{description}\n\n## 故障单截图证据\n{evidence}"
+        return _with_image_evidence(description, evidence)
 
     async def _collect_requirement_context(
         self, api_client: Any, task_data: dict[str, Any], degradations: list[DegradationNote] | None

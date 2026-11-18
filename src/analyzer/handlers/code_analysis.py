@@ -47,6 +47,18 @@ def to_analysis_commits(commits: list[CommitInfo]) -> list[dict[str, Any]]:
     ]
 
 
+def _unreliable_paths(commits_data: list[dict[str, Any]]) -> list[str]:
+    return [
+        change["file_path"] for commit in commits_data for change in _unreliable_changes(commit)
+    ]
+
+
+def _unreliable_changes(commit: dict[str, Any]) -> list[dict[str, Any]]:
+    """该提交里被判不可信且带文件路径的变更项。"""
+    changes = commit.get("code_changes") or []
+    return [c for c in changes if c.get("diff_unreliable") and c.get("file_path")]
+
+
 class CodeAnalysisHandler:
     """代码变更分析与规范违规初筛的**唯一实现**。
 
@@ -178,13 +190,7 @@ class CodeAnalysisHandler:
     @staticmethod
     def unreliable_diff_files(commits_data: list[dict[str, Any]]) -> list[str]:
         """被判不可信、已从代码分析中排除的文件（去重保序，issue #84）。"""
-        seen = dict.fromkeys(
-            change.get("file_path") or ""
-            for commit in commits_data
-            for change in commit.get("code_changes") or []
-            if change.get("diff_unreliable") and change.get("file_path")
-        )
-        return list(seen)
+        return list(dict.fromkeys(_unreliable_paths(commits_data)))
 
     @staticmethod
     def diff_provenance(commits_data: list[dict[str, Any]]) -> dict[str, Any]:

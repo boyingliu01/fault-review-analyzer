@@ -137,11 +137,7 @@ class PreprocessHandler:
                 # 提取器无异常返回空：要么本单没有占位符图片（输入事实，不登记），
                 # 要么图在但逐图读取失败被内部吞掉（证据缺口，登记）。
                 # 判据取"单上到底有没有图片",避免把"没传截图"误报成降级。
-                if self._has_image_placeholders(task_data):
-                    self._note_evidence_gap(
-                        degradations,
-                        reason="故障单截图存在，但读图通道未返回任何证据（逐图提取失败）",
-                    )
+                self._note_empty_evidence(task_data, degradations)
                 return ""
             self._inject_evidence(preprocessed, evidence)
             logger.info(
@@ -173,6 +169,17 @@ class PreprocessHandler:
                 reason="故障单截图证据提取过程异常，本次未使用任何截图内容",
             )
             return ""
+
+    @staticmethod
+    def _note_empty_evidence(
+        task_data: TaskInfo, degradations: list[DegradationNote] | None
+    ) -> None:
+        """无异常但没拿到证据：只有"单上确有图片"时才登记缺口。"""
+        if PreprocessHandler._has_image_placeholders(task_data):
+            PreprocessHandler._note_evidence_gap(
+                degradations,
+                reason="故障单截图存在，但读图通道未返回任何证据（逐图提取失败）",
+            )
 
     @staticmethod
     def _has_image_placeholders(task_data: TaskInfo) -> bool:

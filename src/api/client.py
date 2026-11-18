@@ -121,6 +121,57 @@ class RawResponse:
     transport_error: str | None = None
 
 
+def _raw_retryable(response: RawResponse) -> bool:
+    """传输层可重试：连接/超时类错误，或"请求确实发出去了但服务端 5xx"。"""
+    if response.transport_error in {"timeout", "connect"}:
+        return True
+    return (
+        response.transport_error is None
+        and response.status_code is not None
+        and response.status_code >= 500
+    )
+
+
+def _raw_kwargs(
+    json_body: Any | None,
+    params: dict[str, Any] | None,
+    timeout: Any | None,
+    follow_redirects: bool,
+) -> dict[str, Any]:
+    """httpx 调用参数：`None` 的值不下发（下发了等于显式要求一个空载荷）。"""
+    optional: dict[str, Any] = {"json": json_body, "params": params, "timeout": timeout}
+    return {
+        "follow_redirects": follow_redirects,
+        **{key: value for key, value in optional.items() if value is not None},
+    }
+
+
+async def _read_limited(response: httpx.Response) -> bytes | None:
+    """读满 `MAX_RAW_BODY_BYTES` 就放弃（返回 None），不把整份响应放进内存。"""
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in response.aiter_bytes():
+        size += len(chunk)
+        if size > MAX_RAW_BODY_BYTES:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _parse_json_object(raw: bytes) -> dict[str, Any] | None:
+    """只接受 JSON 对象根：数组/标量/字面 `null`/非法 JSON 一律 None。
+
+    信封与 payload 契约都以对象为根，非对象即"拿不到可用的 JSON 对象"。
+    """
+    try:
+        body = json.loads(raw)
+    except (ValueError, RecursionError):  # 含 JSONDecodeError / UnicodeDecodeError / 深嵌套
+        return None
+    if not isinstance(body, dict):
+        return None
+    return body
+
+
 def _looks_like_envelope(payload: dict[str, Any]) -> bool:
     """响应体是否带**业务码**（信封形态的最小特征）。
 
@@ -662,10 +713,33 @@ class APIClient:
             await self._prepare_request()
         except CircuitBreakerError:
             return RawResponse(None, None, True, "connect")
-        # AC-8：写请求只发一次。调用方误传 allow_retry=True 也不能让非幂等方法被重发。
+        return await self._raw_with_retry(
+            method,
+            endpoint,
+            json_body=json_body,
+            params=params,
+            timeout=timeout,
+            follow_redirects=follow_redirects,
+            attempts=self._raw_attempts(method, allow_retry),
+        )
+
+    def _raw_attempts(self, method: str, allow_retry: bool) -> int:
+        """AC-8：写请求只发一次。调用方误传 allow_retry=True 也不能让非幂等方法被重发。"""
         if method.upper() not in {"GET", "HEAD"}:
-            allow_retry = False
-        attempts = max(1, self.retry if allow_retry else 1)
+            return 1
+        return max(1, self.retry if allow_retry else 1)
+
+    async def _raw_with_retry(
+        self,
+        method: str,
+        endpoint: str,
+        *,
+        json_body: Any | None,
+        params: dict[str, Any] | None,
+        timeout: Any | None,
+        follow_redirects: bool,
+        attempts: int,
+    ) -> RawResponse:
         last: RawResponse | None = None
         for attempt in range(attempts):
             response = await self._request_raw_once(
@@ -676,12 +750,7 @@ class APIClient:
                 timeout=timeout,
                 follow_redirects=follow_redirects,
             )
-            retryable = response.transport_error in {"timeout", "connect"} or (
-                response.transport_error is None
-                and response.status_code is not None
-                and response.status_code >= 500
-            )
-            if not retryable:
+            if not _raw_retryable(response):
                 return response
             last = response
             if attempt < attempts - 1:
@@ -699,13 +768,7 @@ class APIClient:
         follow_redirects: bool,
     ) -> RawResponse:
         assert self._client is not None  # nosec B101
-        kwargs: dict[str, Any] = {"follow_redirects": follow_redirects}
-        if json_body is not None:
-            kwargs["json"] = json_body
-        if params is not None:
-            kwargs["params"] = params
-        if timeout is not None:
-            kwargs["timeout"] = timeout
+        kwargs = _raw_kwargs(json_body, params, timeout, follow_redirects)
         try:
             async with self._client.stream(method, endpoint, **kwargs) as response:
                 return await self._read_raw_body(response)
@@ -721,22 +784,11 @@ class APIClient:
     @staticmethod
     async def _read_raw_body(response: httpx.Response) -> RawResponse:
         """分块读 ≤8MiB；超限即停读，不把整份响应放进内存。"""
-        chunks: list[bytes] = []
-        size = 0
-        async for chunk in response.aiter_bytes():
-            size += len(chunk)
-            if size > MAX_RAW_BODY_BYTES:
-                return RawResponse(response.status_code, None, True, None)
-            chunks.append(chunk)
-        raw = b"".join(chunks)
-        try:
-            body = json.loads(raw)
-        except (ValueError, RecursionError):  # 含 JSONDecodeError / UnicodeDecodeError / 深嵌套
+        raw = await _read_limited(response)
+        if raw is None:
             return RawResponse(response.status_code, None, True, None)
+        body = _parse_json_object(raw)
         if body is None:
-            return RawResponse(response.status_code, None, True, None)
-        if not isinstance(body, dict):
-            # 信封与 payload 契约都以对象为根；数组/标量是"拿不到可用的 JSON 对象"。
             return RawResponse(response.status_code, None, True, None)
         return RawResponse(response.status_code, body, False, None)
 

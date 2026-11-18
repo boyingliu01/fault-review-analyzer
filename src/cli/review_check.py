@@ -51,6 +51,7 @@ import httpx
 import typer
 
 from src.analyzer.model_seats import (
+    SeatAudit,
     SeatProbeError,
     audit_seats,
     collect_seats,
@@ -299,22 +300,24 @@ def _check_model_seats(cfg: Any) -> tuple[list[str], bool]:
         return ["skip llm-seats 未配置任何模型席位"], False
 
     required = bool(cfg.llm.require_internal_model)
-    status = "FAIL" if required else "WARN"
-    blocking = audit.blocking
-    if blocking:
-        lines = [f"{status} llm-seats 席位归属 {format_verdict(v)}" for v in blocking]
-        lines.extend(
-            f"{status} llm-seats 席位归属 模型目录：{error}" for error in audit.catalog_errors
-        )
-        if not required:
-            lines.append(
-                "WARN llm-seats 已按 REQUIRE_INTERNAL_MODEL=false 放行"
-                "（内部故障数据可能离开本地部署席位）"
-            )
-        return lines, required
+    if audit.blocking:
+        return _blocking_seat_lines(audit, required=required), required
 
     owners = "、".join(sorted({verdict.owner for verdict in audit.verdicts}))
     return [f"ok llm-seats 席位归属均为本地部署（{len(audit.verdicts)} 个：{owners}）"], False
+
+
+def _blocking_seat_lines(audit: SeatAudit, *, required: bool) -> list[str]:
+    """阻断项逐条成行；放行（WARN）时另加一条"已放行"的事实说明。"""
+    status = "FAIL" if required else "WARN"
+    lines = [f"{status} llm-seats 席位归属 {format_verdict(v)}" for v in audit.blocking]
+    lines.extend(f"{status} llm-seats 席位归属 模型目录：{error}" for error in audit.catalog_errors)
+    if not required:
+        lines.append(
+            "WARN llm-seats 已按 REQUIRE_INTERNAL_MODEL=false 放行"
+            "（内部故障数据可能离开本地部署席位）"
+        )
+    return lines
 
 
 def _check_embedding(cfg: Any) -> list[str]:
@@ -466,6 +469,17 @@ def check(
     全部必需项通过退出码 0；任一必需项失败退出码 2（与 review 的前置失败同义）。
     逐行机器可读输出（ok/FAIL/WARN/skip），供 Agent 或脚本判定。
     """
+    lines, required_failed = _run_checks(config_path)
+    for line in lines:
+        typer.echo(line)
+    if required_failed:
+        typer.echo(_TROUBLESHOOT_HINT, err=True)
+        raise typer.Exit(EXIT_REQUIRED_FAILED)
+    raise typer.Exit(EXIT_OK)
+
+
+def _run_checks(config_path: Path | None) -> tuple[list[str], bool]:
+    """配置项探测 + 静态项，合并成一份输出行与「是否有必需项失败」。"""
     manager, lines, required_failed = _load_manager(config_path)
     if manager is not None:
         probe_lines, probe_failed = _check_configured_items(manager.get_config())
@@ -474,11 +488,4 @@ def check(
 
     static_lines, static_failed = _check_static_items()
     lines.extend(static_lines)
-    required_failed = required_failed or static_failed
-
-    for line in lines:
-        typer.echo(line)
-    if required_failed:
-        typer.echo(_TROUBLESHOOT_HINT, err=True)
-        raise typer.Exit(EXIT_REQUIRED_FAILED)
-    raise typer.Exit(EXIT_OK)
+    return lines, required_failed or static_failed

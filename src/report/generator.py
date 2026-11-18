@@ -912,33 +912,72 @@ def build_toc(
     条件必须与模板里的 `{% if %}` 同源，否则目录会出现点了没反应的死链
     （判据 `tests/report/test_single_html_readability.py::TestTableOfContents` 双向核对）。
     """
-    entries: list[tuple[str, str]] = []
-    if degradations:
-        entries.append(("evidence-gaps", "证据缺口"))
-    entries.append(("basic", "基本信息"))
-    if segments:
-        entries.append(("segments", "故障详情"))
-    if code_change_analysis:
-        entries.append(("code-change", "代码变更分析"))
-    if sql_change_summary:
-        entries.append(("sql", "数据库脚本证据"))
-    if violations:
-        entries.append(("violations", "规范违规检测"))
-    if standards_section_visible:
-        entries.append(("standards", "规范匹配"))
-    if labels:
-        entries.append(("labels", "分类标签"))
-    if root_causes:
-        entries.append(("root-causes", "根因分析"))
-    if conclusion_review:
-        entries.append(("conclusion-review", "结论域复审"))
-    if delphi_review:
-        entries.append(("delphi-audit", "违规复审审计（Delphi）"))
-    if improvements:
-        entries.append(("improvements", "改进建议与行动项"))
-    elif suggestions:
-        entries.append(("suggestions", "改进建议"))
-    return [{"id": anchor, "title": title} for anchor, title in entries]
+    visible = _toc_visible(
+        degradations=degradations,
+        segments=segments,
+        code_change_analysis=code_change_analysis,
+        sql_change_summary=sql_change_summary,
+        violations=violations,
+        standards_section_visible=standards_section_visible,
+        labels=labels,
+        root_causes=root_causes,
+        conclusion_review=conclusion_review,
+        delphi_review=delphi_review,
+        improvements=improvements,
+        suggestions=suggestions,
+    )
+    return [{"id": anchor, "title": title} for anchor, title in _NAV_ITEMS if visible[anchor]]
+
+
+#: 目录条目与顺序（`basic` 恒在：基本信息总会被渲染）。
+_NAV_ITEMS: tuple[tuple[str, str], ...] = (
+    ("evidence-gaps", "证据缺口"),
+    ("basic", "基本信息"),
+    ("segments", "故障详情"),
+    ("code-change", "代码变更分析"),
+    ("sql", "数据库脚本证据"),
+    ("violations", "规范违规检测"),
+    ("standards", "规范匹配"),
+    ("labels", "分类标签"),
+    ("root-causes", "根因分析"),
+    ("conclusion-review", "结论域复审"),
+    ("delphi-audit", "违规复审审计（Delphi）"),
+    ("improvements", "改进建议与行动项"),
+    ("suggestions", "改进建议"),
+)
+
+
+def _toc_visible(
+    *,
+    degradations: list[Any],
+    segments: list[Any],
+    code_change_analysis: dict[str, Any] | None,
+    sql_change_summary: dict[str, Any] | None,
+    violations: list[Any],
+    standards_section_visible: bool,
+    labels: list[Any],
+    root_causes: list[Any],
+    conclusion_review: dict[str, Any] | None,
+    delphi_review: dict[str, Any] | None,
+    improvements: list[Any],
+    suggestions: list[Any],
+) -> dict[str, bool]:
+    """每个锚点本节是否渲染（`suggestions` 与 `improvements` 互斥，同模板的 if/elif）。"""
+    return {
+        "evidence-gaps": bool(degradations),
+        "basic": True,
+        "segments": bool(segments),
+        "code-change": bool(code_change_analysis),
+        "sql": bool(sql_change_summary),
+        "violations": bool(violations),
+        "standards": standards_section_visible,
+        "labels": bool(labels),
+        "root-causes": bool(root_causes),
+        "conclusion-review": bool(conclusion_review),
+        "delphi-audit": bool(delphi_review),
+        "improvements": bool(improvements),
+        "suggestions": not improvements and bool(suggestions),
+    }
 
 
 def build_single_report_payload(

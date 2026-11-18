@@ -39,6 +39,7 @@ from src.utils.logger import use_correlation_id
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from src.analyzer.model_seats import SeatAudit, SeatVerdict
     from src.analyzer.pipeline import PipelineResult
     from src.config import ConfigManager
     from src.config.models import AppConfig, EmbeddingConfig
@@ -205,14 +206,24 @@ def _preflight_or_exit(manager: ConfigManager, *, use_llm: bool, delphi: bool | 
     """
     config = manager.get_config()
     if not use_llm and delphi:
-        typer.echo(
-            "--no-llm 与 --delphi-review 互斥：Delphi 复审本身就是 LLM 调用。\n"
-            "要复审请去掉 --no-llm；只要规则初筛请去掉 --delphi-review。",
-            err=True,
-        )
-        raise typer.Exit(2)
+        _exit_no_llm_with_delphi()
     if config.llm.api_key.strip():
         return
+    _preflight_without_key(config, use_llm=use_llm, delphi=delphi)
+
+
+def _exit_no_llm_with_delphi() -> None:
+    """`--no-llm` 与 `--delphi-review` 自相矛盾（复审本身就是 LLM 调用）。"""
+    typer.echo(
+        "--no-llm 与 --delphi-review 互斥：Delphi 复审本身就是 LLM 调用。\n"
+        "要复审请去掉 --no-llm；只要规则初筛请去掉 --delphi-review。",
+        err=True,
+    )
+    raise typer.Exit(2)
+
+
+def _preflight_without_key(config: AppConfig, *, use_llm: bool, delphi: bool | None) -> None:
+    """没配 LLM key 时的三种情形：显式要 LLM / 显式要复审 / 配置档默认开复审。"""
     if use_llm:
         _exit_missing_key_for_llm()
     if delphi:
@@ -244,31 +255,44 @@ def _preflight_seats_or_exit(config: AppConfig, *, use_llm: bool) -> list[str]:
     if not audit.blocking:
         return []
 
-    descriptions = [format_verdict(verdict) for verdict in audit.blocking]
     if config.llm.require_internal_model:
-        typer.echo("以下模型席位无法确认只去了本地部署渠道：", err=True)
-        for item in descriptions:
-            typer.echo(f"  · {item}", err=True)
-        for error in audit.catalog_errors:
-            typer.echo(f"  · 模型目录：{error}", err=True)
-        typer.echo(_SEAT_HINT, err=True)
-        raise typer.Exit(2)
+        _exit_unconfirmed_seats(audit)
+    return _seat_release_notes(audit)
 
+
+def _exit_unconfirmed_seats(audit: SeatAudit) -> None:
+    """默认口径（REQUIRE_INTERNAL_MODEL=true）：任一席位无法确认本地部署就拒绝启动。"""
+    typer.echo("以下模型席位无法确认只去了本地部署渠道：", err=True)
+    for item in _seat_texts(audit.blocking):
+        typer.echo(f"  · {item}", err=True)
+    for error in audit.catalog_errors:
+        typer.echo(f"  · 模型目录：{error}", err=True)
+    typer.echo(_SEAT_HINT, err=True)
+    raise typer.Exit(2)
+
+
+def _seat_release_notes(audit: SeatAudit) -> list[str]:
+    """显式放行时把"数据出过本地席位"写进产物降级（不打断本次运行）。"""
     notes: list[str] = []
-    external = [format_verdict(verdict) for verdict in audit.external]
+    external = _seat_texts(audit.external)
     if external:
         notes.append(
             "本次使用了外部渠道模型（REQUIRE_INTERNAL_MODEL=false 显式放行）："
             + "；".join(external)
             + "。内部故障数据会离开本地部署席位，分发产物前请确认接收边界。"
         )
-    if audit.unknown:
+    unknown = _seat_texts(audit.unknown)
+    if unknown:
         notes.append(
             "本次未能核对全部模型席位归属（REQUIRE_INTERNAL_MODEL=false 显式放行）："
-            + "；".join([format_verdict(verdict) for verdict in audit.unknown])
+            + "；".join(unknown)
             + "。无法确认数据只去了本地部署席位。"
         )
     return notes
+
+
+def _seat_texts(verdicts: list[SeatVerdict]) -> list[str]:
+    return [format_verdict(verdict) for verdict in verdicts]
 
 
 _KEYWORD_DEGRADED_NOTE = (

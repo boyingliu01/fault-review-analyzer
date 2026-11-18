@@ -698,9 +698,14 @@ def _revoked_rule_ids(rec: dict[str, Any]) -> set[str]:
     本过滤是给离线重算脚本兜底——它们直接吃 progress 文件里的历史快照，
     其中的 `violations` 可能仍带着复审前的候选（issue #92）。
     """
-    review = rec.get("delphi_review") or {}
+    review = rec.get("delphi_review")
     revoked = review.get("revoked") if isinstance(review, dict) else None
-    return set(_keep_str([_violation_rule_id(v) for v in revoked or [] if isinstance(v, dict)]))
+    return set(_keep_str([_violation_rule_id(v) for v in _revoked_items(revoked)]))
+
+
+def _revoked_items(revoked: Any) -> list[dict[str, Any]]:
+    """撤销记录里形状合格的条目（非对象项一律忽略，不整体否决）。"""
+    return [v for v in revoked or [] if isinstance(v, dict)]
 
 
 def _collect_rule_evidence(rec: dict[str, Any]) -> tuple[list[str], list[str]]:
@@ -711,12 +716,19 @@ def _collect_rule_evidence(rec: dict[str, Any]) -> tuple[list[str], list[str]]:
     系统自己判为误报的条款；共享同一编号的保留项一并剔除（宁可少挂）。
     """
     revoked = _revoked_rule_ids(rec)
-    violations = [v for v in _violations_of(rec) if _violation_rule_id(v) not in revoked]
+    violations = _kept_violations(rec, revoked)
     names = _keep_str([_violation_name(v) for v in violations])
     rule_ids = _keep_str([_violation_rule_id(v) for v in violations])
-    matches = [m for m in _standard_matches_of(rec) if _rule_id_of(m) not in revoked]
-    rule_ids += _keep_str([_rule_id_of(m) for m in matches])
+    rule_ids += _keep_str([_rule_id_of(m) for m in _kept_matches(rec, revoked)])
     return names, rule_ids
+
+
+def _kept_violations(rec: dict[str, Any], revoked: set[str]) -> list[Any]:
+    return [v for v in _violations_of(rec) if _violation_rule_id(v) not in revoked]
+
+
+def _kept_matches(rec: dict[str, Any], revoked: set[str]) -> list[Any]:
+    return [m for m in _standard_matches_of(rec) if _rule_id_of(m) not in revoked]
 
 
 def _apply_llm_measure(measures: list[ImprovementMeasure], rec: dict[str, Any]) -> None:

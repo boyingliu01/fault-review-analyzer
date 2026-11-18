@@ -58,6 +58,41 @@ _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 _ASCII_TERM_RE = re.compile(r"[a-z0-9_]{2,}")
 
 
+@dataclass(frozen=True)
+class _DocStats:
+    """词面通道的语料统计（每条规则的词集合共享同一份 df / 平均长度）。"""
+
+    freq: Counter[str]
+    count: int
+    avg_len: float
+
+    @classmethod
+    def of(cls, docs: list[set[str]]) -> _DocStats:
+        freq: Counter[str] = Counter()
+        for tokens in docs:
+            freq.update(tokens)
+        count = len(docs)
+        avg_len = sum(len(tokens) for tokens in docs) / count if count else 0.0
+        return cls(freq, count, avg_len)
+
+
+def _rrf_scores(rule_ids: list[str]) -> dict[str, float]:
+    """按名次给每个 rule_id 记一份 RRF 分。"""
+    fused: dict[str, float] = {}
+    _add_rrf(fused, rule_ids)
+    return fused
+
+
+def _add_rrf(fused: dict[str, float], rule_ids: list[str]) -> None:
+    for rank, rule_id in enumerate(rule_ids, 1):
+        fused[rule_id] = fused.get(rule_id, 0.0) + 1.0 / (RRF_K + rank)
+
+
+def _known_ids(rule_ids: list[str], by_id: dict[str, StandardMatch]) -> list[str]:
+    """词面通道只给稠密候选补分：不在稠密结果里的 rule_id 没有可承载的对象。"""
+    return [rule_id for rule_id in rule_ids if rule_id in by_id]
+
+
 class _RecallMode(Enum):
     """召回环节**实际**走过的通道（不是"配置里有没有"）。
 
@@ -290,11 +325,7 @@ class StandardsMatcher:
         `_retrieve_by_keywords` 那条老降级路径（阈值语义与自称方式由 #56/#75 锁定），
         不能悄悄混入两套不同语义的分数。
         """
-        rules = [
-            rule
-            for category in self._standards_manager.get_all_categories()
-            for rule in category.rules
-        ]
+        rules = self._all_rules()
         if not rules:
             return [], _RecallMode.KEYWORD
 
@@ -310,6 +341,14 @@ class StandardsMatcher:
             )
             return fused, _RecallMode.EMBEDDING
         return self._retrieve_by_keywords(query_text, rules), self._fallback_mode()
+
+    def _all_rules(self) -> list[Any]:
+        """全部规范条款（扁平化；召回三个通道共用同一份输入）。"""
+        return [
+            rule
+            for category in self._standards_manager.get_all_categories()
+            for rule in category.rules
+        ]
 
     async def _retrieve_by_embedding(
         self, query_text: str, rules: list[Any]
@@ -397,20 +436,19 @@ class StandardsMatcher:
         query_tokens = self._lexical_tokens(query_text)
         if not query_tokens:
             return []
-        doc_tokens = [self._lexical_tokens(self._rule_to_document(rule)) for rule in rules]
-        doc_freq: Counter[str] = Counter()
-        for tokens in doc_tokens:
-            doc_freq.update(tokens)
-        doc_count = len(doc_tokens)
-        avg_doc_len = sum(len(t) for t in doc_tokens) / doc_count if doc_count else 0.0
-
-        scored = []
-        for rule, tokens in zip(rules, doc_tokens, strict=True):
-            score = self._bm25_score(query_tokens, tokens, doc_freq, doc_count, avg_doc_len)
-            if score > 0:
-                scored.append((score, rule.id))
+        scored = self._lexical_scores(query_tokens, rules)
         scored.sort(key=lambda item: (-item[0], item[1]))
         return [rule_id for _, rule_id in scored[: self._top_k]]
+
+    def _lexical_scores(self, query_tokens: set[str], rules: list[Any]) -> list[tuple[float, str]]:
+        doc_tokens = [self._lexical_tokens(self._rule_to_document(rule)) for rule in rules]
+        stats = _DocStats.of(doc_tokens)
+        scored: list[tuple[float, str]] = []
+        for rule, tokens in zip(rules, doc_tokens, strict=True):
+            score = self._bm25_score(query_tokens, tokens, stats.freq, stats.count, stats.avg_len)
+            if score > 0:
+                scored.append((score, rule.id))
+        return scored
 
     @staticmethod
     def _fuse_rrf(
@@ -423,12 +461,8 @@ class StandardsMatcher:
         因此 `similarity` 始终是真实余弦（词面只在决定"进不进候选"）。
         """
         by_id = {m.rule_id: m for m in dense}
-        fused: dict[str, float] = {}
-        for rank, match in enumerate(dense, 1):
-            fused[match.rule_id] = fused.get(match.rule_id, 0.0) + 1.0 / (RRF_K + rank)
-        for rank, rule_id in enumerate(lexical_ids, 1):
-            if rule_id in by_id:
-                fused[rule_id] = fused.get(rule_id, 0.0) + 1.0 / (RRF_K + rank)
+        fused = _rrf_scores([m.rule_id for m in dense])
+        _add_rrf(fused, _known_ids(lexical_ids, by_id))
         ordered = sorted(fused.items(), key=lambda item: (-item[1], item[0]))
         return [by_id[rule_id] for rule_id, _ in ordered[:cap]]
 

@@ -40,6 +40,17 @@
   （不是合规）、`REQUIRE_INTERNAL_MODEL=false` 仍只降级不跳过。
   判据：`tests/analyzer/test_model_seats.py`（36）、`tests/cli/test_review_check.py`、
   `tests/test_review_entry.py`。
+- **内部：入口 / 报告 / API / 分析层的圈复杂度清零（13 个文件、20 个函数）**：
+  `build_toc`(14)、`_preflight_seats_or_exit`(12)、`request_raw`(11)、`_rank_by_lexical`(9)、
+  `_request_raw_once`(8)、`_check_model_seats`(8)、`_collect_rule_evidence`(8)、
+  `_parse_env_value`(8)、`_preflight_or_exit`(7)、`unreliable_diff_files`(7)、
+  `_inject_image_evidence`(7)、`_read_raw_body`(6)、`check`(6)、`_retrieve_candidates`(6)、
+  `_fuse_rrf`(6)、`_revoked_rule_ids`(6)、`enrich_with_image_evidence`(6)、`_summary_line`(6)、
+  `set_config`(6)、`_head_problem`(6) 拆成"目录表 / 状态分类 / 词汇统计 / 阶段函数"，全部 CCN ≤ 5。
+  行为口径不变：目录条目顺序与 `{% if %}` 同源、写请求（非 GET/HEAD）仍只发一次、
+  凭据类键仍拒绝写入配置文件、截图证据缺口的三种语义（没传截图 / 读不到 / 配置缺失）仍分开登记。
+  判据：`tests/cli`+`tests/report`+`tests/api`（668）、
+  `tests/analysis`+`tests/analyzer`+`tests/config`+`tests/cli`+`tests/scripts`（1257）。
 
 ### Fixed
 
