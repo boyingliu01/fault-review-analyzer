@@ -104,11 +104,20 @@ output/               # 生成报告 (可安全清理)
     工具缺失**不是**静默放行——Gate 1 因 `ruff` 不在 PATH 而 SKIP，Gate 5 却按
     `QUALITY-GATES-CODE-OF-CONDUCT.md` 直接 `❌ BLOCKED - Required tool 'pytest' not available`
     阻断提交。即"忘记激活 venv ⇒ 提交被拦"，不会假绿，但会白白拦你一次。
+  - 🔴 **Gate 3（复杂度）自 2026-11-18 起真拦**（issue #94）：阈值 CCN 5、对象是**本次改动的
+    文件整份**（不是只查新函数）。改到任何 `.py` 就得把该文件所有函数降到 ≤ 5，否则
+    `❌ BLOCKED - N functions with CCN > 5`。`lizard` 不可用（pyproject dev 依赖
+    `lizard==1.21.3`）同样 BLOCK。判据：`tests/test_gate3_ccn_counting.py`。量债务：
+    `python scripts/ccn_debt_report.py`。修复前它因计数写法恒 PASS（实测 CCN 20/22/14
+    仍报 PASSED），所以本仓 2026-10-25 之后的复杂度债都没被拦过。
   - ⚠️ **"哪份钩子/适配器在跑"必须先确认**：`git config --global core.hooksPath` 在本机指向
-    `~/.config/xp-gate/hooks`，此时 `.git/hooks/pre-commit` **不被执行**，且
-    `~/.config/xp-gate/adapters/` 优先于仓库的 `githooks/`（查找顺序
-    global flat → global nested → project；`ADAPTER_DIR` 定则 `GATE_DIR` 跟着定，仓库 `githooks/`
-    **完全没有机会赢**）。历史后果：本地 Gate 5 用 `--cov=. --cov-fail-under=80`（`pyproject` 是
+    `~/.config/xp-gate/hooks`，此时 `.git/hooks/pre-commit` **不被执行**。⚠️ **旧文档的优先级
+    说法已在 xp-gate 0.38.4 实测中翻转**：`hook-module-resolution.sh` 的
+    `HOOK_ADAPTER_DIR_TIERS` 是 **project → global → script**，仓库有 `githooks/adapter-common.sh`
+    ⇒ `ADAPTER_DIR` = 仓库 `githooks/`；`HOOK_GATE_TIERS` 随之落到 `ADAPTER_DIR`，而仓库
+    `githooks/adapters/` 里没有 `gate-*.sh` ⇒ `GATE_DIR` = 仓库 `githooks/` ⇒ **实际执行的是
+    仓库那几份 `gate-{3,4,7,8,9}.sh`**。历史后果（当时确实由全局层执行）：本地 Gate 5 用
+    `--cov=. --cov-fail-under=80`（`pyproject` 是
     82 且 `source=["src"]`），把测试目录算进分母 ⇒ 实测 **76.49% 假红 BLOCKED**（14.5 分钟白跑），
     报告还记 `"coverage": "N/A"` → issue #45。**推论：判"某门禁是否生效"时，先看执行的是哪份
     适配器，再读它的内容；改 `githooks/` 不等于改了本机实际跑的代码。**

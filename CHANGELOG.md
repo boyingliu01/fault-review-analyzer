@@ -8,6 +8,14 @@
 
 ### Fixed
 
+- **Gate 3 复杂度门禁此前从未真正拦过提交（#94）**：`githooks/gate-3.sh` 从 lizard 的表格里
+  找 "Warning cnt" 那一项计数，而汇总行以 `Total nloc` 开头、给显式文件参数时 lizard 连汇总块
+  都不打印 ⇒ 计数恒 0 ⇒ 恒 PASS（实测 CCN 20/22/14 的文件仍打 PASSED，2026-10-25 之后的
+  复杂度债因此无人拦）。现改为读 `lizard --csv` 的 CCN 列，并按裁定改为**真拦**：超阈值、
+  lizard 不可用、CSV 不可解析都 `exit 1`；"读不到行"用阳性探针区分"输入无函数"（SKIP）与
+  工具损坏（BLOCK）。判据：`tests/test_gate3_ccn_counting.py`（假 lizard 驱动真实的计数与
+  分支，不依赖宿主装了哪一版）。同批更正 `docs/TECH_DEBT_PLAN.md` 与 `AGENTS.md` 中
+  "Gate 3 有执行力 / 全局适配器一定赢"两处与实测不符的口径。
 - **交付验收在缺 ref 时不再伪装成"断言失败"（#93）**：`verify_delivery.py` 进构建前
   先查 `OVERRIDE_REF` / `CARRIED_REF` / `ORACLE_REF` 三个 ref，缺任一条就在首行打印
   "缺少验收 ref，断言未执行（A1–A6 全未运行）"并列出缺失项，退出码 **3**（与断言
