@@ -15,7 +15,9 @@
 
 计数一律现算、不写死（构建源是 HEAD，任何交付相关提交都会改动未登记路径）。
 用法：python scripts/verify_delivery.py [--source HEAD]
-退出码：0 = 全绿；2 = 存在违例（详情见 stderr）。
+退出码：0 = 全绿；2 = 存在违例（详情见 stderr）；
+        3 = **验收未执行**——缺少 OVERRIDE/CARRIED/ORACLE ref（issue #93：
+        与"断言失败"分开，避免把环境缺口读成改动引入的回归）。
 """
 
 from __future__ import annotations
@@ -32,6 +34,17 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from scripts import delivery_policy as P  # noqa: E402
+from scripts.build_delivery_tree import (  # noqa: E402
+    MISSING_REF_EXIT_CODE,
+    ORACLE_REF,
+)
+
+#: 构建期要解析的三个 ref；缺任一条，A1–A6 都无法执行（不是"断言失败"）。
+VERIFY_REFS: tuple[tuple[str, str], ...] = (
+    ("OVERRIDE_REF", P.OVERRIDE_REF),
+    ("CARRIED_REF", P.CARRIED_REF),
+    ("ORACLE_REF", ORACLE_REF),
+)
 
 # Windows 中文环境的默认 stdio 编码是 cp936；本脚本会打印 ✅/❌/emoji，
 # 不切 UTF-8 会在打印处 UnicodeEncodeError（与用哪个 shell 无关）。
@@ -41,6 +54,32 @@ for _std_stream in (sys.stdout, sys.stderr):
         _reconfigure(encoding="utf-8", errors="replace")
 
 BUILDER = Path(__file__).resolve().parent / "build_delivery_tree.py"
+
+
+def _ref_exists(ref: str) -> bool:
+    """ref 能否解析成树对象（--quiet 让缺失只是一次非零退出，不是异常）。"""
+    proc = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{tree}}"],
+        capture_output=True,
+    )
+    return proc.returncode == 0
+
+
+def missing_verify_refs() -> list[tuple[str, str]]:
+    """缺失的验收 ref（空 = 三个面都齐全，可以开跑 A1–A6）。"""
+    return [(name, ref) for name, ref in VERIFY_REFS if not _ref_exists(ref)]
+
+
+def _report_missing_refs(missing: list[tuple[str, str]]) -> None:
+    """首行即结论：验收未执行，不是断言失败。"""
+    print("缺少验收 ref，断言未执行（A1–A6 全未运行）：", file=sys.stderr)
+    for name, ref in missing:
+        print(f"  - {name} = {ref}", file=sys.stderr)
+    print(
+        "修复：从仍持有对象的机器推送这些 ref（分支/tag），或恢复为可解析的钉住快照后重跑；"
+        "背景见 issue #93。",
+        file=sys.stderr,
+    )
 
 
 def run_build(source: str, report: Path, out: Path | None = None) -> str:
@@ -243,6 +282,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="M1.2 正式验收断言（差分证明）")
     ap.add_argument("--source", default="HEAD")
     args = ap.parse_args()
+
+    missing = missing_verify_refs()
+    if missing:
+        _report_missing_refs(missing)
+        return MISSING_REF_EXIT_CODE
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)

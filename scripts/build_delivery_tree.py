@@ -36,6 +36,9 @@ from scripts import gen_secrets_baseline as GS  # noqa: E402
 
 ORACLE_REF = "internal-open-source"
 
+#: 缺少验收 ref 时的退出码（与"断言失败"区分，issue #93：两者外观一致会误导归因）。
+MISSING_REF_EXIT_CODE = 3
+
 # oracle 的**钉住版**（2026-10-26 引入，专供携带面使用）。
 #
 # 为什么携带面需要它：
@@ -102,8 +105,21 @@ def git(*args: str, binary: bool = False) -> str | bytes:
 
 
 def ls_tree(ref: str) -> dict[str, tuple[str, str]]:
-    """ref → {path: (mode, blob_sha)}，不含子模块/ symlink 之外的特判（本仓库无）。"""
-    out = git("ls-tree", "-r", ref)
+    """ref → {path: (mode, blob_sha)}，不含子模块/ symlink 之外的特判（本仓库无）。
+
+    ref 不可解析（对象已 GC / 从未推送）时给一句明确结论与专属退出码，
+    而不是让 `git ls-tree` 的 CalledProcessError traceback 冒到最外层——
+    那种形态与"改动导致构建失败"外观一致，会把环境缺口算到最近一次改动上（#93）。
+    """
+    try:
+        out = git("ls-tree", "-r", ref)
+    except subprocess.CalledProcessError:
+        print(
+            f"缺少验收 ref（git 无法解析）：{ref} —— 构建与 A1–A6 断言均未执行；"
+            "对象可能已随分支删除被 GC，需从仍持有该 ref 的机器补推（issue #93）",
+            file=sys.stderr,
+        )
+        raise SystemExit(MISSING_REF_EXIT_CODE) from None
     entries: dict[str, tuple[str, str]] = {}
     for line in out.splitlines():
         meta, path = line.split("\t", 1)

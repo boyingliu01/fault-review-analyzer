@@ -8,6 +8,12 @@
 
 ### Fixed
 
+- **交付验收在缺 ref 时不再伪装成"断言失败"（#93）**：`verify_delivery.py` 进构建前
+  先查 `OVERRIDE_REF` / `CARRIED_REF` / `ORACLE_REF` 三个 ref，缺任一条就在首行打印
+  "缺少验收 ref，断言未执行（A1–A6 全未运行）"并列出缺失项，退出码 **3**（与断言
+  失败的 2 分开）；`build_delivery_tree.py` 单独被调用时同样给结论而非
+  `CalledProcessError` traceback。判据：
+  `tests/scripts/test_verify_delivery_preflight.py`。
 - **图片证据链路：端点/图床/视觉模型三处硬编码（#83）**：COS 端点此前是写死的
   示例域名，钉钉等任意 https markdown 图床的图片被静默丢弃，视觉模型名同样不可配。
   现改为 `RDEV_COS_ENDPOINT`（空则回退 `API_BASE_URL` 的 origin，两者都空时**不发

@@ -1,0 +1,93 @@
+"""`verify_delivery` 的 ref 前置检查（issue #93）。
+
+实测缺陷：`scripts/build_delivery_tree.py` 在构造期就 `ls-tree` 三个验收 ref
+（`fix/pre-share-blockers` / `delivery-oracle-v0.10.13` / `internal-open-source`），
+ref 缺失时直接抛 `CalledProcessError` traceback，退出码与"断言失败"外观一致
+（exit 2）⇒ 环境缺口会被读成最近一次改动引入的回归，且 A1–A6 的真实状态不可见。
+
+本文件锁两件事：
+1. 缺 ref 时**首行**给出"断言未执行"的结论，并以专属退出码（3）退出，构建器根本不被调用；
+2. 构建器单独被调用时，也不会把 `git ls-tree` 的 traceback 冒到最外层。
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from typing import TYPE_CHECKING
+
+import pytest
+
+from scripts import build_delivery_tree as bt
+from scripts import delivery_policy as P
+from scripts import verify_delivery as vd
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+class _StopBuild(Exception):
+    """让 main() 在进入构建时立刻停下（证明前置检查已放行）。"""
+
+
+@pytest.fixture
+def argv_head(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["verify_delivery.py"])
+
+
+class TestMissingRefPreflight:
+    def test_missing_ref_blocks_build_with_dedicated_exit_code(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], argv_head: None
+    ) -> None:
+        monkeypatch.setattr(vd, "_ref_exists", lambda ref: ref != P.OVERRIDE_REF)
+        monkeypatch.setattr(vd, "run_build", lambda *_a, **_k: pytest.fail("缺 ref 时不得进入构建"))
+
+        assert vd.main() == vd.MISSING_REF_EXIT_CODE
+
+        err = capsys.readouterr().err
+        first_line = err.splitlines()[0]
+        assert "缺少验收 ref" in first_line
+        assert "断言未执行" in first_line
+        assert P.OVERRIDE_REF in err
+        assert "issue #93" in err
+
+    def test_all_refs_present_proceeds_to_build(
+        self, monkeypatch: pytest.MonkeyPatch, argv_head: None
+    ) -> None:
+        monkeypatch.setattr(vd, "_ref_exists", lambda _ref: True)
+
+        def _boom(*_a: object, **_k: object) -> str:
+            raise _StopBuild
+
+        monkeypatch.setattr(vd, "run_build", _boom)
+
+        with pytest.raises(_StopBuild):
+            vd.main()
+
+    def test_exit_code_is_distinct_from_assertion_failure(self) -> None:
+        assert vd.MISSING_REF_EXIT_CODE == 3
+        assert vd.MISSING_REF_EXIT_CODE != 2
+        assert "3 = **验收未执行**" in (vd.__doc__ or "")
+
+    def test_every_build_time_ref_is_covered(self) -> None:
+        """构建器真正解析的 ref 必须全部在检查面内，加一个漏一个就白修。"""
+        checked = {ref for _name, ref in vd.VERIFY_REFS}
+        assert {P.OVERRIDE_REF, P.CARRIED_REF, bt.ORACLE_REF} <= checked
+
+
+class TestBuilderMissingRef:
+    def test_ls_tree_reports_missing_ref_instead_of_traceback(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    ) -> None:
+        def _raise(*_a: str, **_k: object) -> str:
+            raise subprocess.CalledProcessError(128, ["git", "ls-tree", "-r", "gone-ref"])
+
+        monkeypatch.setattr(bt, "git", _raise)
+
+        with pytest.raises(SystemExit) as exc:
+            bt.ls_tree("gone-ref")
+
+        assert exc.value.code == bt.MISSING_REF_EXIT_CODE
+        err = capsys.readouterr().err
+        assert "缺少验收 ref" in err
+        assert "gone-ref" in err
