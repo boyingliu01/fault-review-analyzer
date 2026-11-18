@@ -122,6 +122,36 @@ def resolve_vision_model(explicit: str | None, configured: str | None) -> str:
     return (explicit or "").strip() or (configured or "").strip() or DEFAULT_VISION_MODEL
 
 
+#: IP 字面量的拒绝类别；顺序无关，任一为真即拒绝。
+_PRIVATE_IP_FLAGS = (
+    "is_loopback",
+    "is_private",
+    "is_link_local",
+    "is_reserved",
+    "is_unspecified",
+)
+
+
+def _literal_ip_rejection(host: str) -> str | None:
+    """主机名是 IP 字面量时按类别拒绝；不是字面量（域名）返回 None。"""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    if any(getattr(ip, flag) for flag in _PRIVATE_IP_FLAGS):
+        return "拒绝环回/私网字面量地址"
+    return None
+
+
+def _host_rejection(host: str) -> str | None:
+    """主机名层面的拒绝：空/本机名/IP 字面量；放行返回 None。"""
+    if not host:
+        return "缺少主机名"
+    if host in _LOCAL_HOSTNAMES:
+        return "拒绝本机地址"
+    return _literal_ip_rejection(host)
+
+
 def url_rejection_reason(url: str) -> str | None:
     """图片下载的基本防护（#83）：仅 https、拒绝环回/私网字面量。允许时返回 None。
 
@@ -132,18 +162,73 @@ def url_rejection_reason(url: str) -> str | None:
     parts = urlsplit(url)
     if parts.scheme != "https":
         return f"仅支持 https（实际 {parts.scheme or '无 scheme'}）"
-    host = (parts.hostname or "").lower()
-    if not host:
-        return "缺少主机名"
-    if host in _LOCAL_HOSTNAMES:
-        return "拒绝本机地址"
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return None
-    if ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved or ip.is_unspecified:
-        return "拒绝环回/私网字面量地址"
+    return _host_rejection((parts.hostname or "").lower())
+
+
+#: 图床根地址在 markdown 与裸占位符里的写法；后跟 `/cos-devspace/...` 相对路径。
+_COS_TOKEN = "${tenantCosEndpoint}"
+
+
+def _resolve_markdown_url(raw: str, endpoint: str) -> str | None:
+    """markdown 里的一条 URL → 可下载地址；不支持的形态返回 None。
+
+    `${tenantCosEndpoint}` 形态要拼上端点；端点未配置时也返回 None，
+    由调用方按"COS 引用"计 skipped（与"不支持的形态"区分开）。
+    """
+    if raw.startswith(_COS_TOKEN):
+        return f"{endpoint}{raw[len(_COS_TOKEN) :]}" if endpoint else None
+    if raw.startswith(("http://", "https://")):
+        return raw
     return None
+
+
+def _inside(spans: list[tuple[int, int]], pos: int) -> bool:
+    """`pos` 是否落在任一区间内（用于跳过 markdown 里已处理过的占位符）。"""
+    return any(start <= pos < end for start, end in spans)
+
+
+def _markdown_entries(
+    text: str, endpoint: str
+) -> tuple[list[tuple[int, str]], list[tuple[int, int]], int]:
+    """markdown 图片：返回 (可下载条目, 各匹配区间, 因端点缺失跳过的数)。"""
+    entries: list[tuple[int, str]] = []
+    spans: list[tuple[int, int]] = []
+    skipped = 0
+    for match in _MARKDOWN_URL_RE.finditer(text):
+        spans.append(match.span())
+        raw = match.group(1)
+        resolved = _resolve_markdown_url(raw, endpoint)
+        if resolved:
+            entries.append((match.start(), resolved))
+        elif raw.startswith(_COS_TOKEN):
+            skipped += 1
+    return entries, spans, skipped
+
+
+def _placeholder_entries(
+    text: str, endpoint: str, markdown_spans: list[tuple[int, int]]
+) -> tuple[list[tuple[int, str]], int]:
+    """markdown 之外的裸占位符：返回 (可下载条目, 因端点缺失跳过的数)。"""
+    entries: list[tuple[int, str]] = []
+    skipped = 0
+    for match in _PLACEHOLDER_PATH_RE.finditer(text):
+        if _inside(markdown_spans, match.start()):
+            continue
+        if not endpoint:
+            skipped += 1
+            continue
+        taskpath, uuid, fname = match.groups()
+        entries.append((match.start(), resolve_url(taskpath, uuid, fname, endpoint)))
+    return entries, skipped
+
+
+def _dedup_in_order(entries: list[tuple[int, str]]) -> list[str]:
+    """按出现位置排序并去重（同图多个引用只下载一次）。"""
+    urls: list[str] = []
+    for _pos, url in sorted(entries):
+        if url not in urls:
+            urls.append(url)
+    return urls
 
 
 def extract_image_urls(description: str, *, cos_endpoint: str | None) -> tuple[list[str], int]:
@@ -158,36 +243,10 @@ def extract_image_urls(description: str, *, cos_endpoint: str | None) -> tuple[l
     由调用方登记降级——否则"这单没截图"与"没配图片地址"在产物里完全同形。
     """
     endpoint = (cos_endpoint or "").strip().rstrip("/")
-    entries: list[tuple[int, str]] = []
-    markdown_spans: list[tuple[int, int]] = []
-    skipped = 0
-
-    for match in _MARKDOWN_URL_RE.finditer(description or ""):
-        markdown_spans.append(match.span())
-        raw = match.group(1)
-        if raw.startswith("${tenantCosEndpoint}"):
-            tail = raw[len("${tenantCosEndpoint}") :]
-            if endpoint:
-                entries.append((match.start(), endpoint + tail))
-            else:
-                skipped += 1
-        elif raw.startswith(("http://", "https://")):
-            entries.append((match.start(), raw))
-
-    for match in _PLACEHOLDER_PATH_RE.finditer(description or ""):
-        if any(start <= match.start() < end for start, end in markdown_spans):
-            continue  # markdown 里已按上面的分支处理，避免同图入列两次
-        taskpath, uuid, fname = match.groups()
-        if endpoint:
-            entries.append((match.start(), resolve_url(taskpath, uuid, fname, endpoint)))
-        else:
-            skipped += 1
-
-    urls: list[str] = []
-    for _pos, url in sorted(entries):
-        if url not in urls:
-            urls.append(url)
-    return urls, skipped
+    text = description or ""
+    entries, spans, skipped_md = _markdown_entries(text, endpoint)
+    extra, skipped_ph = _placeholder_entries(text, endpoint, spans)
+    return _dedup_in_order(entries + extra), skipped_md + skipped_ph
 
 
 class ImageServiceNotConfigured(Exception):
@@ -293,8 +352,6 @@ class ImageEvidenceExtractor:
         异常类型不可枚举，见 `noqa: BLE001`）。下载前过 `url_rejection_reason`
         的基本防护（仅 https、拒绝环回/私网字面量），响应体受 `MAX_IMAGE_BYTES` 限制。
         """
-        import httpx
-
         rejected = url_rejection_reason(url)
         if rejected:
             logger.warning(
@@ -307,53 +364,8 @@ class ImageEvidenceExtractor:
 
         tmp = dest.with_suffix(dest.suffix + ".part")
         try:
-            # 异步下载：避免在事件循环内阻塞，拖慢批量并发分析。
-            # ⚠️ `trust_env=True` 是本模块的**有意豁免**（AGENTS.md 记录）：COS 与
-            # 钉钉图床都要经企业出口代理才能访问，改成 False 会断开走代理的部署
-            # ——属需单独立项评估的行为变更，不要顺手改。
-            async with (
-                httpx.AsyncClient(
-                    timeout=self._timeout, follow_redirects=True, trust_env=True
-                ) as client,
-                client.stream("GET", url) as response,
-            ):
-                if response.status_code != 200:
-                    logger.warning(
-                        "[图片证据] {urid} 图片下载失败 HTTP {status}",
-                        urid=urid,
-                        status=response.status_code,
-                    )
-                    return False
-                redirect_rejected = url_rejection_reason(str(response.url))
-                if redirect_rejected:
-                    logger.warning(
-                        "[图片证据] {urid} 跳过重定向目标（{reason}）",
-                        urid=urid,
-                        reason=redirect_rejected,
-                    )
-                    return False
-                content_type = response.headers.get("content-type", "").lower()
-                if not content_type.split(";")[0].strip().startswith("image/"):
-                    logger.warning(
-                        "[图片证据] {urid} 响应不是图片（Content-Type: {ctype}）",
-                        urid=urid,
-                        ctype=content_type[:60] or "缺失",
-                    )
-                    return False
-                chunks: list[bytes] = []
-                total = 0
-                async for chunk in response.aiter_bytes():
-                    total += len(chunk)
-                    if total > MAX_IMAGE_BYTES:
-                        logger.warning(
-                            "[图片证据] {urid} 图片超过 {limit} 字节上限，丢弃",
-                            urid=urid,
-                            limit=MAX_IMAGE_BYTES,
-                        )
-                        return False
-                    chunks.append(chunk)
-            body = b"".join(chunks)
-            if not body:
+            body = await self._fetch_image(url, urid)
+            if body is None:
                 return False
             tmp.write_bytes(body)
             tmp.replace(dest)
@@ -363,6 +375,73 @@ class ImageEvidenceExtractor:
         finally:
             tmp.unlink(missing_ok=True)
         return False
+
+    async def _fetch_image(self, url: str, urid: int) -> bytes | None:
+        """GET 一张图并按状态码/重定向目标/Content-Type/体积逐项校验；不合格返回 None。"""
+        import httpx
+
+        # 异步下载：避免在事件循环内阻塞，拖慢批量并发分析。
+        # ⚠️ `trust_env=True` 是本模块的**有意豁免**（AGENTS.md 记录）：COS 与
+        # 钉钉图床都要经企业出口代理才能访问，改成 False 会断开走代理的部署
+        # ——属需单独立项评估的行为变更，不要顺手改。
+        async with (
+            httpx.AsyncClient(
+                timeout=self._timeout, follow_redirects=True, trust_env=True
+            ) as client,
+            client.stream("GET", url) as response,
+        ):
+            if self._reject_status(urid, response.status_code):
+                return None
+            if self._reject_target(urid, str(response.url)):
+                return None
+            if self._reject_content_type(urid, response.headers.get("content-type", "")):
+                return None
+            return await self._read_capped(urid, response)
+
+    @staticmethod
+    def _reject_status(urid: int, status: int) -> bool:
+        if status == 200:
+            return False
+        logger.warning("[图片证据] {urid} 图片下载失败 HTTP {status}", urid=urid, status=status)
+        return True
+
+    @staticmethod
+    def _reject_target(urid: int, target: str) -> bool:
+        reason = url_rejection_reason(target)
+        if not reason:
+            return False
+        logger.warning("[图片证据] {urid} 跳过重定向目标（{reason}）", urid=urid, reason=reason)
+        return True
+
+    @staticmethod
+    def _reject_content_type(urid: int, raw_type: str) -> bool:
+        content_type = raw_type.lower()
+        if content_type.split(";")[0].strip().startswith("image/"):
+            return False
+        logger.warning(
+            "[图片证据] {urid} 响应不是图片（Content-Type: {ctype}）",
+            urid=urid,
+            ctype=content_type[:60] or "缺失",
+        )
+        return True
+
+    @staticmethod
+    async def _read_capped(urid: int, response: Any) -> bytes | None:
+        """读完响应体；超过 `MAX_IMAGE_BYTES` 或为空都按失败处理。"""
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in response.aiter_bytes():
+            total += len(chunk)
+            if total > MAX_IMAGE_BYTES:
+                logger.warning(
+                    "[图片证据] {urid} 图片超过 {limit} 字节上限，丢弃",
+                    urid=urid,
+                    limit=MAX_IMAGE_BYTES,
+                )
+                return None
+            chunks.append(chunk)
+        body = b"".join(chunks)
+        return body or None
 
     @staticmethod
     def _image_dest(urid_dir: Path, index: int, fname: str) -> Path:

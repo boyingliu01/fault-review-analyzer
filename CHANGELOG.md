@@ -6,6 +6,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **内部：圈复杂度清理（P5；Gate 3 改为真拦后，动到的文件必须先清零）**：
+  `src/analyzer/image_evidence.py` 的三个超标函数（`url_rejection_reason` 12、
+  `extract_image_urls` 14、`_download_one` 11）拆成"解析 / 校验 / 落盘"小函数，全部降到
+  CCN ≤ 5；行为不变（日志文案、跳过条件、`.part` 原子替换、`trust_env=True` 豁免均保留）。
+  判据：`tests/analyzer/test_image_evidence*.py`。
+
 ### Fixed
 
 - **Gate 3 复杂度门禁此前从未真正拦过提交（#94）**：`githooks/gate-3.sh` 从 lizard 的表格里
