@@ -16,11 +16,13 @@ description: 单个故障复盘分析。输入一个研发云故障单号，产�
 | 项 | 要求 |
 | --- | --- |
 | 安装 | 仓库内跑 `install\install.cmd`（一键：建 venv + 装 wheel + 写 PATH shim）；已有 Python 环境可 `pip install <wheel>`。**本仓库未发布到 PyPI**，没有 `pip install fault-review-analyzer` 这条渠道 |
-| 凭据 | 当前工作目录的 `.env`：`API_BASE_URL`、`DEVCLOUD_ACCESS_TOKEN`；走 LLM 再加 `LLM_API_KEY` + `LLM_BASE_URL` |
+| 凭据 | 当前工作目录的 `.env`：`API_BASE_URL`、`DEVCLOUD_ACCESS_TOKEN`；走 LLM 再加 `LLM_API_KEY` + `LLM_BASE_URL` + `LLM_MODEL`（必须是你网关上真实可对话的模型） |
+| 席位归属 | 默认 `REQUIRE_INTERNAL_MODEL=true`：所有模型席位（主模型/视觉/复审/远端嵌入）必须是本地部署渠道；外部渠道或无法核对归属会在自检与运行入口被拒绝 |
 | 规范库 | **随 wheel 分发**（#48 方案 A）：源码检出与 pip 安装都会自动探测到非空规范库，通常无需设置；仅换库时才用 `STANDARDS_DATA_DIR` 指向含 `*_standards.json` 的目录 |
 | Python | >= 3.10 |
 
-凭据缺哪一项，命令会在启动时逐项报出来（fail-closed，避免内部故障数据被静默送往公网）。
+凭据缺必需项时启动即拒绝（`API_BASE_URL` / `DEVCLOUD_ACCESS_TOKEN` 必填；`LLM_API_KEY`
+非空而 `LLM_BASE_URL` 为空也会拒绝）。
 
 ### 开始之前：先确认命令真的存在
 
@@ -32,9 +34,17 @@ description: 单个故障复盘分析。输入一个研发云故障单号，产�
 fault-review-check
 ```
 
-三项（`token` / `llm-connect` / `embedding`）全 `ok` 才往下走：
-`token` 或 `llm-connect` 失败 ⇒ 停止并如实报告，不要重试性地瞎跑；
-`embedding` 只是 `WARN` ⇒ 可以继续（规范匹配会退化为关键词+LLM 通道）。
+退出码 0 才往下走。逐行 `ok/FAIL/WARN/skip <项> …`，判定规则：
+
+- `FAIL`（必需项）：`config` / `token` / `llm-connect` / **`llm-model`** / **`llm-seats`** /
+  `standards` / `output`。**如实报告失败行里的模型名、用途与子因（凭据/路由/席位归属/连通），
+  不要重试性地瞎跑。**
+- `llm-model` 失败 = 模型可见但不可对话（404 或 `503 no_eligible_route`）——`/v1/models`
+  里有不等于能用，这也是本项存在的原因。
+- `llm-seats` 失败 = 席位配到了外部渠道，或无法核对归属；默认拒绝启动，
+  `REQUIRE_INTERNAL_MODEL=false` 才是显式放行（产物 `degradations` 会留痕）。
+- `WARN`：`embedding`（规范匹配退化为关键词+LLM）、`install` / `env-file`（安装形态与
+  `.env` 位置）——可以继续，但把 WARN 原文转述给用户。
 
 若命令不存在或自检有失败项，**安装/排障步骤见同目录的 `安装指南.md`**
 （那里区分了"工具误报"与"真的内网不可达"，2026-10-27 实测两种误报都已修复）。
