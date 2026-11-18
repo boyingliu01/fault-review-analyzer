@@ -549,6 +549,11 @@ _EXPECTED_LIBRARY_SEMANTICS = {
     "path_traversal": ("SEC-J00007", "标准化"),
     "sensitive_info_in_log": ("SEC-J00033", "敏感数据"),
     "hardcoded_secret": ("SEC-J00036", "硬编码"),
+    # function_in_index 故意留空 rule_id（索引设计不在规范库编号体系内），
+    # 因此不进本表；下面 test_every_non_empty_rule_id_is_covered 允许这一条。
+    "weak_encryption": ("SEC-J00034", "弱加密"),
+    "xml_injection": ("SEC-J00003", "拼接 XML"),
+    "exception_info_leak": ("SEC-J00010", "异常中泄露"),
 }
 
 
@@ -575,6 +580,15 @@ class TestRuleIdLibraryAlignment:
                 f"{key} → {rule_id} 语义不符：标题为 {titles[rule_id]!r}，不含 {fragment!r}"
             )
             assert rule_id in info["description"], f"{key} 的 description 未携带 rule_id"
+
+    def test_every_non_empty_rule_id_is_covered(self):
+        """新增带编号的内置模式必须同时登记语义片段，否则本组契约对它失明。"""
+        missing = [
+            key
+            for key, info in VIOLATION_PATTERNS.items()
+            if info.get("rule_id") and key not in _EXPECTED_LIBRARY_SEMANTICS
+        ]
+        assert not missing, f"这些模式带着 rule_id 却没进语义核对表: {missing}"
 
     def test_no_library_id_reused_for_other_semantics(self):
         titles = _library_titles()
