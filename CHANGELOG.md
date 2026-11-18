@@ -13,6 +13,12 @@
   `extract_image_urls` 14、`_download_one` 11）拆成"解析 / 校验 / 落盘"小函数，全部降到
   CCN ≤ 5；行为不变（日志文案、跳过条件、`.part` 原子替换、`trust_env=True` 豁免均保留）。
   判据：`tests/analyzer/test_image_evidence*.py`。
+- **内部：`src/publish/lock.py` 圈复杂度清零**：`acquire` 17 / `_inspect` 15 / `release` 10 /
+  `_self_delete` 8 拆成 `_establish` / `_persist` / `_payload_bytes` / `_write_locked` /
+  `_unlink_if_owned` 与模块级小函数（锁内容校验、静默 fstat/close/unlink），全部 CCN ≤ 5。
+  语义不变：`O_CREAT|O_EXCL` 单机互斥、`lock_id` 归属校验、`<unreadable>` 判 held、
+  失败自删只删自己那份、`release()` 返回值仍是"本进程是否已无残留"。
+  判据：`tests/publish/test_lock.py`（39 条，含短写/写异常/fstat 抖动三条自删路径）。
 
 ### Fixed
 
