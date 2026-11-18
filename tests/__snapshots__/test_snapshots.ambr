@@ -141,12 +141,26 @@
   <html lang="zh-CN">
   <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>故障复盘分析报告 - 12345</title>
   <style>
-  body { font-family: "Microsoft YaHei", Arial, sans-serif; line-height: 1.6; margin: 40px; color: #1a202c; }
+  /* `overflow-wrap: anywhere`：长路径 / 提交哈希 / SQL 标识符是单个不可断 token，
+     390 宽度下会把整页撑出横向滚动（实测 375 → 1256px），列表项与表格尤其如此。 */
+  body { font-family: "Microsoft YaHei", Arial, sans-serif; line-height: 1.6; overflow-wrap: anywhere; max-width: 1100px; margin: 0 auto; padding: clamp(16px, 4vw, 40px); color: #1a202c; }
   h1 { color: #2c3e50; }
   h2 { color: #34495e; border-bottom: 2px solid #eee; padding-bottom: 10px; }
   h3 { color: #4a5568; }
+  /* #82 可读性：正文限宽居中；长文本与代码保留原始换行；表格改为可横向滚动。 */
+  .prose { white-space: pre-wrap; word-break: break-word; }
+  .code { background: #f6f8fa; border: 1px solid #e1e4e8; border-radius: 4px; padding: 10px 12px; white-space: pre-wrap; word-break: break-word; max-height: 60vh; overflow: auto; font-size: 0.9em; }
+  .table-wrap { overflow-x: auto; }
+  .table-wrap table { border-collapse: collapse; }
+  .table-wrap th, .table-wrap td { border: 1px solid #e1e4e8; padding: 6px 10px; text-align: left; }
+  .toc { background: #f7fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 10px 16px; margin: 16px 0 24px; }
+  .toc ul { margin: 6px 0 0 0; padding-left: 20px; }
+  .toc a { color: #2b6cb0; text-decoration: none; }
+  .toc a:hover { text-decoration: underline; }
+  .match-note { background: #eef2f7; padding: 10px 15px; border-left: 4px solid #718096; margin: 8px 0; }
   .section { margin-bottom: 30px; }
   .label { display: inline-block; background: #e3f2fd; padding: 5px 10px; margin: 5px; border-radius: 4px; }
   .root-cause { background: #fff3e0; padding: 15px; border-left: 4px solid #ff9800; margin: 10px 0; }
@@ -175,35 +189,73 @@
   </head>
   <body><h1>故障复盘分析报告</h1>
   
+  <nav class="toc">
+  <p class="meta">章节导航</p>
+  <ul>
+  
+  <li><a href="#basic">基本信息</a></li>
+  
+  <li><a href="#segments">故障详情</a></li>
+  
+  <li><a href="#code-change">代码变更分析</a></li>
+  
+  <li><a href="#violations">规范违规检测</a></li>
+  
+  <li><a href="#standards">规范匹配</a></li>
+  
+  <li><a href="#labels">分类标签</a></li>
+  
+  <li><a href="#root-causes">根因分析</a></li>
+  
+  <li><a href="#conclusion-review">结论域复审</a></li>
+  
+  <li><a href="#delphi-audit">违规复审审计（Delphi）</a></li>
+  
+  <li><a href="#improvements">改进建议与行动项</a></li>
+  
+  </ul>
+  </nav>
+  
+  
   <div class="section">
-  <h2>基本信息</h2>
+  <h2 id="basic">基本信息</h2>
   <p><strong>任务ID:</strong> 12345</p>
   <p><strong>标题:</strong> 空指针异常导致订单服务崩溃 &lt;script&gt;</p>
-  <p><strong>概要:</strong> 生产环境订单提交链路不可用，持续 12 分钟</p>
+  
+  <p class="prose"><strong>概要:</strong> 生产环境订单提交链路不可用，持续 12 分钟</p>
+  
   </div>
   
   
   <div class="section">
-  <h2>故障详情</h2>
+  <h2 id="segments">故障详情</h2>
   
   <h3>需求</h3>
-  <p>需求未说明入参可空</p>
+  
+  <p class="prose">需求未说明入参可空</p>
+  
   
   <h3>开发</h3>
-  <p>修复空指针检查</p>
+  
+  <p class="prose">修复空指针检查</p>
+  
   
   <h3>测试</h3>
-  <p>补充边界测试用例</p>
+  
+  <p class="prose">补充边界测试用例</p>
+  
   
   <h3>introduce_task_diff</h3>
-  <p>+  String name = user.getName().trim();</p>
+  
+  <pre class="code">+  String name = user.getName().trim();</pre>
+  
   
   </div>
   
   
   
   <div class="section">
-  <h2>代码变更分析</h2>
+  <h2 id="code-change">代码变更分析</h2>
   
   <h3>变更概览</h3>
   <ul>
@@ -243,7 +295,7 @@
   
   
   <div class="section">
-  <h2>规范违规检测</h2>
+  <h2 id="violations">规范违规检测</h2>
   
   <div class="violation">
   <p><strong>[warning] 空 catch 块 (J000066)</strong>: 捕获异常后未做任何处理</p>
@@ -264,7 +316,7 @@
   
   
   <div class="section">
-  <h2>规范匹配</h2>
+  <h2 id="standards">规范匹配</h2>
   <p>故障分析结论与研发规范库的语义匹配结果：</p>
   
   
@@ -281,7 +333,7 @@
   
   
   <div class="section">
-  <h2>分类标签</h2>
+  <h2 id="labels">分类标签</h2>
   
   <span class="label"><strong>空异常捕获</strong> (代码质量) - 未正确处理空值</span>
   
@@ -292,7 +344,7 @@
   
   
   <div class="section">
-  <h2>根因分析</h2>
+  <h2 id="root-causes">根因分析</h2>
   
   <h3>代码缺陷</h3>
   
@@ -335,8 +387,9 @@
   
   
   <div class="section">
-  <h2>结论域复审</h2>
+  <h2 id="conclusion-review">结论域复审</h2>
   <p>多专家匿名共识裁决复盘结论（Delphi）：</p>
+  
   
   
   
@@ -348,10 +401,11 @@
   
   
   <div class="section">
-  <h2>违规复审审计（Delphi）</h2>
+  <h2 id="delphi-audit">违规复审审计（Delphi）</h2>
   <p class="meta">复审时间: 2026-09-01T10:00:00 ｜ 方法: delphi_unanimous ｜ 专家: expert-a, expert-b, expert-c ｜ 轮次上限: 2</p>
   
-  <div class="review"><p><strong>撤销 魔法数字 (J000999)</strong>: 出现未命名常量 — false_positive ｜ 该数字为协议规定的固定值</p></div>
+  
+  <div class="review"><p><strong>魔法数字 (J000999)</strong>: 出现未命名常量 — 撤销（误报） ｜ 该数字为协议规定的固定值</p></div>
   
   
   </div>
@@ -359,7 +413,7 @@
   
   
   <div class="section">
-  <h2>改进建议与行动项</h2>
+  <h2 id="improvements">改进建议与行动项</h2>
   
   <div class="improvement">
   <p><strong>1. [P0] 对订单入参统一加非空断言与契约测试</strong></p>
@@ -586,6 +640,48 @@
     }),
     'task_id': 12345,
     'title': '空指针异常导致订单服务崩溃 <script>',
+    'toc': list([
+      dict({
+        'id': 'basic',
+        'title': '基本信息',
+      }),
+      dict({
+        'id': 'segments',
+        'title': '故障详情',
+      }),
+      dict({
+        'id': 'code-change',
+        'title': '代码变更分析',
+      }),
+      dict({
+        'id': 'violations',
+        'title': '规范违规检测',
+      }),
+      dict({
+        'id': 'standards',
+        'title': '规范匹配',
+      }),
+      dict({
+        'id': 'labels',
+        'title': '分类标签',
+      }),
+      dict({
+        'id': 'root-causes',
+        'title': '根因分析',
+      }),
+      dict({
+        'id': 'conclusion-review',
+        'title': '结论域复审',
+      }),
+      dict({
+        'id': 'delphi-audit',
+        'title': '违规复审审计（Delphi）',
+      }),
+      dict({
+        'id': 'improvements',
+        'title': '改进建议与行动项',
+      }),
+    ]),
     'violations': list([
       dict({
         'delphi_reason': '共识确认',
@@ -769,6 +865,7 @@
   
   
   
+  
   - **[配置缺陷] 配置项缺失导致空指针** — 复审撤销 — diff 中无相关配置改动
   
   
@@ -779,7 +876,8 @@
   
   - 复审时间: 2026-09-01T10:00:00 ｜ 方法: delphi_unanimous ｜ 专家: expert-a, expert-b, expert-c ｜ 轮次上限: 2
   
-  - 撤销 **魔法数字 (J000999)**: 出现未命名常量 — false_positive ｜ 该数字为协议规定的固定值
+  
+  - **魔法数字 (J000999)**: 出现未命名常量 — 撤销（误报） ｜ 该数字为协议规定的固定值
   
   
   

@@ -160,7 +160,7 @@ DEFAULT_TEMPLATE = """# 故障复盘分析报告
 {% for segment in segments %}
 ### {{ segment.type }}
 
-{{ segment.content[:500] }}
+{{ segment.content }}
 
 {% endfor %}
 {% endif %}
@@ -255,7 +255,7 @@ DEFAULT_TEMPLATE = """# 故障复盘分析报告
   - 认定说明: {{ violation.justification }}
 {% endif %}
 {% if violation.delphi_verdict %}
-  - Delphi 复审: {{ '共识确认' if violation.delphi_verdict == 'violation' else ('专家分歧，待人工裁决' if violation.delphi_verdict == 'diverged' else '复审撤销') }}{% if violation.delphi_reason %} — {{ violation.delphi_reason | truncate(200) }}{% endif %}
+  - Delphi 复审: {{ '共识确认' if violation.delphi_verdict == 'violation' else ('专家分歧，待人工裁决' if violation.delphi_verdict == 'diverged' else ('复审撤销（证据不足）' if violation.delphi_verdict == 'insufficient_evidence' else '复审撤销')) }}{% if violation.delphi_reason %} — {{ violation.delphi_reason | truncate(200) }}{% endif %}
 {% endif %}
 {% endfor %}
 {% endif %}
@@ -301,7 +301,7 @@ DEFAULT_TEMPLATE = """# 故障复盘分析报告
 - {{ evidence }}
 {% endfor %}
 {% if cause.conclusion_verdict %}
-  - 结论域复审: {{ '复审确认' if cause.conclusion_verdict == 'confirmed' else ('专家分歧，待人工裁决' if cause.conclusion_verdict == 'diverged' else '复审撤销') }}{% if cause.conclusion_reason %} — {{ cause.conclusion_reason | truncate(200) }}{% endif %}
+  - 结论域复审: {{ '复审确认' if cause.conclusion_verdict == 'confirmed' else ('专家分歧，待人工裁决' if cause.conclusion_verdict == 'diverged' else ('复审撤销（证据不足）' if cause.conclusion_verdict == 'insufficient_evidence' else '复审撤销（与事实不符）')) }}{% if cause.conclusion_reason %} — {{ cause.conclusion_reason | truncate(200) }}{% endif %}
 {% endif %}
 
 {% endfor %}
@@ -320,7 +320,8 @@ DEFAULT_TEMPLATE = """# 故障复盘分析报告
 > ⚠️ 复审专家全部调用失败，结论未经真实复核（保守保留），**复审失败待人工甄别**。
 {% endif %}
 {% for item in conclusion_review.revoked or [] %}
-- **[{{ item.cause_type }}] {{ item.description | truncate(120) }}** — 复审撤销{% if item.conclusion_reason %} — {{ item.conclusion_reason | truncate(200) }}{% endif %}
+{% set conclusion_labels = {'refuted': '复审撤销（与事实不符）', 'insufficient_evidence': '复审撤销（证据不足）', 'confirmed': '复审确认', 'diverged': '专家分歧，待人工裁决'} %}
+- **[{{ item.cause_type }}] {{ item.description | truncate(120) }}** — {{ conclusion_labels.get(item.conclusion_verdict, '复审撤销') }}{% if item.conclusion_reason %} — {{ item.conclusion_reason | truncate(200) }}{% endif %}
 {% endfor %}
 {% if not conclusion_review.revoked %}
 - 无撤销项
@@ -332,7 +333,8 @@ DEFAULT_TEMPLATE = """# 故障复盘分析报告
 
 - 复审时间: {{ delphi_review.reviewed_at }} ｜ 方法: {{ delphi_review.method }} ｜ 专家: {{ delphi_review.reviewers | join(', ') }} ｜ 轮次上限: {{ delphi_review.max_rounds }}
 {% for item in delphi_review.revoked or [] %}
-- 撤销 **{{ item.rule_name or item.rule_id }}{{ ' (' + item.rule_id + ')' if item.rule_id and item.rule_name }}**: {{ item.message }} — {{ item.delphi_verdict }}{% if item.delphi_reason %} ｜ {{ item.delphi_reason | truncate(200) }}{% endif %}
+{% set verdict_labels = {'false_positive': '撤销（误报）', 'insufficient_evidence': '撤销（证据不足）', 'violation': '保留（共识确认）', 'diverged': '保留（专家分歧，待人工裁决）'} %}
+- **{{ item.rule_name or item.rule_id }}{{ ' (' + item.rule_id + ')' if item.rule_id and item.rule_name }}**: {{ item.message }} — {{ verdict_labels.get(item.delphi_verdict, item.delphi_verdict) }}{% if item.delphi_reason %} ｜ {{ item.delphi_reason | truncate(200) }}{% endif %}
 {% endfor %}
 {% if not delphi_review.revoked %}
 - 无撤销项
@@ -468,12 +470,26 @@ DEFAULT_HTML_TEMPLATE = """<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>故障复盘分析报告 - {{ task_id }}</title>
 <style>
-body { font-family: "Microsoft YaHei", Arial, sans-serif; line-height: 1.6; margin: 40px; color: #1a202c; }
+/* `overflow-wrap: anywhere`：长路径 / 提交哈希 / SQL 标识符是单个不可断 token，
+   390 宽度下会把整页撑出横向滚动（实测 375 → 1256px），列表项与表格尤其如此。 */
+body { font-family: "Microsoft YaHei", Arial, sans-serif; line-height: 1.6; overflow-wrap: anywhere; max-width: 1100px; margin: 0 auto; padding: clamp(16px, 4vw, 40px); color: #1a202c; }
 h1 { color: #2c3e50; }
 h2 { color: #34495e; border-bottom: 2px solid #eee; padding-bottom: 10px; }
 h3 { color: #4a5568; }
+/* #82 可读性：正文限宽居中；长文本与代码保留原始换行；表格改为可横向滚动。 */
+.prose { white-space: pre-wrap; word-break: break-word; }
+.code { background: #f6f8fa; border: 1px solid #e1e4e8; border-radius: 4px; padding: 10px 12px; white-space: pre-wrap; word-break: break-word; max-height: 60vh; overflow: auto; font-size: 0.9em; }
+.table-wrap { overflow-x: auto; }
+.table-wrap table { border-collapse: collapse; }
+.table-wrap th, .table-wrap td { border: 1px solid #e1e4e8; padding: 6px 10px; text-align: left; }
+.toc { background: #f7fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 10px 16px; margin: 16px 0 24px; }
+.toc ul { margin: 6px 0 0 0; padding-left: 20px; }
+.toc a { color: #2b6cb0; text-decoration: none; }
+.toc a:hover { text-decoration: underline; }
+.match-note { background: #eef2f7; padding: 10px 15px; border-left: 4px solid #718096; margin: 8px 0; }
 .section { margin-bottom: 30px; }
 .label { display: inline-block; background: #e3f2fd; padding: 5px 10px; margin: 5px; border-radius: 4px; }
 .root-cause { background: #fff3e0; padding: 15px; border-left: 4px solid #ff9800; margin: 10px 0; }
@@ -503,13 +519,24 @@ h3 { color: #4a5568; }
 <body>
 {%- macro stage_badge(stage) -%}
 {%- set st = stage_status.get(stage) if stage_status else none -%}
-{%- if st -%}<span class="badge badge-{{ st }}">{{ st }}</span>{%- endif -%}
+{%- set labels = {'success': '成功', 'no_material': '无素材', 'degraded': '降级', 'failed': '失败'} -%}
+{%- if st -%}<span class="badge badge-{{ st }}">{{ labels.get(st, st) }}</span>{%- endif -%}
 {%- endmacro -%}
 <h1>故障复盘分析报告</h1>
+{% if toc %}
+<nav class="toc">
+<p class="meta">章节导航</p>
+<ul>
+{% for item in toc %}
+<li><a href="#{{ item.id }}">{{ item.title }}</a></li>
+{% endfor %}
+</ul>
+</nav>
+{% endif %}
 {% if degradations %}
 <div class="section">
 <div class="gap">
-<h2>⚠️ 证据缺口（本次结论是在缺少这些证据的情况下得出的）</h2>
+<h2 id="evidence-gaps">⚠️ 证据缺口（本次结论是在缺少这些证据的情况下得出的）</h2>
 <p class="meta">下列条目是本次执行的<strong>事实陈述</strong>，不是对结论质量的评价：它们说明本次没有拿到哪类证据、因此哪些维度缺少依据。判断结论是否可用时请先看这里。</p>
 <ul>
 {% for note in degradations %}
@@ -520,25 +547,31 @@ h3 { color: #4a5568; }
 </div>
 {%- endif %}
 <div class="section">
-<h2>基本信息{{ stage_badge('fetch') }}</h2>
+<h2 id="basic">基本信息{{ stage_badge('fetch') }}</h2>
 <p><strong>任务ID:</strong> {{ task_id }}</p>
 <p><strong>标题:</strong> {{ title }}</p>
-<p><strong>概要:</strong> {{ summary }}</p>
+{% if summary %}
+<p class="prose"><strong>概要:</strong> {{ summary }}</p>
+{% endif %}
 </div>
 
 {% if segments %}
 <div class="section">
-<h2>故障详情{{ stage_badge('preprocess') }}</h2>
+<h2 id="segments">故障详情{{ stage_badge('preprocess') }}</h2>
 {% for segment in segments %}
 <h3>{{ segment.type }}</h3>
-<p>{{ segment.content[:500] }}</p>
+{% if segment.type in ('commit', 'log', 'stack_trace', 'introduce_task_diff', 'image_evidence') %}
+<pre class="code">{{ segment.content }}</pre>
+{% else %}
+<p class="prose">{{ segment.content }}</p>
+{% endif %}
 {% endfor %}
 </div>
 {% endif %}
 
 {% if code_change_analysis %}
 <div class="section">
-<h2>代码变更分析{{ stage_badge('code_change') }}</h2>
+<h2 id="code-change">代码变更分析{{ stage_badge('code_change') }}</h2>
 {% if code_change_analysis.summary %}
 <h3>变更概览</h3>
 <ul>
@@ -580,10 +613,11 @@ h3 { color: #4a5568; }
 
 {%- if sql_change_summary %}
 <div class="section">
-<h2>数据库脚本证据{{ stage_badge('sql_evidence') }}</h2>
+<h2 id="sql">数据库脚本证据{{ stage_badge('sql_evidence') }}</h2>
 <p class="meta">数据库模型变更脚本的确定性解析结果（不含脚本原文，脱敏口径见使用说明 §5.1）：</p>
 {% if sql_change_summary.category_counts %}
 <h3>语句类别</h3>
+<div class="table-wrap">
 <table>
 <thead><tr><th>类别</th><th>语句数</th></tr></thead>
 <tbody>
@@ -592,6 +626,7 @@ h3 { color: #4a5568; }
 {% endfor %}
 </tbody>
 </table>
+</div>
 {% endif %}
 <ul>
 {% if sql_change_summary.tables %}
@@ -605,6 +640,7 @@ h3 { color: #4a5568; }
 </ul>
 {% if sql_probe_chain %}
 <h3>取数回退链</h3>
+<div class="table-wrap">
 <table>
 <thead><tr><th>级别</th><th>单号</th><th>结果</th><th>说明</th></tr></thead>
 <tbody>
@@ -613,13 +649,14 @@ h3 { color: #4a5568; }
 {% endfor %}
 </tbody>
 </table>
+</div>
 {% endif %}
 </div>
 {% endif %}
 
 {% if violations %}
 <div class="section">
-<h2>规范违规检测{{ stage_badge('rules') }}</h2>
+<h2 id="violations">规范违规检测{{ stage_badge('rules') }}</h2>
 {% for violation in violations %}
 <div class="violation">
 <p><strong>[{{ violation.severity }}] {{ violation.rule_name }}{{ ' (' + violation.rule_id + ')' if violation.rule_id }}</strong>: {{ violation.message }}</p>
@@ -630,7 +667,7 @@ h3 { color: #4a5568; }
 <p class="meta">认定说明: {{ violation.justification }}</p>
 {% endif %}
 {% if violation.delphi_verdict %}
-<p class="meta">Delphi 复审: {{ '共识确认' if violation.delphi_verdict == 'violation' else ('专家分歧，待人工裁决' if violation.delphi_verdict == 'diverged' else '复审撤销') }}{% if violation.delphi_reason %} — {{ violation.delphi_reason | truncate(200) }}{% endif %}</p>
+<p class="meta">Delphi 复审: {{ '共识确认' if violation.delphi_verdict == 'violation' else ('专家分歧，待人工裁决' if violation.delphi_verdict == 'diverged' else ('复审撤销（证据不足）' if violation.delphi_verdict == 'insufficient_evidence' else '复审撤销')) }}{% if violation.delphi_reason %} — {{ violation.delphi_reason | truncate(200) }}{% endif %}</p>
 {% endif %}
 </div>
 {% endfor %}
@@ -639,10 +676,10 @@ h3 { color: #4a5568; }
 
 {% if standards_section_visible %}
 <div class="section">
-<h2>规范匹配{{ stage_badge('standards_match') }}</h2>
+<h2 id="standards">规范匹配{{ stage_badge('standards_match') }}</h2>
 <p>故障分析结论与研发规范库的语义匹配结果：</p>
 {% if standards_match_note %}
-<p class="violation">{{ standards_match_note }}</p>
+<p class="match-note">{{ standards_match_note }}</p>
 {% endif %}
 {% for match in standard_matches %}
 <div class="match">
@@ -660,7 +697,7 @@ h3 { color: #4a5568; }
 
 {% if labels %}
 <div class="section">
-<h2>分类标签{{ stage_badge('analysis') }}</h2>
+<h2 id="labels">分类标签{{ stage_badge('analysis') }}</h2>
 {% for label in labels %}
 <span class="label"><strong>{{ label.name }}</strong> ({{ label.category }}){% if label.description %} - {{ label.description }}{% endif %}</span>
 {% endfor %}
@@ -669,7 +706,7 @@ h3 { color: #4a5568; }
 
 {% if root_causes %}
 <div class="section">
-<h2>根因分析{{ stage_badge('analysis') }}</h2>
+<h2 id="root-causes">根因分析{{ stage_badge('analysis') }}</h2>
 {% for group in root_cause_groups %}
 <h3>{{ group.cause_type }}</h3>
 {% for cause in group.causes %}
@@ -684,7 +721,7 @@ h3 { color: #4a5568; }
 </ul>
 {% endif %}
 {% if cause.conclusion_verdict %}
-<p class="meta">结论域复审: {{ '复审确认' if cause.conclusion_verdict == 'confirmed' else ('专家分歧，待人工裁决' if cause.conclusion_verdict == 'diverged' else '复审撤销') }}{% if cause.conclusion_reason %} — {{ cause.conclusion_reason | truncate(200) }}{% endif %}</p>
+<p class="meta">结论域复审: {{ '复审确认' if cause.conclusion_verdict == 'confirmed' else ('专家分歧，待人工裁决' if cause.conclusion_verdict == 'diverged' else ('复审撤销（证据不足）' if cause.conclusion_verdict == 'insufficient_evidence' else '复审撤销（与事实不符）')) }}{% if cause.conclusion_reason %} — {{ cause.conclusion_reason | truncate(200) }}{% endif %}</p>
 {% endif %}
 </div>
 {% endfor %}
@@ -694,7 +731,7 @@ h3 { color: #4a5568; }
 
 {% if conclusion_review %}
 <div class="section">
-<h2>结论域复审{{ stage_badge('delphi_review') }}</h2>
+<h2 id="conclusion-review">结论域复审{{ stage_badge('delphi_review') }}</h2>
 <p>多专家匿名共识裁决复盘结论（Delphi）：</p>
 {% if conclusion_review.conclusion_status == 'pending_rebuild' %}
 <p class="violation">⚠️ 本单复盘结论已全部被复审撤销，标记<strong>待人工重建</strong>（不自动重算）。</p>
@@ -702,8 +739,9 @@ h3 { color: #4a5568; }
 {% if conclusion_review.reviewer_error %}
 <p class="violation">⚠️ 复审专家全部调用失败，结论未经真实复核（保守保留），<strong>复审失败待人工甄别</strong>。</p>
 {% endif %}
+{% set conclusion_labels = {'refuted': '复审撤销（与事实不符）', 'insufficient_evidence': '复审撤销（证据不足）', 'confirmed': '复审确认', 'diverged': '专家分歧，待人工裁决'} %}
 {% for item in conclusion_review.revoked or [] %}
-<div class="review"><p><strong>[{{ item.cause_type }}]</strong> {{ item.description | truncate(120) }} — 复审撤销{% if item.conclusion_reason %} — {{ item.conclusion_reason | truncate(200) }}{% endif %}</p></div>
+<div class="review"><p><strong>[{{ item.cause_type }}]</strong> {{ item.description | truncate(120) }} — {{ conclusion_labels.get(item.conclusion_verdict, '复审撤销') }}{% if item.conclusion_reason %} — {{ item.conclusion_reason | truncate(200) }}{% endif %}</p></div>
 {% endfor %}
 {% if not conclusion_review.revoked %}
 <p class="meta">无撤销项</p>
@@ -713,10 +751,11 @@ h3 { color: #4a5568; }
 
 {% if delphi_review %}
 <div class="section">
-<h2>违规复审审计（Delphi）{{ stage_badge('delphi_review') }}</h2>
+<h2 id="delphi-audit">违规复审审计（Delphi）{{ stage_badge('delphi_review') }}</h2>
 <p class="meta">复审时间: {{ delphi_review.reviewed_at }} ｜ 方法: {{ delphi_review.method }} ｜ 专家: {{ delphi_review.reviewers | join(', ') }} ｜ 轮次上限: {{ delphi_review.max_rounds }}</p>
+{% set verdict_labels = {'false_positive': '撤销（误报）', 'insufficient_evidence': '撤销（证据不足）', 'violation': '保留（共识确认）', 'diverged': '保留（专家分歧，待人工裁决）'} %}
 {% for item in delphi_review.revoked or [] %}
-<div class="review"><p><strong>撤销 {{ item.rule_name or item.rule_id }}{{ ' (' + item.rule_id + ')' if item.rule_id and item.rule_name }}</strong>: {{ item.message }} — {{ item.delphi_verdict }}{% if item.delphi_reason %} ｜ {{ item.delphi_reason | truncate(200) }}{% endif %}</p></div>
+<div class="review"><p><strong>{{ item.rule_name or item.rule_id }}{{ ' (' + item.rule_id + ')' if item.rule_id and item.rule_name }}</strong>: {{ item.message }} — {{ verdict_labels.get(item.delphi_verdict, item.delphi_verdict) }}{% if item.delphi_reason %} ｜ {{ item.delphi_reason | truncate(200) }}{% endif %}</p></div>
 {% endfor %}
 {% if not delphi_review.revoked %}
 <p class="meta">无撤销项</p>
@@ -726,7 +765,7 @@ h3 { color: #4a5568; }
 
 {% if improvements %}
 <div class="section">
-<h2>改进建议与行动项{{ stage_badge('analysis') }}</h2>
+<h2 id="improvements">改进建议与行动项{{ stage_badge('analysis') }}</h2>
 {% for imp in improvements %}
 <div class="improvement">
 <p><strong>{{ loop.index }}. [{{ imp.priority }}] {{ imp.measure }}</strong></p>
@@ -745,7 +784,7 @@ h3 { color: #4a5568; }
 </div>
 {% elif suggestions %}
 <div class="section">
-<h2>改进建议</h2>
+<h2 id="suggestions">改进建议</h2>
 {% for suggestion in suggestions %}
 <div class="improvement">{{ loop.index }}. {{ suggestion }}</div>
 {% endfor %}
@@ -853,6 +892,55 @@ def _or_empty(value: list[Any] | None) -> list[Any]:
     return [] if value is None else value
 
 
+def build_toc(
+    *,
+    degradations: list[Any],
+    segments: list[Any],
+    code_change_analysis: dict[str, Any] | None,
+    sql_change_summary: dict[str, Any] | None,
+    violations: list[Any],
+    standards_section_visible: bool,
+    labels: list[Any],
+    root_causes: list[Any],
+    conclusion_review: dict[str, Any] | None,
+    delphi_review: dict[str, Any] | None,
+    improvements: list[Any],
+    suggestions: list[Any],
+) -> list[dict[str, str]]:
+    """首屏章节导航（#82）：只列**本节确实会渲染**的锚点。
+
+    条件必须与模板里的 `{% if %}` 同源，否则目录会出现点了没反应的死链
+    （判据 `tests/report/test_single_html_readability.py::TestTableOfContents` 双向核对）。
+    """
+    entries: list[tuple[str, str]] = []
+    if degradations:
+        entries.append(("evidence-gaps", "证据缺口"))
+    entries.append(("basic", "基本信息"))
+    if segments:
+        entries.append(("segments", "故障详情"))
+    if code_change_analysis:
+        entries.append(("code-change", "代码变更分析"))
+    if sql_change_summary:
+        entries.append(("sql", "数据库脚本证据"))
+    if violations:
+        entries.append(("violations", "规范违规检测"))
+    if standards_section_visible:
+        entries.append(("standards", "规范匹配"))
+    if labels:
+        entries.append(("labels", "分类标签"))
+    if root_causes:
+        entries.append(("root-causes", "根因分析"))
+    if conclusion_review:
+        entries.append(("conclusion-review", "结论域复审"))
+    if delphi_review:
+        entries.append(("delphi-audit", "违规复审审计（Delphi）"))
+    if improvements:
+        entries.append(("improvements", "改进建议与行动项"))
+    elif suggestions:
+        entries.append(("suggestions", "改进建议"))
+    return [{"id": anchor, "title": title} for anchor, title in entries]
+
+
 def build_single_report_payload(
     task_data: dict[str, Any],
     segments: list[dict[str, Any]] | None = None,
@@ -906,11 +994,27 @@ def build_single_report_payload(
     normalized_causes = [
         {**rc, "evidence": normalize_evidence(rc.get("evidence"))} for rc in _or_empty(root_causes)
     ]
+    normalized_degradations = normalize_degradations(degradations)
+    standards_section_visible = bool(standard_matches) or standards_match_mode is not None
     # 证据形状归一（#14）：`RootCause.evidence` 注解是 list[str]，但 LLM 常输出一整段
     # 字符串，而 dataclass 不做运行时校验 —— 字符串一路传到模板的
     # `{% for ev in cause.evidence %}` 就**逐字符**成条（旧的快照基线正是把这个渲染
     # 当成了正确结果）。归一放在载荷这一层：四种格式都从这里出，历史缓存里的脏形状也
     # 一并覆盖，不必在 markdown/HTML 两份模板各写一遍 string 判断。不改调用方对象。
+    toc = build_toc(
+        degradations=normalized_degradations,
+        segments=_or_empty(segments),
+        code_change_analysis=code_change_analysis,
+        sql_change_summary=sql_change_summary,
+        violations=_or_empty(violations),
+        standards_section_visible=standards_section_visible,
+        labels=_or_empty(labels),
+        root_causes=normalized_causes,
+        conclusion_review=conclusion_review,
+        delphi_review=delphi_review,
+        improvements=_or_empty(improvements),
+        suggestions=_or_empty(suggestions),
+    )
     return {
         "task_data": task_data,
         "task_id": task_data.get("task_id", 0),
@@ -931,13 +1035,15 @@ def build_single_report_payload(
         # #64：模式与说明成对出现。判据是 `标准条款非空 或 跑过匹配`——只看空列表不行
         # （空列表恰是四种成因共有的外观），只看模式也不行（老缓存/旧调用点只给条款不给模式）。
         "standards_match_mode": standards_match_mode,
-        "standards_section_visible": bool(standard_matches) or standards_match_mode is not None,
+        "standards_section_visible": standards_section_visible,
         "standards_match_note": build_match_note(
             standards_match_mode, has_matches=bool(standard_matches)
         ),
         "conclusion_review": conclusion_review,
         "delphi_review": delphi_review,
-        "degradations": normalize_degradations(degradations),
+        "degradations": normalized_degradations,
+        # #82：章节导航与模板里的 `<h2 id=…>` 同源，见 build_toc。
+        "toc": toc,
         "stage_status": {} if stage_status is None else stage_status,
         "sql_change_summary": sql_change_summary,
         "sql_probe_chain": _or_empty(sql_probe_chain),

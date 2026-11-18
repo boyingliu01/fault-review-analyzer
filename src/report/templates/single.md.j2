@@ -20,7 +20,7 @@
 {% for segment in segments %}
 ### {{ segment.type }}
 
-{{ segment.content[:500] }}
+{{ segment.content }}
 
 {% endfor %}
 {% endif %}
@@ -115,7 +115,7 @@
   - 认定说明: {{ violation.justification }}
 {% endif %}
 {% if violation.delphi_verdict %}
-  - Delphi 复审: {{ '共识确认' if violation.delphi_verdict == 'violation' else ('专家分歧，待人工裁决' if violation.delphi_verdict == 'diverged' else '复审撤销') }}{% if violation.delphi_reason %} — {{ violation.delphi_reason | truncate(200) }}{% endif %}
+  - Delphi 复审: {{ '共识确认' if violation.delphi_verdict == 'violation' else ('专家分歧，待人工裁决' if violation.delphi_verdict == 'diverged' else ('复审撤销（证据不足）' if violation.delphi_verdict == 'insufficient_evidence' else '复审撤销')) }}{% if violation.delphi_reason %} — {{ violation.delphi_reason | truncate(200) }}{% endif %}
 {% endif %}
 {% endfor %}
 {% endif %}
@@ -161,7 +161,7 @@
 - {{ evidence }}
 {% endfor %}
 {% if cause.conclusion_verdict %}
-  - 结论域复审: {{ '复审确认' if cause.conclusion_verdict == 'confirmed' else ('专家分歧，待人工裁决' if cause.conclusion_verdict == 'diverged' else '复审撤销') }}{% if cause.conclusion_reason %} — {{ cause.conclusion_reason | truncate(200) }}{% endif %}
+  - 结论域复审: {{ '复审确认' if cause.conclusion_verdict == 'confirmed' else ('专家分歧，待人工裁决' if cause.conclusion_verdict == 'diverged' else ('复审撤销（证据不足）' if cause.conclusion_verdict == 'insufficient_evidence' else '复审撤销（与事实不符）')) }}{% if cause.conclusion_reason %} — {{ cause.conclusion_reason | truncate(200) }}{% endif %}
 {% endif %}
 
 {% endfor %}
@@ -180,7 +180,8 @@
 > ⚠️ 复审专家全部调用失败，结论未经真实复核（保守保留），**复审失败待人工甄别**。
 {% endif %}
 {% for item in conclusion_review.revoked or [] %}
-- **[{{ item.cause_type }}] {{ item.description | truncate(120) }}** — 复审撤销{% if item.conclusion_reason %} — {{ item.conclusion_reason | truncate(200) }}{% endif %}
+{% set conclusion_labels = {'refuted': '复审撤销（与事实不符）', 'insufficient_evidence': '复审撤销（证据不足）', 'confirmed': '复审确认', 'diverged': '专家分歧，待人工裁决'} %}
+- **[{{ item.cause_type }}] {{ item.description | truncate(120) }}** — {{ conclusion_labels.get(item.conclusion_verdict, '复审撤销') }}{% if item.conclusion_reason %} — {{ item.conclusion_reason | truncate(200) }}{% endif %}
 {% endfor %}
 {% if not conclusion_review.revoked %}
 - 无撤销项
@@ -192,7 +193,8 @@
 
 - 复审时间: {{ delphi_review.reviewed_at }} ｜ 方法: {{ delphi_review.method }} ｜ 专家: {{ delphi_review.reviewers | join(', ') }} ｜ 轮次上限: {{ delphi_review.max_rounds }}
 {% for item in delphi_review.revoked or [] %}
-- 撤销 **{{ item.rule_name or item.rule_id }}{{ ' (' + item.rule_id + ')' if item.rule_id and item.rule_name }}**: {{ item.message }} — {{ item.delphi_verdict }}{% if item.delphi_reason %} ｜ {{ item.delphi_reason | truncate(200) }}{% endif %}
+{% set verdict_labels = {'false_positive': '撤销（误报）', 'insufficient_evidence': '撤销（证据不足）', 'violation': '保留（共识确认）', 'diverged': '保留（专家分歧，待人工裁决）'} %}
+- **{{ item.rule_name or item.rule_id }}{{ ' (' + item.rule_id + ')' if item.rule_id and item.rule_name }}**: {{ item.message }} — {{ verdict_labels.get(item.delphi_verdict, item.delphi_verdict) }}{% if item.delphi_reason %} ｜ {{ item.delphi_reason | truncate(200) }}{% endif %}
 {% endfor %}
 {% if not delphi_review.revoked %}
 - 无撤销项

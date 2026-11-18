@@ -67,6 +67,8 @@ SINGLE_PAYLOAD_KEYS = {
     # #51：数据库脚本证据（解析事实 + 回退留痕；脱敏边界见 R-6）——四种格式同源。
     "sql_change_summary",
     "sql_probe_chain",
+    # #82：章节导航（只列本节确实会渲染的锚点）——四种格式同源。
+    "toc",
     "metadata",
 }
 
@@ -297,10 +299,10 @@ class TestSingleHtmlAndMarkdownSurface:
             stage_status={"fetch": "success", "code_change": "degraded", "rules": "failed"},
             **FULL_KWARGS,  # type: ignore[arg-type]
         )
-        assert "badge badge-success" in html and ">success</span>" in html
-        assert "badge badge-degraded" in html and ">degraded</span>" in html
-        assert "badge badge-failed" in html and ">failed</span>" in html
-        assert ">no_material</span>" not in html, "未出现的取值不得渲染（CSS 类定义不算）"
+        assert "badge badge-success" in html and ">成功</span>" in html
+        assert "badge badge-degraded" in html and ">降级</span>" in html
+        assert "badge badge-failed" in html and ">失败</span>" in html
+        assert ">无素材</span>" not in html, "未出现的取值不得渲染（CSS 类定义不算）"
 
         bare = ReportGenerator().generate_single(_task_data(), format=ReportFormat.HTML)
         assert '<span class="badge' not in bare, "stage_status 为空（老缓存）时不得渲染任何徽标"
@@ -377,7 +379,7 @@ class TestSqlEvidenceSection:
             stage_status={"sql_evidence": "degraded"},
             **self.SQL_EVIDENCE_KWARGS,  # type: ignore[arg-type]
         )
-        assert "badge badge-degraded" in html and ">degraded</span>" in html
+        assert "badge badge-degraded" in html and ">降级</span>" in html
 
         bare = ReportGenerator().generate_single(_task_data(), format=ReportFormat.HTML)
         assert "数据库脚本证据" not in bare, "summary 为 None（老缓存）时整节不出现"

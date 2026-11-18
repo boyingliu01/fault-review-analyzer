@@ -8,6 +8,17 @@
 
 ### Fixed
 
+- **单故障 HTML 的报告可读性（#82）**：390/768/1440/1920 四档宽度实测均无页面级
+  横向滚动（`max-width: 1100px` + `margin: 0 auto` + `padding: clamp(16px, 4vw, 40px)`，
+  补 viewport meta，SQL 表格套 `.table-wrap` 内部横滚；`segment.content` 不再
+  `[:500]` 静默截断（markdown 同族一并修），commit/log/stack_trace/
+  introduce_task_diff/image_evidence 改用 `<pre class="code">` 保留换行；顶部加
+  章节锚点目录（`toc` 载荷由 `build_toc` 与模板 `{% if %}` 同源生成，杜绝死链）；
+  阶段徽标改中文（成功/无素材/降级/失败）；空概要不再输出"概要:"；无命中提示从
+  `.violation` 改中性 `.match-note`；Delphi / 结论域审计按 verdict 区分
+  "撤销（误报）/ 撤销（证据不足）/ 保留"（markdown 同步）。
+  判据：`tests/report/test_single_html_readability.py`、
+  `tests/report/test_output_surface.py::TestSinglePayloadIsSingleSource`。
 - **交付包带上合成冒烟样本 `sample_data/cache.db`（#78）**：`*.db` 是防真实缓存库
   泄漏的防御性模式，却把已入库的合成 fixture（假单号 900001+）一并挡在交付树外 ⇒
   发布分支 fresh checkout 跑 `tests/test_review_entry.py` 固定 2 条红。现加入
