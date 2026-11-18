@@ -17,6 +17,7 @@ REQ-5 的两条验收（whalecloud 预设端点随包生效、LLM_BASE_URL 显�
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -133,6 +134,19 @@ def check_env(monkeypatch: pytest.MonkeyPatch) -> Any:
             return None
 
         monkeypatch.setattr(review_check, "_probe_token", _token_ok)
+        # 静态项（#81）：默认给出"干净安装 + 非空规范库 + 可写产物目录"的确定性读数，
+        # 否则 exit code 会随开发机的 editable 安装/规范库位置漂移。
+        monkeypatch.setattr(review_check, "_distribution_info", lambda: ("0.12.1", False))
+        monkeypatch.setattr(review_check, "_missing_entrypoints", list)
+        monkeypatch.setattr(review_check, "_load_env_file", lambda: None)
+        monkeypatch.setattr(
+            review_check,
+            "StandardsManager",
+            lambda: SimpleNamespace(
+                rule_count=183, data_dir=Path("/repo/data/standards/production")
+            ),
+        )
+        monkeypatch.setattr(review_check, "_probe_output_writable", lambda _target: None)
 
     installed["install"] = _install
     return installed
@@ -521,3 +535,91 @@ class TestWhalecloudPreset:
         data: dict[str, Any] = yaml.safe_load(DEFAULT_PROFILE_PATH.read_text(encoding="utf-8"))
         assert "api" not in data or not data["api"].get("api_key")
         assert not (data.get("llm") or {}).get("api_key")
+
+
+class TestStaticChecks:
+    """#81：安装形态 / `.env` 解析 / 规范库 / 产物目录这四项静态判据。
+
+    全部离线：`_distribution_info` / `_missing_entrypoints` / `_load_env_file` /
+    `StandardsManager` / `_probe_output_writable` 均由 `check_env` 打桩。真实探针
+    （`_probe_output_writable`）另有一条直接测。
+    """
+
+    def test_install_reports_wheel_and_entrypoints(self, check_env: Any) -> None:
+        check_env["install"](_fake_cfg())
+        result = runner.invoke(app, [])
+        out = _output(result)
+        assert result.exit_code == EXIT_OK, out
+        assert "ok install 0.12.1（wheel 安装）" in out
+        assert "ok install 入口点齐全" in out
+
+    def test_editable_install_is_warn_not_fail(
+        self, check_env: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        check_env["install"](_fake_cfg())
+        monkeypatch.setattr(review_check, "_distribution_info", lambda: ("0.12.1", True))
+        result = runner.invoke(app, [])
+        out = _output(result)
+        assert result.exit_code == EXIT_OK, out
+        assert "WARN install 0.12.1（editable" in out
+
+    def test_missing_entrypoint_prints_scripts_dir(
+        self, check_env: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        check_env["install"](_fake_cfg())
+        monkeypatch.setattr(review_check, "_missing_entrypoints", lambda: ["fault-review"])
+        result = runner.invoke(app, [])
+        out = _output(result)
+        assert result.exit_code == EXIT_OK, out
+        assert "WARN install 入口点不在 PATH：fault-review" in out
+        assert "脚本目录应为" in out
+
+    def test_env_file_reports_resolved_path(
+        self, check_env: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        check_env["install"](_fake_cfg())
+        monkeypatch.setattr(review_check._RealConfigManager, "LOAD_ENV_FILE", True)
+        monkeypatch.setattr(review_check, "_load_env_file", lambda: Path("/repo/.env"))
+        result = runner.invoke(app, [])
+        out = _output(result)
+        assert result.exit_code == EXIT_OK, out
+        assert "ok env-file 已加载" in out and ".env" in out
+
+    def test_env_file_absent_is_warn(self, check_env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        check_env["install"](_fake_cfg())
+        monkeypatch.setattr(review_check._RealConfigManager, "LOAD_ENV_FILE", True)
+        monkeypatch.setattr(review_check, "_load_env_file", lambda: None)
+        result = runner.invoke(app, [])
+        out = _output(result)
+        assert result.exit_code == EXIT_OK, out
+        assert "WARN env-file 未找到 .env" in out
+
+    def test_standards_empty_fails(self, check_env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        check_env["install"](_fake_cfg())
+        monkeypatch.setattr(
+            review_check,
+            "StandardsManager",
+            lambda: SimpleNamespace(rule_count=0, data_dir=Path("/empty")),
+        )
+        result = runner.invoke(app, [])
+        out = _output(result)
+        assert result.exit_code == EXIT_REQUIRED_FAILED, out
+        assert "FAIL standards 规范库为空" in out
+
+    def test_output_unwritable_fails(self, check_env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        check_env["install"](_fake_cfg())
+
+        def _denied(_target: Path) -> None:
+            raise PermissionError("denied")
+
+        monkeypatch.setattr(review_check, "_probe_output_writable", _denied)
+        result = runner.invoke(app, [])
+        out = _output(result)
+        assert result.exit_code == EXIT_REQUIRED_FAILED, out
+        assert "FAIL output 产物目录不可写" in out
+
+    def test_output_probe_really_writes_and_cleans_up(self, tmp_path: Path) -> None:
+        target = tmp_path / "nested" / "review"
+        review_check._probe_output_writable(target)
+        assert target.is_dir()
+        assert list(target.iterdir()) == [], "探针文件必须删除"

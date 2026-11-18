@@ -19,7 +19,15 @@ review_entry，review_entry 也不 import 本模块。
    与视觉/嵌入）都是本地部署。目录不可达/归属未声明**不算通过**；默认 FAIL，
    `REQUIRE_INTERNAL_MODEL=false` 时降为 WARN（放行责任由使用方承担）；
 6. `embedding`：已配 EMBEDDING_API_KEY 才探测，**失败仅 WARN 不阻断**（R1 评审意见：
-   嵌入缺失本就有"退化关键词+LLM"的既定降级路径）。
+   嵌入缺失本就有"退化关键词+LLM"的既定降级路径）；
+7. `install`（#81）：版本 / 安装形态（editable 只 WARN）/ 三个 console script 入口点
+   是否在 PATH（缺失只 WARN，因为本进程本身就是其中一个入口，说明"能用但 PATH 没配全"）；
+8. `env-file`（#81）：`.env` 实际解析到哪个文件（仓库根优先、当前目录次之，与
+   `ConfigManager` 同一函数）；未找到只 WARN——凭据也可以只来自进程环境；
+9. `standards`（#81）：规范库条数（必需）。库为空时 `fault-review` 会拒绝出结论，
+   自检不该在这之前报 ok；
+10. `output`（#81）：产物目录 `./output/review` 可写（必需）。写一个探针文件随即删除，
+    判据是真实写入而不是 `os.access()`（Windows 上后者不可靠）。
 
 退出码（复用既有语义）：全部必需项通过 = 0；任一必需项失败 = 2（同 review 的
 "前置失败"）。输出为机器可读行
@@ -30,6 +38,10 @@ review_entry，review_entry 也不 import 本模块。
 from __future__ import annotations
 
 import asyncio
+import json
+import shutil
+import sys
+from importlib import metadata
 from pathlib import (
     Path,  # noqa: TC003  Typer 运行时解析注解，Path 不能进 TYPE_CHECKING（实测 CliRunner 注册即 NameError）
 )
@@ -51,6 +63,9 @@ from src.api.client import APIClient
 from src.api.exceptions import APIConnectionError, AuthenticationError, ServerError
 from src.cli.review_entry import DEFAULT_PROFILE_PATH
 from src.config import ConfigManager, ConfigValidationError
+from src.config.manager import ConfigManager as _RealConfigManager
+from src.config.manager import _load_env_file
+from src.knowledge.manager import StandardsManager
 from src.utils.console import configure_utf8_stdio
 
 # 同 review_entry：单命令 app 没有可挂的 callback，导入即切换标准流编码。
@@ -70,6 +85,15 @@ EXIT_REQUIRED_FAILED = 2
 
 #: 网关把 API key 拒掉的状态码（凭据类，不是连通类）。
 _LLM_REJECTED_STATUSES = frozenset({401, 403})
+
+#: 分发包里声明的 console script 入口点（#81）：缺哪个说明安装形态没完全生效。
+ENTRYPOINTS: tuple[str, ...] = ("fault-analyzer", "fault-review", "fault-review-check")
+
+#: 产物目录缺省值，与 `fault-review --output-dir` 的默认值一致（#81 可写性判据）。
+DEFAULT_OUTPUT_DIR = Path("./output/review")
+
+#: 分发包名（`importlib.metadata` 按 distribution 名查，不是 import 名）。
+DISTRIBUTION_NAME = "fault-review-analyzer"
 
 _TROUBLESHOOT_HINT = (
     "排查指引：确认公司内网可达（VPN/内网 DNS）；"
@@ -326,13 +350,118 @@ def _check_configured_items(cfg: Any) -> tuple[list[str], bool]:
     )
 
 
+def _distribution_info() -> tuple[str, bool] | None:
+    """分发包的 `(版本, 是否 editable)`；查不到返回 None（源码目录直接运行）。"""
+    try:
+        dist = metadata.distribution(DISTRIBUTION_NAME)
+    except metadata.PackageNotFoundError:
+        return None
+    editable = False
+    direct_url = dist.read_text("direct_url.json")
+    if direct_url:
+        try:
+            payload = json.loads(direct_url)
+        except json.JSONDecodeError:
+            payload = {}
+        editable = bool(payload.get("dir_info", {}).get("editable"))
+    return dist.version, editable
+
+
+def _missing_entrypoints() -> list[str]:
+    """PATH 上找不到的 console script 入口点。"""
+    return [name for name in ENTRYPOINTS if shutil.which(name) is None]
+
+
+def _check_install() -> list[str]:
+    """install 检测项（#81）：版本 / 安装形态 / 入口点。**不阻断**。
+
+    三项都是 WARN 级：editable 是开发常态，入口点缺失也常因为本进程就是从源码
+    `python -m` 起来的（能跑到这里本身就说明包可导入）。但它们解释了"装好了却
+    在别的终端里 command not found"这类现场，所以必须可见。
+    """
+    info = _distribution_info()
+    if info is None:
+        lines = [f"WARN install 未找到 {DISTRIBUTION_NAME} 的分发包元数据（源码目录直接运行？）"]
+    else:
+        version, editable = info
+        if editable:
+            lines = [
+                f"WARN install {version}（editable 开发安装：分发给他人的环境应为 wheel，"
+                "否则对方拿到的是你这个工作目录）"
+            ]
+        else:
+            lines = [f"ok install {version}（wheel 安装）"]
+
+    missing = _missing_entrypoints()
+    if missing:
+        scripts_dir = Path(sys.executable).parent
+        lines.append(
+            f"WARN install 入口点不在 PATH：{'、'.join(missing)}"
+            f"（脚本目录应为 {scripts_dir}，或把该目录加入 PATH）"
+        )
+    else:
+        lines.append(f"ok install 入口点齐全（{'、'.join(ENTRYPOINTS)}）")
+    return lines
+
+
+def _check_env_file() -> list[str]:
+    """env-file 检测项（#81）：`.env` 实际解析到哪个文件。**不阻断**。"""
+    if not _RealConfigManager.LOAD_ENV_FILE:
+        return ["skip env-file 本进程禁用了 .env 加载（LOAD_ENV_FILE=False）"]
+    env_file = _load_env_file()
+    if env_file is None:
+        return [
+            "WARN env-file 未找到 .env（仓库根与当前目录均无，或未安装 python-dotenv）"
+            "——凭据只能来自进程环境"
+        ]
+    return [f"ok env-file 已加载 {env_file}"]
+
+
+def _check_standards() -> tuple[list[str], bool]:
+    """standards 检测项（#81）：规范库非空（必需，空库时 `fault-review` 会拒绝出结论）。"""
+    manager = StandardsManager()
+    if manager.rule_count == 0:
+        return [f"FAIL standards 规范库为空（{manager.data_dir}）：违规检测没有可比规范"], True
+    return [f"ok standards 规范库 {manager.rule_count} 条（{manager.data_dir}）"], False
+
+
+def _probe_output_writable(target: Path) -> None:
+    """真实写一个探针文件来判可写（`os.access` 在 Windows 上不可靠）。"""
+    target.mkdir(parents=True, exist_ok=True)
+    probe = target / ".fault-review-check-write-probe"
+    try:
+        probe.write_text("ok", encoding="utf-8")
+    finally:
+        probe.unlink(missing_ok=True)
+
+
+def _check_output() -> tuple[list[str], bool]:
+    """output 检测项（#81）：产物目录可写（必需，写不进去等于跑不出一单）。"""
+    target = DEFAULT_OUTPUT_DIR
+    try:
+        _probe_output_writable(target)
+    except OSError as error:
+        return [f"FAIL output 产物目录不可写（{target.resolve()}：{type(error).__name__}）"], True
+    return [f"ok output 产物目录可写（{target.resolve()}）"], False
+
+
+def _check_static_items() -> tuple[list[str], bool]:
+    """不依赖网络的静态项：install / env-file / standards / output（#81）。"""
+    standards_lines, standards_failed = _check_standards()
+    output_lines, output_failed = _check_output()
+    return (
+        [*_check_install(), *_check_env_file(), *standards_lines, *output_lines],
+        standards_failed or output_failed,
+    )
+
+
 @app.command()
 def check(
     config_path: Path | None = typer.Option(
         None, "--config", "-c", help="配置档路径；缺省用随包的复盘全链路档 skill_profile.yaml"
     ),
 ) -> None:
-    """前置自检：配置可加载、研发云令牌可拉数、LLM 网关连通、模型席位可对话且为本地部署。
+    """前置自检：配置、凭据、网关、模型席位，外加安装形态与规范库/产物目录。
 
     全部必需项通过退出码 0；任一必需项失败退出码 2（与 review 的前置失败同义）。
     逐行机器可读输出（ok/FAIL/WARN/skip），供 Agent 或脚本判定。
@@ -342,6 +471,10 @@ def check(
         probe_lines, probe_failed = _check_configured_items(manager.get_config())
         lines.extend(probe_lines)
         required_failed = required_failed or probe_failed
+
+    static_lines, static_failed = _check_static_items()
+    lines.extend(static_lines)
+    required_failed = required_failed or static_failed
 
     for line in lines:
         typer.echo(line)

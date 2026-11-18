@@ -8,6 +8,13 @@
 
 ### Fixed
 
+- **自检补齐静态项：安装形态 / `.env` 解析 / 规范库 / 产物目录（#81）**：
+  `fault-review-check` 此前只探网络端点，"装好了"与"能出一单"之间还有四处看不见的
+  断层。新增 `install`（版本、editable 与否、三个 console script 是否在 PATH；只 WARN）、
+  `env-file`（仓库根优先/当前目录次之解析出的实际 `.env`；未找到只 WARN）、
+  `standards`（规范库条数，空库 FAIL——`fault-review` 本来就会拒绝出结论）、
+  `output`（向 `./output/review` 真写一个探针文件再删除，不可写 FAIL）。
+  判据：`tests/cli/test_review_check.py::TestStaticChecks`。
 - **自检新增对话探测：`/v1/models` 里有不等于模型能对话（#77）**：`fault-review-check`
   此前只 `GET /v1/models`，网关对可见模型回 `503 route_policy_error
   no_eligible_route` 时仍全绿，随后 `fault-review` 必然失败。现对**实际生效**的每个
