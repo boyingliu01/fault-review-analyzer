@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from typer.testing import CliRunner
 
+from src.analyzer.model_seats import ModelSeat, SeatAudit, SeatVerdict
 from src.analyzer.pipeline import PipelineResult
 from src.cache.manager import CacheManager
 from src.cli.review_entry import DEFAULT_PROFILE_PATH, app
@@ -482,6 +483,125 @@ class TestSkillProfileIsEffective:
         assert seen == {"violations": False, "conclusions": False}, (
             f"--no-delphi-review 没有落到配置上：{seen}"
         )
+
+
+class TestSeatPreflight:
+    """#87：运行入口的席位归属闸门（自检之外的第二道）。
+
+    `fault-review-check` 是"装完先跑一次"的自检；日常执行的这条命令才是数据真正
+    出网的地方，所以同一条判据必须落在入口上。这里只锁**闸门行为**（阻断/放行/
+    放行后留痕），判据本身的正确性在 tests/analyzer/test_model_seats.py。
+    """
+
+    def _external_audit(self, cfg: Any) -> SeatAudit:
+        seat = ModelSeat("主分析", "s-qwen3.8-flash", "https://llm.example.invalid", "sk-test")
+        return SeatAudit(verdicts=[SeatVerdict(seat, "通义千问", False)])
+
+    def _spy_pipeline(self, monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
+        from src.cli import review_entry
+
+        built: dict[str, int] = {"count": 0}
+
+        class _StopPipeline:
+            def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+                built["count"] += 1
+
+            async def run_single(self, task_id: int, **_kwargs: Any) -> PipelineResult:
+                return PipelineResult(task_id=task_id, error="stop here")
+
+            async def close(self) -> None:
+                pass
+
+        monkeypatch.setattr(review_entry, "AnalysisPipeline", _StopPipeline)
+        return built
+
+    def test_external_seat_blocks_run_by_default(
+        self,
+        runner: CliRunner,
+        workspace: dict[str, Path],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from src.cli import review_entry
+
+        monkeypatch.setenv("LLM_API_KEY", "sk-test")
+        monkeypatch.setenv("LLM_BASE_URL", "https://llm.example.invalid")
+        monkeypatch.setattr(review_entry, "audit_seats", self._external_audit)
+        built = self._spy_pipeline(monkeypatch)
+
+        result = runner.invoke(app, _base_args(workspace))
+
+        assert result.exit_code == 2, _output(result)
+        assert built["count"] == 0, "席位不合规必须在分析开始前阻断"
+        out = _output(result)
+        assert "外部渠道" in out
+        assert "REQUIRE_INTERNAL_MODEL=false" in out, "报错要给出显式放行的出口"
+
+    def test_waived_external_seat_runs_and_leaves_a_degradation(
+        self,
+        runner: CliRunner,
+        workspace: dict[str, Path],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """显式放行不是"跳过检查"：产物里必须能看出数据出过本地席位。"""
+        from src.cli import review_entry
+
+        monkeypatch.setenv("LLM_API_KEY", "sk-test")
+        monkeypatch.setenv("LLM_BASE_URL", "https://llm.example.invalid")
+        monkeypatch.setenv("REQUIRE_INTERNAL_MODEL", "false")
+        monkeypatch.setattr(review_entry, "audit_seats", self._external_audit)
+        built = self._spy_pipeline(monkeypatch)
+
+        result = runner.invoke(app, _base_args(workspace))
+
+        assert built["count"] == 1, _output(result)
+        assert result.exit_code == 1, "替身 pipeline 以 error 收尾（验证已进入执行链路）"
+        out = _output(result)
+        assert "本次使用了外部渠道模型" in out
+        assert "s-qwen3.8-flash" in out
+
+    def test_unverifiable_catalog_is_not_a_pass(
+        self,
+        runner: CliRunner,
+        workspace: dict[str, Path],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from src.cli import review_entry
+
+        def _unknown(_cfg: Any) -> SeatAudit:
+            seat = ModelSeat(
+                "主分析", "local-qwen3.8-27b", "https://llm.example.invalid", "sk-test"
+            )
+            return SeatAudit(
+                verdicts=[SeatVerdict(seat, "", None, "模型目录不可达，无法核对归属")],
+                catalog_errors=["https://llm.example.invalid：模型目录不可达（请求失败）"],
+            )
+
+        monkeypatch.setenv("LLM_API_KEY", "sk-test")
+        monkeypatch.setenv("LLM_BASE_URL", "https://llm.example.invalid")
+        monkeypatch.setattr(review_entry, "audit_seats", _unknown)
+        built = self._spy_pipeline(monkeypatch)
+
+        result = runner.invoke(app, _base_args(workspace))
+
+        assert result.exit_code == 2, "拿不到证据 ≠ 合规"
+        assert built["count"] == 0
+        assert "模型目录不可达" in _output(result)
+
+    def test_no_llm_skips_seat_audit(
+        self,
+        runner: CliRunner,
+        workspace: dict[str, Path],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """`--no-llm` 不发任何模型请求，席位归属无从谈起，也不该去查目录。"""
+        from src.cli import review_entry
+
+        def _boom(_cfg: Any) -> SeatAudit:
+            raise AssertionError("--no-llm 下不许查模型目录")
+
+        monkeypatch.setattr(review_entry, "audit_seats", _boom)
+        result = runner.invoke(app, _base_args(workspace) + ["--no-llm"])
+        assert result.exit_code == 0, _output(result)
 
 
 class TestOfflineSmokeFixture:

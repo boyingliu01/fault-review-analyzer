@@ -319,6 +319,10 @@ class ConfigManager:
             "LLM_TEMPERATURE": ("llm", "temperature"),
             "LLM_MAX_TOKENS": ("llm", "max_tokens"),
             "LLM_BASE_URL": ("llm", "base_url"),
+            # #87：席位归属策略。REQUIRE_INTERNAL_MODEL=false 是**显式放行**外部渠道，
+            # 入口会把这条放行事实写进产物 degradations。
+            "REQUIRE_INTERNAL_MODEL": ("llm", "require_internal_model"),
+            "INTERNAL_MODEL_OWNERS": ("llm", "internal_model_owners"),
             "EMBEDDING_PROVIDER": ("embedding", "provider"),
             "EMBEDDING_MODEL": ("embedding", "model"),
             "EMBEDDING_API_KEY": ("embedding", "api_key"),
@@ -363,6 +367,8 @@ class ConfigManager:
             from src.rules.engine import _parse_custom_paths
 
             return _parse_custom_paths(value)
+        if env_key == "INTERNAL_MODEL_OWNERS":
+            return [item.strip() for item in value.replace(";", ",").split(",") if item.strip()]
         if value.lower() in ("true", "false"):
             return value.lower() == "true"
         try:

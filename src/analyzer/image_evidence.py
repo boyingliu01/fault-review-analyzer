@@ -28,6 +28,10 @@ from loguru import logger
 from src.utils.atomic_io import atomic_write_json
 
 COS_ENDPOINT = "https://dev.iwhalecloud.com"
+
+#: 视觉读图默认模型。自检的席位枚举（`src/analyzer/model_seats.py`）也读这个常量，
+#: 两处写两个模型名会让"自检查的席位"与"读图实际用的席位"对不上。
+DEFAULT_VISION_MODEL = "local-qwen3.8-27b"
 # 匹配占位符(${tenantCosEndpoint})或已解析(dev.iwhalecloud.com)的 cos-devspace 图片引用
 # 捕获 (uuid, filename)，支持 task/default_add/... 或 task/<id>/... 路径
 _PLACEHOLDER_RE = re.compile(
@@ -81,7 +85,7 @@ class ImageEvidenceExtractor:
         out_dir: Path | None = None,
         api_key: str | None = None,
         base_url: str | None = None,
-        vision_model: str = "local-qwen3.8-27b",
+        vision_model: str = DEFAULT_VISION_MODEL,
         timeout: int = 60,
     ) -> None:
         """初始化。

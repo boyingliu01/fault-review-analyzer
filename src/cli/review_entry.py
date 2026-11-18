@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 import typer
 
 from src.analyzer import AnalysisPipeline, PipelineConfig
+from src.analyzer.model_seats import audit_seats, format_verdict
 from src.cli.config_entry import load_config_or_exit
 from src.core.models import DegradationNote
 from src.knowledge.manager import StandardsManager
@@ -218,6 +219,56 @@ def _preflight_or_exit(manager: ConfigManager, *, use_llm: bool, delphi: bool | 
         _exit_missing_key_for_delphi()
     if _review_enabled(config):
         _warn_review_skipped()
+
+
+_SEAT_HINT = (
+    "内部故障数据（单号原文、代码 diff、截图）只允许送往本地部署席位。\n"
+    "确实要用外部渠道，请显式设 REQUIRE_INTERNAL_MODEL=false——放行会在产物 "
+    "degradations 里落一条「本次使用了外部渠道模型」。"
+)
+
+
+def _preflight_seats_or_exit(config: AppConfig, *, use_llm: bool) -> list[str]:
+    """席位归属预检（#87）：默认只许本地部署席位，放行时把事实写进产物。
+
+    为什么放在入口而不是 pipeline：这条判据要查网关目录（网络），放进 pipeline 会
+    让每个构造点（API 路由、批处理、测试）都付一次网络代价；而"数据会去哪"由本次
+    入口的凭据与开关决定，入口是唯一知道全貌的位置。
+
+    `REQUIRE_INTERNAL_MODEL=false` 不是"跳过检查"：仍然查目录，只是把结论降级成
+    产物里的降级事实——否则放行之后没人能从产物看出数据出过本地席位。
+    """
+    if not use_llm or not config.llm.api_key.strip():
+        return []
+    audit = audit_seats(config)
+    if not audit.blocking:
+        return []
+
+    descriptions = [format_verdict(verdict) for verdict in audit.blocking]
+    if config.llm.require_internal_model:
+        typer.echo("以下模型席位无法确认只去了本地部署渠道：", err=True)
+        for item in descriptions:
+            typer.echo(f"  · {item}", err=True)
+        for error in audit.catalog_errors:
+            typer.echo(f"  · 模型目录：{error}", err=True)
+        typer.echo(_SEAT_HINT, err=True)
+        raise typer.Exit(2)
+
+    notes: list[str] = []
+    external = [format_verdict(verdict) for verdict in audit.external]
+    if external:
+        notes.append(
+            "本次使用了外部渠道模型（REQUIRE_INTERNAL_MODEL=false 显式放行）："
+            + "；".join(external)
+            + "。内部故障数据会离开本地部署席位，分发产物前请确认接收边界。"
+        )
+    if audit.unknown:
+        notes.append(
+            "本次未能核对全部模型席位归属（REQUIRE_INTERNAL_MODEL=false 显式放行）："
+            + "；".join([format_verdict(verdict) for verdict in audit.unknown])
+            + "。无法确认数据只去了本地部署席位。"
+        )
+    return notes
 
 
 _KEYWORD_DEGRADED_NOTE = (
@@ -472,6 +523,7 @@ def review(
     manager = load_config_or_exit(_resolve_profile(config_path))
     _apply_delphi_toggle(manager, delphi_review)
     _preflight_or_exit(manager, use_llm=use_llm, delphi=delphi_review)
+    seat_facts = _preflight_seats_or_exit(manager.get_config(), use_llm=use_llm)
     _preflight_standards_or_exit()
 
     pipeline_config = PipelineConfig(
@@ -487,7 +539,10 @@ def review(
     # #49：入口层的执行事实必须**进产物**。在跑之前就算好（它们由本次参数/配置决定，
     # 不依赖运行结果），跑完与 pipeline 自己登记的降级合并后**重渲染一次**——渲染只
     # 发生在 run_single 内部，不重渲染的话入口这几条就只活在 stderr 上。
-    entry_facts = _skill_degradations(manager, use_llm=use_llm, delphi=delphi_review)
+    entry_facts = [
+        *_skill_degradations(manager, use_llm=use_llm, delphi=delphi_review),
+        *seat_facts,
+    ]
 
     pipeline = AnalysisPipeline(manager, pipeline_config)
     typer.echo(f"正在复盘单号 {task_id}（LLM={'on' if use_llm else 'off'}）…")

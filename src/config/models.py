@@ -86,6 +86,18 @@ class LLMConfig(BaseModel):
     temperature: float = Field(default=0.1, ge=0.0, le=1.0, description="温度参数")
     max_tokens: int = Field(default=4096, ge=1, le=128000, description="最大token数")
     base_url: str = Field(default="", description="API基础URL(可选)")
+    # #87：复盘链路会把故障单原文/diff/截图发给模型，而同一网关上既有本地部署席位
+    # 也有按量计费的商用渠道。默认只允许本地部署席位，且"目录不可达/归属未声明"
+    # 不算合规（fail-closed）；确需外部渠道时显式设 `REQUIRE_INTERNAL_MODEL=false`，
+    # 入口会在产物 degradations 里落一条放行事实。
+    require_internal_model: bool = Field(
+        default=True,
+        description="只允许使用本地部署席位（外部渠道或无法核对归属时拒绝启动）",
+    )
+    internal_model_owners: list[str] = Field(
+        default_factory=lambda: ["本地部署模型", "LOCAL"],
+        description="视为本地部署的网关归属标记（匹配目录的 owned_by 或 vendor）",
+    )
 
     @field_validator("temperature")
     @classmethod

@@ -8,6 +8,22 @@
 
 ### Fixed
 
+- **自检新增对话探测：`/v1/models` 里有不等于模型能对话（#77）**：`fault-review-check`
+  此前只 `GET /v1/models`，网关对可见模型回 `503 route_policy_error
+  no_eligible_route` 时仍全绿，随后 `fault-review` 必然失败。现对**实际生效**的每个
+  对话席位（主分析 + 视觉读图 + 启用的两处复审，空 `model` 按继承主模型展开；同一
+  `model+base_url` 只探一次）发一次 `max_tokens=1` 的 `chat/completions`，按
+  401/403=凭据、404/503 route_policy=路由、5xx/网络=连通分类，失败行点名模型与用途。
+- **自检与运行入口校验席位归属，默认只许本地部署渠道（#87）**：同一网关既有本地
+  席位也有按量计费的商用渠道，而复盘会把故障原文/diff/截图发给模型；此前配成外部
+  渠道无任何提示。现 `llm-seats` 查目录（`/api/user/models` 优先、`/v1/models` 回落）
+  的 `owned_by`/`vendor`，覆盖主分析、视觉、两处复审（含代码默认值）与远端嵌入
+  席位；外部渠道或无法判定（目录不可达/条目缺失/归属未声明）默认 FAIL。
+  `REQUIRE_INTERNAL_MODEL=false` 为显式放行，`fault-review` 仍会审计并把
+  "本次使用了外部渠道模型"写进产物 `degradations`；`INTERNAL_MODEL_OWNERS` 可覆盖
+  本地归属标记。判据：`tests/analyzer/test_model_seats.py`、
+  `tests/cli/test_review_check.py::TestLlmModelProbe/TestSeatOwnershipCheck`、
+  `tests/test_review_entry.py::TestSeatPreflight`。
 - **`--no-llm` 不再执行 Delphi 复审，降级文案与产物同口径（#76）**：入口按
   `delphi_was_skipped(..., use_llm=False)` 往 `degradations` 写"未执行"，而 pipeline 的
   `_get_delphi_reviewer` / `_get_conclusion_reviewer` 只判 `review.enabled` + key——`.env`

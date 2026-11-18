@@ -12,11 +12,18 @@ review_entry，review_entry 也不 import 本模块。
    其抛出的 `AuthenticationError`（凭据类）与 `APIConnectionError`/`ServerError`
    （连通类）天然给出子因分类（必需）；
 3. `llm-connect`：仅当 LLM_API_KEY 已配置才探测 OpenAI 兼容网关连通性（必需）；
-4. `embedding`：已配 EMBEDDING_API_KEY 才探测，**失败仅 WARN 不阻断**（R1 评审意见：
+4. `llm-model`（#77）：对实际生效的每个对话席位做一次 `max_tokens=1` 的
+   `chat/completions` 探测。`/v1/models` 里有不等于能对话（实测 503
+   `no_eligible_route`），所以这一项才是"环境就绪"的判据（必需）；
+5. `llm-seats`（#87）：查网关目录的 `owned_by`/`vendor`，确认全部席位（含复审席位
+   与视觉/嵌入）都是本地部署。目录不可达/归属未声明**不算通过**；默认 FAIL，
+   `REQUIRE_INTERNAL_MODEL=false` 时降为 WARN（放行责任由使用方承担）；
+6. `embedding`：已配 EMBEDDING_API_KEY 才探测，**失败仅 WARN 不阻断**（R1 评审意见：
    嵌入缺失本就有"退化关键词+LLM"的既定降级路径）。
 
 退出码（复用既有语义）：全部必需项通过 = 0；任一必需项失败 = 2（同 review 的
-"前置失败"）。输出为机器可读行（`ok/FAIL/WARN/skip <项> <子因(凭据|连通)> <详情>`），
+"前置失败"）。输出为机器可读行
+（`ok/FAIL/WARN/skip <项> <子因(凭据|路由|席位归属|连通)> <详情>`），
 供 Agent 逐行判定；内网不可达时 stderr 附排查指引。
 """
 
@@ -31,6 +38,15 @@ from typing import Any
 import httpx
 import typer
 
+from src.analyzer.model_seats import (
+    SeatProbeError,
+    audit_seats,
+    collect_seats,
+    distinct_chat_probes,
+    format_verdict,
+    probe_chat,
+    seats_sharing,
+)
 from src.api.client import APIClient
 from src.api.exceptions import APIConnectionError, AuthenticationError, ServerError
 from src.cli.review_entry import DEFAULT_PROFILE_PATH
@@ -228,6 +244,55 @@ def _check_llm(cfg: Any) -> tuple[list[str], bool]:
     return [f"ok llm-connect 网关可达（{llm_base}）"], False
 
 
+def _check_llm_model(cfg: Any) -> tuple[list[str], bool]:
+    """llm-model 检测项（#77）：实际生效的每个对话席位都要真能对话。"""
+    seats = collect_seats(cfg)
+    probes = distinct_chat_probes(seats)
+    if not probes:
+        return ["skip llm-model 未配置任何对话席位"], False
+
+    lines: list[str] = []
+    failed = False
+    for probe in probes:
+        purposes = "、".join(seat.purpose for seat in seats_sharing(probe, seats))
+        try:
+            probe_chat(probe)
+        except SeatProbeError as failure:
+            lines.append(
+                f"FAIL llm-model {failure.kind}类 模型 {probe.model} 不可用"
+                f"（{failure.detail}；用途：{purposes}）"
+            )
+            failed = True
+        else:
+            lines.append(f"ok llm-model 可对话（{probe.model}；用途：{purposes}）")
+    return lines, failed
+
+
+def _check_model_seats(cfg: Any) -> tuple[list[str], bool]:
+    """llm-seats 检测项（#87）：全部席位必须落在本地部署渠道。"""
+    audit = audit_seats(cfg)
+    if not audit.verdicts:
+        return ["skip llm-seats 未配置任何模型席位"], False
+
+    required = bool(cfg.llm.require_internal_model)
+    status = "FAIL" if required else "WARN"
+    blocking = audit.blocking
+    if blocking:
+        lines = [f"{status} llm-seats 席位归属 {format_verdict(v)}" for v in blocking]
+        lines.extend(
+            f"{status} llm-seats 席位归属 模型目录：{error}" for error in audit.catalog_errors
+        )
+        if not required:
+            lines.append(
+                "WARN llm-seats 已按 REQUIRE_INTERNAL_MODEL=false 放行"
+                "（内部故障数据可能离开本地部署席位）"
+            )
+        return lines, required
+
+    owners = "、".join(sorted({verdict.owner for verdict in audit.verdicts}))
+    return [f"ok llm-seats 席位归属均为本地部署（{len(audit.verdicts)} 个：{owners}）"], False
+
+
 def _check_embedding(cfg: Any) -> list[str]:
     """embedding 检测项：失败仅 WARN，不阻断（不影响退出码）。"""
     emb_key = cfg.embedding.api_key
@@ -247,13 +312,18 @@ def _check_embedding(cfg: Any) -> list[str]:
 
 
 def _check_configured_items(cfg: Any) -> tuple[list[str], bool]:
-    """config 加载成功后的三个探测项：token / llm-connect / embedding。
+    """config 加载成功后的探测项：token / llm-connect / llm-model / llm-seats / embedding。
 
     返回 `(lines, required_failed)`；embedding 只出 WARN，不影响 `required_failed`。
     """
     token_lines, token_failed = _check_token(cfg)
     llm_lines, llm_failed = _check_llm(cfg)
-    return [*token_lines, *llm_lines, *_check_embedding(cfg)], token_failed or llm_failed
+    model_lines, model_failed = _check_llm_model(cfg)
+    seat_lines, seat_failed = _check_model_seats(cfg)
+    return (
+        [*token_lines, *llm_lines, *model_lines, *seat_lines, *_check_embedding(cfg)],
+        token_failed or llm_failed or model_failed or seat_failed,
+    )
 
 
 @app.command()
@@ -262,7 +332,7 @@ def check(
         None, "--config", "-c", help="配置档路径；缺省用随包的复盘全链路档 skill_profile.yaml"
     ),
 ) -> None:
-    """前置自检：配置可加载、研发云令牌可拉数、LLM 网关连通（可选嵌入探测）。
+    """前置自检：配置可加载、研发云令牌可拉数、LLM 网关连通、模型席位可对话且为本地部署。
 
     全部必需项通过退出码 0；任一必需项失败退出码 2（与 review 的前置失败同义）。
     逐行机器可读输出（ok/FAIL/WARN/skip），供 Agent 或脚本判定。

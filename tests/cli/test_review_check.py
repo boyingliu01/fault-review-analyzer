@@ -1,10 +1,12 @@
 """`fault-review-check` 独立自检入口（issue #26 REQ-4）的功能测试。
 
 口径：全程离线——config 段用假的 ConfigManager 替身（避免真实读档 + 校验对
-DEVCLOUD_ACCESS_TOKEN 的必填要求），三类端点探测要么 monkeypatch 探针函数、要么
-monkeypatch `httpx.get` 打桩。锁的是**分类语义与退出码契约**：
+DEVCLOUD_ACCESS_TOKEN 的必填要求），各类端点探测要么 monkeypatch 探针函数、要么
+monkeypatch `httpx.get`/`httpx.post` 打桩。锁的是**分类语义与退出码契约**：
 
 - 401/403 → 凭据类；5xx/连接失败/超时 → 连通类（404 算连通成功）；
+- `llm-model`（#77）：对话探测失败 → 必需项 FAIL，输出点名模型与用途；
+- `llm-seats`（#87）：外部渠道/无法判定 → 默认 FAIL，`REQUIRE_INTERNAL_MODEL=false` 时 WARN；
 - token / llm-connect 失败 → 必需项 FAIL → 退出码 2；embedding 失败 → 仅 WARN → 退出码 0；
 - 逐行机器可读输出 `ok/FAIL/WARN/skip <项> <子因> <详情>`。
 
@@ -23,6 +25,7 @@ import pytest
 from typer.testing import CliRunner
 
 import src.cli.review_check as review_check
+from src.analyzer.model_seats import ModelSeat, SeatAudit, SeatVerdict
 from src.cli.review_check import EXIT_OK, EXIT_REQUIRED_FAILED, _ProbeFailure, app
 from src.config import ConfigManager
 
@@ -50,15 +53,39 @@ def _fake_cfg(
     api_key: str = "devcloud-token",
     llm_key: str = "llm-key",
     llm_base: str = "https://llm.example.invalid",
+    llm_model: str = "local-qwen3.8-27b",
+    require_internal: bool = True,
+    reviewers: list[SimpleNamespace] | None = None,
+    review_enabled: bool = False,
     emb_key: str = "",
     emb_base: str = "",
+    emb_provider: str = "whalecloud",
 ) -> SimpleNamespace:
     """check() 读到的最小配置形状（只含它消费的字段）。"""
     return SimpleNamespace(
         api=SimpleNamespace(api_key=api_key, base_url="https://api.example.invalid"),
-        llm=SimpleNamespace(api_key=llm_key, base_url=llm_base),
-        embedding=SimpleNamespace(api_key=emb_key, base_url=emb_base),
+        llm=SimpleNamespace(
+            api_key=llm_key,
+            base_url=llm_base,
+            model=llm_model,
+            require_internal_model=require_internal,
+            internal_model_owners=["本地部署模型", "LOCAL"],
+        ),
+        embedding=SimpleNamespace(
+            api_key=emb_key, base_url=emb_base, model="local-bge-m3", provider=emb_provider
+        ),
+        review=SimpleNamespace(
+            enabled=review_enabled,
+            reviewers=reviewers or [],
+            conclusion_review=SimpleNamespace(enabled=False, reviewers=[]),
+        ),
     )
+
+
+def _internal_audit(_cfg: Any) -> SeatAudit:
+    """默认席位审计：主模型在本地部署渠道（真实现由 test_model_seats 覆盖）。"""
+    seat = ModelSeat("主分析", "local-qwen3.8-27b", "https://llm.example.invalid", "llm-key")
+    return SeatAudit(verdicts=[SeatVerdict(seat, "本地部署模型", True)])
 
 
 class _FakeManager:
@@ -79,8 +106,15 @@ def check_env(monkeypatch: pytest.MonkeyPatch) -> Any:
     """返回一个"装上假配置"的安装器；探测函数默认让 token 通过。"""
     installed: dict[str, Any] = {}
 
-    def _install(cfg: SimpleNamespace, *, llm_probe: Any = None, emb_probe: Any = None) -> None:
-        """装假配置 + 打桩两个端点探针（默认 no-op：**绝不允许真发网络请求**）。"""
+    def _install(
+        cfg: SimpleNamespace,
+        *,
+        llm_probe: Any = None,
+        emb_probe: Any = None,
+        chat_probe: Any = None,
+        seat_audit: Any = None,
+    ) -> None:
+        """装假配置 + 打桩全部探针（默认 no-op：**绝不允许真发网络请求**）。"""
         monkeypatch.setattr(review_check, "ConfigManager", lambda _profile: _FakeManager(cfg))
         monkeypatch.setattr(
             review_check,
@@ -92,6 +126,8 @@ def check_env(monkeypatch: pytest.MonkeyPatch) -> Any:
             "_probe_embedding_endpoint",
             emb_probe or (lambda _base_url, _api_key: None),
         )
+        monkeypatch.setattr(review_check, "probe_chat", chat_probe or (lambda _seat: None))
+        monkeypatch.setattr(review_check, "audit_seats", seat_audit or _internal_audit)
 
         async def _token_ok(base_url: str, token: str) -> None:  # noqa: ARG001
             return None
@@ -328,6 +364,112 @@ class TestCheckCommand:
             if line.startswith("  "):  # config 校验明细行不参与
                 continue
             assert pattern.match(line), f"机器可读行形状被破坏：{line!r}"
+
+
+class TestLlmModelProbe:
+    """#77：`/v1/models` 可达不等于模型能对话，失败必须点名模型与用途。"""
+
+    def test_failure_names_model_and_purpose(self, check_env: Any) -> None:
+        cfg = _fake_cfg(
+            review_enabled=True,
+            reviewers=[
+                SimpleNamespace(persona="strict_rule_checker", model="", base_url="", api_key="")
+            ],
+        )
+
+        def _chat_fail(_seat: Any) -> None:
+            raise review_check.SeatProbeError(
+                "路由", "模型不可路由（没有合格的系统线路，HTTP 503）"
+            )
+
+        check_env["install"](cfg, chat_probe=_chat_fail)
+        result = runner.invoke(app, [])
+        assert result.exit_code == EXIT_REQUIRED_FAILED
+        out = _output(result)
+        assert "FAIL llm-model 路由类" in out
+        assert "local-qwen3.8-27b" in out, "失败信息必须点名模型"
+        assert "违规复审[strict_rule_checker]" in out, (
+            "失败信息必须点名用途（复审席位也共用主模型）"
+        )
+
+    def test_ok_line_names_probed_model(self, check_env: Any) -> None:
+        check_env["install"](_fake_cfg())
+        result = runner.invoke(app, [])
+        assert result.exit_code == EXIT_OK
+        assert "ok llm-model 可对话（local-qwen3.8-27b" in _output(result)
+
+    def test_distinct_models_are_each_probed_once(self, check_env: Any) -> None:
+        cfg = _fake_cfg(
+            review_enabled=True,
+            reviewers=[SimpleNamespace(persona="p1", model="local-b", base_url="", api_key="")],
+        )
+        probed: list[str] = []
+        check_env["install"](cfg, chat_probe=lambda seat: probed.append(seat.model))
+        result = runner.invoke(app, [])
+        assert result.exit_code == EXIT_OK
+        assert sorted(probed) == ["local-b", "local-qwen3.8-27b"], (
+            "同一模型 + 同一端点只探测一次，不同模型各探一次"
+        )
+
+
+def _seat_audit(*, internal: bool | None, owner: str = "", reason: str = "") -> Any:
+    """构造一份只含主分析席位的审计结果（避免测试里重复摆席位）。"""
+
+    def _audit(_cfg: Any) -> SeatAudit:
+        seat = ModelSeat("主分析", "local-qwen3.8-27b", "https://llm.example.invalid", "llm-key")
+        return SeatAudit(verdicts=[SeatVerdict(seat, owner, internal, reason)])
+
+    return _audit
+
+
+class TestSeatOwnershipCheck:
+    """#87：席位归属必须校验；拿不到证据不算通过。"""
+
+    def test_external_seat_fails_by_default(self, check_env: Any) -> None:
+        check_env["install"](_fake_cfg(), seat_audit=_seat_audit(internal=False, owner="通义千问"))
+        result = runner.invoke(app, [])
+        assert result.exit_code == EXIT_REQUIRED_FAILED, _output(result)
+        out = _output(result)
+        assert "FAIL llm-seats 席位归属" in out
+        assert "主分析" in out
+        assert "通义千问" in out
+
+    def test_external_seat_warns_when_explicitly_waived(self, check_env: Any) -> None:
+        check_env["install"](
+            _fake_cfg(require_internal=False),
+            seat_audit=_seat_audit(internal=False, owner="通义千问"),
+        )
+        result = runner.invoke(app, [])
+        assert result.exit_code == EXIT_OK, "显式放行后自检不再阻断"
+        out = _output(result)
+        assert "WARN llm-seats 席位归属" in out
+        assert "REQUIRE_INTERNAL_MODEL=false" in out
+
+    def test_catalog_unreachable_blocks(self, check_env: Any) -> None:
+        def _audit(_cfg: Any) -> SeatAudit:
+            seat = ModelSeat("主分析", "local-qwen3.8-27b", "https://gw.invalid", "k")
+            return SeatAudit(
+                verdicts=[SeatVerdict(seat, "", None, "模型目录不可达，无法核对归属")],
+                catalog_errors=["https://gw.invalid：模型目录不可达（请求失败）"],
+            )
+
+        check_env["install"](_fake_cfg(), seat_audit=_audit)
+        result = runner.invoke(app, [])
+        assert result.exit_code == EXIT_REQUIRED_FAILED, "目录不可达 ≠ 合规（#87）"
+        assert "模型目录" in _output(result)
+
+    def test_catalog_unreachable_warns_when_waived(self, check_env: Any) -> None:
+        def _audit(_cfg: Any) -> SeatAudit:
+            seat = ModelSeat("主分析", "local-qwen3.8-27b", "https://gw.invalid", "k")
+            return SeatAudit(
+                verdicts=[SeatVerdict(seat, "", None, "模型目录不可达，无法核对归属")],
+                catalog_errors=["https://gw.invalid：模型目录不可达（请求失败）"],
+            )
+
+        check_env["install"](_fake_cfg(require_internal=False), seat_audit=_audit)
+        result = runner.invoke(app, [])
+        assert result.exit_code == EXIT_OK
+        assert "WARN llm-seats 席位归属" in _output(result)
 
 
 # ---------- REQ-5：whalecloud 预设（skill_profile.yaml 的 llm.base_url） ----------
