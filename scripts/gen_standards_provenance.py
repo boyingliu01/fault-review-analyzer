@@ -606,6 +606,11 @@ def _parse_once(source: Path) -> dict[str, str] | None:
         return {p.name: _sha256(p) for p in produced}
 
 
+def _first_divergence(first: dict[str, str], second: dict[str, str]) -> list[str]:
+    """两遍产物中哈希不同的文件名（排好序，便于人读）。"""
+    return sorted(name for name in first if first[name] != second.get(name))
+
+
 def _check_parse_stability(source: Path) -> dict[str, str] | None:
     """第 ① 层：解析脚本跑两遍，产物哈希必须相同。返回第一遍的哈希表，失败返回 None。"""
     first = _parse_once(source)
@@ -613,9 +618,7 @@ def _check_parse_stability(source: Path) -> dict[str, str] | None:
     if first is None or second is None:
         return None
     if first != second:
-        print(
-            f"❌ 同一输入重跑两次产物不同：{sorted(k for k in first if first[k] != second.get(k))}"
-        )
+        print(f"❌ 同一输入重跑两次产物不同：{_first_divergence(first, second)}")
         return None
     return first
 

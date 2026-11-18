@@ -200,21 +200,32 @@ class FaultAnalyzer:
     async def _one_task(self, task_id: int, llm_available: bool) -> dict:
         """[2/4] 单张故障单：取原始信息 → 可选 LLM 分析 → 生成 embedding。"""
         print(f"    处理故障单: {task_id}")
-        task_info = await self.fetch_task_from_api(task_id)
-        if not task_info:
-            task_info = {
-                "task_id": task_id,
-                "title": f"故障单 {task_id}",
-                "error": "无法获取原始信息",
-            }
-
-        llm_result = None
-        if llm_available:  # 启用LLM分析
-            print("    -> LLM分析中...")
-            llm_result = await self.analyze_with_llm(task_info)
+        task_info = await self._task_info_or_stub(task_id)
+        llm_result = await self._maybe_llm(task_info, llm_available)
         if llm_result:
             task_info["llm_analysis"] = llm_result
+        await self._attach_embedding(task_info, llm_result)
+        return task_info
 
+    async def _task_info_or_stub(self, task_id: int) -> dict:
+        """取原始信息；取不到时退化成带错误说明的占位记录（流程继续跑）。"""
+        task_info = await self.fetch_task_from_api(task_id)
+        if task_info:
+            return task_info
+        return {
+            "task_id": task_id,
+            "title": f"故障单 {task_id}",
+            "error": "无法获取原始信息",
+        }
+
+    async def _maybe_llm(self, task_info: dict, llm_available: bool) -> dict | None:
+        """启用 LLM 时才分析；未启用返回 None。"""
+        if not llm_available:  # 启用LLM分析
+            return None
+        print("    -> LLM分析中...")
+        return await self.analyze_with_llm(task_info)
+
+    async def _attach_embedding(self, task_info: dict, llm_result: dict | None) -> None:
         analysis_text = _analysis_text(task_info, llm_result)
         embedding = await self.generate_embedding(analysis_text)
         task_info["analysis_text"] = analysis_text
@@ -223,7 +234,6 @@ class FaultAnalyzer:
         if llm_result:
             print(f"    -> 根因: {llm_result.get('root_cause_category', 'N/A')}")
         print(f"    -> Embedding: {'OK' if embedding else '失败'}")
-        return task_info
 
     def _label_valid(self, valid_tasks: list[dict]) -> list[dict]:
         """对有 embedding 的单子跑聚类并写回 cluster；空入参直接返回空。
@@ -242,12 +252,10 @@ class FaultAnalyzer:
     def _assign_clusters(self, results: list[dict]) -> None:
         """[3/4] 对有 embedding 的单子做聚类，其余标 -1。"""
         print("\n[3/4] 执行聚类分析...")
-        valid_tasks = [t for t in results if t.get("embedding") is not None]
-        labeled = self._label_valid(valid_tasks)
+        labeled = self._label_valid(_with_embedding(results))
         if not labeled:
-            for task in results:
-                task["cluster"] = -1
-        print(f"    聚类数量: {len({t['cluster'] for t in labeled})}")
+            _mark_unclustered(results)
+        print(f"    聚类数量: {_cluster_count(labeled)}")
 
     async def analyze(self, task_ids: list[int]) -> list[dict]:
         """完整分析流程（[1/4]→[2/4]→[3/4]，报告由调用方另出）。"""
@@ -256,6 +264,19 @@ class FaultAnalyzer:
         results = [await self._one_task(tid, llm_available) for tid in task_ids]
         self._assign_clusters(results)
         return results
+
+
+def _with_embedding(results: list[dict]) -> list[dict]:
+    return [t for t in results if t.get("embedding") is not None]
+
+
+def _mark_unclustered(results: list[dict]) -> None:
+    for task in results:
+        task["cluster"] = -1
+
+
+def _cluster_count(labeled: list[dict]) -> int:
+    return len({t["cluster"] for t in labeled})
 
 
 def _group_by_cluster(tasks: list[dict]) -> dict[int, list[dict]]:

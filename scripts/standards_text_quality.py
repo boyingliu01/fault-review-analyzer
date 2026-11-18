@@ -126,6 +126,15 @@ def find_radical(text: str) -> str:
     return next((ch for ch in text if "\u2e80" <= ch <= "\u2fdf"), "")
 
 
+def _looks_complete(head: str, body: str) -> bool:
+    """空/相同、句读结尾、ASCII 开头三种情形都说明"这句已经讲完了"，无需怀疑截断。"""
+    if not head or not body or head == body:
+        return True
+    if head.endswith(_TERMINAL_CHARS):
+        return True
+    return bool(_ASCII_START_RE.match(body))
+
+
 def title_looks_truncated(title: str, content: str) -> bool:
     """标题是否疑似被从词中间截断、正文跟着进了 `content`。
 
@@ -135,11 +144,7 @@ def title_looks_truncated(title: str, content: str) -> bool:
     """
     head = title.rstrip()
     body = content.strip()
-    if not head or not body or head == body:
-        return False
-    if head.endswith(_TERMINAL_CHARS):
-        return False
-    if _ASCII_START_RE.match(body):
+    if _looks_complete(head, body):
         return False
     return not body.startswith(_CONTENT_PREFIXES)
 
@@ -171,6 +176,12 @@ def summarize_findings(rules: Iterable[Mapping[str, Any]]) -> dict[str, list[str
     return summary
 
 
+def _kind_line(kind: str, ids: list[str]) -> str:
+    shown = ", ".join(ids[:_LIST_LIMIT])
+    suffix = f" …（共 {len(ids)} 条）" if len(ids) > _LIST_LIMIT else ""
+    return f"  - {kind}: {shown}{suffix}"
+
+
 def format_report(summary: Mapping[str, list[str]], source: str) -> str:
     """把汇总渲染成告警文本；无发现时返回空串。"""
     if not summary:
@@ -180,10 +191,7 @@ def format_report(summary: Mapping[str, list[str]], source: str) -> str:
     lines = [f"[WARN] 规范文本质量告警（{source}）："]
     for kind in (FINDING_FOOTER, FINDING_RADICAL, FINDING_TRUNCATED_TITLE):
         ids = summary.get(kind) or []
-        if not ids:
-            continue
-        shown = ", ".join(ids[:_LIST_LIMIT])
-        suffix = f" …（共 {len(ids)} 条）" if len(ids) > _LIST_LIMIT else ""
-        lines.append(f"  - {kind}: {shown}{suffix}")
+        if ids:
+            lines.append(_kind_line(kind, ids))
     lines.append("  说明：这是入库前的指纹告警，不阻断写盘；逐条处置见 issue #90。")
     return "\n".join(lines)

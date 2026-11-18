@@ -51,6 +51,19 @@
   凭据类键仍拒绝写入配置文件、截图证据缺口的三种语义（没传截图 / 读不到 / 配置缺失）仍分开登记。
   判据：`tests/cli`+`tests/report`+`tests/api`（668）、
   `tests/analysis`+`tests/analyzer`+`tests/config`+`tests/cli`+`tests/scripts`（1257）。
+- **内部：`scripts/` 圈复杂度清零（P5 收口，`ccn_debt_report.py` 现报 0 超标）**：
+  `scripts/build_wheel.py::_verify`(11)、`scripts/patch_xp_gate_hooks.py` 的
+  `_absorbed_precommit_problems`(11) 与 `process_hook`(6)，以及
+  `export_review_archive.py::_table`(6)、`gen_standards_provenance.py::_check_parse_stability`(6)、
+  `analyze_faults_v2.py` 的 `_one_task`(6)/`_assign_clusters`(6)、
+  `standards_text_quality.py` 的 `title_looks_truncated`(6)/`format_report`(6)
+  按"逐项断言 / 逐条检查 / 表格行渲染"拆成小函数，全部 CCN ≤ 5。
+  行为口径不变：wheel 三条验证（规范库文件 / `entry_points.txt` 唯一且含两个命令 / METADATA）
+  与原实现逐条对应、分片布局复验的四条标记与 Gate 5 守卫判据顺序不变、
+  报告表格的 HTML 片段透传与转义口径不变、`_one_task` 的 LLM 分支与打印顺序不变。
+  判据：`tests/knowledge/{test_standards_text_quality,test_standards_provenance}.py`、
+  `tests/test_xp_gate_hook_contracts.py`、`tests/test_packaging_contract.py`、
+  `tests/scripts`（366）。
 
 ### Fixed
 

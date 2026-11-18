@@ -482,23 +482,21 @@ def _esc(s: object) -> str:
     return html.escape(clean(s, limit=CELL_LIMIT))
 
 
+def _cell(value: object) -> str:
+    """已是 HTML 片段的字符串原样透传（徽标等），其余按文本转义。"""
+    if isinstance(value, str) and value.startswith("<"):
+        return value
+    return _esc(value)
+
+
+def _row_html(row: list[object]) -> str:
+    return "<tr>" + "".join(f"<td>{_cell(v)}</td>" for v in row) + "</tr>"
+
+
 def _table(headers: list[str], rows: list[list[object]]) -> str:
-    parts = [
-        "<table><thead><tr>"
-        + "".join(f"<th>{_esc(h)}</th>" for h in headers)
-        + "</tr></thead><tbody>"
-    ]
-    for row in rows:
-        parts.append(
-            "<tr>"
-            + "".join(
-                f"<td>{v if isinstance(v, str) and v.startswith('<') else _esc(v)}</td>"
-                for v in row
-            )
-            + "</tr>"
-        )
-    parts.append("</tbody></table>")
-    return "".join(parts)
+    head = "<tr>" + "".join(f"<th>{_esc(h)}</th>" for h in headers) + "</tr>"
+    body = "".join(_row_html(row) for row in rows)
+    return f"<table><thead>{head}</thead><tbody>{body}</tbody></table>"
 
 
 _VERDICT_CLASS = {

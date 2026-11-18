@@ -63,31 +63,44 @@ def _build(out_dir: Path) -> Path:
     return wheels[0]
 
 
+def _require_standards_files(names: set[str]) -> None:
+    expected = {
+        f"src/data/standards/production/{p.name}" for p in STANDARDS_DIR.glob("*_standards.json")
+    }
+    missing = sorted(expected - names)
+    if missing:
+        raise SystemExit(
+            "wheel 缺规范库文件（force-include 漏项，安装态规范匹配会静默为空）：\n  "
+            + "\n  ".join(missing)
+        )
+
+
+def _entry_points_files(names: set[str]) -> list[str]:
+    return [n for n in names if n.endswith(".dist-info/entry_points.txt")]
+
+
+def _require_entry_points(zf: zipfile.ZipFile, names: set[str]) -> None:
+    entry_points = _entry_points_files(names)
+    if len(entry_points) != 1:
+        raise SystemExit(f"wheel 里 entry_points.txt 数量异常：{entry_points}")
+    text = zf.read(entry_points[0]).decode("utf-8")
+    absent = [name for name in REQUIRED_ENTRY_POINTS if f"{name} =" not in text]
+    if absent:
+        raise SystemExit(f"entry_points 缺命令：{absent}\n{text}")
+
+
+def _require_metadata(names: set[str]) -> None:
+    if any(n.endswith(".dist-info/METADATA") for n in names):
+        return
+    raise SystemExit("wheel 缺 METADATA")
+
+
 def _verify(wheel: Path) -> None:
     with zipfile.ZipFile(wheel) as zf:
         names = set(zf.namelist())
-
-        expected = {
-            f"src/data/standards/production/{p.name}"
-            for p in STANDARDS_DIR.glob("*_standards.json")
-        }
-        missing = sorted(expected - names)
-        if missing:
-            raise SystemExit(
-                "wheel 缺规范库文件（force-include 漏项，安装态规范匹配会静默为空）：\n  "
-                + "\n  ".join(missing)
-            )
-
-        entry_points = [n for n in names if n.endswith(".dist-info/entry_points.txt")]
-        if len(entry_points) != 1:
-            raise SystemExit(f"wheel 里 entry_points.txt 数量异常：{entry_points}")
-        text = zf.read(entry_points[0]).decode("utf-8")
-        absent = [name for name in REQUIRED_ENTRY_POINTS if f"{name} =" not in text]
-        if absent:
-            raise SystemExit(f"entry_points 缺命令：{absent}\n{text}")
-
-        if not any(n.endswith(".dist-info/METADATA") for n in names):
-            raise SystemExit("wheel 缺 METADATA")
+        _require_standards_files(names)
+        _require_entry_points(zf, names)
+        _require_metadata(names)
 
 
 def main() -> int:

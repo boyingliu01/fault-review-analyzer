@@ -507,6 +507,33 @@ def _gate_entries_dir(hooks_dir: pathlib.Path) -> pathlib.Path:
     return hooks_dir / GATE_ENTRIES_DIRNAME
 
 
+def _counts_published(report: str) -> bool:
+    return '"gatesWarned"' in report and '"gatesFailed"' in report
+
+
+def _report_marker_problems(report: str) -> list[str]:
+    """report 分片必须出现的标记；缺失/回退逐条记问题（顺序与原实现一致）。"""
+    checks = [
+        ('VERDICT="PARTIAL"' in report, "PARTIAL verdict 缺失（有门禁跳过时仍会宣称 PASS）"),
+        (_G5_OLD not in report, "Gate 5 仍有渲染默认值为 PASS"),
+        (_counts_published(report), "报告未发布 gatesWarned / gatesFailed 计数"),
+        (
+            "DEGRADED) DEGRADED_COUNT=" in report,
+            "DEGRADED 没有独立成支（gatesDegraded 成了 WARN 的副本）",
+        ),
+    ]
+    return [message for ok, message in checks if not ok]
+
+
+def _gate5_guard_problems(gate5: str) -> list[str]:
+    guarded_pass = re.search(
+        r'if \[ -z "\$GATE_5_STATUS" \]; then\s*\n\s*GATE_5_STATUS="PASS"', gate5
+    )
+    if guarded_pass is not None:
+        return []
+    return ["Gate 5 的 PASS 赋值不在 `if [ -z ... ]` 守卫内（会覆盖 docs-only 的 SKIP）"]
+
+
 def _absorbed_precommit_problems(hooks_dir: pathlib.Path) -> list[str] | None:
     """分片布局下复验上游是否已实现 pre-commit 那组修复。
 
@@ -519,30 +546,12 @@ def _absorbed_precommit_problems(hooks_dir: pathlib.Path) -> list[str] | None:
     entries = _gate_entries_dir(hooks_dir)
     if not entries.is_dir():
         return None
-    report_path = entries / REPORT_ENTRY
-    gate5_path = entries / GATE5_ENTRY
-    missing = [p.name for p in (report_path, gate5_path) if not p.is_file()]
+    missing = [p.name for p in (entries / REPORT_ENTRY, entries / GATE5_ENTRY) if not p.is_file()]
     if missing:
         return [f"{GATE_ENTRIES_DIRNAME}/ 下缺少 {', '.join(missing)}（上游换了布局？需人工复核）"]
-    report = report_path.read_text(encoding="utf-8", errors="replace")
-    gate5 = gate5_path.read_text(encoding="utf-8", errors="replace")
-    problems = []
-    if 'VERDICT="PARTIAL"' not in report:
-        problems.append("PARTIAL verdict 缺失（有门禁跳过时仍会宣称 PASS）")
-    if _G5_OLD in report:
-        problems.append("Gate 5 仍有渲染默认值为 PASS")
-    if '"gatesWarned"' not in report or '"gatesFailed"' not in report:
-        problems.append("报告未发布 gatesWarned / gatesFailed 计数")
-    if "DEGRADED) DEGRADED_COUNT=" not in report:
-        problems.append("DEGRADED 没有独立成支（gatesDegraded 成了 WARN 的副本）")
-    guarded_pass = re.search(
-        r'if \[ -z "\$GATE_5_STATUS" \]; then\s*\n\s*GATE_5_STATUS="PASS"', gate5
-    )
-    if guarded_pass is None:
-        problems.append(
-            "Gate 5 的 PASS 赋值不在 `if [ -z ... ]` 守卫内（会覆盖 docs-only 的 SKIP）"
-        )
-    return problems
+    report = (entries / REPORT_ENTRY).read_text(encoding="utf-8", errors="replace")
+    gate5 = (entries / GATE5_ENTRY).read_text(encoding="utf-8", errors="replace")
+    return _report_marker_problems(report) + _gate5_guard_problems(gate5)
 
 
 def _report_absorbed(hook_path: pathlib.Path, problems: list[str]) -> int:
@@ -784,16 +793,16 @@ def _all_targets() -> list[str]:
     return targets
 
 
-def process_hook(args: argparse.Namespace, hook: str) -> int:
-    """处理单个目标文件，返回退出码。"""
-    hook_path = _resolve_target(args, hook)
-    if hook == "pre-commit":
-        absorbed = _absorbed_precommit_problems(hook_path.parent)
-        if absorbed is not None:
-            return _report_absorbed(hook_path, absorbed)
-    text, code = _load_hook(hook_path)
-    if text is None:
-        return code
+def _absorbed_for(hook: str, hook_path: pathlib.Path) -> list[str] | None:
+    """分片布局的复验只针对 pre-commit；其它 hook 一律走补丁路径（None）。"""
+    if hook != "pre-commit":
+        return None
+    return _absorbed_precommit_problems(hook_path.parent)
+
+
+def _apply_and_report(
+    args: argparse.Namespace, hook: str, hook_path: pathlib.Path, text: str
+) -> int:
     result = _try_apply(text, hook)
     if result is None:
         return 1
@@ -803,6 +812,18 @@ def process_hook(args: argparse.Namespace, hook: str) -> int:
     _write_if_needed(hook_path, new_text, pending)
     _report_apply(hook_path, pending)
     return _report_verify(hook, hook_path)
+
+
+def process_hook(args: argparse.Namespace, hook: str) -> int:
+    """处理单个目标文件，返回退出码。"""
+    hook_path = _resolve_target(args, hook)
+    absorbed = _absorbed_for(hook, hook_path)
+    if absorbed is not None:
+        return _report_absorbed(hook_path, absorbed)
+    text, code = _load_hook(hook_path)
+    if text is None:
+        return code
+    return _apply_and_report(args, hook, hook_path, text)
 
 
 def main(argv: list[str] | None = None) -> int:
