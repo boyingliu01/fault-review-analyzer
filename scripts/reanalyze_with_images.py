@@ -5,8 +5,9 @@
     之前部分故障单的 description 中图片 URL 是 ${tenantCosEndpoint} 占位符，
     导致 LLM 读不到图片、只能基于残缺文本做分析，常得出"信息不足/无法定位"的结论。
 
-    ${tenantCosEndpoint} 的真实值经环境变量 COS_ENDPOINT 注入（见 .env.example），
-    代码不写死内网地址；并用视觉 LLM 提取了图片内容（output/cos_images/<urId>/image_evidence.json）。
+    ${tenantCosEndpoint} 的端点由 `RDEV_COS_ENDPOINT`（空则回退 API_BASE_URL 的 origin，
+    #83）解析，代码不写死内网地址；并用视觉 LLM 提取了图片内容
+    （output/cos_images/<urId>/image_evidence.json）。
 
 本脚本读取 image_evidence.json，把"原始描述 + 图片证据文本"一起交给 LLM，
 重新生成 root_causes / improvements / labels，并更新 output/progress_<urId>.json。

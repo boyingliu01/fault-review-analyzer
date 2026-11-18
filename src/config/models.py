@@ -39,12 +39,24 @@ class APIConfig(BaseModel):
     api_path_prefix: str = Field(
         default="/portal/ai-gateway/devspace/rpc/v3/work-item", description="API路径前缀"
     )
+    # #83：故障单描述里的 `${tenantCosEndpoint}` 占位符要拼成真实 URL 才能下载。
+    # 空 = 回退 `base_url` 的 origin（研发云与图片服务同源是本仓实测的部署形态）；
+    # 两者都空时图片链路不发任何请求，只登记一条"未配置图片服务地址"降级——
+    # 而不是向某个示例域名发请求、再把 DNS 失败当成"读图失败"。
+    cos_endpoint: str = Field(default="", description="图片服务(COS)端点；空=取 base_url 的 origin")
 
     @field_validator("base_url")
     @classmethod
     def validate_base_url(cls, v: str) -> str:
         if v and not v.startswith(("http://", "https://")):
             raise ValueError("base_url must start with http:// or https://")
+        return v
+
+    @field_validator("cos_endpoint")
+    @classmethod
+    def validate_cos_endpoint(cls, v: str) -> str:
+        if v and not v.startswith(("http://", "https://")):
+            raise ValueError("cos_endpoint must start with http:// or https://")
         return v
 
     @field_validator("timeout")
@@ -77,6 +89,11 @@ class LLMConfig(BaseModel):
     # 零静默缺口、保留根因最多；deepseek-v4-flash 有 1 次标签全空，qwen3.8-flash
     # 有 3 次结论被复审全撤）。理由与复测方法见 config/config.yaml 的 llm.model 注释。
     model: str = Field(default="local-qwen3.8-27b", description="模型名称")
+    # #83：读图模型此前写死在 `image_evidence.DEFAULT_VISION_MODEL`，网关没挂该模型
+    # 或换多模态模型时，图片下载成功也读不出内容（22/22 全失败的根因之一）。
+    # 空 = 用 `DEFAULT_VISION_MODEL`（保留既有默认）；自检"视觉读图"席位与运行链路
+    # 共用这一取值（`model_seats` / `image_evidence`），两处不会再各说各话。
+    vision_model: str = Field(default="", description="视觉读图模型名（空=内置默认）")
     api_key: str = Field(default="", description="API密钥")
     # 默认 0.1：AGENTS.md / .env.example / config.yaml / llm_provider.py 四处口径
     # 一致，只有这里曾写 0.2——不配 llm 段时静默用高一度（0.7 曾导致 11757372

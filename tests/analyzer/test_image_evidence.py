@@ -8,6 +8,7 @@ import pytest
 from loguru import logger
 
 from src.analyzer.image_evidence import (
+    DownloadOutcome,
     ImageEvidenceExtractor,
     extract_image_refs,
     resolve_url,
@@ -47,8 +48,9 @@ def test_extract_image_refs_resolved_url() -> None:
 
 
 def test_resolve_url() -> None:
-    url = resolve_url("default_add", "abc-123", "image.png")
-    assert url == ("https://dev.iwhalecloud.com/cos-devspace/task/default_add/abc-123/image.png")
+    """#83：端点由调用方解析后传入，模块内不再有写死的域名。"""
+    url = resolve_url("default_add", "abc-123", "image.png", "https://cos.example.com/")
+    assert url == "https://cos.example.com/cos-devspace/task/default_add/abc-123/image.png"
 
 
 def test_no_images_returns_empty(tmp_path: Path) -> None:
@@ -78,10 +80,10 @@ def test_cached_evidence_reused(tmp_path: Path) -> None:
 
 def test_failed_download_returns_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """图片下载全部失败时返回空，不崩溃。"""
-    ext = ImageEvidenceExtractor(out_dir=tmp_path)
+    ext = ImageEvidenceExtractor(out_dir=tmp_path, cos_endpoint="")
 
-    async def _fake_download(_urid: int, _desc: str) -> list[Path]:
-        return []
+    async def _fake_download(_urid: int, _desc: str) -> DownloadOutcome:
+        return DownloadOutcome()
 
     monkeypatch.setattr(ext, "download_images", _fake_download)
     result = asyncio_run(ext.get_image_evidence({"urId": 999, "description": DESC_WITH_IMAGES}))

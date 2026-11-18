@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-from src.analyzer.image_evidence import ImageEvidenceExtractor
+from src.analyzer.image_evidence import ImageEvidenceExtractor, ImageServiceNotConfigured
 from src.core.models import DegradationNote
 from src.preprocessor.models import TextSegment
 from src.preprocessor.processor import DataPreprocessor
@@ -150,6 +150,16 @@ class PreprocessHandler:
                 len(evidence),
             )
             return evidence
+        except ImageServiceNotConfigured as gap:
+            # #83：COS 端点未配置是**配置缺失**，不是网络失败——产物里必须写清楚，
+            # 否则读产物的人会去查 DNS/代理。同时读到的其他来源证据（如钉钉图床）照常注入。
+            if gap.partial_text:
+                self._inject_evidence(preprocessed, gap.partial_text)
+            self._note_evidence_gap(
+                degradations,
+                reason=gap.reason,
+            )
+            return gap.partial_text
         except Exception as e:  # noqa: BLE001 图片证据缺失只降低信息完整度，预处理产物本身已就绪
             logger.warning(
                 "urId={} 图片证据提取失败，降级为无图片证据: {}",

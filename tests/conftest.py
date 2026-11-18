@@ -76,6 +76,10 @@ _CONFIG_ENV_VARS = [
     "API_BASE_URL",
     "API_TIMEOUT",
     "API_RETRY",
+    # #83：图片服务端点与视觉模型。漏掉这两项，宿主 shell 里配了值的机器上
+    # `ConfigManager()` 读到的端点/模型会与其他机器不同，图片链路用例随机变红。
+    "RDEV_COS_ENDPOINT",
+    "VISION_MODEL",
     "DEVCLOUD_TOKEN",
     "DEVCLOUD_ACCESS_TOKEN",
     # 无 LLM_PROVIDER（#28）：LLMConfig.provider 已删，_apply_env_overrides 不再读它。

@@ -267,9 +267,25 @@ class AnalyzeHandler:
         degradations: list[DegradationNote] | None,
     ) -> str:
         """把故障单截图提取内容并入描述；提取失败退化为纯文本描述。"""
+        from src.analyzer.image_evidence import ImageServiceNotConfigured
+
         try:
             # 与主分析链路共用同一实例（缓存与限流状态同源）
             evidence = await self._get_image_evidence_extractor().get_image_evidence(task_data)
+        except ImageServiceNotConfigured as gap:
+            # #83：与 preprocess 的登记同口径——配置缺失必须写进产物降级清单，
+            # 而不是被下面的兜底改写成"注入失败"。
+            if degradations is not None:
+                degradations.append(
+                    DegradationNote(
+                        step="analyze.deep_image_evidence",
+                        reason=gap.reason,
+                        impact="深度结论缺少 COS 截图内容支撑",
+                    )
+                )
+            if not gap.partial_text:
+                return description
+            return f"{description}\n\n## 故障单截图证据\n{gap.partial_text}"
         except Exception as e:  # noqa: BLE001 截图证据是增强项（提取器内部已逐图降级），失败退化为纯文本描述
             logger.warning(f"图片证据注入失败(忽略，降级为纯描述): {str(e)[:80]}")
             if degradations is not None:

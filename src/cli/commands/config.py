@@ -29,9 +29,13 @@ def list_config(
 
     table.add_row("API", "base_url", config.api.base_url or "(未设置)")
     table.add_row("API", "timeout", str(config.api.timeout))
+    # #83：图片服务端点。空不是"没配"而是"回退 base_url 的 origin"，展示要写清楚，
+    # 否则读配置的人会以为图片链路没启用。
+    table.add_row("API", "cos_endpoint", config.api.cos_endpoint or "(回退 base_url 的 origin)")
     # 无 "LLM / provider" 行（#28）：该字段已删。它曾在这里展示，是它在全仓唯一的
     # "读者"——一个只被打印、从不影响行为的配置项，比不展示更糟。
     table.add_row("LLM", "model", config.llm.model)
+    table.add_row("LLM", "vision_model", config.llm.vision_model or "(内置默认)")
     table.add_row("LLM", "base_url", config.llm.base_url or "(未设置)")
     table.add_row("Embedding", "provider", config.embedding.provider)
     table.add_row("Embedding", "model", config.embedding.model)

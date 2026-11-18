@@ -28,7 +28,10 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from src.analyzer.image_evidence import DEFAULT_VISION_MODEL
+# DEFAULT_VISION_MODEL 从这里转出：自检的视觉席位与运行链路共用同一默认值，
+# 调用方（含测试）历来按 `model_seats.DEFAULT_VISION_MODEL` 取。
+from src.analyzer.image_evidence import DEFAULT_VISION_MODEL as DEFAULT_VISION_MODEL
+from src.analyzer.image_evidence import resolve_vision_model
 
 if TYPE_CHECKING:
     from src.config.models import AppConfig, LLMConfig, ReviewerConfig
@@ -133,7 +136,11 @@ def collect_seats(config: AppConfig) -> list[ModelSeat]:
     seats = [
         ModelSeat("主分析", llm.model, llm.base_url, llm.api_key),
         # 视觉读图与主分析共用 llm 的凭据与端点（ImageEvidenceExtractor 的既定行为）。
-        ModelSeat("视觉读图", DEFAULT_VISION_MODEL, llm.base_url, llm.api_key),
+        # 模型名与运行链路共用同一解析口径（#83：`llm.vision_model` 空 = 内置默认），
+        # 否则自检修的席位与读图实际用的席位各说各话。
+        ModelSeat(
+            "视觉读图", resolve_vision_model("", llm.vision_model), llm.base_url, llm.api_key
+        ),
     ]
 
     review = config.review

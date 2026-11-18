@@ -69,6 +69,8 @@ def _fake_cfg(
             api_key=llm_key,
             base_url=llm_base,
             model=llm_model,
+            # #83：视觉席位模型来自 llm.vision_model（空=内置默认）
+            vision_model="",
             require_internal_model=require_internal,
             internal_model_owners=["本地部署模型", "LOCAL"],
         ),

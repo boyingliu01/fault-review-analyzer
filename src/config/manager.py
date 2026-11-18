@@ -305,6 +305,9 @@ class ConfigManager:
             "API_BASE_URL": ("api", "base_url"),
             "API_TIMEOUT": ("api", "timeout"),
             "API_RETRY": ("api", "retry"),
+            # #83：图片服务端点。空 = 回退 API_BASE_URL 的 origin；两者都空时图片链路
+            # 不发请求并登记"未配置图片服务地址"降级（不再向示例域名发请求）。
+            "RDEV_COS_ENDPOINT": ("api", "cos_endpoint"),
             # 研发云令牌：`DEVCLOUD_ACCESS_TOKEN` 是平台文档里的名字，优先于历史名
             # `DEVCLOUD_TOKEN`（dict 后写覆盖前写）。两个都保留是因为旧部署/文档
             # 仍在用后者，静默失效会让"配了却仍被拒"重现。
@@ -315,6 +318,9 @@ class ConfigManager:
             # 会把值塞进一个不存在（或已删）的字段，反而让"配了不生效"继续。
             # 对照组 EMBEDDING_PROVIDER 是真分发，保留。
             "LLM_MODEL": ("llm", "model"),
+            # #83：读图模型可配。空 = 内置默认（local-qwen3.8-27b），自检的
+            # "视觉读图"席位读同一个值，配错模型能在 doctor 阶段被判"不可路由"。
+            "VISION_MODEL": ("llm", "vision_model"),
             "LLM_API_KEY": ("llm", "api_key"),
             "LLM_TEMPERATURE": ("llm", "temperature"),
             "LLM_MAX_TOKENS": ("llm", "max_tokens"),

@@ -8,6 +8,15 @@
 
 ### Fixed
 
+- **图片证据链路：端点/图床/视觉模型三处硬编码（#83）**：COS 端点此前是写死的
+  示例域名，钉钉等任意 https markdown 图床的图片被静默丢弃，视觉模型名同样不可配。
+  现改为 `RDEV_COS_ENDPOINT`（空则回退 `API_BASE_URL` 的 origin，两者都空时**不发
+  请求**并在 `degradations` 写"未配置图片服务地址"）+ 任意 https 图床（仅限 https、
+  拒绝回环/私网字面量、`Content-Type: image/*`、`MAX_IMAGE_BYTES` 上限、重定向后
+  复查、`.part` 原子替换）+ `VISION_MODEL`（`fault-review-check` 的视觉席位随之读
+  配置，模型不可路由会在自检阶段点名）。判据：
+  `tests/analyzer/test_image_evidence_sources.py`、
+  `tests/analyzer/test_image_evidence.py`、`tests/cli/test_review_check.py`。
 - **单故障 HTML 的报告可读性（#82）**：390/768/1440/1920 四档宽度实测均无页面级
   横向滚动（`max-width: 1100px` + `margin: 0 auto` + `padding: clamp(16px, 4vw, 40px)`，
   补 viewport meta，SQL 表格套 `.table-wrap` 内部横滚；`segment.content` 不再
