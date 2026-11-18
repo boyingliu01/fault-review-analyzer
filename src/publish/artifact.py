@@ -98,6 +98,22 @@ def _load_cache(cache: AnalysisCache, task_id: int, normalized: str) -> LoadedAr
     )
 
 
+def _artifact_path(root: Path, normalized: str) -> Path:
+    path = root / "review" / f"review_{normalized}.json"
+    if path.is_symlink():
+        # 跟随软链会把别的单号的产物当成本单结论发布（审计里 artifact_path 还指向本单）。
+        raise ArtifactInvalidError(
+            f"产物路径是符号链接：{path}。publish 只读本单的普通文件，请检查该路径。"
+        )
+    return path
+
+
+def _from_cache(cache: AnalysisCache | None, normalized: str) -> LoadedArtifact | None:
+    if cache is None:
+        return None
+    return _load_cache(cache, int(normalized), normalized)
+
+
 def load_artifact(
     task_no: str,
     cache: AnalysisCache | None,
@@ -106,16 +122,11 @@ def load_artifact(
     """按"文件 → 缓存"取产物；两处皆无 ⇒ `ArtifactMissingError`。"""
     normalized = normalize_task_no(task_no)
     root = Path(output_root) if output_root is not None else REPO_ROOT / "output"
-    path = root / "review" / f"review_{normalized}.json"
-    if path.is_symlink():
-        # 跟随软链会把别的单号的产物当成本单结论发布（审计里 artifact_path 还指向本单）。
-        raise ArtifactInvalidError(
-            f"产物路径是符号链接：{path}。publish 只读本单的普通文件，请检查该路径。"
-        )
+    path = _artifact_path(root, normalized)
     if path.exists():
         return _load_file(path)
 
-    loaded = _load_cache(cache, int(normalized), normalized) if cache is not None else None
+    loaded = _from_cache(cache, normalized)
     if loaded is not None:
         return loaded
     raise ArtifactMissingError(

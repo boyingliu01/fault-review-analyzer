@@ -117,6 +117,26 @@ def _split_source_prefix(text: str) -> tuple[str, str]:
     return "", text
 
 
+def _find_window(text: str, conclusion: str, index: int, size: int) -> int:
+    """`text[index:]` 处是否起一个结论窗口；尾部不足 size 码点返回 -1。"""
+    window = text[index : index + size]
+    if len(window) != size:
+        return -1
+    return conclusion.find(window)
+
+
+def _swallow(text: str, index: int, conclusion: str, start: int) -> int:
+    """窗口命中后继续吞掉结论的后续码点，返回新的 index。
+
+    服务端整段回显时，结论长度不是 20 的整数倍，剩下的 <20 码点尾巴凑不出完整窗口，
+    不在这里吞掉就会原样漏进 message。
+    """
+    while index < len(text) and start < len(conclusion) and text[index] == conclusion[start]:
+        index += 1
+        start += 1
+    return index
+
+
 def _strip_conclusion(text: str, conclusion: str) -> str:
     """①：逐起点匹配结论窗口并整体替换（只作用于正文）。
 
@@ -131,20 +151,13 @@ def _strip_conclusion(text: str, conclusion: str) -> str:
     out: list[str] = []
     index = 0
     while index < len(text):
-        window = text[index : index + size]
-        start = conclusion.find(window) if len(window) == size else -1
+        start = _find_window(text, conclusion, index, size)
         if start < 0:
             out.append(text[index])
             index += 1
             continue
         out.append(_PLACEHOLDER)
-        index += size
-        # 窗口命中后继续吞掉结论的后续码点：服务端整段回显时，结论长度不是 20 的整数倍，
-        # 剩下的 <20 码点尾巴凑不出完整窗口，会原样漏进 message。
-        start += size
-        while index < len(text) and start < len(conclusion) and text[index] == conclusion[start]:
-            index += 1
-            start += 1
+        index = _swallow(text, index + size, conclusion, start + size)
     return "".join(out)
 
 
@@ -243,24 +256,32 @@ def build_record(result: PublishResult, *, now: datetime | None = None) -> dict[
     }
 
 
-def write_audit(audit_root: Path, record: Mapping[str, Any]) -> bool:
-    """追加一行 JSONL；任何异常都吞掉并返回 False（不改终态与退出码）。"""
+def _audit_line(record: Mapping[str, Any]) -> tuple[str, bytes] | None:
+    """(月份分片名, JSONL 单行)；不可落盘时返回 None（不改终态与退出码）。"""
     try:
-        line = (
-            json.dumps(dict(record), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-            + "\n"
-        )
+        line = json.dumps(dict(record), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         month = str(record["ts"])[:7]
         # 月分片名靠 ts 前 7 位拼出；非 YYYY-MM（外部构造的记录）一律不落盘，避免路径穿越。
         if re.fullmatch(r"\d{4}-\d{2}", month) is None:
-            return False
+            return None
         # 未配对代理项（服务端 JSON 里的 \ud800 之类）会让 encode 抛 UnicodeEncodeError
         # （ValueError 子类）：必须在同一处吞掉，否则审计异常会改变终态与退出码。
-        data = line.encode("utf-8")
+        return month, (line + "\n").encode("utf-8")
     except (KeyError, TypeError, ValueError):
-        return False
+        return None
 
-    path = Path(audit_root) / f"{month}.jsonl"
+
+def _append_all(fd: int, data: bytes) -> bool:
+    written = 0
+    while written < len(data):
+        chunk = os.write(fd, data[written:])
+        if chunk <= 0:
+            break
+        written += chunk
+    return written == len(data)
+
+
+def _append_file(path: Path, data: bytes) -> bool:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(
@@ -269,17 +290,18 @@ def write_audit(audit_root: Path, record: Mapping[str, Any]) -> bool:
             0o644,
         )
         try:
-            written = 0
-            while written < len(data):
-                chunk = os.write(fd, data[written:])
-                if chunk <= 0:
-                    break
-                written += chunk
+            return _append_all(fd, data)
         finally:
             os.close(fd)
-        if written != len(data):
-            return False
     except (OSError, ValueError):
         # ValueError：路径含 NUL 等非法字符（mkdir/open 抛），同样不得改变终态。
         return False
-    return True
+
+
+def write_audit(audit_root: Path, record: Mapping[str, Any]) -> bool:
+    """追加一行 JSONL；任何异常都吞掉并返回 False（不改终态与退出码）。"""
+    built = _audit_line(record)
+    if built is None:
+        return False
+    month, data = built
+    return _append_file(Path(audit_root) / f"{month}.jsonl", data)

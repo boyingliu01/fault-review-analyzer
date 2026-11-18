@@ -19,6 +19,13 @@
   语义不变：`O_CREAT|O_EXCL` 单机互斥、`lock_id` 归属校验、`<unreadable>` 判 held、
   失败自删只删自己那份、`release()` 返回值仍是"本进程是否已无残留"。
   判据：`tests/publish/test_lock.py`（39 条，含短写/写异常/fstat 抖动三条自删路径）。
+- **内部：`src/publish/{cloud,artifact,audit,template}.py` 圈复杂度清零**：`_map_write`(15)、
+  `read_international`(11)、`read_domestic`(10)、`check_permission`(9)、`write_audit`(8)、
+  `_strip_conclusion`(8)、`_root_cause_lines`(8)、`_improvement_lines`(7)、`render_conclusion`(6)、
+  `verify_token`(6)、`clean_text`(6)、`load_artifact`(6) 拆成"状态码/信封/形状/文本窗口"小函数，
+  全部 CCN ≤ 5。判定口径不变：`connect` 不建 `.uncertain`、`timeout/other/无状态` 才判"结果未知"、
+  结论回显窗口仍按 20 码点吞尾、`MAX_ITEMS` 只计有效条目。判据：`tests/publish/test_cloud.py`
+  （78）、`test_audit/test_artifact/test_template`（101）。
 
 ### Fixed
 
