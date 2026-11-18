@@ -8,6 +8,12 @@
 
 ### Fixed
 
+- **交付包带上合成冒烟样本 `sample_data/cache.db`（#78）**：`*.db` 是防真实缓存库
+  泄漏的防御性模式，却把已入库的合成 fixture（假单号 900001+）一并挡在交付树外 ⇒
+  发布分支 fresh checkout 跑 `tests/test_review_entry.py` 固定 2 条红。现加入
+  `EXCLUDE_FILE_EXCEPTIONS` 放行，并登记 `MUST_INCLUDE`（A3 兜底：再被排除面吞掉
+  即构建失败）；另加政策锁"`sample_data/` 的已跟踪文件不得被排除"。判据：
+  `tests/scripts/test_delivery_policy_consistency.py::test_sample_data_tracked_files_are_delivered`。
 - **自检补齐静态项：安装形态 / `.env` 解析 / 规范库 / 产物目录（#81）**：
   `fault-review-check` 此前只探网络端点，"装好了"与"能出一单"之间还有四处看不见的
   断层。新增 `install`（版本、editable 与否、三个 console script 是否在 PATH；只 WARN）、

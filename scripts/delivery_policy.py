@@ -104,6 +104,10 @@ EXCLUDE_FILES: frozenset[str] = frozenset(
 EXCLUDE_FILE_EXCEPTIONS: frozenset[str] = frozenset(
     {
         "review/ui-iteration-design.md",
+        # 合成 fixture（#78）：`*.db` 模式排除的是真实缓存库，这一份是
+        # `scripts/gen_sample_fixtures.py` 产出的假单号样本（900001+）。离线冒烟
+        # `TestOfflineSmokeFixture` 依赖它——不随包，fresh checkout 固定 2 条红。
+        "sample_data/cache.db",
     }
 )
 
@@ -116,7 +120,7 @@ EXCLUDE_PATTERNS: tuple[str, ...] = (
     ".env",  # 凭据（恒不入包；.env.example 不受影响）
     "*.xlsx",  # 真实单号清单等
     "*.zip",
-    "*.db",
+    "*.db",  # 真实缓存库；合成样本 sample_data/cache.db 由 EXCLUDE_FILE_EXCEPTIONS 放行（#78）
     "*.redb",
     "*.bin",
 )
@@ -481,6 +485,9 @@ MUST_INCLUDE: frozenset[str] = frozenset(
         # import 那些脚本。已移入 MAINLINE_DELETED，不再是"必须包含"面。
         # 新增（#34）：收编的 CLI 启动器，交付树需要它才能按仓库根载入 .env。
         "scripts/run_cli.py",
+        # 合成冒烟样本（#78）：构建源里被 `*.db` 模式命中，靠 EXCLUDE_FILE_EXCEPTIONS
+        # 放行。列进这里让"排除面又把它吞掉"变成 A3 红，而不是又一个静默缺失。
+        "sample_data/cache.db",
     }
 )
 

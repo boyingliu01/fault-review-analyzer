@@ -25,7 +25,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts import delivery_policy as P  # noqa: E402
-from scripts.build_delivery_tree import is_excluded  # noqa: E402
+from scripts.build_delivery_tree import _matches_pattern, is_excluded  # noqa: E402
 
 # 构建器保证出现在交付树 T' 里的路径面：它们与排除面互斥是政策文件的基本前提
 _MUST_APPEAR_IN_T: tuple[str, ...] = ("MUST_INCLUDE", "REINSTATE_FILES", "OVERRIDE_FILES")
@@ -121,17 +121,36 @@ def test_secrets_baseline_is_not_overridden_or_excluded() -> None:
 
 
 def test_exceptions_still_correspond_to_a_real_exclusion() -> None:
-    """EXCLUDE_FILE_EXCEPTIONS 只在路径确实被 EXCLUDE_DIRS 命中时才有意义。
+    """EXCLUDE_FILE_EXCEPTIONS 只在路径确实被某条排除规则命中时才有意义。
 
-    若目录不再被排除（例如 review/ 从 EXCLUDE_DIRS 摘掉），放行条目就成了无主例外；
-    它还会反向掩盖该路径此后被 EXCLUDE_FILES 精确排除的意图（例外优先于一切排除）。
+    命中面不止目录：`*.db` 这类防御性**文件名模式**同样会吞掉已入库的合成样本
+    （#78 的 `sample_data/cache.db` 就是被它挡住而出不了交付包的）。若模式从清单里
+    移除，放行条目就成了无主例外；它还会反向掩盖该路径此后被 EXCLUDE_FILES 精确
+    排除的意图（例外优先于一切排除）。
     """
     for path in sorted(P.EXCLUDE_FILE_EXCEPTIONS):
         hit_by_dir = any(path == d or path.startswith(d + "/") for d in P.EXCLUDE_DIRS)
-        assert hit_by_dir, f"例外放行 {path} 已不对应任何 EXCLUDE_DIRS 条目，属失效记录"
+        hit_by_pattern = any(_matches_pattern(path, pat) for pat in P.EXCLUDE_PATTERNS)
+        assert hit_by_dir or hit_by_pattern, (
+            f"例外放行 {path} 已不对应任何排除规则（目录或通配），属失效记录"
+        )
         assert path not in P.EXCLUDE_FILES, (
             f"{path} 被 EXCLUDE_FILES 精确排除，例外放行掩盖了该意图"
         )
+
+
+def test_sample_data_tracked_files_are_delivered() -> None:
+    """`sample_data/` 的已跟踪文件全量随包（#78）。
+
+    阻断面：`*.db` 这类防御性模式会把合成 fixture 一起吞掉，而 A1/A2 都看不见
+    "T' 里少了某个没人盯着的文件"——症状是发布分支 fresh checkout 后离线冒烟固定红
+    （`TestOfflineSmokeFixture` 依赖 `sample_data/cache.db`）。这里把整个目录变成
+    "只要在 git 索引里，就必须进交付树"，新的合成样本不用逐条登记。
+    """
+    excluded = sorted(
+        path for path in _tracked_paths() if path.startswith("sample_data/") and is_excluded(path)
+    )
+    assert not excluded, f"sample_data/ 下已跟踪文件被排除面吞掉：{excluded}"
 
 
 @functools.lru_cache(maxsize=1)
