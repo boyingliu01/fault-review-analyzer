@@ -483,7 +483,7 @@ class TestReviewAndImprovementOrderContract:
             patch.object(pipeline, "_run_violation_review_stage", _violations),
             patch.object(pipeline, "_generate_improvements", _improvements),
         ):
-            await pipeline._run_review_and_rules_stages({"task_id": 1}, result)
+            await pipeline._run_review_and_rules_stages(MagicMock(spec=TaskInfo), result)
 
         assert order == [
             "conclusion_review",
@@ -961,3 +961,43 @@ class TestOrchestrationOnlyDelegates:
         pipeline._generate_improvements(result)
 
         assert result.improvements == [{"measure": "主单原建议"}]
+
+
+class TestNoLlmDisablesDelphiReviewers:
+    """#76：`--no-llm` 时执行侧必须不建复审器，否则入口文案与事实分叉。
+
+    修复前的形状：入口 `delphi_was_skipped(..., use_llm=False)` 写"未执行"，
+    而 `_get_delphi_reviewer` 只判 `review.enabled` + key——`.env` 有 key 时照样
+    真跑复审，产物 `delphi_review` 非 null，degradations 却说 null。
+    """
+
+    @staticmethod
+    def _pipeline(*, use_llm: bool) -> AnalysisPipeline:
+        pipeline = _make_pipeline(use_llm=use_llm)
+        cfg = MagicMock()
+        cfg.llm.api_key = "sk-test"
+        cfg.review.enabled = True
+        cfg.review.conclusion_review.enabled = True
+        pipeline._config = MagicMock()
+        pipeline._config.get_config.return_value = cfg
+        return pipeline
+
+    def test_violation_reviewer_not_constructed(self) -> None:
+        pipeline = self._pipeline(use_llm=False)
+        with patch("src.analyzer.pipeline.DelphiViolationReviewer") as reviewer_cls:
+            assert pipeline._get_delphi_reviewer() is None
+        reviewer_cls.assert_not_called()
+
+    def test_conclusion_reviewer_not_constructed(self) -> None:
+        pipeline = self._pipeline(use_llm=False)
+        with patch("src.analyzer.pipeline.ConclusionReviewer") as reviewer_cls:
+            assert pipeline._get_conclusion_reviewer() is None
+        reviewer_cls.assert_not_called()
+
+    def test_reviewers_still_constructed_when_llm_enabled(self) -> None:
+        """反向锁：别为了修 #76 把复审整段关死。"""
+        pipeline = self._pipeline(use_llm=True)
+        with patch("src.analyzer.pipeline.DelphiViolationReviewer") as violation_cls:
+            violation_cls.return_value.providers = []
+            assert pipeline._get_delphi_reviewer() is violation_cls.return_value
+        violation_cls.assert_called_once()

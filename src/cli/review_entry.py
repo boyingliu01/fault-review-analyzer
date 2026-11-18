@@ -197,13 +197,19 @@ def _preflight_or_exit(manager: ConfigManager, *, use_llm: bool, delphi: bool | 
     默认值是 `--llm`，于是一批团队会跑完十几分钟拿到一份只有规则初筛的产物，
     还以为拿到了根因结论。这种安静得不完整必须显式失败。
 
-    `--no-llm` 是合法用法（只要规则初筛），所以不拦；但此时若**显式**点了
-    `--delphi-review` 就得拦：pipeline 的 `_get_delphi_reviewer` /
-    `_get_conclusion_reviewer` 在无 key 时返回 None，复审整步静默跳过，产物里
-    `conclusion_review` / `delphi_review` 是 null。那不是"复核通过"，是"一次都没
-    复核"——两个语义在 JSON 里长得一模一样，只有把它变成退出码才分得开。
+    `--no-llm` 是合法用法（只要规则初筛），所以不拦；但 `--no-llm` 与
+    `--delphi-review` 是自相矛盾的组合（复审本身就是 LLM 调用），无论有没有 key
+    都必须拦：执行侧已按 `use_llm` 关掉复审（#76），静默忽略显式开关等于把
+    "我要求了复审"写成"没跑"，那是 #49 要消除的那种安静的不完整。
     """
     config = manager.get_config()
+    if not use_llm and delphi:
+        typer.echo(
+            "--no-llm 与 --delphi-review 互斥：Delphi 复审本身就是 LLM 调用。\n"
+            "要复审请去掉 --no-llm；只要规则初筛请去掉 --delphi-review。",
+            err=True,
+        )
+        raise typer.Exit(2)
     if config.llm.api_key.strip():
         return
     if use_llm:

@@ -4,9 +4,10 @@
   必须为 diverged（保留交人工），严禁 insufficient_evidence 静默撤真因
 - INV-3 refuted 反证门槛：key_evidence 前 60 字符须在 evidence/diff 原文子串命中，
   不得以故障标题/描述文本充当反证；不满足在解析层降级 insufficient_evidence
-- REQ-2/8：三模型交叉专家（fact_evidence_auditor@local-deepseek-v4-flash +
-  fix_vs_intro_discriminator@local-qwen3.8-flash +
-  severity_scope_adjudicator@local-qwen3.8-27b），enabled 默认 false 灰度（INV-4）
+- REQ-2/8：三专家交叉评审（fact_evidence_auditor +
+  fix_vs_intro_discriminator + severity_scope_adjudicator），enabled 默认
+  false 灰度（INV-4）；#80 起专家 model 默认空 = 继承 `llm.model`，
+  多模型交叉需在配置档显式填模型名
 """
 
 from typing import Any
@@ -73,20 +74,20 @@ class TestConfigDefaults:
     def test_enabled_default_false(self):
         assert ConclusionReviewConfig().enabled is False
 
-    def test_default_reviewers_triple_local_model(self):
+    def test_default_reviewers_inherit_main_model(self):
+        """#80：默认值不再写死公司网关模型名——空 model = 继承 `llm.model`。
+
+        写死 `local-*` 的后果实测过：换网关后专家调用全 404，复审静默兜底成
+        `diverged`（"复核过、有分歧"与"一次都没复核"在产物里长得一样）。
+        """
         cfg = ConclusionReviewConfig()
         personas = [r.persona for r in cfg.reviewers]
-        models = [r.model for r in cfg.reviewers]
         assert personas == [
             "fact_evidence_auditor",
             "fix_vs_intro_discriminator",
             "severity_scope_adjudicator",
         ]
-        assert models == [
-            "local-deepseek-v4-flash",
-            "local-qwen3.8-flash",
-            "local-qwen3.8-27b",
-        ]
+        assert [r.model for r in cfg.reviewers] == ["", "", ""]
 
     def test_reviewer_temperature_cold(self):
         # REQ-9：复盘分析类 LLM 调用温度 < 0.2
@@ -112,6 +113,7 @@ class TestProviderConstruction:
         for provider in reviewer.providers:
             assert provider.api_key == "main-key"
             assert provider.base_url == "https://gw"
+            assert provider.model == "main-model", "默认专家必须继承 llm.model（#80）"
 
 
 class TestExpertFailureInvariant:

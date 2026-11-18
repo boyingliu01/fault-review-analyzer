@@ -1522,12 +1522,22 @@ class AnalysisPipeline:
         result.violations, result.delphi_review = outcome
 
     def _get_delphi_reviewer(self) -> DelphiViolationReviewer | None:
-        """懒创建 Delphi 复审器（未启用或无 LLM 凭据时返回 None）。"""
+        """懒创建 Delphi 复审器（未启用、`--no-llm` 或无 LLM 凭据时返回 None）。
+
+        `use_llm` 必须在**执行侧**也判（#76）：入口把"本次不跑复审"算成
+        `delphi_was_skipped(config, use_llm=...)`，这里若只看 `review.enabled`
+        与 key，`.env` 配了 key 时 `--no-llm` 照旧会真跑复审——产物里
+        `delphi_review` 非 null，degradations 却说"未执行"，两处口径分叉。
+        """
         if self._delphi_reviewer is None:
             app_config = self._config.get_config()
             review_config = app_config.review
             llm_config = app_config.llm
-            if not review_config.enabled or not llm_config.api_key:
+            if (
+                not self._pipeline_config.use_llm
+                or not review_config.enabled
+                or not llm_config.api_key
+            ):
                 return None
             reviewer = DelphiViolationReviewer(llm_config, review_config)
             self._llm_providers.extend(reviewer.providers)
@@ -1569,12 +1579,19 @@ class AnalysisPipeline:
         result.root_causes, result.conclusion_review = outcome
 
     def _get_conclusion_reviewer(self) -> ConclusionReviewer | None:
-        """懒创建结论域复审器（未启用或无 LLM 凭据时返回 None）。"""
+        """懒创建结论域复审器（未启用、`--no-llm` 或无 LLM 凭据时返回 None）。
+
+        同 `_get_delphi_reviewer`：`use_llm` 是执行侧判据（#76），不能只在入口文案里判。
+        """
         if self._conclusion_reviewer is None:
             app_config = self._config.get_config()
             conclusion_config = app_config.review.conclusion_review
             llm_config = app_config.llm
-            if not conclusion_config.enabled or not llm_config.api_key:
+            if (
+                not self._pipeline_config.use_llm
+                or not conclusion_config.enabled
+                or not llm_config.api_key
+            ):
                 return None
             reviewer = ConclusionReviewer(llm_config, conclusion_config)
             self._llm_providers.extend(reviewer.providers)

@@ -230,9 +230,13 @@ class ReviewerConfig(BaseModel):
 class ConclusionReviewConfig(BaseModel):
     """结论域 Delphi 复审配置（复盘根因结论 confirmed/refuted 复核）。
 
-    三模型交叉专家（事实核对 + 修复/引入判定 + 严重度/影响范围裁定）。
-    信息安全性定案（2026-10-13）：统一走 whalecloud 本地三模型，base_url 继承
-    主 LLM 段（whalecloud 网关），模型名显式写出，不接任何外部 provider。
+    三专家交叉评审（事实核对 + 修复/引入判定 + 严重度/影响范围裁定）。
+
+    ⚠️ 默认 `model=""` = **继承 `llm.model`**（`ReviewerConfig.model` 的既定语义），
+    #80 起不再硬编码公司网关的模型名：写死 `local-*` 会让别的团队用自己的网关时
+    专家调用全部 404，复审整体兜底成 `diverged`——产物看起来"复核过、结论是分歧
+    待人工"，实际一次复核都没发生。想保留多模型交叉评审（更强的独立性），在
+    自己的配置档里显式填可访问的模型名。
     """
 
     enabled: bool = Field(
@@ -243,11 +247,11 @@ class ConclusionReviewConfig(BaseModel):
     context_lines: int = Field(default=12, ge=2, le=50, description="证据命中行上下文行数")
     reviewers: list[ReviewerConfig] = Field(
         default_factory=lambda: [
-            ReviewerConfig(persona="fact_evidence_auditor", model="local-deepseek-v4-flash"),
-            ReviewerConfig(persona="fix_vs_intro_discriminator", model="local-qwen3.8-flash"),
-            ReviewerConfig(persona="severity_scope_adjudicator", model="local-qwen3.8-27b"),
+            ReviewerConfig(persona="fact_evidence_auditor"),
+            ReviewerConfig(persona="fix_vs_intro_discriminator"),
+            ReviewerConfig(persona="severity_scope_adjudicator"),
         ],
-        description="评审专家列表（独立会话互不可见，匿名互评）",
+        description="评审专家列表（独立会话互不可见，匿名互评；model 空=继承主模型）",
     )
 
 
@@ -256,8 +260,10 @@ class DelphiReviewConfig(BaseModel):
 
     初筛（正则）召回高但精确率有限，语义级判定（集合是否跨线程共享、
     拼接目标是否用户输入、语言是否匹配条款）交给独立评审专家复核。
-    信息安全性定案（2026-10-13）：专家统一走 whalecloud 本地模型，
-    不接任何外部 provider；config.yaml 显式配模型名，代码默认值兜底同款。
+
+    ⚠️ 默认 `model=""` = 继承 `llm.model`（#80，理由同结论域）：
+    写死公司网关的 `local-*` 模型名，换网关后专家调用全部 404、复审静默兜底成
+    `diverged`（"复核过、有分歧"与"一次都没复核"在产物里长得一样）。
     """
 
     enabled: bool = Field(default=False, description="是否启用违规Delphi复审")
@@ -265,10 +271,10 @@ class DelphiReviewConfig(BaseModel):
     context_lines: int = Field(default=12, ge=2, le=50, description="命中行上下文行数")
     reviewers: list[ReviewerConfig] = Field(
         default_factory=lambda: [
-            ReviewerConfig(persona="strict_rule_checker", model="local-deepseek-v4-flash"),
-            ReviewerConfig(persona="runtime_behavior_analyst", model="local-qwen3.8-flash"),
+            ReviewerConfig(persona="strict_rule_checker"),
+            ReviewerConfig(persona="runtime_behavior_analyst"),
         ],
-        description="评审专家列表（独立会话互不可见，匿名互评）",
+        description="评审专家列表（独立会话互不可见，匿名互评；model 空=继承主模型）",
     )
     conclusion_review: ConclusionReviewConfig = Field(
         default_factory=ConclusionReviewConfig,

@@ -258,10 +258,64 @@ class TestReviewSingleArgumentGuardrails:
 
         复审器在无 key 时返回 None、整步静默跳过，产物里的 review 字段是 null；
         "复核通过"和"一次都没复核"在 JSON 里长得一模一样，只能靠退出码分开。
+        #76 起因在有 key 的机器上这条放行过，互斥判定已提到 key 检查之前。
         """
         result = runner.invoke(app, _base_args(workspace) + ["--no-llm", "--delphi-review"])
         assert result.exit_code == 2, _output(result)
-        assert "一次复核都没发生" in _output(result)
+        assert "互斥" in _output(result)
+
+    def test_no_llm_with_explicit_delphi_review_exits_2_even_with_key(
+        self,
+        runner: CliRunner,
+        workspace: dict[str, Path],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """#76：有 key 时两者仍互斥。
+
+        修复前这条组合会放行并**真的跑复审**（执行侧不看 use_llm），既违背
+        `--no-llm` 的公开契约，也让 degradations 与产物自相矛盾。现在执行侧已按
+        `use_llm` 关掉复审，静默忽略显式 `--delphi-review` 同样不行——只能拒绝。
+        """
+        monkeypatch.setenv("LLM_API_KEY", "sk-test")
+        monkeypatch.setenv("LLM_BASE_URL", "https://llm.example.invalid")
+        result = runner.invoke(app, _base_args(workspace) + ["--no-llm", "--delphi-review"])
+        assert result.exit_code == 2, _output(result)
+        assert "互斥" in _output(result), "报错要说明为什么不能同时给"
+
+    def test_no_llm_never_constructs_reviewers(
+        self,
+        runner: CliRunner,
+        workspace: dict[str, Path],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """#76 端到端锁：配置档两处复审全开 + 有 key，`--no-llm` 仍不许建复审器。
+
+        这是缺陷原始形态的复现条件（skill 档默认 `review.enabled: true` 与
+        `conclusion_review.enabled: true`，`.env` 有 key）。构造即抛错，因此
+        "跑了复审却没报错"和"根本没跑"在结果上不可能混淆。
+        """
+        monkeypatch.setenv("LLM_API_KEY", "sk-test")
+        monkeypatch.setenv("LLM_BASE_URL", "https://llm.example.invalid")
+        workspace["config"].write_text(
+            workspace["config"].read_text(encoding="utf-8")
+            + "\nreview:\n  enabled: true\n  conclusion_review:\n    enabled: true\n",
+            encoding="utf-8",
+        )
+
+        def _boom(*_args: Any, **_kwargs: Any) -> None:
+            raise AssertionError("--no-llm 下不许构造复审器（#76）")
+
+        monkeypatch.setattr("src.analyzer.pipeline.DelphiViolationReviewer", _boom)
+        monkeypatch.setattr("src.analyzer.pipeline.ConclusionReviewer", _boom)
+
+        result = runner.invoke(app, _base_args(workspace) + ["--no-llm"])
+        assert result.exit_code == 0, _output(result)
+
+        payload = json.loads(
+            (workspace["out"] / f"review_{TASK_ID}.json").read_text(encoding="utf-8")
+        )
+        assert payload["delphi_review"] is None
+        assert payload["conclusion_review"] is None
 
     def test_missing_render_is_not_silently_skipped(
         self, runner: CliRunner, workspace: dict[str, Path], monkeypatch: pytest.MonkeyPatch

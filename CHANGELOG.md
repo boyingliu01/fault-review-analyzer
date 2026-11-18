@@ -8,6 +8,22 @@
 
 ### Fixed
 
+- **`--no-llm` 不再执行 Delphi 复审，降级文案与产物同口径（#76）**：入口按
+  `delphi_was_skipped(..., use_llm=False)` 往 `degradations` 写"未执行"，而 pipeline 的
+  `_get_delphi_reviewer` / `_get_conclusion_reviewer` 只判 `review.enabled` + key——`.env`
+  配了 key 时 `--no-llm` 照样真跑复审（实测 276.6s vs 全链路 204.8s），产物
+  `delphi_review` 非 null 而文案称 null。现 `use_llm` 下沉到执行侧两个工厂，且
+  `--no-llm --delphi-review` 无论有无 key 都按互斥拒绝（退出码 2）。判据：
+  `tests/analyzer/test_pipeline_delegation.py::TestNoLlmDisablesDelphiReviewers`、
+  `tests/test_review_entry.py::...::test_no_llm_never_constructs_reviewers`（原缺陷复现条件：
+  两处复审开 + 有 key，构造复审器即抛错）。
+- **Delphi 评审专家模型默认改为继承主模型（#80）**：`ConclusionReviewConfig` /
+  `DelphiReviewConfig` 的默认工厂曾写死 `local-deepseek-v4-flash` / `local-qwen3.8-flash`
+  / `local-qwen3.8-27b`。换网关后专家调用全 404、复审静默兜底成 `diverged`——产物看上去
+  "复核过、有分歧待人工"，实际一次复核都没发生。现默认 `model=""`（继承 `llm.model`），
+  随包 `skill_profile.yaml` 不再依赖具体模型名；要多模型交叉评审需在自己的配置档显式填。
+  判据：`tests/analyzer/test_conclusion_reviewer.py::TestConfigDefaults`、
+  `tests/analyzer/test_delphi_reviewer.py::TestConfigDefaults`（默认空 + provider 实际模型）。
 - **规范召回增加词面通道，同族强制条款不再被纯稠密 Top-8 挤掉（#88）**：真实并发故障里
   J000020（并发修改同一记录需加锁，强制级）余弦排 563/1036，同族 J000018/19/22 排 48/113/24，
   Top-8 一条都进不来，LLM 精排拿不到就不可能选中。根因是 1036 条的余弦压在

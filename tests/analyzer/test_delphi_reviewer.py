@@ -65,6 +65,23 @@ VIOLATION = {
 }
 
 
+class TestConfigDefaults:
+    """#80：违规域默认值不再硬编码公司网关模型名（空 = 继承 `llm.model`）。"""
+
+    def test_default_reviewers_have_empty_models(self) -> None:
+        cfg = DelphiReviewConfig()
+        assert [r.persona for r in cfg.reviewers] == [
+            "strict_rule_checker",
+            "runtime_behavior_analyst",
+        ]
+        assert [r.model for r in cfg.reviewers] == ["", ""]
+
+    def test_providers_inherit_main_model(self) -> None:
+        llm_cfg = LLMConfig(api_key="k", model="my-main-model", base_url="https://gw.example")
+        reviewer = DelphiViolationReviewer(llm_cfg, DelphiReviewConfig(enabled=True))
+        assert [p.model for p in reviewer.providers] == ["my-main-model", "my-main-model"]
+
+
 class TestParseVerdictJson:
     def test_plain_json(self):
         data = parse_verdict_json('{"verdict": "violation", "reason": "r"}')
