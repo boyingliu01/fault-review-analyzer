@@ -34,7 +34,14 @@ from src.analyzer.image_evidence import DEFAULT_VISION_MODEL as DEFAULT_VISION_M
 from src.analyzer.image_evidence import resolve_vision_model
 
 if TYPE_CHECKING:
-    from src.config.models import AppConfig, LLMConfig, ReviewerConfig
+    from src.config.models import (
+        AppConfig,
+        ConclusionReviewConfig,
+        DelphiReviewConfig,
+        EmbeddingConfig,
+        LLMConfig,
+        ReviewerConfig,
+    )
 
 #: 探测超时：挂死的内网端点比报错更可怕，10 秒内必须给结论（与自检的其他探测同口径）。
 PROBE_TIMEOUT_SECONDS = 10.0
@@ -144,25 +151,34 @@ def collect_seats(config: AppConfig) -> list[ModelSeat]:
     ]
 
     review = config.review
-    if review.enabled:
-        seats.extend(_reviewer_seats("违规复审", review.reviewers, llm))
-    if review.conclusion_review.enabled:
-        seats.extend(_reviewer_seats("结论复审", review.conclusion_review.reviewers, llm))
+    seats.extend(_review_seats("违规复审", review, llm))
+    seats.extend(_review_seats("结论复审", review.conclusion_review, llm))
 
-    embedding = config.embedding
-    # 本地 provider 不建 HTTP client（原文不出机器），没有需要校验的席位；
-    # 其余 provider 只要配了 key 就会把故障文本发到远端。
-    if embedding.provider not in LOCAL_EMBEDDING_PROVIDERS and embedding.api_key.strip():
-        seats.append(
-            ModelSeat(
-                "规范向量召回",
-                embedding.model,
-                embedding.base_url,
-                embedding.api_key,
-                chat=False,
-            )
-        )
+    embedding = _embedding_seat(config.embedding)
+    if embedding is not None:
+        seats.append(embedding)
     return seats
+
+
+def _review_seats(
+    kind: str, review: DelphiReviewConfig | ConclusionReviewConfig, llm: LLMConfig
+) -> list[ModelSeat]:
+    """复审席位——未启用的复审不占席位（否则会给没跑的链路发探测请求）。"""
+    return _reviewer_seats(kind, review.reviewers, llm) if review.enabled else []
+
+
+def _embedding_seat(embedding: EmbeddingConfig) -> ModelSeat | None:
+    """向量召回席位：本地 provider 不建 HTTP client（原文不出机器），没有要校验的席位；
+    其余 provider 只要配了 key 就会把故障文本发到远端。"""
+    if embedding.provider in LOCAL_EMBEDDING_PROVIDERS or not embedding.api_key.strip():
+        return None
+    return ModelSeat(
+        "规范向量召回",
+        embedding.model,
+        embedding.base_url,
+        embedding.api_key,
+        chat=False,
+    )
 
 
 def _reviewer_seats(kind: str, reviewers: list[ReviewerConfig], llm: LLMConfig) -> list[ModelSeat]:
@@ -213,20 +229,38 @@ def _error_fields(response: httpx.Response) -> tuple[str, str, str]:
 
 def _raise_on_chat_status(response: httpx.Response) -> None:
     """对话探测的状态码判定（#77 的判定表）。"""
-    status = response.status_code
-    if 200 <= status < 300:
+    if 200 <= response.status_code < 300:
         return
-    message, error_type, error_param = _error_fields(response)
-    suffix = f"：{message}" if message else ""
+    raise _chat_status_error(response)
+
+
+def _chat_status_error(response: httpx.Response) -> SeatProbeError:
+    status = response.status_code
     if status in (401, 403):
-        raise SeatProbeError("凭据", f"API key 被网关拒绝（HTTP {status}）")
+        return SeatProbeError("凭据", f"API key 被网关拒绝（HTTP {status}）")
     if status == 404:
-        raise SeatProbeError("路由", "模型不存在或网关未挂载该模型（HTTP 404）")
-    if status == 503 and ("no_eligible_route" in error_param or "route_policy_error" in error_type):
-        raise SeatProbeError("路由", f"模型不可路由（{message or 'route_policy_error'}，HTTP 503）")
+        return SeatProbeError("路由", "模型不存在或网关未挂载该模型（HTTP 404）")
+    return _chat_rejection(response)
+
+
+def _chat_rejection(response: httpx.Response) -> SeatProbeError:
+    """503 路由策略与其余 5xx/4xx 的兜底分类。"""
+    message, error_type, error_param = _error_fields(response)
+    status = response.status_code
+    suffix = f"：{message}" if message else ""
+    if _route_policy_error(status, error_type, error_param):
+        return SeatProbeError(
+            "路由", f"模型不可路由（{message or 'route_policy_error'}，HTTP 503）"
+        )
     if status >= 500:
-        raise SeatProbeError("连通", f"网关服务端错误（HTTP {status}{suffix}）")
-    raise SeatProbeError("路由", f"网关拒绝该模型的请求（HTTP {status}{suffix}）")
+        return SeatProbeError("连通", f"网关服务端错误（HTTP {status}{suffix}）")
+    return SeatProbeError("路由", f"网关拒绝该模型的请求（HTTP {status}{suffix}）")
+
+
+def _route_policy_error(status: int, error_type: str, error_param: str) -> bool:
+    if status != 503:
+        return False
+    return "no_eligible_route" in error_param or "route_policy_error" in error_type
 
 
 def probe_chat(seat: ModelSeat) -> None:
@@ -261,19 +295,34 @@ def _catalog_items(response: httpx.Response) -> dict[str, dict[str, Any]] | None
         data = response.json()
     except ValueError:
         return None
+    raw = _catalog_list(data)
+    if raw is None:
+        return None
+    return _catalog_index(raw) or None
+
+
+def _catalog_list(data: Any) -> list[Any] | None:
+    """剥掉 `{"data": ...}` 与 `{"models": [...]}`/`{"items": [...]}` 的包装层。"""
     raw: Any = data.get("data") if isinstance(data, dict) else data
     if isinstance(raw, dict):  # 兼容 {"data": {"models": [...]}}
         raw = raw.get("models") or raw.get("items")
-    if not isinstance(raw, list):
-        return None
+    return raw if isinstance(raw, list) else None
+
+
+def _catalog_index(raw: list[Any]) -> dict[str, dict[str, Any]]:
     items: dict[str, dict[str, Any]] = {}
     for item in raw:
         if not isinstance(item, dict):
             continue
-        model_id = _text(item.get("id")) or _text(item.get("model")) or _text(item.get("name"))
+        model_id = _catalog_id(item)
         if model_id:
             items[model_id] = item
-    return items or None
+    return items
+
+
+def _catalog_id(item: dict[str, Any]) -> str:
+    """目录条目的模型名：控制台用 `id`，旧网关用 `model`/`name`。"""
+    return _text(item.get("id")) or _text(item.get("model")) or _text(item.get("name"))
 
 
 def fetch_catalog(base_url: str, api_key: str) -> dict[str, dict[str, Any]]:
@@ -286,28 +335,37 @@ def fetch_catalog(base_url: str, api_key: str) -> dict[str, dict[str, Any]]:
     headers = {"Authorization": f"Bearer {api_key}"}
     last_error = ""
     for path in CATALOG_PATHS:
-        url = normalize_base_url(base_url) + path
-        try:
-            response = httpx.get(
-                url,
-                headers=headers,
-                timeout=PROBE_TIMEOUT_SECONDS,
-                **_PROBE_KWARGS,  # type: ignore[arg-type]
-            )
-        except httpx.HTTPError as error:
-            last_error = f"{path} 请求失败（{type(error).__name__}）"
-            continue
-        if response.status_code in (401, 403):
-            raise SeatProbeError("凭据", f"模型目录鉴权失败（HTTP {response.status_code}）")
-        if not 200 <= response.status_code < 300:
-            last_error = f"{path} 返回 HTTP {response.status_code}"
-            continue
-        items = _catalog_items(response)
-        if items is None:
-            last_error = f"{path} 的响应不是可识别的模型清单"
-            continue
-        return items
+        items, last_error = _catalog_at(base_url, path, headers, last_error)
+        if items is not None:
+            return items
     raise SeatProbeError("连通", f"模型目录不可达（{last_error or '无候选路径可用'}）")
+
+
+def _catalog_at(
+    base_url: str, path: str, headers: dict[str, str], last_error: str
+) -> tuple[dict[str, dict[str, Any]] | None, str]:
+    """取单条候选路径的目录；(None, 新的 last_error) 表示换下一条路径。
+
+    401/403 直接抛：凭据问题是全局的，换个路径也是同一个 key。
+    """
+    url = normalize_base_url(base_url) + path
+    try:
+        response = httpx.get(
+            url,
+            headers=headers,
+            timeout=PROBE_TIMEOUT_SECONDS,
+            **_PROBE_KWARGS,  # type: ignore[arg-type]
+        )
+    except httpx.HTTPError as error:
+        return None, f"{path} 请求失败（{type(error).__name__}）"
+    if response.status_code in (401, 403):
+        raise SeatProbeError("凭据", f"模型目录鉴权失败（HTTP {response.status_code}）")
+    if not 200 <= response.status_code < 300:
+        return None, f"{path} 返回 HTTP {response.status_code}"
+    items = _catalog_items(response)
+    if items is None:
+        return None, f"{path} 的响应不是可识别的模型清单"
+    return items, last_error
 
 
 def _owner_of(item: dict[str, Any]) -> str:
@@ -323,43 +381,63 @@ def _is_internal(owner: str, allowed: list[str]) -> bool:
 CatalogFetcher = Callable[[str, str], "dict[str, dict[str, Any]]"]
 
 
+@dataclass
+class _Catalogs:
+    """按 `base_url` 归并的目录缓存：免得同一网关的多个席位各拉一遍。"""
+
+    items: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    errors: dict[str, str] = field(default_factory=dict)
+
+
 def audit_seats(config: AppConfig, *, fetch: CatalogFetcher = fetch_catalog) -> SeatAudit:
     """逐个席位查目录归属；目录/条目缺失一律记为"无法判定"。"""
-    audit = SeatAudit()
     seats = collect_seats(config)
     allowed = list(config.llm.internal_model_owners) or list(DEFAULT_INTERNAL_OWNERS)
-    catalogs: dict[str, dict[str, dict[str, Any]]] = {}
-    errors: dict[str, str] = {}
+    catalogs = _load_catalogs(seats, fetch)
+    return SeatAudit(
+        verdicts=[_seat_verdict(seat, catalogs, allowed) for seat in seats],
+        catalog_errors=[
+            f"{base_url or '(未配置 base_url)'}：{detail}"
+            for base_url, detail in catalogs.errors.items()
+        ],
+    )
 
+
+def _load_catalogs(seats: list[ModelSeat], fetch: CatalogFetcher) -> _Catalogs:
+    catalogs = _Catalogs()
     for seat in seats:
         cache_key = normalize_base_url(seat.base_url)
-        if cache_key not in catalogs:
-            try:
-                catalogs[cache_key] = fetch(seat.base_url, seat.api_key)
-            except SeatProbeError as error:
-                catalogs[cache_key] = {}
-                errors[cache_key] = error.detail
-        entry = catalogs[cache_key].get(seat.model)
-        if entry is None:
-            reason = (
-                "模型目录不可达，无法核对归属"
-                if cache_key in errors
-                else "模型不在网关目录中，无法核对归属"
-            )
-            audit.verdicts.append(SeatVerdict(seat, "", None, reason))
-            continue
-        owner = _owner_of(entry)
-        if not owner:
-            audit.verdicts.append(
-                SeatVerdict(seat, "", None, "目录未声明 owned_by/vendor，无法判定归属")
-            )
-            continue
-        audit.verdicts.append(SeatVerdict(seat, owner, _is_internal(owner, allowed)))
+        if cache_key not in catalogs.items:
+            _fill_catalog(catalogs, cache_key, seat, fetch)
+    return catalogs
 
-    audit.catalog_errors = [
-        f"{base_url or '(未配置 base_url)'}：{detail}" for base_url, detail in errors.items()
-    ]
-    return audit
+
+def _fill_catalog(
+    catalogs: _Catalogs, cache_key: str, seat: ModelSeat, fetch: CatalogFetcher
+) -> None:
+    """拉一次目录；失败记在 `errors` 里（空目录 + 原因），不当成合规也不当成外部。"""
+    try:
+        catalogs.items[cache_key] = fetch(seat.base_url, seat.api_key)
+    except SeatProbeError as error:
+        catalogs.items[cache_key] = {}
+        catalogs.errors[cache_key] = error.detail
+
+
+def _seat_verdict(seat: ModelSeat, catalogs: _Catalogs, allowed: list[str]) -> SeatVerdict:
+    cache_key = normalize_base_url(seat.base_url)
+    entry = catalogs.items[cache_key].get(seat.model)
+    if entry is None:
+        return SeatVerdict(seat, "", None, _missing_reason(cache_key, catalogs.errors))
+    owner = _owner_of(entry)
+    if not owner:
+        return SeatVerdict(seat, "", None, "目录未声明 owned_by/vendor，无法判定归属")
+    return SeatVerdict(seat, owner, _is_internal(owner, allowed))
+
+
+def _missing_reason(cache_key: str, errors: dict[str, str]) -> str:
+    if cache_key in errors:
+        return "模型目录不可达，无法核对归属"
+    return "模型不在网关目录中，无法核对归属"
 
 
 def format_verdict(verdict: SeatVerdict) -> str:

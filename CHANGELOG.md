@@ -26,6 +26,20 @@
   全部 CCN ≤ 5。判定口径不变：`connect` 不建 `.uncertain`、`timeout/other/无状态` 才判"结果未知"、
   结论回显窗口仍按 20 码点吞尾、`MAX_ITEMS` 只计有效条目。判据：`tests/publish/test_cloud.py`
   （78）、`test_audit/test_artifact/test_template`（101）。
+- **内部：`src/publish/runner.py` 圈复杂度清零**：`_pipeline`(32)、`_write_failure_message`(13)、
+  `_read_domestic_all`(13)、`_read_failure_message`(11)、`render_message`(11)、
+  `_create_uncertain_marker`(8)、`_handle_write_timeout`(8)、`_run_apply`(8)、`_lock_skip`(7)、
+  `orchestrate`(7)、`_drive_kind`(6) 按"校验 / 预检 / 读现状 / 写判定 / 文案"拆成阶段函数，
+  全部 CCN ≤ 5。阶段短路用内部 `_Stop` 异常表达（只在 `_pipeline` 边界捕获），
+  审计 step 编号（1、1.5、2、3、3b、3c、4、5、6、7、8）与读序优先级
+  （读失败 > 形状非法 > 已有确认结论 > 已有结论）保持不变。判据：`tests/publish`（378）。
+- **内部：`src/analyzer/model_seats.py` 圈复杂度清零**：`_catalog_items`(12)、
+  `_raise_on_chat_status`(10)、`audit_seats`(10)、`fetch_catalog`(8)、`collect_seats`(6)
+  拆成"目录解包 / 目录索引 / 状态分类 / 目录拉取 / 席位构造"小函数，全部 CCN ≤ 5。
+  判定口径不变：401/403 在任何路径上都直接判凭据失败、目录不可达仍是"无法判定"
+  （不是合规）、`REQUIRE_INTERNAL_MODEL=false` 仍只降级不跳过。
+  判据：`tests/analyzer/test_model_seats.py`（36）、`tests/cli/test_review_check.py`、
+  `tests/test_review_entry.py`。
 
 ### Fixed
 
