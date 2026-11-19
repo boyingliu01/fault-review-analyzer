@@ -591,6 +591,9 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         "src/analysis/improvement_recommender.py",
         "src/analysis/standards_matcher.py",
         "src/analysis/violation_detector.py",
+        # 2026-11-19 #90：装载层部首归一（`normalize_radicals`）改了本文件，
+        # oracle（internal-open-source@210762a）里那份是旧实现 ⇒ T' 取主线新版。
+        "src/knowledge/manager.py",
         "src/analyzer/handlers/analyze.py",
         "src/analyzer/labeling/generator.py",
         "src/analyzer/labeling/models.py",

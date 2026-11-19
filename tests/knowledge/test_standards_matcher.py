@@ -47,8 +47,11 @@
 | `"集合初始化时，指定集合初始值大小"` | 1 条（J000117，原文那条） |
 | `"异常处理"` | 13 条（`异常处理` 恰好是整段；但受①影响最终仍被滤光） |
 
-另注：入库标题用的是 **CJK 兼容区字符**（`⼤` U+2F24、`⼩` U+2F29），与正常输入的
-`大`/`小` 不是同一个码点 ⇒ 照抄标题**也未必命中**，必须用与文档分词粒度一致的写法。
+另注：入库标题曾用 **CJK 兼容区字符**（`⼤` U+2F24、`⼩` U+2F29），与正常输入的
+`大`/`小` 不是同一个码点 ⇒ 当时照抄标题**也未必命中**。#90 起归一发生在装载层
+（`StandardsManager.normalize_radicals`，`tests/knowledge/test_standards_text_quality.py`
+锁），**真实库已无该现象**；但 `_extract_terms` 的正则边界（只覆盖 U+4E00–U+9FFF）没变，
+仍由合成串锁住（`test_unnormalized_radicals_are_not_terms`）。
 
 ⇒ 本文件的测试**据此取材**，并把这条语义钉成可判假的事实
 （`test_chinese_terms_are_maximal_runs_not_words`）。
@@ -84,6 +87,18 @@ PRODUCTION_DIR = REPO_ROOT / "data" / "standards" / "production"
 _QUERY_MATCHING_ONE_RULE = "集合初始化时，指定集合初始值大小"
 # 取自 J000042 标题分句「捕获异常是为了处理它」所在段；实测命中 13 条「异常处理」分节规则。
 _QUERY_MATCHING_MANY_RULES = "异常处理"
+
+
+def _rules_of(matcher: StandardsMatcher) -> list[Any]:
+    return [
+        rule
+        for category in matcher._standards_manager.get_all_categories()
+        for rule in category.rules
+    ]
+
+
+def _above_threshold(candidates: list[Any]) -> list[tuple[str, float]]:
+    return [(m.rule_id, m.similarity) for m in candidates if m.similarity >= SIMILARITY_THRESHOLD]
 
 
 @pytest.fixture(scope="module")
@@ -345,18 +360,10 @@ class TestDegradedModeIsHonest:
         `TestThresholdIsStructurallyUnreachable` 单独登记。这里锁的是**过滤动作**
         确实按 `>=` 执行，而不是被绕过。）
         """
-        rules = [
-            rule
-            for category in matcher._standards_manager.get_all_categories()
-            for rule in category.rules
-        ]
-        candidates = matcher._retrieve_by_keywords(_QUERY_MATCHING_MANY_RULES, rules)
+        candidates = matcher._retrieve_by_keywords(_QUERY_MATCHING_MANY_RULES, _rules_of(matcher))
         assert candidates, "候选为空，过滤断言无意义"
-        kept = [m for m in candidates if m.similarity >= SIMILARITY_THRESHOLD]
-        assert kept == [], (
-            f"有候选越过了阈值（{[(m.rule_id, m.similarity) for m in kept]}）——"
-            "若阈值语义已修正，请同步模块 docstring ①"
-        )
+        kept = _above_threshold(candidates)
+        assert kept == [], f"有候选越过了阈值（{kept}）——若阈值语义已修正，请同步模块 docstring ①"
 
     @staticmethod
     def _all_related(candidates: list[Any]) -> None:
@@ -429,29 +436,28 @@ class TestTermExtractionSemantics:
             "请把本测试改成正向断言，并同步模块 docstring ②"
         )
 
-    def test_compatibility_ideographs_differ_from_normal_ones(
+    def test_unnormalized_radicals_are_not_terms(self) -> None:
+        """分词正则只覆盖 U+4E00–U+9FFF：未归一的兼容区字符抽不成项。
+
+        真实库已在装载层归一（#90），这条用合成串把**分词器**的边界锁住——
+        "归一存在"与"分词器能处理部首码位"是两件事，别混为一谈。
+        `⼤`=U+2F24、`⼩`=U+2F29（CJK 兼容表意/部首区）。
+        """
+        assert StandardsMatcher._extract_terms("\u2f24\u2f29") == set()
+        assert StandardsMatcher._extract_terms("大小") == {"大小"}
+
+    def test_real_library_titles_are_loaded_normalized(
         self, real_manager: StandardsManager
     ) -> None:
-        """入库标题用的是 **CJK 兼容区**字符（`⼤` U+2F24 / `⼩` U+2F29）。
-
-        照抄标题**也未必命中**：兼容字符与正常汉字不是同一个码点，
-        `_extract_terms` 的正则 `[\\u4e00-\\u9fff]` **不覆盖** U+2F24 区
-        ⇒ 那两个字根本不会被抽成项。这是"入库数据形态影响召回"的实证。
-        """
+        """#90 归一后：J000117 标题里不再是 `⼤⼩` 兼容区码点，照抄标题可被抽成项。"""
         rule = real_manager.get_rule("J000117")
         assert rule is not None
-        # CJK 兼容表意文字区：U+2F00–U+2FDF（`⼤`=U+2F24、`⼩`=U+2F29）
         compat = [ch for ch in rule.title if 0x2F00 <= ord(ch) <= 0x2FDF]
-        assert compat, (
-            "J000117 标题里已找不到兼容区字符——入库数据/解析口径变了，"
-            "请同步模块 docstring ②（本条正是靠它实证'照抄标题也未必命中'）"
+        assert compat == [], f"装载后标题仍有兼容区字符：{compat[:3]}"
+        assert "大小" in rule.title
+        assert "指定集合初始值大小" in StandardsMatcher._extract_terms(rule.title), (
+            "归一只改码点、不改分词口径：标题第二段应仍作为整段被抽出"
         )
-        terms = StandardsMatcher._extract_terms(rule.title)
-        for ch in compat:
-            assert ch not in "".join(terms), (
-                f"兼容字符 {ch!r}(U+{ord(ch):04X}) 竟被抽成了项——"
-                "那说明正则范围扩了，docstring ② 需同步"
-            )
 
     def test_rule_to_document_contains_id_title_subcategory(
         self, real_manager: StandardsManager

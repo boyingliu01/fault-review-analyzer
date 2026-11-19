@@ -67,6 +67,17 @@
 
 ### Fixed
 
+- **规范库正文里的 PDF 伪码位在装载层归一（#90 的「全库部首/异码位归一」）**：入库的
+  `data/standards/production/*_standards.json` 来自 PDF 文本层，183 条里有 217 条命中
+  Kangxi 部首（U+2F00–U+2FD5）与 CJK 部首补充区（U+2E80–U+2EFF）共 1314 个字符 ——
+  `常⻅`/`⻓度`/`⻛险` 这类不是"另一个字"，是同一个字的另一种码位，直接伤害词面通道与
+  LLM 精排。现由 `StandardsManager` 装载时归一（`normalize_radicals`）：56 个可映射字符走
+  NFKC，10 个无规范分解的简化部首形（`⻓⻅⻚⻛⻢⻉⻋⻄⻔⻬`）按字形对照表补，表外字符
+  原样保留（宁可留可见噪声也不猜错字）。**不改入库 JSON**：库文件保持抽取原貌（出处清单
+  记录的就是那份字节），交付树 blob 比对与 provenance 均不受影响。
+  判据：`tests/knowledge/test_standards_text_quality.py::TestLoaderNormalizesRadicalsAtLoadTime`
+  （含"装载后全库正文零部首码位"）、`tests/knowledge/test_standards_matcher.py` 改锁
+  `_extract_terms` 的正则边界（真实库归一后不再有"照抄标题也未必命中"的现象）。
 - **Gate 3 复杂度门禁此前从未真正拦过提交（#94）**：`githooks/gate-3.sh` 从 lizard 的表格里
   找 "Warning cnt" 那一项计数，而汇总行以 `Total nloc` 开头、给显式文件参数时 lizard 连汇总块
   都不打印 ⇒ 计数恒 0 ⇒ 恒 PASS（实测 CCN 20/22/14 的文件仍打 PASSED，2026-10-25 之后的

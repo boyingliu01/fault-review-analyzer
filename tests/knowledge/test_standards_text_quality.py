@@ -24,6 +24,7 @@ import pytest
 from scripts import standards_text_quality as _tq
 from src.analysis.standards_matcher import StandardsMatcher
 from src.core.models import StandardRule
+from src.knowledge.manager import StandardsManager, normalize_radicals
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRODUCTION_DIR = REPO_ROOT / "data" / "standards" / "production"
@@ -185,3 +186,44 @@ class TestIngestionGateWouldHaveCaughtIt:
     def test_format_report_truncates_long_lists(self) -> None:
         report = format_report({FINDING_FOOTER: [f"J{i}" for i in range(7)]}, "x.json")
         assert "共 7 条" in report
+
+
+class TestLoaderNormalizesRadicalsAtLoadTime:
+    """#90 剩余缺口之一：全库部首/异码位归一。
+
+    归一发生在装载层（`StandardsManager`）而不是改写入库 JSON——库文件是 PDF 抽取的
+    原貌（出处清单记录的就是那份字节），但规范匹配、LLM 提示词与人读报告必须拿到
+    常用汉字，否则 `常⻅`/`⻓度`/`⻛险` 会同时伤害词面通道与精排。
+    """
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("常\u2ec5", "常见"),  # 无 NFKC 分解的简化部首形（⻅→见）
+            ("\u2ed3度", "长度"),  # ⻓→长
+            ("\u2edb险", "风险"),  # ⻛→风
+            ("第 25/121 \u2eda", "第 25/121 页"),  # ⻚→页
+            ("\u2f00些\u2f45法", "一些方法"),  # Kangxi 部首（U+2F00 ⼀、U+2F45 ⽅）走 NFKC
+        ],
+    )
+    def test_known_forms_are_restored(self, raw: str, expected: str) -> None:
+        assert normalize_radicals(raw) == expected
+
+    def test_unlisted_radical_is_preserved(self) -> None:
+        """表外且 NFKC 无分解的部首原样保留：宁可留一处可见噪声，也不猜一个错字。"""
+        assert normalize_radicals("\u2e80") == "\u2e80"
+
+    def test_plain_text_is_untouched(self) -> None:
+        text = "并发修改同一记录时，避免更新丢失，需要加锁。"
+        assert normalize_radicals(text) == text
+
+    def test_shipped_library_loads_without_radicals(self) -> None:
+        """装载后的全库正文不得再含任何部首区字符（这才是消费面看到的文本）。"""
+        manager = StandardsManager(data_dir=PRODUCTION_DIR)
+        offenders = [
+            rule.id
+            for category in manager.get_all_categories()
+            for rule in category.rules
+            if find_radical(f"{rule.subcategory}{rule.title}{rule.content}")
+        ]
+        assert offenders == [], f"装载后仍有部首异码位：{offenders[:5]}"

@@ -394,7 +394,8 @@ class StandardsMatcher:
         不用 `_extract_terms` 的"连续汉字最大段"：它要求整段完全相等，查询里写
         「并发覆盖」就召不回标题里的「并发修改同一记录」。二字组是字面重合的
         最小可判单位，且不依赖分词库。CJK 兼容区字符（U+2F00–U+2FDF）落在正则外，
-        只起分隔作用——它们与正常汉字的差异由 #90 的数据治理负责，不在召回层掩盖。
+        只起分隔作用——这类码位已在装载层归一（#90 `StandardsManager.normalize_radicals`），
+        不在召回层再做第二套映射。
         """
         tokens: set[str] = set()
         for run in _CJK_RUN_RE.findall(text):

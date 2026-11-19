@@ -4,11 +4,56 @@ from __future__ import annotations
 
 import json
 import os
+import unicodedata
 from pathlib import Path
 
 from loguru import logger
 
 from src.core.models import StandardCategory, StandardRule
+
+#: PDF 文本层把汉字写成同形异码位的两个 Unicode 区块（#90 实测：183 条规范里
+#: 1314 个字符命中，涉及 217 条）。它们不是"另一个字"，是同一个字的另一种码位。
+_RADICAL_RANGES: tuple[tuple[int, int], ...] = ((0x2E80, 0x2EFF), (0x2F00, 0x2FD5))
+
+#: NFKC 能还原之外的兜底：CJK 部首补充区的"简化形"没有规范分解（NFKC 恒等），
+#: 只能按字形对照。表内是库内实测出现的全部 10 个；未登记的部首原样保留——
+#: 宁可留一处可见噪声，也不猜一个可能错的字。
+_SIMPLIFIED_RADICALS: dict[int, str] = {
+    0x2EC4: "西",
+    0x2EC5: "见",
+    0x2EC9: "贝",
+    0x2ECB: "车",
+    0x2ED3: "长",
+    0x2ED4: "门",
+    0x2EDA: "页",
+    0x2EDB: "风",
+    0x2EE2: "马",
+    0x2EEC: "齐",
+}
+
+
+def _is_radical(ch: str) -> bool:
+    return any(lo <= ord(ch) <= hi for lo, hi in _RADICAL_RANGES)
+
+
+def _normalized_char(ch: str) -> str:
+    if not _is_radical(ch):
+        return ch
+    mapped = unicodedata.normalize("NFKC", ch)
+    if mapped != ch and len(mapped) == 1:
+        return mapped
+    return _SIMPLIFIED_RADICALS.get(ord(ch), ch)
+
+
+def normalize_radicals(text: str) -> str:
+    """把 Kangxi 部首 / CJK 部首补充区的同形异码位还原为常用汉字（#90）。
+
+    在**装载层**归一而不是改写入库 JSON：库文件保持 PDF 抽取的原貌（出处清单
+    `standards_provenance.json` 记录的就是那份字节），而规范匹配、LLM 提示词与
+    人读报告看到的都是常用汉字——否则 `常⻅`/`⻓度`/`⻛险` 这类词会同时伤害
+    词面通道与精排（#90 的 J000020 说明段即此类残缺）。
+    """
+    return "".join(_normalized_char(ch) for ch in text)
 
 
 class StandardsManager:
@@ -87,9 +132,9 @@ class StandardsManager:
                 rule = StandardRule(
                     id=rule_data.get("id", ""),
                     category=category_id,
-                    subcategory=rule_data.get("subcategory", ""),
-                    title=rule_data.get("title", ""),
-                    content=rule_data.get("content", ""),
+                    subcategory=normalize_radicals(rule_data.get("subcategory", "")),
+                    title=normalize_radicals(rule_data.get("title", "")),
+                    content=normalize_radicals(rule_data.get("content", "")),
                     level=rule_data.get("level", "推荐"),
                     code=rule_data.get("code", ""),
                     examples=rule_data.get("examples", []),
