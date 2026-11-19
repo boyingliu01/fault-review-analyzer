@@ -120,6 +120,13 @@ def test_secrets_baseline_is_not_overridden_or_excluded() -> None:
     assert not is_excluded(".secrets.baseline")
 
 
+def _hit_by_exclusion_rule(path: str) -> bool:
+    """该路径是否被目录规则或文件名模式命中（不查 EXCLUDE_FILES 精确面）。"""
+    if any(path == d or path.startswith(d + "/") for d in P.EXCLUDE_DIRS):
+        return True
+    return any(_matches_pattern(path, pat) for pat in P.EXCLUDE_PATTERNS)
+
+
 def test_exceptions_still_correspond_to_a_real_exclusion() -> None:
     """EXCLUDE_FILE_EXCEPTIONS 只在路径确实被某条排除规则命中时才有意义。
 
@@ -129,9 +136,7 @@ def test_exceptions_still_correspond_to_a_real_exclusion() -> None:
     排除的意图（例外优先于一切排除）。
     """
     for path in sorted(P.EXCLUDE_FILE_EXCEPTIONS):
-        hit_by_dir = any(path == d or path.startswith(d + "/") for d in P.EXCLUDE_DIRS)
-        hit_by_pattern = any(_matches_pattern(path, pat) for pat in P.EXCLUDE_PATTERNS)
-        assert hit_by_dir or hit_by_pattern, (
+        assert _hit_by_exclusion_rule(path), (
             f"例外放行 {path} 已不对应任何排除规则（目录或通配），属失效记录"
         )
         assert path not in P.EXCLUDE_FILES, (

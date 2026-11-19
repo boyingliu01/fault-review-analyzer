@@ -152,6 +152,14 @@ def _rule_offences(name: str, index: int, rule: dict[str, Any]) -> list[str]:
     return offenders
 
 
+def _duplicate_ids(ids: list[Any]) -> list[Any]:
+    return sorted({rule_id for rule_id in ids if ids.count(rule_id) > 1})
+
+
+def _id_code_mismatch(rules: list[dict[str, Any]]) -> list[tuple[Any, Any]]:
+    return [(r.get("id"), r.get("code")) for r in rules if r.get("id") != r.get("code")]
+
+
 def _git_ls_files(pattern: str) -> list[str]:
     proc = subprocess.run(  # noqa: S603
         ["git", "ls-files", pattern],
@@ -286,15 +294,12 @@ class TestProductionDataContract:
     def test_ids_unique_and_match_code(self, standards_files: dict[str, dict[str, Any]]) -> None:
         """AC1③：`id` 唯一且与 `code` 一致。"""
         for name, data in standards_files.items():
-            ids = [r.get("id") for r in data["rules"]]
-            assert len(ids) == len(set(ids)), (
-                f"{name} 里有重复 id："
-                f"{sorted({i for i in ids if ids.count(i) > 1})[:10]}——"
+            duplicates = _duplicate_ids([r.get("id") for r in data["rules"]])
+            assert not duplicates, (
+                f"{name} 里有重复 id：{duplicates[:10]}——"
                 "重复 id 会让 StandardRule 索引互相覆盖，规则静默丢失"
             )
-            mismatched = [
-                (r.get("id"), r.get("code")) for r in data["rules"] if r.get("id") != r.get("code")
-            ]
+            mismatched = _id_code_mismatch(data["rules"])
             assert not mismatched, f"{name} 里 id 与 code 不一致：{mismatched[:10]}"
 
     def test_subcategory_and_category_non_empty(

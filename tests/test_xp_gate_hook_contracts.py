@@ -72,16 +72,18 @@ def _assignment_is_guarded(lines: list[str], idx: int) -> bool:
     接受 `if ...; then` / `else` / `elif ...; then` 三种形态；顶格写在 `fi`、`done`
     或普通命令之后的赋值就是 #554 的复发（无条件覆盖先前写好的 SKIP）。
     """
-    j = idx - 1
-    while j >= 0:
-        stripped = lines[j].strip()
-        if stripped and not stripped.startswith("#"):
-            break
-        j -= 1
-    if j < 0:
+    prev = _prev_code_line(lines, idx)
+    if not prev:
         return False
-    prev = lines[j].strip()
-    return prev.endswith("then") or prev.startswith("else") or prev.startswith("elif ")
+    return prev.endswith("then") or prev.startswith(("else", "elif "))
+
+
+def _prev_code_line(lines: list[str], idx: int) -> str:
+    """`idx` 之前最近的非空、非注释行（已 strip）；没有则空串。"""
+    for line in reversed(lines[:idx]):
+        if line.strip() and not line.strip().startswith("#"):
+            return line.strip()
+    return ""
 
 
 def _text(p: pathlib.Path) -> str:

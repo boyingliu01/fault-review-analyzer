@@ -64,6 +64,19 @@
   判据：`tests/knowledge/{test_standards_text_quality,test_standards_provenance}.py`、
   `tests/test_xp_gate_hook_contracts.py`、`tests/test_packaging_contract.py`、
   `tests/scripts`（366）。
+- **内部：`tests/` 圈复杂度清零（P5 收口；看板排除测试目录，这批债此前不可见）**：
+  `ccn_debt_report.py` 按 `TEST_PATH` 排除 `tests/`，于是上一轮报 0 时这里仍藏着 8 个文件、
+  9 个超标函数——Gate 3 扫的是"改动文件整份"，谁下次改到这些测试就会被拦。
+  `test_no_library_id_reused_for_other_semantics`(7)、
+  `test_exceptions_still_correspond_to_a_real_exclusion`(6)、
+  `test_never_uses_a_shell`(6)、`_env_map_keys`(6)/`_env_map_dict`(6)、
+  `test_ids_unique_and_match_code`(7)、`_Routes.__call__`(7)、
+  `_assignment_is_guarded`(7)、`test_cmd_wrappers_call_the_python_module`(6)
+  按"取数据 / 判形态 / 分派"拆成模块级小函数，全部 CCN ≤ 5。断言不改：重复 id 集合仍
+  **急切求值**（原实现写在 f-string 里）、伪端点列表仍按原先后顺序匹配、
+  `.cmd` 两条包装脚本改为 `parametrize` 后断言逐条不变。
+  判据：`lizard --csv` 对上述文件无 CCN > 5 行；`pytest` 同批文件 158 条全绿。
+  ⚠️ 另一会话未提交的 `tests/pytest_basetemp_guard.py`（CCN 10）不在本批，未动。
 
 ### Fixed
 

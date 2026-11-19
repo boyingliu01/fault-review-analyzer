@@ -39,6 +39,15 @@ def _response(data: Any, *, code: str = "0", status: int = 200) -> httpx.Respons
     return httpx.Response(status, json={"code": code, "data": data})
 
 
+# 按后缀整值应答的端点；`/adAnalysis/created/task-analysis` 必须在通用
+# `/adAnalysis/task-analysis` 之前，否则会被后者截走。
+_STATIC_ROUTES: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("/1/detail", {}),
+    ("/task-analysis-priv", {"basicEdit": True, "admin": False}),
+    ("/adAnalysis/created/task-analysis", {}),
+)
+
+
 class _Routes:
     """按路径分派研发云四类端点；记录每次请求供断言。"""
 
@@ -48,21 +57,23 @@ class _Routes:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        path = request.url.path
-        if path.endswith("/1/detail"):
-            return _response({})
-        if path.endswith("/task-analysis-priv"):
-            return _response({"basicEdit": True, "admin": False})
-        if path.endswith("/adAnalysis/created/task-analysis"):
-            return _response({})
+        return self._dispatch(request.url.path, request)
+
+    def _dispatch(self, path: str, request: httpx.Request) -> httpx.Response:
+        for suffix, payload in _STATIC_ROUTES:
+            if path.endswith(suffix):
+                return _response(payload)
         if path.endswith("/adAnalysis/task-analysis"):
-            role = json.loads(request.content)["analysisRole"]
-            conclusion = self.existing if role == "dev" else None
-            analysis = {"conclusion": conclusion, "isConfirm": None}
-            return _response({"taskAnalysis": analysis})
+            return self._task_analysis(request)
         if path.endswith("/inter-analysis"):
             return _response({"apiDevTaskAnalysis": None, "apiTestTaskAnalysis": None})
         raise AssertionError(f"未预期的端点：{request.method} {path}")
+
+    def _task_analysis(self, request: httpx.Request) -> httpx.Response:
+        role = json.loads(request.content)["analysisRole"]
+        conclusion = self.existing if role == "dev" else None
+        analysis = {"conclusion": conclusion, "isConfirm": None}
+        return _response({"taskAnalysis": analysis})
 
     def by_suffix(self, suffix: str) -> list[httpx.Request]:
         return [r for r in self.requests if r.url.path.endswith(suffix)]

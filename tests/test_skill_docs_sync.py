@@ -91,15 +91,24 @@ def _env_map_keys() -> set[str]:
     for node in ast.walk(tree):
         env_map = _env_map_dict(node)
         if env_map is not None:
-            # 只收 str 键：`ast.Constant.value` 的静态类型是所有字面量的并集，
-            # 不在这里收窄会把集合元素类型污染成 `set[str | int | ...]`
-            # （mypy 在 tests 面是实跑的）。
-            keys: set[str] = set()
-            for key in env_map.keys:
-                if isinstance(key, ast.Constant) and isinstance(key.value, str):
-                    keys.add(key.value)
-            return keys
+            return _str_keys(env_map)
     pytest.fail("manager.py 里找不到 env_prefix_map，映射表改名了？同步改本锁")
+
+
+def _str_keys(env_map: ast.Dict) -> set[str]:
+    """只收 str 键：`ast.Constant.value` 的静态类型是所有字面量的并集，
+    不在这里收窄会把集合元素类型污染成 `set[str | int | ...]`
+    （mypy 在 tests 面是实跑的）。
+    """
+    return {
+        key.value
+        for key in env_map.keys
+        if isinstance(key, ast.Constant) and isinstance(key.value, str)
+    }
+
+
+def _targets_env_map_name(targets: list[ast.expr]) -> bool:
+    return any(isinstance(target, ast.Name) and target.id == "env_prefix_map" for target in targets)
 
 
 def _env_map_dict(node: ast.AST) -> ast.Dict | None:
@@ -110,12 +119,9 @@ def _env_map_dict(node: ast.AST) -> ast.Dict | None:
     """
     if not isinstance(node, ast.Assign):
         return None
-    targets_map_name = any(
-        isinstance(target, ast.Name) and target.id == "env_prefix_map" for target in node.targets
-    )
-    if not targets_map_name or not isinstance(node.value, ast.Dict):
+    if not _targets_env_map_name(node.targets):
         return None
-    return node.value
+    return node.value if isinstance(node.value, ast.Dict) else None
 
 
 def _src_environ_reads() -> set[str]:

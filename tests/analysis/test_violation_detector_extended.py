@@ -566,6 +566,20 @@ def _library_titles() -> dict[str, str]:
     return titles
 
 
+def _patterns_by_rule_id() -> dict[str, list[str]]:
+    """rule_id → 引用它的内置模式键（空 rule_id 不计）。"""
+    by_id: dict[str, list[str]] = {}
+    for key, info in VIOLATION_PATTERNS.items():
+        rule_id = info.get("rule_id", "")
+        if rule_id:
+            by_id.setdefault(rule_id, []).append(key)
+    return by_id
+
+
+def _shared_ids(by_id: dict[str, list[str]]) -> dict[str, list[str]]:
+    return {rule_id: keys for rule_id, keys in by_id.items() if len(keys) > 1}
+
+
 class TestRuleIdLibraryAlignment:
     """内置模式的 rule_id 必须指向规范库中语义一致的条目（issue #89）"""
 
@@ -592,15 +606,7 @@ class TestRuleIdLibraryAlignment:
 
     def test_no_library_id_reused_for_other_semantics(self):
         titles = _library_titles()
-        by_id: dict[str, list[str]] = {}
-        for key, info in VIOLATION_PATTERNS.items():
-            rule_id = info.get("rule_id", "")
-            if rule_id:
-                by_id.setdefault(rule_id, []).append(key)
-
-        for rule_id, keys in by_id.items():
-            if len(keys) < 2:
-                continue
+        for rule_id, keys in _shared_ids(_patterns_by_rule_id()).items():
             # 共用同一 ID 必须是同一语义（J000095 同时覆盖 System.out 与 printStackTrace）
             semantics = {_EXPECTED_LIBRARY_SEMANTICS[k][1] for k in keys}
             assert len(semantics) == 1, f"{rule_id} 被不同语义的模式共用: {keys}"

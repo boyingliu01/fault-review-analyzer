@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
 import tomllib
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -78,19 +79,37 @@ class TestInstallerFiles:
         # 都硬阻断（coverage.xml 无处可来）。安装器因此留在 Python 里。
         assert list(INSTALL_DIR.glob("*.ps1")) == []
 
-    def test_cmd_wrappers_call_the_python_module(self) -> None:
-        for cmd, extra in (("install.cmd", ""), ("uninstall.cmd", "uninstall")):
-            lines = [
-                line
-                for line in (INSTALL_DIR / cmd).read_text(encoding="ascii").splitlines()
-                if not line.strip().lower().startswith("rem")
-            ]
-            text = "\n".join(lines)
-            assert "%~dp0install.py" in text
-            assert "exit /b %errorlevel%" in text
-            assert "powershell" not in text.lower()
-            if extra:
-                assert f'"%~dp0install.py" {extra} %*' in text
+    @pytest.mark.parametrize(
+        ("cmd", "extra"), [("install.cmd", ""), ("uninstall.cmd", "uninstall")]
+    )
+    def test_cmd_wrappers_call_the_python_module(self, cmd: str, extra: str) -> None:
+        lines = [
+            line
+            for line in (INSTALL_DIR / cmd).read_text(encoding="ascii").splitlines()
+            if not line.strip().lower().startswith("rem")
+        ]
+        text = "\n".join(lines)
+        assert "%~dp0install.py" in text
+        assert "exit /b %errorlevel%" in text
+        assert "powershell" not in text.lower()
+        if extra:
+            assert f'"%~dp0install.py" {extra} %*' in text
+
+
+def _shell_true_lines(tree: ast.AST) -> list[int]:
+    """所有 `shell=True` 调用点的行号。"""
+    offenders: list[int] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _calls_shell_true(node):
+            offenders.append(node.lineno)
+    return offenders
+
+
+def _calls_shell_true(node: ast.Call) -> bool:
+    return any(
+        keyword.arg == "shell" and getattr(keyword.value, "value", None) is True
+        for keyword in node.keywords
+    )
 
 
 class TestInstallerPathHandling:
@@ -98,13 +117,7 @@ class TestInstallerPathHandling:
         # shell=True 会把带空格/中文的路径交给 cmd 二次解析。用 AST 只看调用点，
         # 免得解释原因的注释/文档字符串把自己判红。
         tree = ast.parse((INSTALL_DIR / "install.py").read_text(encoding="utf-8"))
-        offenders = [
-            node.lineno
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            for keyword in node.keywords
-            if keyword.arg == "shell" and getattr(keyword.value, "value", None) is True
-        ]
+        offenders = _shell_true_lines(tree)
         assert offenders == [], f"install/install.py 第 {offenders} 行用了 shell=True"
 
     def test_preserves_raw_path_and_value_kind(self) -> None:
