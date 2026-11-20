@@ -131,12 +131,24 @@ def _truthy(value: str | None) -> bool:
 
 
 def _drive_type_of(path: Path) -> int:
-    import ctypes
-
     anchor = os.path.splitdrive(str(path.resolve()))[0]
     if not anchor:
         return 0
-    return int(ctypes.windll.kernel32.GetDriveTypeW(anchor + "\\"))
+    kernel32 = _kernel32()
+    return int(kernel32.GetDriveTypeW(anchor + "\\"))
+
+
+def _kernel32() -> Any:
+    """`ctypes.windll.kernel32`——只在 Windows 上被调用（`_drive_kind` 已按 `os.name` 拦）。
+
+    两侧 stub 都不给这条属性：Linux 侧的 `posix` stub 压根没有 `windll`，直接写会
+    判红 `Module has no attribute "windll"`；Windows 侧的 stub 里 `windll` 是**函数**，
+    `windll.kernel32` 同样判红。取回 `Any` 是唯一同时过两侧、又不引入按平台分叉文件的写法。
+    """
+    import ctypes
+
+    windll: Any = ctypes.windll
+    return windll.kernel32
 
 
 def _classify_drive(kind: int) -> str | None:

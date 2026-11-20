@@ -80,6 +80,15 @@
 
 ### Fixed
 
+- **`src/publish/runner.py` 在 Linux 上 `mypy src/` 判红（迁移到 WSL 时当场暴露）**：
+  `_drive_type_of` 直写 `ctypes.windll.kernel32`，而 Linux 的 `posix` stub 没有 `windll` ⇒
+  `Module has no attribute "windll"`，并把 `tests/test_dependency_hygiene.py::
+  TestDeadTypeIgnoresAreGated::test_mypy_src_reports_no_unused_ignore` 一起带红。
+  Windows 侧看不见这条（那边 stub 有该属性），所以此前"mypy src/ 全绿"只在一台机器上成立。
+  现把取属性收进 `_kernel32()` 并显式标注为 `Any`：Windows 的 stub 里 `windll` 是**函数**，
+  `windll.kernel32` 在那边同样判红，直接写任何一侧都过不了另一侧。运行时行为不变
+  （`_drive_kind` 仍先用 `os.name != "nt"` 拦掉非 Windows，Linux 上不会走到这里）。
+  判据：`mypy src/` 在 Windows 与 Linux 两侧各自 exit 0；`tests/publish`（378）。
 - **规范库正文里的 PDF 伪码位在装载层归一（#90 的「全库部首/异码位归一」）**：入库的
   `data/standards/production/*_standards.json` 来自 PDF 文本层，183 条里有 217 条命中
   Kangxi 部首（U+2F00–U+2FD5）与 CJK 部首补充区（U+2E80–U+2EFF）共 1314 个字符 ——
