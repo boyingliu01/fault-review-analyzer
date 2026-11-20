@@ -1,0 +1,8 @@
+# 测试专用 gitconfig。tests/conftest.py 将它设为 GIT_CONFIG_GLOBAL，
+# 使夹具仓不继承宿主全局配置（2026-11-18：全局 core.fsmonitor=true
+# 曾让一次全量跑在 207 个夹具仓里各起一个长驻 fsmonitor 守护进程）。
+[user]
+	name = pytest fixture
+	email = fixture@example.invalid
+[core]
+	fsmonitor = false
