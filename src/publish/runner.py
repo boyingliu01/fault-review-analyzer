@@ -11,6 +11,7 @@ import json
 import os
 import re
 import socket
+import sys
 import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
@@ -141,14 +142,13 @@ def _drive_type_of(path: Path) -> int:
 def _kernel32() -> Any:
     """`ctypes.windll.kernel32`——只在 Windows 上被调用（`_drive_kind` 已按 `os.name` 拦）。
 
-    两侧 stub 都不给这条属性：Linux 侧的 `posix` stub 压根没有 `windll`，直接写会
-    判红 `Module has no attribute "windll"`；Windows 侧的 stub 里 `windll` 是**函数**，
-    `windll.kernel32` 同样判红。取回 `Any` 是唯一同时过两侧、又不引入按平台分叉文件的写法。
+    两侧 stub 都不给这条属性：Linux 的 `posix` stub 压根没有 `windll`，Windows 的 stub 里
+    `windll` 又是个**函数**。从 `sys.modules` 取回 `Any` 是唯一同时过两侧的写法；不要"顺手"
+    换成 `getattr(ctypes, ...)` —— ruff B009 会就地判红。
     """
     import ctypes
 
-    windll: Any = ctypes.windll
-    return windll.kernel32
+    return sys.modules[ctypes.__name__].windll.kernel32
 
 
 def _classify_drive(kind: int) -> str | None:
