@@ -30,10 +30,14 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import pathlib
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 
 # Windows 中文环境的默认 stdio 编码是 cp936；本脚本会打印 ✅/❌/emoji，
@@ -433,40 +437,108 @@ def patch_prepush_report_is_derived(text: str) -> tuple[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# lib/check-alignment-runner.cjs：判红必须给出理由
+# check-alignment：判红必须给出理由（行为探针，不再是文件补丁）
 # ---------------------------------------------------------------------------
+#
+# 历史：xp-gate 0.30.x 时 `lib/check-alignment-runner.cjs` 只打三行
+# （Status/Score/Misaligned），判红的真正原因留在 report.errors 里从不输出。
+# 本仓用 `patch_alignment_reasons` 往那个文件里插了一段打印。实测 0.40.0 已无该文件
+# （上游仓库历史上也没有它 —— 包内旧副本去留无法追溯），它的注释当时写有
+# "static grep stays readable, and pinned by check-alignment-cli"。继续按文件打补丁在
+# 0.40.0 下**只会判红**（文件不存在 ⇒ exit 2），而行为其实仍然成立：CLI 走
+# `bin/xp-gate.js::runAlignmentInProcess`，判非 PASS 时 exit 1 但**不打印** errors。
+# 于是判据改为对行为探针：用一个不存在的 spec 直接调引擎，必须 BLOCKED、errors 里有
+# "Specification file not found: <该路径>"。探针在临时目录里跑，不碰仓库格式。它断言
+# 的是行为"理由能被拿到"，不是"哪份文件里插了哪段代码"。
 
-_ALIGN_OLD = """  console.log('Misaligned:', report.misaligned_tests.length);
-}"""
-
-_ALIGN_NEW = """  console.log('Misaligned:', report.misaligned_tests.length);
-}
-// 判红必须给出理由。修复前实测输出只有三行：Status: BLOCKED / Score: 0 /
-// Misaligned: 0 —— "被阻断"与"错位 0 条"自相矛盾，真正原因留在 report.errors
-// 里从未打印。面对一条不可行动的红，标准处置是绕过它或删掉门禁，这正是在
-// 制造"摆设检查"。上游 #57 修过同类问题，此处是它在 0.30.5 的复发。
-if (!jsonMode && report.alignment_status !== 'PASS') {
-  const _reasons = Array.isArray(report.errors) ? report.errors : [];
-  if (_reasons.length > 0) {
-    console.error('Reasons:');
-    for (const _r of _reasons) console.error('  -', _r);
-  } else {
-    // 判红却没有任何 reason 是产出 report 那一侧的缺陷，明说而不是打空列表。
-    console.error('Reasons: (none recorded — this is a bug: a non-PASS alignment');
-    console.error('  verdict must carry at least one entry in report.errors)');
-  }
-}"""
+ALIGN_ENGINE_TS = "lib/test-alignment.ts"
+#: 探针直接调引擎（引擎在包内，全局安装没有 tsx 依赖 ⇒ 由 npx 按需提供的 tsx 加载器解析 .ts）。
+#: 写成临时 `.mjs` 再交给 tsx，不走 `-e`：实测（2026-11-30）`npx tsx -e "<多行脚本>"` 在
+#: Windows 上经 npx.CMD 转发时**静默 exit 0、零输出**，与 #57 记的 cmd 引号地狱同族。
+ALIGN_PROBE_SCRIPT = """import { createRequire } from 'node:module';
+// 路径以 JSON 字面量内联而非走环境变量：实测经 npx.CMD 转发时，环境变量里的 `%`
+// 会被 cmd 二次展开（`fs.existsSync(undefined)` 只发一条 DEP0187 警告、静默 false）。
+const engine = createRequire(import.meta.url)(${engine});
+const report = engine.runFullAlignment({
+  specPath: ${spec}, headCommit: 'probe',
+});
+const errors = Array.isArray(report.errors) ? report.errors : [];
+const spec = ${spec};
+process.stdout.write(JSON.stringify({
+  status: report.alignment_status,
+  readable: errors.some((e) => String(e).includes(spec)),
+}));
+"""
 
 
-def patch_alignment_reasons(text: str) -> tuple[str, str]:
-    """`check-alignment` 判非 PASS 时打印 `report.errors`。"""
-    if "report.alignment_status !== 'PASS'" in text:
-        return text, "already"
-    return _replace_exactly(text, _ALIGN_OLD, _ALIGN_NEW), "applied"
+def _run_probe_script(
+    npx: str, script_path: pathlib.Path
+) -> subprocess.CompletedProcess[str] | str:
+    """跑探针；返回进程结果，无法启动时返回问题描述。"""
+    try:
+        return subprocess.run(  # noqa: S603 - 固定命令
+            [npx, "-y", "tsx", str(script_path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=300,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"对齐引擎探针无法执行：{exc}"
+
+
+def _alignment_probe_problems(engine_path: pathlib.Path, probe_dir: pathlib.Path) -> list[str]:
+    """不可达 spec 必须 BLOCKED 且理由带路径（判红理由可读，issue #57 判据 3）。"""
+    spec = probe_dir / "no-such-spec.yaml"
+    npx = shutil.which("npx")
+    if npx is None:
+        return ["npx 不在 PATH：无法加载对齐引擎（tsx 由 npx 按需提供）"]
+    script_path = probe_dir / "alignment-probe.mjs"
+    script_path.write_text(
+        ALIGN_PROBE_SCRIPT.replace("${engine}", json.dumps(str(engine_path))).replace(
+            "${spec}", json.dumps(str(spec))
+        ),
+        encoding="utf-8",
+    )
+    proc = _run_probe_script(npx, script_path)
+    if isinstance(proc, str):
+        return [proc]
+    try:
+        probe = json.loads(proc.stdout)
+    except ValueError:
+        return [
+            f"对齐引擎探针无 JSON 输出（rc={proc.returncode}）：{proc.stdout[-300:]!r} {proc.stderr[:1200]!r}"
+        ]
+    return _alignment_probe_failures(probe, str(spec))
+
+
+def _alignment_probe_failures(probe: dict, spec: str) -> list[str]:
+    problems = []
+    if probe.get("status") != "BLOCKED":
+        problems.append(f"不可达 spec 未被判 BLOCKED（实得 {probe.get('status')!r}）")
+    if not probe.get("readable"):
+        problems.append(f"判红理由里没有出现被拒绝的 spec 路径 {spec!r}（#57 静默失败复发）")
+    return problems
+
+
+def _alignment_problems(engine_path: pathlib.Path, probe_dir: pathlib.Path) -> list[str]:
+    """runner 文件缺位不再是缺陷（0.40.0 起不存在）；引擎不可达才判红。
+
+    报告落盘不再放在这里断言：实测 0.40.0 的 `runFullAlignment` 在 spec 解析失败时
+    **提前 return、跳过 writeReport**，但 `xp-gate check-alignment` 的 CLI 契约照样是
+    "给了 --output 就必须产出报告"（#57 判据 1）。CLI 自身拉不起来是上游缺陷（已报
+    xp-gate#893），本仓不替它判红；这条落盘判据归 tests/test_gate_alignment_cli.py。
+    """
+    if not engine_path.is_file():
+        return [f"npm 包内缺少 {ALIGN_ENGINE_TS}（对齐引擎被搬走？需人工复核本探针）"]
+    return _alignment_probe_problems(engine_path, probe_dir)
 
 
 PatchFn = Callable[[str], tuple[str, str]]
-PATCHES: tuple[tuple[str, str, PatchFn], ...] = (
+#: `None` = 该目标没有可打的文本补丁，判据是行为探针（目前只有 check-alignment）。
+PATCHES: tuple[tuple[str, str, PatchFn | None], ...] = (
     ("gate5-render-defaults", "pre-commit", patch_gate5_render_defaults),
     ("partial-verdict", "pre-commit", patch_partial_verdict),
     ("publish-warn-counts", "pre-commit", patch_publish_warn_counts),
@@ -479,10 +551,11 @@ PATCHES: tuple[tuple[str, str, PatchFn], ...] = (
     # 留着只会让每次升级都出现一条无法消除的红。
     ("banner-delimiter", "pre-push", patch_banner_delimiter),
     ("report-is-derived", "pre-push", patch_prepush_report_is_derived),
-    ("alignment-reasons", "check-alignment-runner.cjs", patch_alignment_reasons),
+    # 0.40.0 起 check-alignment 不再有可打补丁的 runner 文件 ⇒ 改为行为探针（见上节）。
+    ("alignment-reasons", ALIGN_ENGINE_TS, None),
 )
 
-#: 需要打补丁的目标文件 → 解析方式不同（钩子在 hooks_dir，cjs 在 npm 包内）。
+#: 需要打补丁的目标文件 → 解析方式不同（钩子在 hooks_dir，对齐引擎在 npm 包内）。
 #:
 #: ⚠️ `coverage-total.sh` **不在**这里：它看起来"在 lib 下"，但 `pre-commit` 用
 #: `AUDIT_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"` 定位自己，
@@ -490,8 +563,11 @@ PATCHES: tuple[tuple[str, str, PatchFn], ...] = (
 #: `hooks_dir/lib/coverage-total.sh`。npm 包里那份同名文件（字节数相同）只是安装源，
 #: 改它等于改了个没人读的副本。归属见下面的 `_HOOKS_LIB_TARGETS`。
 _TARGET_RELPATHS: dict[str, pathlib.Path] = {
-    "check-alignment-runner.cjs": pathlib.Path("lib") / "check-alignment-runner.cjs",
+    ALIGN_ENGINE_TS: pathlib.Path(ALIGN_ENGINE_TS),
 }
+
+#: 行为探针目标 → 探针实际读的那个文件（引擎），用于定位它的 npm 包根。
+_PROBE_FILES: dict[str, str] = {ALIGN_ENGINE_TS: ALIGN_ENGINE_TS}
 
 #: 住在 `hooks_dir/lib/` 下的目标（不是 npm 包内）。
 _HOOKS_LIB_TARGETS = frozenset({"coverage-total.sh"})
@@ -640,15 +716,6 @@ def _prepush_problems(text: str) -> list[str]:
     return problems
 
 
-def _alignment_problems(text: str) -> list[str]:
-    problems = []
-    if "report.alignment_status !== 'PASS'" not in text:
-        problems.append("判非 PASS 时仍未打印 report.errors")
-    if "report.errors" not in text:
-        problems.append("report.errors 从未被引用")
-    return problems
-
-
 def _coverage_total_problems(text: str) -> list[str]:
     """自校验：既确认本仓补丁在位，也确认上游那两处修复**没有回退**。
 
@@ -675,14 +742,16 @@ def _coverage_total_problems(text: str) -> list[str]:
 
 def verify(hook_name: str, hook_path: pathlib.Path) -> list[str]:
     """装完后自校验：失败返回问题列表（空 = 通过）。"""
+    if hook_name == ALIGN_ENGINE_TS:
+        # 该目标没有可写文件，判据看引擎行为而不是文件内容。
+        with tempfile.TemporaryDirectory(prefix="align-probe-") as tmp:
+            return _alignment_problems(hook_path, pathlib.Path(tmp))
     raw = hook_path.read_bytes()
     if b"\r\n" in raw:
         return ["文件含 CRLF（bash 无法解析，见上游 #546）"]
     text = raw.decode("utf-8")
     if hook_name == "pre-commit":
         return _precommit_problems(text)
-    if hook_name == "check-alignment-runner.cjs":
-        return _alignment_problems(text)
     if hook_name == "coverage-total.sh":
         return _coverage_total_problems(text)
     return _prepush_problems(text)
@@ -697,7 +766,7 @@ def _apply_patches(text: str, hook: str) -> tuple[str, list[str]]:
     """依次应用该钩子的全部补丁；返回 (新文本, 本次实际应用的补丁 id)。"""
     pending: list[str] = []
     for patch_id, target_hook, fn in PATCHES:
-        if target_hook != hook:
+        if target_hook != hook or fn is None:
             continue
         text, status = fn(text)
         if status != "already":
@@ -750,6 +819,22 @@ def _report_verify(hook_name: str, hook_path: pathlib.Path) -> int:
     return 1
 
 
+def _report_probe(engine_path: pathlib.Path | None) -> int:
+    if engine_path is None:
+        print("❌ check-alignment 行为探针无法成立：未找到全局安装的 @boyingliu01/xp-gate 包")
+        return 1
+    problems = verify(ALIGN_ENGINE_TS, engine_path)
+    if problems:
+        print(f"❌ check-alignment 行为探针失败（{engine_path}）：")
+        for problem in problems:
+            print(f"   - {problem}")
+        return 1
+    print(
+        f"✅ check-alignment 行为探针通过（{engine_path}）：不可达 spec ⇒ BLOCKED 且理由带被拒路径"
+    )
+    return 0
+
+
 def _write_if_needed(hook_path: pathlib.Path, new_text: str, pending: list[str]) -> None:
     """只在确有补丁要装时写盘，保证 --apply 幂等（内容不变）。"""
     if pending:
@@ -771,7 +856,7 @@ def _check_mode(hook_path: pathlib.Path, hook: str, pending: list[str]) -> int:
 
 
 def _resolve_target(args: argparse.Namespace, target: str) -> pathlib.Path:
-    """解析目标文件路径：钩子在 hooks_dir 下、lib 库在 hooks_dir/lib 下、cjs 在 npm 包内。"""
+    """解析目标文件路径：钩子在 hooks_dir 下、lib 库在 hooks_dir/lib 下、引擎在 npm 包内。"""
     hooks_dir: pathlib.Path = args.hooks_dir
     if target in _HOOKS_LIB_TARGETS:
         return hooks_dir / "lib" / target
@@ -784,8 +869,16 @@ def _resolve_target(args: argparse.Namespace, target: str) -> pathlib.Path:
     return package_dir / relpath
 
 
+def _probe_target(args: argparse.Namespace) -> pathlib.Path | None:
+    """探针读的引擎文件完整路径；npm 包定位不到时返回 None（探针无法成立）。"""
+    package_dir: pathlib.Path | None = args.package_dir or _npm_package_root()
+    if package_dir is None:
+        return None
+    return package_dir / _PROBE_FILES[ALIGN_ENGINE_TS]
+
+
 def _all_targets() -> list[str]:
-    """需要处理的全部目标：两个钩子 + lib 下的 cjs（去重保序）。"""
+    """需要处理的全部目标：两个钩子 + lib 下的覆盖库 + 对齐引擎（去重保序）。"""
     targets: list[str] = []
     for _patch_id, target, _fn in PATCHES:
         if target not in targets:
@@ -816,6 +909,9 @@ def _apply_and_report(
 
 def process_hook(args: argparse.Namespace, hook: str) -> int:
     """处理单个目标文件，返回退出码。"""
+    if hook == ALIGN_ENGINE_TS:
+        # 无文本补丁；--check / --apply 都只跑探针（判据一致，写入面为空）。
+        return _report_probe(_probe_target(args))
     hook_path = _resolve_target(args, hook)
     absorbed = _absorbed_for(hook, hook_path)
     if absorbed is not None:

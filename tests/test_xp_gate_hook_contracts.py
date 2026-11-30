@@ -308,7 +308,8 @@ class TestPatchesAreReplayable:
                 check=False,
             )
         assert result.returncode == 0, (
-            "钩子上的修复缺失（xp-gate 升级/重装会静默抹掉它们）。\n"
+            "钩子上的修复缺失，或 check-alignment 行为探针失败（前者是 xp-gate 升级/重装"
+            "静默抹掉的；后者说明判红理由不可读 #57，或对齐引擎被搬走）。\n"
             f"{result.stdout}\n"
             "修复动作：python scripts/patch_xp_gate_hooks.py --apply"
         )

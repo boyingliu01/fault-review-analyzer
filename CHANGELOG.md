@@ -79,6 +79,21 @@
 
 ### Fixed
 
+- **本仓 xp-gate 契约适配 0.40.0（升级后两条锁当场转红）**：0.40.0 的发布清单里没有
+  `lib/check-alignment-runner.cjs`，于是 ①`scripts/patch_xp_gate_hooks.py` 对该目标报
+  "钩子不存在"⇒ `--check` exit 2；②`xp-gate check-alignment` 自身走
+  `npx tsx lib/check-alignment-runner.cjs` ⇒ `ERR_MODULE_NOT_FOUND`、exit 1、零输出
+  （上游缺陷，已登记 [xp-gate#893](https://github.com/boyingliu01/xp-gate/issues/893)）。
+  处置：**改为判行为不判文件** —— 补丁脚本用临时 `.mjs` 直接调包内
+  `lib/test-alignment.ts::runFullAlignment`，断言"不可达 spec ⇒ BLOCKED 且 `errors` 带被拒路径"
+  （#57 判据 3）；CLI 那条契约在错误形态命中 `ERR_MODULE_NOT_FOUND … check-alignment-runner.cjs`
+  时显式 skip 并点名该缺陷，上游修好后断言原样生效。附带踩到并写进注释的两个形态坑：
+  `npx tsx -e "<多行脚本>"` 经 `npx.CMD` 转发**静默 exit 0、零输出**（与 #57 记的 cmd
+  引号地狱同族）；经它转发的**环境变量里的 `%` 会被 cmd 二次展开**（`fs.existsSync(undefined)`
+  只发一条 DEP0187 警告、静默 `false`），探针因此把路径以 JSON 字面量内联。
+  判据：`python scripts/patch_xp_gate_hooks.py --check`（4 个目标全绿）、
+  `tests/test_gate_alignment_cli.py`（2 skipped，理由指向上游缺陷）、
+  `tests/test_xp_gate_hook_contracts.py`（16 通过/2 skipped）。
 - **`src/publish/runner.py` 在 Linux 上 `mypy src/` 判红（迁移到 WSL 时当场暴露）**：
   `_drive_type_of` 直写 `ctypes.windll.kernel32`，而 Linux 的 `posix` stub 没有 `windll` ⇒
   `Module has no attribute "windll"`，并把 `tests/test_dependency_hygiene.py::
@@ -234,6 +249,16 @@
   按 `locale.getpreferredencoding()` 解码，xp-gate 的 stderr 含 node 告警 ⇒ 偶发
   `UnicodeDecodeError` 让 rc 既非 0 也非 1。现显式 `encoding="utf-8", errors="replace"`，
   与宿主 locale 解耦。
+- **CI `test (3.10)`：`tests/test_packaging_contract.py` 与 `tests/publish/test_cli_compat.py`
+  在模块头 `import tomllib`**——那是 3.11+ 标准库，3.10 上收集期即 `ModuleNotFoundError`
+  （2026-11-30 CI 实测 2 处失败，与 PR #92 当时症状相同）。按本仓既定写法改为**函数内**
+  `pytest.importorskip("tomllib")`（同 `tests/test_dependency_hygiene.py`）。双向实测：
+  真实 Python 3.10.20 下 HEAD 版 2 处报 `No module named 'tomllib'`，修补后
+  29 passed / 4 skipped。
+- **xp-gate 0.40.0 下的两条契约锁**：`check-alignment` 的 runner 不在发布清单里，
+  补丁脚本改判**引擎行为**（不可达 spec ⇒ BLOCKED 且理由带被拒路径），CLI 契约在
+  上游缺陷形态（[xp-gate#893](https://github.com/boyingliu01/xp-gate/issues/893)）下显式 skip。
+  逐条见上方 `[Unreleased]` Fixed。
 
 ## [0.12.1] - 2026-11-16
 

@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import pytest
-import tomllib
 import typer
 from typer.testing import CliRunner
 
@@ -53,6 +52,7 @@ class TestUnchangedEntry:
         `app` 已是双命令组，直连 app 的入口会把单号当未知命令（退出 2）——
         这条兼容面只能靠打包声明 + main() 实现两处同时成立。
         """
+        tomllib = pytest.importorskip("tomllib", reason="tomllib 为 3.11+ 标准库")
         root = Path(__file__).resolve().parents[2]
         config = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
         assert config["project"]["scripts"]["fault-review"] == "src.cli.review_entry:main"

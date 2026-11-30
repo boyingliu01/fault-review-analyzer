@@ -12,10 +12,9 @@ import importlib.util
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
-import tomllib
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PYPROJECT = REPO_ROOT / "pyproject.toml"
@@ -24,8 +23,9 @@ STANDARDS_DIR = REPO_ROOT / "data" / "standards" / "production"
 
 
 def _pyproject() -> dict[str, Any]:
+    tomllib = pytest.importorskip("tomllib", reason="tomllib 为 3.11+ 标准库")
     with PYPROJECT.open("rb") as fh:
-        return tomllib.load(fh)
+        return cast("dict[str, Any]", tomllib.load(fh))
 
 
 def _load_installer() -> Any:
