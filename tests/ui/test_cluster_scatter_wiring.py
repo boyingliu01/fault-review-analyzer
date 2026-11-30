@@ -65,8 +65,10 @@ def _write_recs(tmp_path: Path, recs: dict[str, str]) -> None:
 def _make_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recs: dict[str, str]) -> AppTest:
     _write_recs(tmp_path, recs)
     monkeypatch.setattr("src.ui.review_data._OUT_DIR", tmp_path)
-    # default_timeout 与 tests/ui/test_streamlit_app.py 同源（冷启动把整条导入链算进去）
-    return AppTest.from_file(str(APP_PATH), default_timeout=30)
+    # default_timeout 与 tests/ui/test_streamlit_app.py 同源（冷启动把整条导入链算进去）；
+    # 2026-11-30 门禁 12 worker 并行实测偶发 "Timed out waiting for script to finish"，
+    # 单独跑 3× / 全 ui 目录 3× / xdist 子集均绿 ⇒ 是并行争用下的冷启动，不是装配回归。
+    return AppTest.from_file(str(APP_PATH), default_timeout=60)
 
 
 class _SpyVisualizer:

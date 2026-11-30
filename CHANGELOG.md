@@ -76,7 +76,6 @@
   **急切求值**（原实现写在 f-string 里）、伪端点列表仍按原先后顺序匹配、
   `.cmd` 两条包装脚本改为 `parametrize` 后断言逐条不变。
   判据：`lizard --csv` 对上述文件无 CCN > 5 行；`pytest` 同批文件 158 条全绿。
-  ⚠️ 另一会话未提交的 `tests/pytest_basetemp_guard.py`（CCN 10）不在本批，未动。
 
 ### Fixed
 
@@ -208,6 +207,33 @@
 - **api 测试缓存泄漏导致全量并行跑的偶发假红**：`tests/api/routes/test_clusters.py` 往模块级
   `_cluster_cache` 写畸形数据后不还原，同一 xdist worker 里后续命中 `GET /clusters` 的测试
   （`test_middleware*`）拿到 500。加 autouse fixture 逐测备份/还原；判据：`-n0` 下两文件同跑全绿。
+
+## [0.12.2] - 2026-11-30
+
+### Changed
+
+- **迁移收尾发版**：把 v0.12.1 之后积压的提交一并纳入——Gate 3 真拦后的**全仓圈复杂度清零**
+  （`src/`、`tests/`、`scripts/`）、`fault-review-check` 的对话探测与席位归属校验
+  （#77/#81/#87）、规范召回词面 BM25 通道（#88）、单故障 HTML 可读性（#82）、
+  图片链路三处硬编码收口（#83）、不可信 diff 剔除（#84）、规范库部首码位装载层归一（#90）、
+  交付验收缺 ref 时退出码 3（#93）。逐条细节见上方 `[Unreleased]`。
+
+### Fixed
+
+- **测试隔离**：`--basetemp` 守卫新增"工作区根目录"拒绝档（2026-11-18 又扫出 8 个
+  `tmp-pytest-*`、207 个夹具仓），夹具专用 `gitconfig-test` 挪到仓库根并经
+  `GIT_CONFIG_GLOBAL` 注入。判据：`tests/test_pytest_basetemp_policy.py`。
+- **Linux 上的 `mypy src/`**：`src/publish/runner.py` 的 `ctypes.windll` 取法改为
+  `sys.modules`（`posix` stub 没有 `windll`，Windows stub 里它又是函数）。
+- **`tests/ui/test_cluster_scatter_wiring.py` 的 AppTest 冷启动超时**：门禁 12 worker
+  并行下偶发 `Timed out waiting for script to finish`；单独跑 3×、全 `tests/ui/` 目录 3×、
+  xdist 子集均绿 ⇒ 判为并行争用而非装配回归，`default_timeout` 30 → 60s。
+- **`tests/test_gate_alignment_cli.py` 的子进程解码跟随宿主 locale（本机 cp936）**：
+  2026-11-30 全量并行跑两次，第二次在 `test_output_required_but_missing_must_fail` 判红，
+  而同一命令连跑 3 次都是"报告已产出、rc=1"（应 skip）。`text=True` 不传 `encoding` 时
+  按 `locale.getpreferredencoding()` 解码，xp-gate 的 stderr 含 node 告警 ⇒ 偶发
+  `UnicodeDecodeError` 让 rc 既非 0 也非 1。现显式 `encoding="utf-8", errors="replace"`，
+  与宿主 locale 解耦。
 
 ## [0.12.1] - 2026-11-16
 

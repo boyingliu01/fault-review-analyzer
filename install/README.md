@@ -36,7 +36,7 @@ rem 装到别的盘 / 不动 PATH（企业策略禁止改 PATH 时）
 install.cmd --prefix D:\tools\fault-review --no-path
 
 rem 指定某个 wheel / 重建 venv
-install.cmd --wheel ..\dist\fault_review_analyzer-0.12.1-py3-none-any.whl
+install.cmd --wheel ..\dist\fault_review_analyzer-0.12.2-py3-none-any.whl
 install.cmd --force
 ```
 

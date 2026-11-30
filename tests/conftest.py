@@ -12,6 +12,15 @@ from src.config.manager import ConfigManager
 from src.preprocessor.processor import DataPreprocessor
 from tests.pytest_basetemp_guard import validate_basetemp
 
+# --- 夹具 git 配置隔离（2026-11-18）---
+# 宿主全局 core.fsmonitor=true 曾让一次全量跑在 207 个夹具仓里各起一个长驻
+# fsmonitor 守护进程（共 379 个）。测试进程及其子进程统一改读仓库内的测试专用
+# gitconfig，宿主全局配置（fsmonitor / hooksPath / 提交身份）不再注入夹具仓。
+# 放仓库根而不是 tests/：文件名叫 `gitconfig-test` 会被 git 的 TOML 语法高亮
+# 匹配成语言 `gitconfig`，放在 tests/ 下会让编辑器把整个测试目录当异类。
+_TEST_GITCONFIG = Path(__file__).resolve().parent.parent / "gitconfig-test"
+os.environ.setdefault("GIT_CONFIG_GLOBAL", str(_TEST_GITCONFIG))
+
 
 # --- 仓内 --basetemp 命名守卫（2026-11-16）---
 # 仓内 basetemp 只允许固定名（见 tests/pytest_basetemp_guard.py）；换后缀的一轮

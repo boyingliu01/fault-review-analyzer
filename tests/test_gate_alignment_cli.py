@@ -40,7 +40,14 @@ def _run(spec: str, output: str | None) -> subprocess.CompletedProcess[str]:
     cmd = [_XP_GATE, "check-alignment", "--spec", spec]
     if output is not None:
         cmd += ["--output", output]
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=300)  # noqa: S603
+    # 不传 encoding 时 text=True 按宿主的 locale 解码（cp936）；xp-gate 的 stderr 里带
+    # node 告警与英文原因。2026-11-30 全量并行跑实测：同一命令连跑 3 次都是
+    # "报告已产出 + rc=1"，门禁里却红在 assert returncode != 0 —— 进程真崩在
+    # UnicodeDecodeError 的形态（读管道线程抛错 ⇒ stdout/stderr 为 None），
+    # rc 既非 0 也非 1。两次全量跑才复现一次，属偶发；显式 UTF-8 后与 locale 无关。
+    return subprocess.run(  # noqa: S603
+        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300
+    )
 
 
 # 引擎实际给出的措辞（`lib/test-alignment.ts::parseSpecification`）：

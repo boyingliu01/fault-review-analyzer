@@ -1,7 +1,7 @@
 """仓内 `--basetemp` 命名守卫的判据（机制见 tests/pytest_basetemp_guard.py）。
 
 锁三件事：
-1. 合规判定本身（仓内固定名放行 / 仓内新名字拒绝 / 仓外放行）；
+1. 合规判定本身（仓内固定名放行 / 仓内新名字拒绝 / 工作区根目录拒绝 / 系统临时目录放行）；
 2. 真跑一次 pytest，确认违规名在**创建任何目录之前**以 exit 4 失败；
 3. `pyproject.toml` 的 addopts 仍带着仓内默认 basetemp（否则"随手加后缀"的动机回归）。
 """
@@ -50,9 +50,18 @@ class TestValidateBasetemp:
         outside = Path(tempfile.gettempdir()) / "pytest-basetemp-outside"
         assert validate_basetemp(str(outside), REPO_ROOT, REPO_ROOT) is None
 
-    def test_relative_escape_outside_repo_is_allowed(self) -> None:
-        # 并发跑两份时的官方逃生口：basetemp 指到仓外
-        assert validate_basetemp("../pytest-basetemp-outside", REPO_ROOT, REPO_ROOT) is None
+    def test_workspace_sibling_is_rejected(self) -> None:
+        # 2026-11-18：工作区根目录下按后缀增殖的 tmp-pytest-* 就是从这里来的
+        stray = REPO_ROOT.parent / "tmp-pytest-p1b2"
+        message = validate_basetemp(str(stray), REPO_ROOT, REPO_ROOT)
+        assert message is not None
+        assert "工作区根目录" in message
+        assert "系统临时目录" in message
+
+    def test_relative_escape_to_workspace_is_rejected(self) -> None:
+        message = validate_basetemp("../pytest-basetemp-outside", REPO_ROOT, REPO_ROOT)
+        assert message is not None
+        assert "工作区根目录" in message
 
 
 class TestPytestActuallyRejects:
