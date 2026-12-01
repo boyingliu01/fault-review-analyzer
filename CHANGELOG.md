@@ -83,7 +83,7 @@
   `lib/check-alignment-runner.cjs`，于是 ①`scripts/patch_xp_gate_hooks.py` 对该目标报
   "钩子不存在"⇒ `--check` exit 2；②`xp-gate check-alignment` 自身走
   `npx tsx lib/check-alignment-runner.cjs` ⇒ `ERR_MODULE_NOT_FOUND`、exit 1、零输出
-  （上游缺陷，已登记 [xp-gate#893](https://github.com/boyingliu01/xp-gate/issues/893)）。
+  （上游缺陷，已登记 [xp-gate#894](https://github.com/boyingliu01/xp-gate/issues/894)）。
   处置：**改为判行为不判文件** —— 补丁脚本用临时 `.mjs` 直接调包内
   `lib/test-alignment.ts::runFullAlignment`，断言"不可达 spec ⇒ BLOCKED 且 `errors` 带被拒路径"
   （#57 判据 3）；CLI 那条契约在错误形态命中 `ERR_MODULE_NOT_FOUND … check-alignment-runner.cjs`
@@ -257,7 +257,7 @@
   29 passed / 4 skipped。
 - **xp-gate 0.40.0 下的两条契约锁**：`check-alignment` 的 runner 不在发布清单里，
   补丁脚本改判**引擎行为**（不可达 spec ⇒ BLOCKED 且理由带被拒路径），CLI 契约在
-  上游缺陷形态（[xp-gate#893](https://github.com/boyingliu01/xp-gate/issues/893)）下显式 skip。
+  上游缺陷形态（[xp-gate#894](https://github.com/boyingliu01/xp-gate/issues/894)）下显式 skip。
   逐条见上方 `[Unreleased]` Fixed。
 
 ## [0.12.1] - 2026-11-16

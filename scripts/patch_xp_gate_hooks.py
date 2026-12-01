@@ -529,7 +529,7 @@ def _alignment_problems(engine_path: pathlib.Path, probe_dir: pathlib.Path) -> l
     报告落盘不再放在这里断言：实测 0.40.0 的 `runFullAlignment` 在 spec 解析失败时
     **提前 return、跳过 writeReport**，但 `xp-gate check-alignment` 的 CLI 契约照样是
     "给了 --output 就必须产出报告"（#57 判据 1）。CLI 自身拉不起来是上游缺陷（已报
-    xp-gate#893），本仓不替它判红；这条落盘判据归 tests/test_gate_alignment_cli.py。
+    xp-gate#894），本仓不替它判红；这条落盘判据归 tests/test_gate_alignment_cli.py。
     """
     if not engine_path.is_file():
         return [f"npm 包内缺少 {ALIGN_ENGINE_TS}（对齐引擎被搬走？需人工复核本探针）"]

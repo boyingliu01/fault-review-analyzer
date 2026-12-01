@@ -22,7 +22,7 @@ xp-gate CLI 时才执行 —— CLI 缺席时 skip，不造宿主依赖型假门
 ⚠️ 2026-11-30（xp-gate 0.40.0 升级后实测）：`xp-gate check-alignment` 本身**拉不起来** ——
 `bin/xp-gate.js` 用 `npx tsx lib/check-alignment-runner.cjs` 启动，而该 runner 不在 0.40.0
 的发布清单里（`files` 只有 `lib/*.js`、`lib/*.ts`），实测 `ERR_MODULE_NOT_FOUND` + exit 1、
-零输出。这是上游缺陷，已登记 xp-gate#893，**不在本仓修**。CLI 不可用时本文件显式 skip 并点名
+零输出。这是上游缺陷，已登记 xp-gate#894，**不在本仓修**。CLI 不可用时本文件显式 skip 并点名
 该缺陷（`_skip_if_upstream_broken`）；上游修好后这些断言照常生效，不必再改判据。
 判红理由可读（#57 判据 3）另有 scripts/patch_xp_gate_hooks.py 的引擎探针逐次现场验证。
 """
@@ -72,7 +72,7 @@ _MISSING_SPEC_RE = re.compile(
     r"spec\w*[^\n]{0,40}not found[^\n]{0,200}$", re.IGNORECASE | re.MULTILINE
 )
 
-#: 上游 0.40.0 的缺陷形态（xp-gate#893）。只认"非零退出 + 错误指向缺失的 runner"：
+#: 上游 0.40.0 的缺陷形态（xp-gate#894）。只认"非零退出 + 错误指向缺失的 runner"：
 #: 锁 node 版本号、路径前缀或具体帧是自找假红 —— 它们升级就会变。
 _UPSTREAM_BROKEN_RE = re.compile(r"ERR_MODULE_NOT_FOUND[\s\S]*check-alignment-runner\.cjs")
 
@@ -85,7 +85,7 @@ def _is_upstream_broken(result: subprocess.CompletedProcess[str]) -> bool:
 
 def _skip_if_upstream_broken(result: subprocess.CompletedProcess[str]) -> None:
     if _is_upstream_broken(result):
-        pytest.skip("xp-gate 0.40.0 起 check-alignment 拉不起 runner（上游缺陷 xp-gate#893）")
+        pytest.skip("xp-gate 0.40.0 起 check-alignment 拉不起 runner（上游缺陷 xp-gate#894）")
 
 
 class TestCheckAlignmentFailClosed:
