@@ -37,6 +37,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -141,6 +142,51 @@ def resolve_file(entry: Entry, legacy: dict[str, dict[str, object]]) -> str:
     return f"{entry.doc_id}.md"
 
 
+#: 结构契约的容忍阈值。上游规范库**每月会修订正文**，所以"内容变了"是常态、
+#: 不该报警；要报的是**结构级异常**——目录大幅缩水、文档被重编号、分类被删。
+#: 这些才是"2150 条规则的来源被悄悄换掉"的形态（Delphi 走查 AR-02）。
+_SHRINK_ALARM = 0.10  # 文档数比上次少 10% 以上即报警
+
+
+def content_digest(text: str) -> str:
+    """正文指纹（归一后取 sha256 前 16 位）。
+
+    归一与 `_normalize` 同口径：行尾/多空格差异不算"内容变更"。指纹进 `docs_index.json`，
+    使"这一版的 2150 条规则来自哪份正文"可被逐篇复核——没有它，上游改一次版，
+    本地只能看到"某篇变了"，说不出变了什么、能不能复现。
+    """
+    return hashlib.sha256(_normalize(text).encode("utf-8")).hexdigest()[:16]
+
+
+def _warn_shrink(n_entries: int, n_previous: int) -> list[str]:
+    """判据①：文档数显著缩水（上游删档/改名）。"""
+    if not n_previous or n_entries >= n_previous * (1 - _SHRINK_ALARM):
+        return []
+    return [
+        f"文档数从 {n_previous} 降到 {n_entries}（超过 {int(_SHRINK_ALARM * 100)}%），"
+        f"上游可能删档或改名"
+    ]
+
+
+def _warn_lost(entries: list[Entry], legacy: dict[str, dict[str, object]]) -> list[str]:
+    """判据②：既有文档失去映射；③ 全部失配 = 站点整体换版，单独措辞。"""
+    lost = set(legacy) - {e.name for e in entries}
+    if not lost:
+        return []
+    if len(lost) == len(legacy):
+        return [f"既有 {len(legacy)} 篇全部失去匹配——站点结构可能整体换版"]
+    return [f"{len(lost)} 篇既有文档不再出现在目录里：{sorted(lost)[:5]}"]
+
+
+def check_structure(entries: list[Entry], legacy: dict[str, dict[str, object]]) -> list[str]:
+    """结构级漂移检测：返回告警文案（空 = 结构正常）。
+
+    只判与"来源可信度"直接相关的事，不判内容（内容变更本来就是常态）。
+    任一命中都由调用方把退出码改成 3，不静默继续。
+    """
+    return _warn_shrink(len(entries), len(legacy)) + _warn_lost(entries, legacy)
+
+
 def _normalize(text: str) -> str:
     """比对用的归一：空白折叠。行尾/多空格差异不算内容变更。"""
     return re.sub(r"\s+", " ", text).strip()
@@ -192,13 +238,19 @@ def _write(entry: Entry, fname: str, body: str, legacy: dict[str, dict[str, obje
 def _rebuild_index(
     entries: list[Entry], legacy: dict[str, dict[str, object]]
 ) -> list[dict[str, object]]:
-    """按渲染层当前目录重建索引；既有条目的 docId/path 保持不变。"""
+    """按渲染层当前目录重建索引；既有条目的 docId/path 保持不变，并记 `sha256` 指纹。
+
+    指纹取自**落盘后**的正文（`_write` 先写盘，本函数后跑），因此它描述的是
+    "仓库里这一份正文"，可直接用来复核 2150 条规则的来源（AR-02）。
+    """
     index: list[dict[str, object]] = []
     for entry in entries:
         old = legacy.get(entry.name)
         fname = resolve_file(entry, legacy)
+        fp = DOCS_DIR / fname
+        digest = content_digest(fp.read_text(encoding="utf-8")) if fp.is_file() else ""
         if old:
-            index.append({**old, "file": fname})
+            index.append({**old, "file": fname, "sha256": digest})
             continue
         index.append(
             {
@@ -206,6 +258,7 @@ def _rebuild_index(
                 "name": entry.name,
                 "path": [entry.category, entry.name],
                 "file": fname,
+                "sha256": digest,
                 "source": "public",
             }
         )
@@ -274,6 +327,17 @@ def _apply(
     return 0 if not failed else 1
 
 
+def _report_structure(warnings: list[str]) -> None:
+    """打印结构级漂移告警（空列表时什么都不打）。"""
+    for w in warnings:
+        print(f"⚠️  结构漂移：{w}", file=sys.stderr)
+
+
+def _final_code(base: int, drift: list[str]) -> int:
+    """结构漂移优先于各模式的常规退出码（3 = "刷到了，但来源结构变了，需人工过目"）。"""
+    return 3 if drift else base
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     try:
@@ -282,11 +346,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"❌ {e}", file=sys.stderr)
         return 2
     legacy = build_name_map()
+    # 结构级漂移先算再拉：它决定"这次拿到的东西还能不能当同一份来源用"（AR-02）。
+    drift = check_structure(entries, legacy)
+    _report_structure(drift)
     pending, changed, failed = _plan(entries, legacy)
     _report(entries, changed, failed)
     if args.check or args.dry_run:
-        return _report_only(changed, strict=args.check)
-    return _apply(entries, pending, legacy, failed)
+        return _final_code(_report_only(changed, strict=args.check), drift)
+    return _final_code(_apply(entries, pending, legacy, failed), drift)
 
 
 if __name__ == "__main__":

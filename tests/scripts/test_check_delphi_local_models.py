@@ -245,8 +245,12 @@ class TestGlobalConfigIsAllowed:
     ⚠️ 这条读的是**宿主** `~/.config/xp-gate/.delphi-config.json`，属于本机状态，
     不是本仓库的事实。本机那份不在允许带内时，本仓库的代码与配置**都没有缺陷**
     ——应当 skip 并把实测值打出来，而不是把整个套件判红（跨机/换 agent 时它必然
-    红，且无法通过改本仓库修好）。项目自身的席位由 `TestProjectConfigIsPinned`
-    逐席精确锁定，门禁不会因此放松。
+    红，且无法通过改本仓库修好）。
+
+    但"skip 掉宿主那条"不能变成"这段代码没人测"（Delphi 走查 AR-04）：
+    `GLOBAL_CONFIG` 的解析、`check_config` 对它的判定、以及"不在允许带内"这个分支，
+    都由下面的 `TestGlobalConfigPathCoverage` 用**注入的临时 HOME** 覆盖，
+    不依赖也不污染真实宿主文件。
     """
 
     def test_global_delphi_config_all_allowed(self, checker: Any) -> None:
@@ -259,6 +263,57 @@ class TestGlobalConfigIsAllowed:
                 "本机全局 Delphi 配置超出允许带（属宿主状态，不是本仓库缺陷；"
                 "项目自身席位见 TestProjectConfigIsPinned）：\n" + "\n".join(lines)
             )
+
+
+class TestGlobalConfigPathCoverage:
+    """用注入的临时 HOME 覆盖宿主配置路径的完整行为（AR-04）。
+
+    这些用例**不读真实宿主文件**：`monkeypatch.setenv("HOME", tmp)` 之后重新加载
+    脚本模块，`GLOBAL_CONFIG` 就在临时家目录里算出来。因此换机、换 agent、
+    宿主配置被改坏都不会影响它们；同时它们真的走了"路径解析 → 读文件 → 判定"全链路。
+    """
+
+    def test_global_config_path_follows_home(self, tmp_path: Path, monkeypatch: Any) -> None:
+        """GLOBAL_CONFIG 必须由 HOME 推导，而不是硬编码某台机器的绝对路径。"""
+        monkeypatch.setenv("HOME", str(tmp_path))
+        module = _load_module()
+        expected = tmp_path / ".config" / "xp-gate" / ".delphi-config.json"
+        # 写成 expected == actual：ruff 的 SIM300 会把 `CONST == 表达式` 当成
+        # "Yoda condition"（常量在左），而这里左侧恰是模块级的常量名。
+        assert expected == module.GLOBAL_CONFIG
+
+    def test_allowed_seats_pass_in_global_path(self, tmp_path: Path, monkeypatch: Any) -> None:
+        """临时 HOME 下放一份全在允许带内的配置 ⇒ check_config 判绿。"""
+        monkeypatch.setenv("HOME", str(tmp_path))
+        module = _load_module()
+        cfg = module.GLOBAL_CONFIG
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        _write_profile_config(
+            cfg, {"architecture": "local-a", "technical": "local-b", "feasibility": "local-c"}
+        )
+        ok, lines = module.check_config(cfg)
+        assert ok is True, "\n".join(lines)
+
+    def test_disallowed_seats_fail_in_global_path(self, tmp_path: Path, monkeypatch: Any) -> None:
+        """同一路径下放一份含海外贵模型的配置 ⇒ 必须判红，且点名那个席位。
+
+        这条锁住的是"安全网真的会拦"：上面那个测试被 skip 时，这个分支仍被覆盖。
+        """
+        monkeypatch.setenv("HOME", str(tmp_path))
+        module = _load_module()
+        cfg = module.GLOBAL_CONFIG
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        _write_profile_config(
+            cfg,
+            {
+                "architecture": "local-a",
+                "technical": "gpt-5.5",
+                "feasibility": "local-c",
+            },
+        )
+        ok, lines = module.check_config(cfg)
+        assert ok is False, "含海外贵模型的全局配置必须判红"
+        assert any("gpt-5.5" in line for line in lines), "\n".join(lines)
 
     def test_global_seats_are_distinct(self, checker: Any) -> None:
         """三个席位必须互异 —— 实测网关对同模型同请求会返回同答案（Gate MW 的不变量）。"""

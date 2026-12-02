@@ -1,0 +1,193 @@
+"""`scripts/fetch_standards_public.py` 的契约测试。
+
+这个脚本是 2150 条在线规范规则的**唯一来源通道**，但它原先零测试（Delphi 走查
+AR-02/AR-05）：只要"能跑出东西"就算完成，没有任何东西锁住
+① 上游内容变更时**输出方向正确**（不是只有"重跑零差异"的幂等）；
+② 上游**结构**变更（删档/改名/整体换版）时**报警而不是静默继续**；
+③ 侧边栏解析与文件名映射的边界。
+
+全部测试用**内存/临时目录 + monkeypatch 掉网络**，不访问真实规范库。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = REPO_ROOT / "scripts" / "fetch_standards_public.py"
+
+
+def _load_module() -> Any:
+    """按路径加载脚本模块（`scripts/` 不是包，不能直接 import）。"""
+    spec = importlib.util.spec_from_file_location("fetch_standards_public", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture()
+def fetcher() -> Any:
+    return _load_module()
+
+
+class TestParseSidebar:
+    """侧边栏解析：分类归属、首条顶格、非文档行忽略。"""
+
+    def test_parses_categories_and_docs(self, fetcher: Any) -> None:
+        text = (
+            "* Java开发规范\n"
+            "  * [Java语言编码规范](didxr4Z2Fhk.md)\n"
+            "  * [安全篇](didDiLnH7n.md)\n"
+            "* 数据库规范\n"
+            "  * [SQL开发规范](didc7db6N.md)\n"
+        )
+        entries = fetcher.parse_sidebar(text)
+        assert [e.name for e in entries] == ["Java语言编码规范", "安全篇", "SQL开发规范"]
+        assert [e.category for e in entries] == ["Java开发规范", "Java开发规范", "数据库规范"]
+        assert entries[0].doc_id == "didxr4Z2Fhk"
+
+    def test_first_doc_may_be_flush_left(self, fetcher: Any) -> None:
+        """真实侧边栏里第一条文档是**顶格**的（无缩进），不能被漏掉。"""
+        entries = fetcher.parse_sidebar("* 分类\n* [首条](a1.md)\n  * [次条](b2.md)\n")
+        assert [e.name for e in entries] == ["首条", "次条"]
+
+    def test_ignores_non_doc_lines(self, fetcher: Any) -> None:
+        entries = fetcher.parse_sidebar("# 标题\n\n<div>x</div>\n* [有效](c3.md)\n")
+        assert [e.name for e in entries] == ["有效"]
+
+
+class TestResolveFile:
+    """文件名映射：既有条目沿用旧名，新文档用渲染层 id。"""
+
+    def test_legacy_entry_keeps_existing_filename(self, fetcher: Any) -> None:
+        entry = fetcher.Entry("Java开发规范", "Java语言编码规范", "didxr4Z2Fhk")
+        legacy = {"Java语言编码规范": {"file": "119586.md"}}
+        assert fetcher.resolve_file(entry, legacy) == "119586.md"
+
+    def test_new_entry_uses_rendered_id(self, fetcher: Any) -> None:
+        entry = fetcher.Entry("新分类", "新文档", "didNEW123")
+        assert fetcher.resolve_file(entry, {}) == "didNEW123.md"
+
+    def test_legacy_entry_without_file_field_falls_back(self, fetcher: Any) -> None:
+        """既有条目缺 `file` 字段时不能崩，回落渲染层 id。"""
+        entry = fetcher.Entry("c", "n", "didFALLBACK")
+        assert fetcher.resolve_file(entry, {"n": {"docId": "1"}}) == "didFALLBACK.md"
+
+
+class TestContentDigest:
+    """指纹：空白差异不算变更，实质差异必须算。"""
+
+    def test_whitespace_only_change_is_same_digest(self, fetcher: Any) -> None:
+        assert fetcher.content_digest("a  b\n\nc") == fetcher.content_digest("a b c")
+
+    def test_real_change_changes_digest(self, fetcher: Any) -> None:
+        assert fetcher.content_digest("规则甲") != fetcher.content_digest("规则乙")
+
+
+class TestStructureDrift:
+    """结构级漂移：缩水/全丢必须报警，正常不报（AR-02）。"""
+
+    def test_significant_shrink_warns(self, fetcher: Any) -> None:
+        legacy = {f"doc{i}": {} for i in range(10)}
+        entries = [fetcher.Entry("c", f"doc{i}", f"id{i}") for i in range(3)]
+        warnings = fetcher.check_structure(entries, legacy)
+        assert warnings, "文档数腰斩必须报警"
+        assert any("降到" in w for w in warnings)
+
+    def test_total_loss_warns_loudly(self, fetcher: Any) -> None:
+        legacy = {f"doc{i}": {} for i in range(5)}
+        warnings = fetcher.check_structure([], legacy)
+        assert any("全部失去匹配" in w for w in warnings), warnings
+
+    def test_renamed_doc_warns(self, fetcher: Any) -> None:
+        legacy = {f"doc{i}": {} for i in range(50)}
+        entries = [fetcher.Entry("c", f"doc{i}", f"id{i}") for i in range(50)]
+        entries[0] = fetcher.Entry("c", "改了名的文档", "idX")  # 替换 1 篇（2%，不触发缩水）
+        warnings = fetcher.check_structure(entries, legacy)
+        assert any("不再出现在目录里" in w for w in warnings), warnings
+
+    def test_stable_structure_has_no_warning(self, fetcher: Any) -> None:
+        legacy = {f"doc{i}": {} for i in range(5)}
+        entries = [fetcher.Entry("c", f"doc{i}", f"id{i}") for i in range(5)]
+        assert fetcher.check_structure(entries, legacy) == []
+
+
+class TestUpdateDirection:
+    """更新方向（AR-05）：上游内容变了 ⇒ 输出必须跟着变。**
+
+    只测"重跑零差异"证明不了这个方向 —— 一个永远不写盘的实现也能零差异通过。
+    这里把 `_get` **和** 落盘目录都换成临时实现，完整跑一次 `main()`。
+    """
+
+    def _run(
+        self, fetcher: Any, tmp_path: Path, upstream: dict[str, str], old_files: dict[str, str]
+    ) -> tuple[int, dict[str, str]]:
+        """给一批旧文件，跑一次拉取，返回 (退出码, 最终文件内容)。"""
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        for name, body in old_files.items():
+            (docs / name).write_text(body, encoding="utf-8")
+        # name 与文件名、docId 三者同形，让"既有条目沿用旧名"这条映射可预期。
+        legacy = {name: {"file": f"{name}.md"} for name in old_files}
+        sidebar = "* 分类\n" + "".join(f"  * [{name}]({name}.md)\n" for name in upstream)
+
+        def fake_get(url: str) -> str:
+            if url.endswith("_sidebar.md"):
+                return sidebar
+            doc_id = url.rsplit("/", 1)[-1].removesuffix(".md")
+            return upstream[doc_id]
+
+        fetcher.DOCS_DIR = docs
+        fetcher.INDEX_FILE = tmp_path / "docs_index.json"
+        fetcher.build_name_map = lambda: legacy  # noqa: PLW0108 - 需替换函数本身
+        fetcher._get = fake_get
+        code = fetcher.main([])
+        result = {p.name: p.read_text(encoding="utf-8") for p in docs.glob("*.md")}
+        return code, result
+
+    def test_changed_upstream_content_is_written(self, fetcher: Any, tmp_path: Path) -> None:
+        """上游正文改了 ⇒ 本地文件必须变成新内容（不是保持旧内容）。"""
+        code, files = self._run(
+            fetcher,
+            tmp_path,
+            upstream={"d1": "新规则正文"},
+            old_files={"d1": "旧规则正文"},
+        )
+        assert code == 0
+        assert files["d1.md"] == "新规则正文"
+
+    def test_index_records_digest_after_write(self, fetcher: Any, tmp_path: Path) -> None:
+        """索引里必须留下**落盘后**正文的指纹，供事后复核来源。"""
+        code, _ = self._run(fetcher, tmp_path, upstream={"d1": "正文甲"}, old_files={"d1": "旧"})
+        assert code == 0
+        index = json.loads((tmp_path / "docs_index.json").read_text(encoding="utf-8"))
+        assert index[0]["sha256"] == fetcher.content_digest("正文甲")
+
+    def test_unchanged_upstream_is_idempotent(self, fetcher: Any, tmp_path: Path) -> None:
+        """上游没变 ⇒ 不重复写盘（幂等），且退出 0。"""
+        code, files = self._run(
+            fetcher, tmp_path, upstream={"d1": "相同正文"}, old_files={"d1": "相同正文"}
+        )
+        assert code == 0
+        assert files["d1.md"] == "相同正文"
+
+    def test_structure_drift_exits_nonzero(self, fetcher: Any, tmp_path: Path) -> None:
+        """结构漂移时退出码非零（3），使 CI 能把它当异常而不是"成功刷新"。"""
+        legacy = {f"gone{i}": {} for i in range(10)}
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        fetcher.DOCS_DIR = docs
+        fetcher.INDEX_FILE = tmp_path / "docs_index.json"
+        fetcher.build_name_map = lambda: legacy
+        fetcher._get = lambda url: (
+            "* 分类\n  * [仅存一篇](d1.md)\n" if url.endswith("_sidebar.md") else "正文"
+        )
+        assert fetcher.main([]) == 3

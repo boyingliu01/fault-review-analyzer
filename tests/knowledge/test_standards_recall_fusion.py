@@ -259,6 +259,7 @@ class TestLexicalChannel:
         ranked = real_matcher._rank_by_lexical(OTC_QUERY, rules)
 
         # 「并发修改同一记录需加锁」的两个载体：旧 PDF 库 J000020、在线库 JAVA-0022。
+        # 两者是**同一条规范**的两份副本（JAVA-0022 是 J000020 的在线最新版，正文更完整）。
         carriers = {"J000020", "JAVA-0022"}
         head = set(ranked[:DEFAULT_TOP_K])
         hit = carriers & head
@@ -269,6 +270,22 @@ class TestLexicalChannel:
         # 至少一个载体排进前 3，保证 RRF 融合时拿到足够高的名次。
         assert any(ranked.index(cid) < 3 for cid in hit), (
             f"载体虽入选但名次靠后，RRF 融合可能仍被挤出：{ranked[:8]}"
+        )
+        # 收紧（Delphi 走查 AR-03）：上面"任一载体进前 3"在两个载体都在前 8 时，
+        # 对内部次序不敏感——载体互换位置、甚至一个新条款插入把两个都往后挤一位，
+        # 都能照样通过。这里补两条对**次序**有判别力的断言：
+        # ① 在线版 JAVA-0022 是本条款的首选载体，必须排在旧版 J000020 之前
+        #   （它正文更完整，BM25 得分应当更高；反了说明分词或权重被改坏）；
+        # ② 该条款的最优载体必须是全库第 1 —— 这条查询形态里"更新丢失"是唯一强信号，
+        #   任何其它条款排到它前面都意味着召回质量下降（#88 的原现象就是它排到 563）。
+        assert "JAVA-0022" in head and "J000020" in head, (
+            f"条文案的两份载体应**都在**词面头部（在线版优先）：{ranked[:8]}"
+        )
+        assert ranked.index("JAVA-0022") < ranked.index("J000020"), (
+            f"在线版 JAVA-0022 应排在旧版 J000020 之前（正文更完整、BM25 更高）：{ranked[:8]}"
+        )
+        assert ranked[0] in carriers, (
+            f"该查询形态的最优载体应为并发条款本身，实测首位是 {ranked[0]!r}：{ranked[:5]}"
         )
 
 

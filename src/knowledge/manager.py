@@ -56,6 +56,17 @@ def normalize_radicals(text: str) -> str:
     return "".join(_normalized_char(ch) for ch in text)
 
 
+def _warn_duplicate_ids(incoming: StandardCategory, known: set[str], file_path: Path) -> None:
+    """后加载类别里与已加载类别重复的规则 id —— 打印出来，不静默取舍。"""
+    clashes = sorted(rule.id for rule in incoming.rules if rule.id in known)
+    if not clashes:
+        return
+    shown = f"{clashes[:10]}{' …' if len(clashes) > 10 else ''}"
+    logger.warning(
+        f"规范类别 {incoming.id} 在 {file_path.name} 里与已加载类别有重复规则 id：{shown}（后者忽略）"
+    )
+
+
 class StandardsManager:
     """规范知识库管理器 - 负责加载和管理研发规范"""
 
@@ -148,7 +159,7 @@ class StandardsManager:
                 description=category_desc,
                 rules=rules,
             )
-            self._categories[category_id] = category
+            self._register_category(category, file_path)
 
             logger.info(f"加载规范类别: {category_id}, 规则数: {len(rules)}")
             return len(rules)
@@ -156,6 +167,42 @@ class StandardsManager:
         except Exception as e:
             logger.error(f"加载规范文件失败 {file_path}: {e}")
             return 0
+
+    def _register_category(self, category: StandardCategory, file_path: Path) -> None:
+        """登记一个类别；**同 id 时合并规则，不覆盖**。
+
+        原实现是 `self._categories[category_id] = category`：两个规范文件声明同一个
+        `category` 时，后加载的那份把先加载的**整类替换掉**，并且不打任何日志。
+        实测（2026-12-02，Delphi 走查 AR-01）：一个 5 条 + 一个 7 条、同 `category`
+        的文件，装载后只剩 5 条 —— 7 条**静默消失**，而测试只看"条数够不够"时未必发现。
+
+        规范库是多文件、多分册的：`database_design` 这类名字很容易被两个来源同时使用，
+        所以这里必须 fail-loud。规则 id 全局唯一（契约要求 `id == code`），合并安全。
+        """
+        existing = self._categories.get(category.id)
+        if existing is None:
+            self._categories[category.id] = category
+            return
+        self._categories[category.id] = self._merge_category(existing, category, file_path)
+
+    @staticmethod
+    def _merge_category(
+        existing: StandardCategory, incoming: StandardCategory, file_path: Path
+    ) -> StandardCategory:
+        """把同 id 的后加载类别并入先加载者；重复规则 id 只保留先加载那份并告警。"""
+        known = {rule.id for rule in existing.rules}
+        _warn_duplicate_ids(incoming, known, file_path)
+        merged = StandardCategory(
+            id=existing.id,
+            name=existing.name,
+            description=existing.description,
+            rules=existing.rules + [rule for rule in incoming.rules if rule.id not in known],
+        )
+        logger.warning(
+            f"规范类别 {existing.id} 被多个文件声明（{file_path.name} 与已加载的一份），"
+            f"已合并为 {len(merged.rules)} 条规则，而不是覆盖"
+        )
+        return merged
 
     def load_category(self, category_id: str) -> StandardCategory | None:
         """加载指定类别"""
