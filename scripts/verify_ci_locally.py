@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""本地复现 CI 五个门禁 job 的判据（`lint` / `type` / `test` / `smoke` / `security`）。
+"""本地复现 CI 六个门禁 job 的判据（`lint` / `type` / `test` / `smoke` / `security` / `standards`）。
 
 ## 为什么需要这个脚本
 
@@ -262,6 +262,30 @@ def build_steps(*, quick: bool, with_gitleaks: bool) -> list[Step]:
                 ],
             )
         )
+
+    # ── job: standards ───────────────────────────────────────────────────
+    # 对齐 ci.yml 的 `standards` job：规范库完整性是离线可判定的三条。
+    steps.append(
+        Step(
+            "standards",
+            "出处清单与现实一致（ci.yml:standards）",
+            [_py(), str(REPO_ROOT / "scripts" / "gen_standards_provenance.py"), "--check"],
+        )
+    )
+    steps.append(
+        Step(
+            "standards",
+            "条数下界与数据契约（ci.yml:standards）",
+            [
+                _py(),
+                "-m",
+                "pytest",
+                "tests/knowledge/test_standards_provenance.py",
+                "tests/knowledge/test_standards_data_contract.py",
+                "-q",
+            ],
+        )
+    )
 
     return steps
 

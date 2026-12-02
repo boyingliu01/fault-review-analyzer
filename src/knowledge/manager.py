@@ -56,14 +56,26 @@ def normalize_radicals(text: str) -> str:
     return "".join(_normalized_char(ch) for ch in text)
 
 
-def _warn_duplicate_ids(incoming: StandardCategory, known: set[str], file_path: Path) -> None:
-    """后加载类别里与已加载类别重复的规则 id —— 打印出来，不静默取舍。"""
+def _reject_duplicate_ids(incoming: StandardCategory, known: set[str], file_path: Path) -> None:
+    """后加载类别里与已加载类别重复的规则 id ⇒ **抛错**，不是告警后静默取舍。
+
+    Delphi 走查 AR-04 指出：原来只打一条 WARNING 就继续，等于"发现了数据冲突
+    但照样丢一份"——WARNING 在无人值守的批量装载里等于没有。规则 id 是全局契约
+    （`id == code`，见 tests/knowledge/test_standards_data_contract.py），
+    两份规范撞 id 就一定有一份的条文会被丢掉，这是**数据完整性错误**，必须让
+    装载失败、让测试当场红，而不是留下一份看起来完整的库。
+
+    正常数据下这条永远不会触发（实测全库 0 重复 id）：它的作用是让"以后有人
+    引入撞名分册"变成一次可见的失败，而不是又一次静默丢数据。
+    """
     clashes = sorted(rule.id for rule in incoming.rules if rule.id in known)
     if not clashes:
         return
     shown = f"{clashes[:10]}{' …' if len(clashes) > 10 else ''}"
-    logger.warning(
-        f"规范类别 {incoming.id} 在 {file_path.name} 里与已加载类别有重复规则 id：{shown}（后者忽略）"
+    raise ValueError(
+        f"规范类别 {incoming.id} 在 {file_path.name} 里与已加载类别有重复规则 id：{shown}。"
+        f"规则 id 必须全局唯一（契约 id == code），否则其中一份条文会被丢弃。"
+        f"请给不同分册配置不同的 id 前缀。"
     )
 
 
@@ -164,6 +176,11 @@ class StandardsManager:
             logger.info(f"加载规范类别: {category_id}, 规则数: {len(rules)}")
             return len(rules)
 
+        except ValueError:
+            # 数据完整性错误（规则 id 撞车等）**不得**降级成"跳过这个文件"：
+            # 吞掉它就等于把"有条文被丢弃"伪装成"这个文件有点小问题"，而返回值 0
+            # 又让上层以为"空类别"是正常结果。让它穿透到调用方/测试。
+            raise
         except Exception as e:
             logger.error(f"加载规范文件失败 {file_path}: {e}")
             return 0
@@ -191,7 +208,7 @@ class StandardsManager:
     ) -> StandardCategory:
         """把同 id 的后加载类别并入先加载者；重复规则 id 只保留先加载那份并告警。"""
         known = {rule.id for rule in existing.rules}
-        _warn_duplicate_ids(incoming, known, file_path)
+        _reject_duplicate_ids(incoming, known, file_path)
         merged = StandardCategory(
             id=existing.id,
             name=existing.name,

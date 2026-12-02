@@ -178,6 +178,28 @@ def _warn_lost(entries: list[Entry], legacy: dict[str, dict[str, object]]) -> li
     return [f"{len(lost)} 篇既有文档不再出现在目录里：{sorted(lost)[:5]}"]
 
 
+#: 一次刷新里"正文被改写"的文档占比达到这个比例就告警。
+#: 依据：规范库是**逐篇**修订的，正常一次刷新变动几篇；过半篇目同时改写，
+#: 更可能是上游整体换版/重排（此时 docId 不变、名称不变，缩水/失配判据都看不见）。
+_MASS_REWRITE_ALARM = 0.5
+
+
+def _warn_mass_rewrite(changed: list[str], total: int) -> list[str]:
+    """判据④：正文被改写篇数占比过高 ⇒ 疑似上游整体换版（内容层，补结构层盲区）。
+
+    `check_structure` 只看目录结构：同名同数、仅正文全换时它一声不吭
+    （Delphi 走查 TC-02 / FC-01 实测确认），而那正是"2150 条规则来源被换掉"的形态。
+    本判据用"实际发生变更的篇数"补上这一维——它不需要内容比对，
+    因为 `_plan` 已经算出了逐篇是否变更。
+    """
+    if not total or len(changed) < total * _MASS_REWRITE_ALARM:
+        return []
+    return [
+        f"{len(changed)}/{total} 篇正文同时被改写（≥{int(_MASS_REWRITE_ALARM * 100)}%）"
+        f"——疑似上游整体换版而非逐篇修订"
+    ]
+
+
 def check_structure(entries: list[Entry], legacy: dict[str, dict[str, object]]) -> list[str]:
     """结构级漂移检测：返回告警文案（空 = 结构正常）。
 
@@ -319,12 +341,27 @@ def _apply(
     legacy: dict[str, dict[str, object]],
     failed: list[str],
 ) -> int:
-    """落盘并给出退出码：有文档拉取失败时非零，提醒调用方这批不完整。"""
+    """落盘并给出退出码。
+
+    **有文档拉取失败时一律不写盘**（晚上游要求，Delphi 走查 TC-03/FC-02）：
+    原实现是"先写成功的、再返回非零"，于是网络抖动一次就会把**残缺语料**连同
+    docs_index.json 一起落进仓库——索引里那些没拉到的篇目会被当成"已是最新"
+    （因为它们的旧文件还在，下次比对显示"未变"），残缺就此固化。
+    规范库是召回判据的来源，残缺比失败更危险：失败看得见，残缺看不见。
+    宁可整批不写、让人重跑，也不留下一份说是全量、实则亏空的数据。
+    """
+    if failed:
+        print(
+            f"❌ {len(failed)} 篇拉取失败，本次**未写任何文件**（避免发布残缺语料）。"
+            f"修好网络/上游后重跑。",
+            file=sys.stderr,
+        )
+        return 1
     if not pending:
         print("无变更，未写盘。")
         return 0
     _write_all(entries, pending, legacy)
-    return 0 if not failed else 1
+    return 0
 
 
 def _report_structure(warnings: list[str]) -> None:
@@ -351,6 +388,10 @@ def main(argv: list[str] | None = None) -> int:
     _report_structure(drift)
     pending, changed, failed = _plan(entries, legacy)
     _report(entries, changed, failed)
+    # 内容层漂移（补 check_structure 的结构层盲区）：批量改写同样要人工过目。
+    content_drift = _warn_mass_rewrite(changed, len(entries))
+    _report_structure(content_drift)
+    drift = drift + content_drift
     if args.check or args.dry_run:
         return _final_code(_report_only(changed, strict=args.check), drift)
     return _final_code(_apply(entries, pending, legacy, failed), drift)

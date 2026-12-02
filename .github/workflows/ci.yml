@@ -15,6 +15,12 @@ on:
   pull_request:
     branches: [ main, master ]
 
+# 最小权限：这些 job 只读仓库（checkout + 跑测试），不需要写任何资源。
+# 不声明时 GitHub 给的是仓库默认权限（老仓库常是 write-all），checkov 的
+# CKV2_GHA_1 正是拦这个：一个只读的 CI 不该带着写权限的令牌跑第三方动作。
+permissions:
+  contents: read
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -188,9 +194,41 @@ jobs:
       # 8.30.1 下 `detect` 需要 git 仓库，工作目录即 checkout 出来的仓库根。
       run: gitleaks detect --config .gitleaks.toml --redact --exit-code 1
 
+  standards:
+    name: Standards Integrity
+    runs-on: ubuntu-latest
+    # 规范库完整性（离线，不访问外网）：
+    # 规范库是召回判据的来源，一旦与登记输入脱节就会"用过期判据做召回"（#63/#90）。
+    # 这里只做**仓库内可判定**的三件事，不拉取上游（网络抖动不该让 CI 变红）：
+    #   ① 出处清单与现实一致（tests/knowledge/test_standards_provenance.py）；
+    #   ② 条数下界（MIN_RULES）——防静默缩水；
+    #   ③ 解析器可复现：重跑一遍必须与入库产物**零差异**。
+    # 第③条正是 `fetch_standards_public.py` 退出码 3 的消费面：结构漂移时手动刷新
+    # 产出的树与入库产物不一致，本 job 会红，人必须过目后才能提交
+    # （Delphi 走查 TC-05：退出码原设计出来却没有消费者，等于没有信号）。
+    steps:
+    - uses: actions/checkout@v4
+    - uses: ./.github/actions/setup-env
+
+    - name: 出处清单与现实一致
+      run: python scripts/gen_standards_provenance.py --check
+
+    - name: 解析器可复现（重跑产物必须零差异）
+      run: |
+        python scripts/parse_online_standards.py
+        python scripts/gen_standards_provenance.py --write
+        if ! git diff --quiet -- data/standards/production; then
+          echo "::error::规范库产物与解析器重跑结果不一致——入库数据被手改，或解析器漂移。"
+          git diff --stat -- data/standards/production
+          exit 1
+        fi
+
+    - name: 条数下界（防静默缩水）
+      run: python -m pytest tests/knowledge/test_standards_provenance.py tests/knowledge/test_standards_data_contract.py -q
+
   build:
-    # 交付面：五个门禁全绿才打包，避免把红了门禁的树推成 release 产物
-    needs: [lint, type, test, smoke, security]
+    # 交付面：六个门禁全绿才打包，避免把红了门禁的树推成 release 产物
+    needs: [lint, type, test, smoke, security, standards]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
 

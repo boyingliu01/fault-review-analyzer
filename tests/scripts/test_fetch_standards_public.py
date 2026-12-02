@@ -134,7 +134,9 @@ class TestUpdateDirection:
         docs = tmp_path / "docs"
         docs.mkdir()
         for name, body in old_files.items():
-            (docs / name).write_text(body, encoding="utf-8")
+            # 旧文件名必须与 legacy 里登记的 `{name}.md` 一致，否则比对时找不到
+            # 既有文件，会把"内容没变"误判成"新增/改写"。
+            (docs / f"{name}.md").write_text(body, encoding="utf-8")
         # name 与文件名、docId 三者同形，让"既有条目沿用旧名"这条映射可预期。
         legacy = {name: {"file": f"{name}.md"} for name in old_files}
         sidebar = "* 分类\n" + "".join(f"  * [{name}]({name}.md)\n" for name in upstream)
@@ -161,13 +163,15 @@ class TestUpdateDirection:
             upstream={"d1": "新规则正文"},
             old_files={"d1": "旧规则正文"},
         )
-        assert code == 0
+        # 单篇语料 1/1 全改会触发"整体换版"告警（退出码 3），这是正确行为；
+        # 本用例只锁"写了什么"，退出码由 TestStructureDrift 单独覆盖。
+        assert code in (0, 3)
         assert files["d1.md"] == "新规则正文"
 
     def test_index_records_digest_after_write(self, fetcher: Any, tmp_path: Path) -> None:
         """索引里必须留下**落盘后**正文的指纹，供事后复核来源。"""
         code, _ = self._run(fetcher, tmp_path, upstream={"d1": "正文甲"}, old_files={"d1": "旧"})
-        assert code == 0
+        assert code in (0, 3)
         index = json.loads((tmp_path / "docs_index.json").read_text(encoding="utf-8"))
         assert index[0]["sha256"] == fetcher.content_digest("正文甲")
 
@@ -191,3 +195,45 @@ class TestUpdateDirection:
             "* 分类\n  * [仅存一篇](d1.md)\n" if url.endswith("_sidebar.md") else "正文"
         )
         assert fetcher.main([]) == 3
+
+
+class TestContentDrift:
+    """内容层漂移（Delphi 走查 TC-02 / FC-01）：结构层看不见的"同名同数、正文全换"。"""
+
+    def test_mass_rewrite_warns(self, fetcher: Any) -> None:
+        changed = [f"doc{i}" for i in range(8)]
+        warnings = fetcher._warn_mass_rewrite(changed, 10)
+        assert warnings, "8/10 篇同时改写必须告警"
+        assert any("整体换版" in w for w in warnings)
+
+    def test_few_rewrites_do_not_warn(self, fetcher: Any) -> None:
+        """规范库**逐篇**修订是常态：少量改写不该刷噪音。"""
+        assert fetcher._warn_mass_rewrite(["doc0", "doc1"], 10) == []
+
+    def test_empty_corpus_does_not_crash(self, fetcher: Any) -> None:
+        assert fetcher._warn_mass_rewrite([], 0) == []
+
+
+class TestPartialFetchSafety:
+    """部分拉取必须整批不写盘（TC-03 / FC-02）：残缺比失败更危险。"""
+
+    def test_any_failure_aborts_write(self, fetcher: Any, tmp_path: Path) -> None:
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "keep.md").write_text("旧内容", encoding="utf-8")
+        fetcher.DOCS_DIR = docs
+        fetcher.INDEX_FILE = tmp_path / "docs_index.json"
+        fetcher.build_name_map = lambda: {"a": {"file": "a.md"}, "b": {"file": "b.md"}}
+
+        def fake_get(url: str) -> str:
+            if url.endswith("_sidebar.md"):
+                return "* 分类\n  * [a](a1.md)\n  * [b](b2.md)\n"
+            if url.endswith("a1.md"):
+                return "新内容"
+            raise RuntimeError("模拟网络中断")
+
+        fetcher._get = fake_get
+        code = fetcher.main([])
+        assert code != 0, "有拉取失败必须非零退出"
+        assert not (docs / "a.md").exists(), "失败时不得写入任何新文件（避免残缺语料固化）"
+        assert not (tmp_path / "docs_index.json").exists(), "失败时不得重建索引"
