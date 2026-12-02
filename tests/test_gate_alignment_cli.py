@@ -29,6 +29,7 @@ xp-gate CLI 时才执行 —— CLI 缺席时 skip，不造宿主依赖型假门
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -88,24 +89,53 @@ def _skip_if_upstream_broken(result: subprocess.CompletedProcess[str]) -> None:
         pytest.skip("xp-gate 0.40.0 起 check-alignment 拉不起 runner（上游缺陷 xp-gate#894）")
 
 
+def _run_json(spec: str, output: str | None) -> tuple[subprocess.CompletedProcess[str], dict]:
+    """以 `--json` 跑一次，返回 (进程结果, 解析后的报告)。
+
+    为什么判据读 `--json` 而不是终端输出：xp-gate 0.41.x 的 `check-alignment` 在
+    默认（非 json）模式下只打印 `Status/Score/Misaligned` 三行，**原因只进
+    `report.errors`**（本文件下方注释早已记录这一层行为）。要判"有没有可读原因"，
+    必须读那份报告本身；读终端输出等于在断言"上游恰好把 errors 也回显了"，
+    而那不是本测试要守的东西。`--json` 模式下同一份 report 直接打到 stdout。
+    """
+    xp_gate = _XP_GATE or "xp-gate"  # 模块级 skipif 已保证非 None
+    cmd = [xp_gate, "check-alignment", "--spec", spec, "--json"]
+    if output is not None:
+        cmd += ["--output", output]
+    result = subprocess.run(  # noqa: S603
+        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300
+    )
+    try:
+        report = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        report = {}
+    return result, report
+
+
 class TestCheckAlignmentFailClosed:
     def test_missing_spec_exits_nonzero_with_readable_reason(self, tmp_path) -> None:
-        """故意传不存在的 specPath ⇒ exit != 0 且 stderr 有可读原因（issue 判据 3）。"""
+        """故意传不存在的 specPath ⇒ exit != 0，且报告里有可读原因（issue 判据 3）。
+
+        判据拆成三条，缺一不可：
+        ① 退出码非零（fail-closed）；
+        ② `report.errors` 里有一条能认出"spec 没找到"的原因（措辞不进判据）；
+        ③ 该原因带上了被拒绝的路径 —— 否则无法据此排查。
+        """
         missing = tmp_path / "no-such-spec.yaml"
-        result = _run(str(missing), str(tmp_path / "out.json"))
+        result, report = _run_json(str(missing), str(tmp_path / "out.json"))
         _skip_if_upstream_broken(result)
         assert result.returncode != 0, (
             f"spec 不存在却 exit 0 —— #57 静默失败复发：{result.stdout!r} {result.stderr!r}"
         )
-        combined = result.stderr + result.stdout
-        assert _MISSING_SPEC_RE.search(combined), (
-            f"输出了非零退出，但没有任何可读原因（报错只在 report.errors 里、没落到终端）—— "
-            f"这正是 #57 说的『静默失败与通过外观一致』。stderr={result.stderr!r} "
-            f"stdout={result.stdout!r}"
+        errors = [str(e) for e in report.get("errors", [])]
+        reasons = [e for e in errors if _MISSING_SPEC_RE.search(e)]
+        assert reasons, (
+            f"输出了非零退出，但报告里没有可读原因（errors={errors!r}）—— "
+            f"这正是 #57 说的『静默失败与通过外观一致』。stdout={result.stdout!r}"
         )
         # 原因必须能定位到**被拒绝的那个路径**，否则等于没说。
-        assert missing.name in combined, (
-            f"原因里没有出现被拒绝的 spec 路径 {missing.name!r}，无法据此排查：{combined!r}"
+        assert any(missing.name in r for r in reasons), (
+            f"原因里没有出现被拒绝的 spec 路径 {missing.name!r}，无法据此排查：{errors!r}"
         )
 
     def test_output_required_but_missing_must_fail(self, tmp_path) -> None:

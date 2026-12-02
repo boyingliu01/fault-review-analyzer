@@ -188,6 +188,64 @@ ONLINE_PIPELINE_FILES: dict[str, dict[str, str]] = {
         "source": "浩鲸在线规范库（bookId=299）→ 框架开发规范（国际域）；原文 docId=287269",
         "prefix": "FRAMEWORK",
     },
+    # —— 2026-12-02 补齐的在线家族（此前 DOC_MAP 只登记 16/59 篇，这些整批缺席）——
+    "java_online_coding_standards.json": {
+        "source": "浩鲸在线规范库（bookId=299）→ Java语言编码规范（在线最新版）；原文 docId=119586",
+        "prefix": "JAVA",
+    },
+    "python_coding_standards.json": {
+        "source": "浩鲸在线规范库（bookId=299）→ Python语言编码规范；原文 docId=20132",
+        "prefix": "PYTHON",
+    },
+    "golang_coding_standards.json": {
+        "source": "浩鲸在线规范库（bookId=299）→ Golang语言编码规范；原文 docId=24257",
+        "prefix": "GOLANG",
+    },
+    "es5_coding_standards.json": {
+        "source": "浩鲸在线规范库（bookId=299）→ JavaScript(ES5)语言编码规范；原文 docId=4083",
+        "prefix": "ES5",
+    },
+    "es6_coding_standards.json": {
+        "source": "浩鲸在线规范库（bookId=299）→ JavaScript(ES6)语言编码规范；原文 docId=4084",
+        "prefix": "ES6",
+    },
+    "database_design_online_all_standards.json": {
+        "source": (
+            "浩鲸在线规范库（bookId=299）→ 数据库模型设计规范各分册；"
+            "原文 docId=4060(Oracle)/4063(MySQL)/121314(PostgreSQL)/234132(ClickHouse)"
+        ),
+        "prefix": "DBDESIGN",
+    },
+    "elasticsearch_design_standards.json": {
+        "source": "浩鲸在线规范库（bookId=299）→ Elasticsearch设计规范；原文 docId=281219",
+        "prefix": "ES-DESIGN",
+    },
+    "android_java_coding_standards.json": {
+        "source": "浩鲸在线规范库（bookId=299）→ 安卓开发规范（Java）；原文 docId=23632",
+        "prefix": "ANDROID-JAVA",
+    },
+    "international_platform_standards.json": {
+        "source": (
+            "浩鲸在线规范库（bookId=299）→ 国际域平台与接入规范；"
+            "原文 docId=217530(ZDubbo)/236284(Timer)/239674(R9 DMS)/259160(ZMQ)/259603(调用链日志)"
+        ),
+        "prefix": "ZDUBBO",
+    },
+    "devops_online_standards.json": {
+        "source": (
+            "浩鲸在线规范库（bookId=299）→ DevOps接入规范；"
+            "原文 docId=261445(应用研发分册)/261446(应用运维分册)"
+        ),
+        "prefix": "DEVOPS-DEV",
+    },
+    "security_online_standards.json": {
+        "source": (
+            "浩鲸在线规范库（bookId=299）→ 安全类规范（在线最新版）；"
+            "原文 docId=53492(Java安全)/53491(WEB安全)/4082(C&C++安全)/4085(安全红线)/"
+            "4086(设计安全)/4087(研发安全)/4088(交付运维安全)/4089(开源软件)/260696(第三方组件)"
+        ),
+        "prefix": "SEC-JAVA",
+    },
 }
 
 #: **人工登记表**：入库有、但登记输入复现不出来的每一条，都必须在这里有一条理由。
@@ -318,7 +376,14 @@ def _online_reproduced_at(standards_dir: Path) -> dict[str, set[str]]:
     for doc_id, meta in module.DOC_MAP.items():
         fam = meta[0]
         ids = _collect_family_ids(module, src, doc_id, meta)
-        families.setdefault(f"{fam}_standards.json", set()).update(ids)
+        # 产物名必须与解析器**写入时**同一来源（DOC_MAP 的第二个字段），
+        # 不能按 `{fam}_standards.json` 拼：有 family 刻意写到别的文件名
+        # （如 database_design 写成 _online_all_ 以避开同名的手工入库文件），
+        # 拼错时这里会拿一个不存在的名字去比对，把整族判成"应含 0 条"。
+        out_name = (
+            module._output_name(fam) if hasattr(module, "_output_name") else f"{fam}_standards.json"
+        )
+        families.setdefault(out_name, set()).update(ids)
     return families
 
 

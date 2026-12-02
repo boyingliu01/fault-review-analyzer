@@ -147,7 +147,7 @@ regexes = ['''^[A-Za-z0-9+/]{22}==$''']
 # 命中位置（两处，都在 tests/publish/test_audit.py）：
 #   · `sanitize_message("token x=123=bcdefghijklmnop", task_id=123)`
 #     —— 单号嵌在长令牌里，先替换会把令牌切成两段各 <20 码点而逃过脱敏；
-#   · `secret = "A1b2C3d4E5f6G7h8I9j0K1l2"`
+#   · `secret = "A1b2C3d4E5f6G7h8I9j0K1l2"`  # pragma: allowlist secret
 #     —— 结论里的长令牌被服务端回显时，必须整段 withheld。
 # 两个值都是**顺序/交替字符构造的一次性夹具**，不指向任何系统。
 #

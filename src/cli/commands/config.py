@@ -73,9 +73,9 @@ def set_config(
 
 #: 凭据类键 → 应改用的环境变量名（缺省文案在 `.get` 的默认值里）。
 _CREDENTIAL_ENV_VARS: dict[str, str] = {
-    "api.api_key": "DEVCLOUD_ACCESS_TOKEN",
-    "llm.api_key": "LLM_API_KEY",
-    "embedding.api_key": "EMBEDDING_API_KEY",
+    "api.api_key": "DEVCLOUD_ACCESS_TOKEN",  # pragma: allowlist secret
+    "llm.api_key": "LLM_API_KEY",  # pragma: allowlist secret
+    "embedding.api_key": "EMBEDDING_API_KEY",  # pragma: allowlist secret
 }
 
 

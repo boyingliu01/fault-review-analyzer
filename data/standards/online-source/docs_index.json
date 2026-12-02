@@ -242,6 +242,15 @@
   "file": "121312.md"
  },
  {
+  "docId": 281219,
+  "name": "Elasticsearch设计规范",
+  "path": [
+   "Elasticsearch规范",
+   "Elasticsearch设计规范"
+  ],
+  "file": "281219.md"
+ },
+ {
   "docId": 234132,
   "name": "(公开评审)数据库模型设计规范(ClickHouse分册)",
   "path": [
@@ -249,6 +258,33 @@
    "(公开评审)数据库模型设计规范(ClickHouse分册)"
   ],
   "file": "234132.md"
+ },
+ {
+  "docId": 4072,
+  "name": "数据库模型设计规范(HBase分册)（暂缺）",
+  "path": [
+   "HBase规范",
+   "数据库模型设计规范(HBase分册)（暂缺）"
+  ],
+  "file": "4072.md"
+ },
+ {
+  "docId": 4073,
+  "name": "SQL开发规范(HBase分册)（建设中）",
+  "path": [
+   "HBase规范",
+   "SQL开发规范(HBase分册)（建设中）"
+  ],
+  "file": "4073.md"
+ },
+ {
+  "docId": 47873,
+  "name": "数据库运维规范(PHOENIX/HBASE分册)",
+  "path": [
+   "HBase规范",
+   "数据库运维规范(PHOENIX/HBASE分册)"
+  ],
+  "file": "47873.md"
  },
  {
   "docId": 20132,
@@ -314,33 +350,6 @@
   "file": "222707.md"
  },
  {
-  "docId": 4072,
-  "name": "数据库模型设计规范(HBase分册)（暂缺）",
-  "path": [
-   "HBase规范",
-   "数据库模型设计规范(HBase分册)（暂缺）"
-  ],
-  "file": "4072.md"
- },
- {
-  "docId": 4073,
-  "name": "SQL开发规范(HBase分册)（建设中）",
-  "path": [
-   "HBase规范",
-   "SQL开发规范(HBase分册)（建设中）"
-  ],
-  "file": "4073.md"
- },
- {
-  "docId": 47873,
-  "name": "数据库运维规范(PHOENIX/HBASE分册)",
-  "path": [
-   "HBase规范",
-   "数据库运维规范(PHOENIX/HBASE分册)"
-  ],
-  "file": "47873.md"
- },
- {
   "docId": 24257,
   "name": "Golang语言编码规范",
   "path": [
@@ -396,15 +405,6 @@
    "数据库运维规范(Redis分册)（建设中）"
   ],
   "file": "4076.md"
- },
- {
-  "docId": 281219,
-  "name": "Elasticsearch设计规范",
-  "path": [
-   "Elasticsearch规范",
-   "Elasticsearch设计规范"
-  ],
-  "file": "281219.md"
  },
  {
   "docId": 4085,

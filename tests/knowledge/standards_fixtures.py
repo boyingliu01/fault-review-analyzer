@@ -47,23 +47,37 @@ PRODUCTION_DIR = REPO_ROOT / "data" / "standards" / "production"
 #:
 #: ⚠️ **这是条数的唯一事实源**，测试文件都应 import 本对象，不要再抄一份。
 MIN_RULES: dict[str, int] = {
+    # #51 REQ-6（v0.8.0）：人工拟定的数据库设计规范，实测入库条数（非余量）。
+    # 与 database_design_online_all_standards.json 是两份不同的库：前者人工拟定、
+    # 前缀 DB-；后者由在线规范库解析生成、前缀 DBDESIGN-<分册>。
+    "database_design_standards.json": 12,
     "java_coding_standards.json": 143,
     "security_standards.json": 40,
-    # #51 REQ-6（v0.8.0）：人工拟定的数据库设计规范，实测入库条数（非余量）。
-    "database_design_standards.json": 12,
-    # 2026-10-14：浩鲸在线规范库（bookId=299）经 parse_online_standards.py 落库的各分册。
+    # 浩鲸在线规范库（bookId=299）经 parse_online_standards.py 落库的各分册，
     # 全部为 online_pipeline 来源、100% 可由登记输入（online-source/docs/*.md）复现。
-    "sql_development_standards.json": 204,
-    "database_ops_standards.json": 87,
-    "database_design_online_standards.json": 22,
-    "java_runtime_standards.json": 19,
-    "cpp_coding_standards.json": 94,
-    "ios_coding_standards.json": 146,
+    # 2026-12-02：值一律按当日实测重写（此前 3 项是旧源文本时期的数字）。
     "android_coding_standards.json": 86,
-    "rn_coding_standards.json": 48,
-    "react_coding_standards.json": 60,
-    "vue_coding_standards.json": 40,
+    "android_java_coding_standards.json": 154,
+    "cpp_coding_standards.json": 95,
+    "database_design_online_all_standards.json": 329,
+    "database_design_online_standards.json": 22,
+    "database_ops_standards.json": 218,
+    "devops_online_standards.json": 21,
+    "elasticsearch_design_standards.json": 80,
+    "es5_coding_standards.json": 122,
+    "es6_coding_standards.json": 146,
     "framework_dev_standards.json": 35,
+    "golang_coding_standards.json": 70,
+    "international_platform_standards.json": 25,
+    "ios_coding_standards.json": 151,
+    "java_online_coding_standards.json": 143,
+    "java_runtime_standards.json": 19,
+    "python_coding_standards.json": 73,
+    "react_coding_standards.json": 60,
+    "rn_coding_standards.json": 48,
+    "security_online_standards.json": 9,
+    "sql_development_standards.json": 204,
+    "vue_coding_standards.json": 40,
 }
 
 #: #63 的出处清单（由 `scripts/gen_standards_provenance.py --write` 生成）。

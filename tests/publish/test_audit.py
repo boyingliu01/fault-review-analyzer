@@ -99,7 +99,7 @@ class TestSanitizeBasics:
 
     def test_format_chars_cannot_split_tokens(self) -> None:
         # Cf（全部区段，含生僻区段）与不可见 C1 会切断 ≥20 长令牌，使两段各自短于阈值而漏脱敏。
-        secret = "A1b2C3d4E5f6G7h8I9\u200bj0K1l2"
+        secret = "A1b2C3d4E5f6G7h8I9\u200bj0K1l2"  # pragma: allowlist secret
         assert sanitize_message(f"token {secret}") == "token <redacted>"
         assert sanitize_message("token A1b2C3d4E5f6G7h8I9\x9fj0K1l2") == "token <redacted>"
         assert sanitize_message("token A1b2C3d4E5f6G7h8I9\u0600j0K1l2") == "token <redacted>"
@@ -439,7 +439,7 @@ class TestConclusionNormalization:
         assert "连接池耗尽" not in out
 
     def test_long_token_in_conclusion_matches_redacted_echo(self) -> None:
-        secret = "A1b2C3d4E5f6G7h8I9j0K1l2"
+        secret = "A1b2C3d4E5f6G7h8I9j0K1l2"  # pragma: allowlist secret
         conclusion = f"根因：泄漏 {secret} 导致"
         msg = f"回显 根因：泄漏 {secret} 导致"
         out = sanitize_message(msg, conclusion=conclusion, action="fail")

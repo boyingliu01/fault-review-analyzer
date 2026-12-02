@@ -302,7 +302,10 @@ class TestConfigMerge:
         )
 
         manager.merge(
-            {"database": {"username": "admin", "password": "secret"}, "cache": {"enabled": True}}
+            {
+                "database": {"username": "admin", "password": "secret"},
+                "cache": {"enabled": True},
+            }  # pragma: allowlist secret
         )
 
         # Original values preserved
@@ -353,7 +356,9 @@ llm:
         # 补 api_key：validate=True 现在会走 ConfigValidator 的必填检查（M5-3），
         # 本用例断言"合法配置能通过校验加载"，所以输入必须真的合法。
         manager = ConfigManager(
-            config={"api": {"base_url": "https://api.example.com", "api_key": "test-key"}}
+            config={
+                "api": {"base_url": "https://api.example.com", "api_key": "test-key"}
+            }  # pragma: allowlist secret
         )
         result = manager.load(validate=True)
         assert isinstance(result, AppConfig)
@@ -408,14 +413,14 @@ llm:
         """平台文档用的 `DEVCLOUD_ACCESS_TOKEN` 必须能单独提供凭据。"""
         monkeypatch.setenv("DEVCLOUD_ACCESS_TOKEN", "new-token")
         manager = ConfigManager(config={"api": {"base_url": "https://api.example.com"}})
-        assert manager.load().api.api_key == "new-token"
+        assert manager.load().api.api_key == "new-token"  # pragma: allowlist secret
 
     def test_access_token_env_name_wins_over_legacy(self, monkeypatch):
         """两个名字同时存在时新名优先（旧名只是兼容，不该反向覆盖）。"""
         monkeypatch.setenv("DEVCLOUD_TOKEN", "legacy-token")
         monkeypatch.setenv("DEVCLOUD_ACCESS_TOKEN", "new-token")
         manager = ConfigManager(config={"api": {"base_url": "https://api.example.com"}})
-        assert manager.load().api.api_key == "new-token"
+        assert manager.load().api.api_key == "new-token"  # pragma: allowlist secret
 
     def test_parse_env_value_boolean(self, monkeypatch):
         """Test parsing boolean values from environment."""

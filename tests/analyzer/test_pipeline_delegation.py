@@ -975,7 +975,7 @@ class TestNoLlmDisablesDelphiReviewers:
     def _pipeline(*, use_llm: bool) -> AnalysisPipeline:
         pipeline = _make_pipeline(use_llm=use_llm)
         cfg = MagicMock()
-        cfg.llm.api_key = "sk-test"
+        cfg.llm.api_key = "sk-test"  # pragma: allowlist secret
         cfg.review.enabled = True
         cfg.review.conclusion_review.enabled = True
         pipeline._config = MagicMock()

@@ -259,7 +259,7 @@ class TestCollectSeats:
         cfg.embedding = EmbeddingConfig(
             provider="openai",
             model="text-embedding-3",
-            api_key="ek",
+            api_key="ek",  # pragma: allowlist secret
             base_url="https://emb.invalid",
         )
         seat = next(s for s in collect_seats(cfg) if s.purpose == "规范向量召回")

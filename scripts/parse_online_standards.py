@@ -107,6 +107,158 @@ DOC_MAP: dict[int, tuple[str, str, str, str]] = {
     261070: ("vue_coding", "vue_coding_standards.json", "VUE", "Vue开发规范"),
     # —— 框架（国际域）——
     287269: ("framework_dev", "framework_dev_standards.json", "FRAMEWORK", "框架开发规范(国际域)"),
+    # ======================================================================
+    # 2026-12-02 补齐：此前 DOC_MAP 只登记 16/59 篇，其余 43 篇**从未进入在线
+    # 解析管道**。其中 Java 语言编码规范、Python/Golang/ES5/ES6、全部 6 篇安全
+    # 规范等只存在于旧 PDF 管道产物里（#63 已证实那份与在线源不一致），等于用
+    # 过期判据做召回。下面按规范域成组补齐，前缀保持唯一（id = prefix-seq）。
+    # ======================================================================
+    # —— Java 语言（在线最新版；旧 PDF 产物 java_coding_standards.json 保留不动）——
+    119586: ("java_online_coding", "java_online_coding_standards.json", "JAVA", "Java语言编码规范"),
+    # —— 语言族（Python / Golang / JS）——
+    20132: ("python_coding", "python_coding_standards.json", "PYTHON", "Python语言编码规范"),
+    24257: ("golang_coding", "golang_coding_standards.json", "GOLANG", "Golang语言编码规范"),
+    4083: ("es5_coding", "es5_coding_standards.json", "ES5", "JavaScript(ES5)语言编码规范"),
+    4084: ("es6_coding", "es6_coding_standards.json", "ES6", "JavaScript(ES6)语言编码规范"),
+    # —— 数据库：设计分册（各库的模型/设计规范）——
+    # ⚠️ 产物名**不能**叫 database_design_standards.json：那是 12 条 `hand_authored`
+    # 运营层规范（#51 REQ-6），由 tests/knowledge/test_database_standards.py 锁定
+    # DB- 前缀与 applies_to 枚举，与本在线链路无关。写入同名会静默覆盖它。
+    4060: (
+        "database_design_online_all",
+        "database_design_online_all_standards.json",
+        "DBDESIGN-ORACLE",
+        "数据库模型设计规范(Oracle分册)",
+    ),
+    4063: (
+        "database_design_online_all",
+        "database_design_online_all_standards.json",
+        "DBDESIGN-MYSQL",
+        "数据库模型设计规范(MySQL分册)",
+    ),
+    121314: (
+        "database_design_online_all",
+        "database_design_online_all_standards.json",
+        "DBDESIGN-PG",
+        "数据库模型设计规范(PostgreSQL分册)",
+    ),
+    234132: (
+        "database_design_online_all",
+        "database_design_online_all_standards.json",
+        "DBDESIGN-CH",
+        "(公开评审)数据库模型设计规范(ClickHouse分册)",
+    ),
+    # —— 数据库：SQL / 运维的其余分册 ——
+    4065: (
+        "database_ops",
+        "database_ops_standards.json",
+        "DBOPS-MYSQL",
+        "数据库运维和安全规范(MySQL分册)",
+    ),
+    4068: (
+        "database_ops",
+        "database_ops_standards.json",
+        "DBOPS-TIMESTEN",
+        "数据库运维规范(TimesTen分册)",
+    ),
+    121312: (
+        "database_ops",
+        "database_ops_standards.json",
+        "DBOPS-PG",
+        "数据库运维规范(PostgreSQL分册)",
+    ),
+    121316: (
+        "sql_development",
+        "sql_development_standards.json",
+        "SQL-PG",
+        "SQL开发规范(PostgreSQL分册)",
+    ),
+    4076: (
+        "database_ops",
+        "database_ops_standards.json",
+        "DBOPS-REDIS",
+        "数据库运维规范(Redis分册)",
+    ),
+    281219: (
+        "elasticsearch_design",
+        "elasticsearch_design_standards.json",
+        "ES-DESIGN",
+        "Elasticsearch设计规范",
+    ),
+    # —— 移动端（Java 版安卓；Kotlin/Swift/RN 见上）——
+    23632: (
+        "android_java_coding",
+        "android_java_coding_standards.json",
+        "ANDROID-JAVA",
+        "安卓开发规范（Java）",
+    ),
+    # —— 国际域平台与接入 ——
+    217530: (
+        "international_platform",
+        "international_platform_standards.json",
+        "ZDUBBO",
+        "ZDubbo开发规范（国际域）",
+    ),
+    236284: (
+        "international_platform",
+        "international_platform_standards.json",
+        "TIMER",
+        "ZSmart V8 Timer 产品开发规范（国际域）",
+    ),
+    239674: (
+        "international_platform",
+        "international_platform_standards.json",
+        "DMS",
+        "ZSmart  R9 DMS 产品开发规范（国际域）",
+    ),
+    259160: (
+        "international_platform",
+        "international_platform_standards.json",
+        "ZMQ",
+        "ZMQ 产品开发规范（国际域）",
+    ),
+    259603: (
+        "international_platform",
+        "international_platform_standards.json",
+        "TRACELOG",
+        "调用链日志接入和配置规范（国际域）",
+    ),
+    261445: (
+        "devops_online",
+        "devops_online_standards.json",
+        "DEVOPS-DEV",
+        "DevOps接入规范-ZCM应用研发分册",
+    ),
+    261446: (
+        "devops_online",
+        "devops_online_standards.json",
+        "DEVOPS-OPS",
+        "DevOps接入规范-ZCM应用运维规范分册",
+    ),
+    # —— 配置管理 ——
+    # 三篇（发布项标识 107411 / Java 框架版本 102066 / 国内域 136592）实测均为
+    # **流程性文档，零条带等级条款**（`grep -c '【强制|推荐|建议|参考|禁止】'` = 0），
+    # 登记进来只会产出一个空库并让召回端多一个噪声家族，故不映射。
+    # —— 安全（在线最新版；旧 PDF 产物 security_standards.json 保留不动）——
+    53492: ("security_online", "security_online_standards.json", "SEC-JAVA", "Java编码规范-安全篇"),
+    53491: ("security_online", "security_online_standards.json", "SEC-WEB", "WEB应用安全开发规范"),
+    4082: ("security_online", "security_online_standards.json", "SEC-CPP", "C/C++编码规范-安全篇"),
+    4085: (
+        "security_online",
+        "security_online_standards.json",
+        "SEC-REDLINE",
+        "产品安全红线管理规定",
+    ),
+    4086: ("security_online", "security_online_standards.json", "SEC-DESIGN", "产品设计安全规范"),
+    4087: ("security_online", "security_online_standards.json", "SEC-DEV", "产品研发安全规范"),
+    4088: ("security_online", "security_online_standards.json", "SEC-OPS", "交付运维安全规范"),
+    4089: ("security_online", "security_online_standards.json", "SEC-OSS", "开源软件管理规范"),
+    260696: (
+        "security_online",
+        "security_online_standards.json",
+        "SEC-3P",
+        "第三方软件（组件）管理规范",
+    ),
 }
 
 FAMILY_META = {
@@ -158,6 +310,69 @@ FAMILY_META = {
         "name": "框架开发规范（浩鲸在线规范库·国际域）",
         "description": "浩鲸在线规范库框架开发规范（国际域）。",
     },
+    # —— 2026-12-02 补齐的家族（见 DOC_MAP 注释）——
+    "java_online_coding": {
+        "name": "Java语言编码规范（浩鲸在线规范库·在线最新版）",
+        "description": (
+            "浩鲸在线规范库 Java 语言编码规范正文的在线解析结果。"
+            "与旧 PDF 管道产出的 java_coding_standards.json 并存：后者是历史产物，"
+            "字段与条目数与之不同（见 #63/#90），新链路以本家族为准。"
+        ),
+    },
+    "python_coding": {
+        "name": "Python语言编码规范（浩鲸在线规范库）",
+        "description": "浩鲸在线规范库 Python 语言编码规范。",
+    },
+    "golang_coding": {
+        "name": "Golang语言编码规范（浩鲸在线规范库）",
+        "description": "浩鲸在线规范库 Golang 语言编码规范。",
+    },
+    "es5_coding": {
+        "name": "JavaScript(ES5)语言编码规范（浩鲸在线规范库）",
+        "description": "浩鲸在线规范库 JavaScript ES5 语言编码规范。",
+    },
+    "es6_coding": {
+        "name": "JavaScript(ES6)语言编码规范（浩鲸在线规范库）",
+        "description": "浩鲸在线规范库 JavaScript ES6 语言编码规范。",
+    },
+    "database_design_online_all": {
+        "name": "数据库模型设计规范（浩鲸在线规范库·各库分册）",
+        "description": (
+            "浩鲸在线规范库数据库模型设计规范各分册（Oracle/MySQL/PostgreSQL/ClickHouse），"
+            "涵盖命名、类型、主键索引、范式与反范式、分区等结构设计约定。"
+        ),
+    },
+    "elasticsearch_design": {
+        "name": "Elasticsearch设计规范（浩鲸在线规范库）",
+        "description": "浩鲸在线规范库 Elasticsearch 设计规范。",
+    },
+    "android_java_coding": {
+        "name": "安卓开发规范（Java，浩鲸在线规范库）",
+        "description": "浩鲸在线规范库安卓(Java)开发规范。与 Kotlin 版 android_coding 并列。",
+    },
+    "international_platform": {
+        "name": "国际域平台与接入规范（浩鲸在线规范库）",
+        "description": (
+            "浩鲸在线规范库国际域平台类规范合集：ZDubbo / Timer / R9 DMS / ZMQ / 调用链日志接入。"
+            "同族多分册共用一个产物文件，靠 id 前缀区分来源分册。"
+        ),
+    },
+    "devops_online": {
+        "name": "DevOps接入规范（浩鲸在线规范库）",
+        "description": "浩鲸在线规范库 DevOps 接入规范（ZCM 应用研发 / 应用运维分册）。",
+    },
+    "config_mgmt": {
+        "name": "配置管理规范（浩鲸在线规范库）",
+        "description": "浩鲸在线规范库配置管理类规范（国内域/国际域发布项标识、Java 后台框架版本发布）。",
+    },
+    "security_online": {
+        "name": "安全规范（浩鲸在线规范库·在线最新版）",
+        "description": (
+            "浩鲸在线规范库安全类规范正文的在线解析结果：Java/WEB/C++ 安全编码篇、"
+            "产品安全红线、设计/研发/交付运维安全、开源与第三方组件管理。"
+            "与旧 PDF 管道产出的 security_standards.json 并存，新链路以本家族为准。"
+        ),
+    },
 }
 
 
@@ -166,6 +381,20 @@ def _strip_md(text: str) -> str:
     text = re.sub(r"<[^>]+>", "", text)
     text = text.replace("**", "").replace("*", "").replace("`", "")
     return re.sub(r"\s+", " ", text).strip()
+
+
+#: LaTeX 着色标记：`$\color{#ff0000}强制$` / `$\color{008000}推荐$`。
+#: 文档站用它在正文里标红/标绿，等级词被包在 `$` 与 `\color{...}` 之间。
+_LATEX_COLOR_RE = re.compile(r"\$?\s*\\color\{[^}]*\}\s*")
+
+
+def _strip_level_markup(inside: str) -> str:
+    """把 `【】` 里的渲染装饰剥掉，只留等级词本身。
+
+    覆盖两种在线库里真实出现的写法（见 `_explicit_level` 的注释）：
+    ① LaTeX 着色 `$\\color{#ff0000}强制$` → `强制`；② 加粗 `**强制**` → `强制`。
+    """
+    return _strip_md(_LATEX_COLOR_RE.sub("", inside).replace("$", ""))
 
 
 def _infer_level(text: str) -> str:
@@ -187,10 +416,18 @@ def _push_section(section_stack: dict[int, str], level: int, htext: str) -> None
 
 
 def _explicit_level(inside: str, after: str) -> tuple[str, str, str] | None:
-    """`【()】` 里就是等级词（SQL/C++ 类）时的 (lvl, title, code_seq)。"""
-    if inside not in LEVEL_WORDS:
+    r"""`【()】` 里就是等级词（SQL/C++ 类）时的 (lvl, title, code_seq)。
+
+    在线库同一含义的等级标记有多种写法：除了裸 `强制`，还有被 LaTeX 着色包起来的
+    `$\color{#ff0000}强制$`（PostgreSQL 运维分册 29 处）与加粗的 `**强制**`
+    （ZMQ 开发规范 14 处）。早期只做精确相等比较，这些写法全部落进"编号型"分支，
+    最终被当成无等级内容丢弃 —— 实测 43 条真实规范条款因此从未入库（#90）。
+    判等前先剥掉渲染标记，语义不变、判定口径统一。
+    """
+    word = _strip_level_markup(inside)
+    if word not in LEVEL_WORDS:
         return None
-    return inside, re.sub(r"^[：:]\s*", "", after).strip(), ""
+    return word, re.sub(r"^[：:]\s*", "", after).strip(), ""
 
 
 def _numbered_level(inside: str, after: str) -> tuple[str, str, str]:
@@ -233,6 +470,10 @@ def _is_skippable(nxt: str) -> bool:
 
 _MAX_CONTENT_PARTS = 3
 _CONTENT_WINDOW = 30
+
+#: 段落式规则正文的最短长度。`【强制】` 单独成行、或只剩几个标点的行不是条款，
+#: 收进来只会把目录标题污染成规则。
+_MIN_PARA_BODY = 4
 
 
 def _body_line(nxt: str) -> str | None:
@@ -285,6 +526,48 @@ def _rule_dict(
     }
 
 
+#: 锚点式条款：`- [2.1](2.1) <a name="2.1"></a>使用 4 个空格作为缩进…`。
+#: JavaScript(ES5/ES6) 两篇整篇采用这种排版：目录序号 + 锚点 + 条款正文，
+#: 等级靠正文措辞推断（`_infer_level`）。全库实测 270 条。
+_ANCHOR_RULE_RE = re.compile(r"^-\s*\[(\d+(?:\.\d+)+)\]\([^)]*\)\s*<a name=\"[^\"]*\"></a>\s*(.+)$")
+
+
+def _rule_from_anchor(raw_line: str, level: int, section_stack: dict[int, str]) -> tuple | None:
+    """锚点式条款行 → (title, content, lvl, subcat, code_seq)；不匹配返回 None。"""
+    m = _ANCHOR_RULE_RE.match(raw_line.strip())
+    if not m:
+        return None
+    body = _strip_md(m.group(2))
+    if len(body) < _MIN_PARA_BODY:
+        return None
+    return body[:120], body, _infer_level(body), _subcategory(section_stack, level, ""), m.group(1)
+
+
+#: 条款式标题：标题正文本身就是条款（如 `### 禁止产品中存在后门`）。
+#: 安全红线、DevOps 接入这类文档不给条款编等级标记，而是用祈使句做标题；
+#: 全库实测 32 条，涉及 8 篇。这类标题一律按"强制"入库 —— 祈使句是硬性要求。
+_IMPERATIVE_RE = re.compile(r"^(禁止|严禁|必须|不得|不可)")
+
+
+def _imperative_heading(
+    htext: str,
+    level: int,
+    section_stack: dict[int, str],
+    lines: list[str],
+    i: int,
+) -> tuple[str, str, str, str, str] | None:
+    """祈使句式标题 → (title, content, "强制", subcat, "")；非祈使句返回 None。
+
+    只认**标题正文以祈使动词开头**这一种形态。`### 实施要求`/`### 处罚要求`
+    这类普通章节标题不匹配，仍走 section_stack。
+    """
+    title = _strip_md(htext)
+    if not _IMPERATIVE_RE.match(title):
+        return None
+    content = " ".join(_content_lines(lines, i)).strip() or title
+    return title, content, "强制", _subcategory(section_stack, level, ""), ""
+
+
 def _rule_from_heading(
     m: re.Match[str],
     htext: str,
@@ -294,13 +577,16 @@ def _rule_from_heading(
     lines: list[str],
     i: int,
 ) -> tuple[str, str, str, str, str] | None:
-    """把一个命中 `【】` 的标题转成 (title, content, level_word, subcat, code_seq)。
+    """把一个规则标题转成 (title, content, level_word, subcat, code_seq)。
+
+    两种标题都算规则：① 含 `【】` 等级/编号标记的（主流）；② 祈使句式标题
+    （`### 禁止…` / `### 必须…`，见 `_IMPERATIVE_RE`）。
 
     返回 None 表示这不是规则标题（普通章节标题），调用方只更新 section_stack。
     """
     bm = BRACKET_RE.search(htext)
     if not bm:
-        return None
+        return _imperative_heading(htext, level, section_stack, lines, i)
     # `after` 是】之后的部分（去 markdown 强调后）。
     # 保留原文的规则号（C++ 的"规则2-1"、Java 的 J000000），但**不能**直接当
     # 入库 `code`：契约要求 `id == code`。原文编号只用于人工追溯，进 code_seq。
@@ -316,27 +602,112 @@ def _rule_from_heading(
     )
 
 
+#: 段落式规则里等级标记之前的合法前缀：序号（`1)`/`1）`/`1.`/`1、`）、项目符号、
+#: 加粗/斜体的 `*`，以及 `<font …>` 这类行内 HTML。在线库五种写法都真实出现过：
+#:   `【强制】…`（行首）、`1) 【强制】…`（Python/安卓）、`<font style=…>【强制】…</font>`
+#:   （ClickHouse）、`***【强制】*** …`（Java 编码规范）、`【$\color{…}强制$】…`。
+_PARA_PREFIX_RE = re.compile(r"^(?:[\d]+[).、]\s*|[-*+•]\s*|[*_]{1,3}\s*|<font[^>]*>\s*)*")
+
+
+def _is_non_rule_line(stripped: str) -> bool:
+    """明显不是条款正文的行：空行、标题、表格、引用、图片。"""
+    return not stripped or stripped.startswith(("#", "|", ">", "!"))
+
+
+def _deepest_subcategory(section_stack: dict[int, str], name: str) -> str:
+    """取"最近一级章节名"作为 subcategory（非标题行用）。
+
+    `_subcategory` 的判据是 `lv < level`，所以非标题行要传"比当前最深层再深一级"，
+    否则会取不到任何章节、退化成文档名。
+    """
+    return _subcategory(section_stack, max(section_stack) + 1 if section_stack else 1, name)
+
+
+def _rule_from_paragraph(
+    raw_line: str,
+    section_stack: dict[int, str],
+    name: str,
+) -> tuple[str, str, str, str, str] | None:
+    r"""正文段落式规则 `[前缀]【等级】正文…` 的 (title, content, lvl, subcat, code_seq)。
+
+    在线库里等级标记并不总在标题行：大量条款**只在正文段落开头**标等级
+    （`【$\color{#ff0000}强制$】禁止在业务高峰期…`）。`parse_doc` 原先只看标题行，
+    这类条款整批漏掉（#90 实测 43 条）。
+
+    判据从严，避免把 `【例外】…`/`【人工检查】…`/`【红线详解】：…` 这类
+    **条款内的补充说明**误收成新规则：`】` 里的内容剥掉渲染标记后必须**恰好**是等级词。
+    等级标记后必须还有正文（`【强制】` 单独成行不算一条规则）。
+    """
+    stripped = raw_line.strip()
+    if _is_non_rule_line(stripped):
+        return None
+    # 剥掉序号/项目符号/加粗/font 前缀后，`【` 必须在开头。
+    bm = BRACKET_RE.match(_PARA_PREFIX_RE.sub("", stripped))
+    if not bm:
+        return None
+    lvl = _strip_level_markup(bm.group(1))
+    if lvl not in LEVEL_WORDS:
+        return None
+    body = _strip_md(_PARA_PREFIX_RE.sub("", stripped)[bm.end() :])
+    if len(body) < _MIN_PARA_BODY:
+        return None
+    return body[:120], body, lvl, _deepest_subcategory(section_stack, name), ""
+
+
+#: 一种排版下的单条规则：(title, content, lvl, subcat, code_seq)。
+_ParsedRule = tuple[str, str, str, str, str]
+
+
+def _parsed_from_body_line(
+    raw_line: str, section_stack: dict[int, str], name: str
+) -> _ParsedRule | None:
+    """非标题行的规则：正文段落式，或锚点式（ES5/ES6 整篇采用后者）。"""
+    para = _rule_from_paragraph(raw_line, section_stack, name)
+    if para is not None:
+        return para
+    return _rule_from_anchor(raw_line, _stack_depth(section_stack), section_stack)
+
+
+def _stack_depth(section_stack: dict[int, str]) -> int:
+    """ "比当前最深层章节再深一级"的层级，供非标题行查 subcategory。"""
+    return max(section_stack) + 1 if section_stack else 1
+
+
+def _parsed_from_heading(
+    m: re.Match[str],
+    raw_line: str,
+    section_stack: dict[int, str],
+    name: str,
+    lines: list[str],
+    i: int,
+) -> _ParsedRule | None:
+    """标题行的规则；普通章节标题只是更新 section_stack，返回 None。"""
+    level = len(m.group(1))
+    htext = m.group(2).strip()
+    parsed = _rule_from_heading(m, htext, level, section_stack, name, lines, i)
+    if parsed is None:
+        _push_section(section_stack, level, htext)
+    return parsed
+
+
 def parse_doc(doc_id: int, name: str, text: str, prefix: str) -> list[dict]:
-    """解析单篇 markdown，返回规则列表。"""
+    """解析单篇 markdown，返回规则列表（标题式 + 正文段落式 + 锚点式三种排版）。"""
     lines = text.splitlines()
     rules: list[dict] = []
     # 记录各级最近的非规则标题，用于推断 subcategory
     section_stack: dict[int, str] = {}
-    seq = 0
 
     for i, raw_line in enumerate(lines):
         m = HEADING_RE.match(raw_line.rstrip().strip())
-        if not m:
-            continue
-        level = len(m.group(1))
-        htext = m.group(2).strip()
-        parsed = _rule_from_heading(m, htext, level, section_stack, name, lines, i)
+        parsed = (
+            _parsed_from_heading(m, raw_line, section_stack, name, lines, i)
+            if m is not None
+            else _parsed_from_body_line(raw_line, section_stack, name)
+        )
         if parsed is None:
-            # 普通章节标题：更新 section_stack（供后续规则取 subcategory）
-            _push_section(section_stack, level, htext)
             continue
         title, content, lvl, subcat, code_seq = parsed
-        seq += 1
+        seq = len(rules) + 1
         rules.append(_rule_dict(doc_id, name, prefix, seq, title, content, lvl, subcat, code_seq))
     return rules
 
@@ -368,11 +739,25 @@ def _ingest_docs(src: Path) -> dict[str, dict]:
     return families
 
 
+def _output_name(fam: str) -> str:
+    """该 family 的产物文件名，取自 DOC_MAP **登记的名字**而不是 `{fam}_standards.json`。
+
+    早期这里按 family slug 拼文件名，DOC_MAP 的第二个字段（文件名）被丢弃，
+    于是想把某个 family 写到别的文件（例如避开同名的手工入库文件）就不可能。
+    现在以登记值为准，家族名与文件名可以不同；同一 family 的登记名不一致时
+    以首个为准（构造上不应发生）。
+    """
+    for _fam, fname, _prefix, _cat in DOC_MAP.values():
+        if _fam == fam:
+            return fname
+    return f"{fam}_standards.json"
+
+
 def _write_families(families: dict[str, dict], out: Path) -> int:
     """按 family 落盘 JSON（规则按 id 排序），返回总规则数。"""
     total = 0
     for fam, doc in families.items():
-        out_fp = out / f"{fam}_standards.json"
+        out_fp = out / _output_name(fam)
         doc["rules"].sort(key=lambda r: r["id"])
         out_fp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
         total += len(doc["rules"])
