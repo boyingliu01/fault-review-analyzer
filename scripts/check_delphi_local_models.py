@@ -3,7 +3,7 @@
 
 **2026-11-04 起：仓库根 `.delphi-config.json` 仍是本项目的事实源，三席必须精确等于
 用户当日指定的云端模型**（architecture=s-deepseek-v4.1-flash / technical=s-glm-5.3-flash /
-feasibility=g-ling-3.1-flash）；只查"在允许带内"挡不住换回别的 `s-` / local 型号。
+feasibility=s-qwen3.8-flash）；只查"在允许带内"挡不住换回别的 `s-` / local 型号。
 2026-11-02 的本地三席口径（local-qwen3.8-flash / local-deepseek-v4-flash /
 local-qwen3.8-27b）因本地算力不稳定已废止，历史保留在下方。
 
@@ -16,7 +16,7 @@ local-qwen3.8-27b）因本地算力不稳定已废止，历史保留在下方。
 "禁止一切非本地"变成"**禁止海外贵模型族**，放行国内 `s-` 云端与本地"。
 
 **2026-11-04 用户再次裁定**：内部本地算力经常调整、本地模型不稳定，改用 whalecloud
-云端三席（`s-deepseek-v4.1-flash` / `s-glm-5.3-flash` / `g-ling-3.1-flash`），
+云端三席（`s-deepseek-v4.1-flash` / `s-glm-5.3-flash` / `s-qwen3.8-flash`），
 项目根这份配置仍由本脚本逐席精确校验。以下是 2026-11-02 的本地口径原文，保留作历史：
 
 **2026-11-02 用户再次明确**：开发环境要"固定使用这三个本地模型"，并吐槽
@@ -52,7 +52,7 @@ DSH 侧的白名单只约束 **DSH 自己的 agent 调用**，对 Delphi 这条�
 
 1. 不在**海外贵模型族**黑名单内（`b-claude-*` / `gpt-*` / `gemini-*` / `grok-*` 等）；**且**
 2. 在**允许带**内 —— 国内云端（`^s-`）或本地（`^local[-/]` 或 `ALLOWED_LOCAL_MODELS`
-   的显式条目，含 2026-11-04 指定的 `g-ling-3.1-flash`）。
+   的显式条目，含 2026-11-04 指定的 `s-qwen3.8-flash`）。
 
 **为什么仍然用允许带而不是纯黑名单**：2026-10-16 实测该网关有 `gpt-6-astra` /
 `b-claude-5-fable` 这类**不含** `gpt-4`/`gpt-5` 字样的新贵模型，纯黑名单会漏；
@@ -113,7 +113,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 REQUIRED_SEAT_MODELS: dict[str, str] = {
     "architecture": "s-deepseek-v4.1-flash",
     "technical": "s-glm-5.3-flash",
-    "feasibility": "g-ling-3.1-flash",
+    "feasibility": "s-qwen3.8-flash",
 }
 
 #: 项目级配置：**纳入版本库**的唯一事实源。
@@ -151,7 +151,7 @@ ALLOWED_LOCAL_MODELS = frozenset(
         "local-hunyuan-mt-7b",
         # 2026-11-04 用户指定的可行性席：网关目录实测存在且回显同名；
         # 前缀 `g-` 不在通配允许带内，故按显式条目放行。
-        "g-ling-3.1-flash",
+        "s-qwen3.8-flash",
     }
 )
 

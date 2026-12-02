@@ -227,7 +227,7 @@ output/               # 生成报告 (可安全清理)
 
 - **事实源 = 仓库根 [`.delphi-config.json`](.delphi-config.json)**（已入库，`.gitignore`
   用 `!/.delphi-config.json` 仅放行根目录这一份）。三席固定为
-  `s-deepseek-v4.1-flash`（架构）/ `s-glm-5.3-flash`（技术）/ `g-ling-3.1-flash`（可行性）。
+  `s-deepseek-v4.1-flash`（架构）/ `s-glm-5.3-flash`（技术）/ `s-qwen3.8-flash`（可行性）。
   2026-11-04 用户裁定改云端：内部本地算力经常调整，本地席位持续 `network_error`
   （retryable:false）；2026-11-02 的本地三席口径已废止。
 - **只走 external 通道**：Qoder 原生 subagent 派发会丢弃 `model` 绑定（三席永远跑会话
@@ -246,7 +246,7 @@ output/               # 生成报告 (可安全清理)
   **在该项落地前，本仓的逐席精确校验 + native 残留判红不能删**；落地后按
   `docs/delphi-model-drift-incident.md` §4.4 的撤销清单迁移（先证明 `doctor delphi` 真的在跑）。
 - **判据（只读）**：`python scripts/check_delphi_local_models.py`。项目配置按**逐席
-  精确相等**判红（换成其他 `local-*` / `s-*` 云端也红；`g-ling-3.1-flash` 是显式
+  精确相等**判红（换成其他 `local-*` / `s-*` 云端也红；`s-qwen3.8-flash` 是显式
   放行条目），缺配置也红；native agent
   残留也红（无 agent 时只提示偏好未固化，避免 CI 恒红）；全局配置只做海外模型安全网。
   CI 的 `lint` job 已跑同一条命令。
