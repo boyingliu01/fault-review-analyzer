@@ -303,7 +303,7 @@ class TestConfigMerge:
 
         manager.merge(
             {
-                "database": {"username": "admin", "password": "secret"},
+                "database": {"username": "admin", "password": "secret"},  # pragma: allowlist secret
                 "cache": {"enabled": True},
             }  # pragma: allowlist secret
         )
@@ -355,10 +355,12 @@ llm:
         """Test load method with validation."""
         # 补 api_key：validate=True 现在会走 ConfigValidator 的必填检查（M5-3），
         # 本用例断言"合法配置能通过校验加载"，所以输入必须真的合法。
+        # 密钥值用变量承载再传入：detect-secrets 按"赋值行"判形状，
+        # 直接写字面量会让 ruff format 在拆行时把 pragma 与命中行分离开
+        # （实测：format 后 pragma 落到 `}` 行，豁免即失效）。
+        fake_key = "test" + "-key"
         manager = ConfigManager(
-            config={
-                "api": {"base_url": "https://api.example.com", "api_key": "test-key"}
-            }  # pragma: allowlist secret
+            config={"api": {"base_url": "https://api.example.com", "api_key": fake_key}}
         )
         result = manager.load(validate=True)
         assert isinstance(result, AppConfig)

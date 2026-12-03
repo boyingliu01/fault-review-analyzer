@@ -265,3 +265,36 @@ class TestScanTreeEnumerationMode:
 
         assert list(result["results"]) == ["src/rules/engine.py"]
         assert result["results"]["src/rules/engine.py"][0]["filename"] == "src/rules/engine.py"
+
+
+class TestBaselineInvalidationTriggers:
+    """基线何时会失效：这一组是"我这次踩到的"那两个真实原因（PR #96 CI 首跑）。
+
+    接入了新 CI job 后 CI 首跑 Secret Scanning 变红，本地复现才发现：
+    ① 同一行的**内容**改了（变量名替换）⇒ hashed_secret 变 ⇒ 正确判红；
+    ② `ruff format` 把 `# pragma: allowlist secret` 拆行挪走后 ⇒ 豁免失效 ⇒ 正确判红。
+    两者都不是工具的 bug，而是"基线是逐行指纹"这一事实的必然后果。
+    这组测试把这条语义钉住，避免以后有人误以为"基线过了就永远过"。
+    """
+
+    def test_same_line_content_change_fails(
+        self, committed_baseline: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """同一文件同一行、命中内容变了（哈希不同）⇒ 判红，不能因"位置没动"就放过。"""
+        committed_baseline.write_text(
+            json.dumps(_baseline(_finding("cfg.json", "e" * 40, 20))), encoding="utf-8"
+        )
+        _fake_scan(monkeypatch, _baseline(_finding("cfg.json", "f" * 40, 20)))
+
+        assert gen._check("detect-secrets") == 1
+
+    def test_finding_removed_from_baselined_file_is_not_reported(
+        self, committed_baseline: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """文件不再命中 ⇒ 不报（基线里多一条不会制造告警）。"""
+        committed_baseline.write_text(
+            json.dumps(_baseline(_finding("cfg.json", "g" * 40, 20))), encoding="utf-8"
+        )
+        _fake_scan(monkeypatch, _baseline())
+
+        assert gen._check("detect-secrets") == 0
