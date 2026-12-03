@@ -183,10 +183,12 @@ class DeliveryBuilder:
     def __init__(self, source_ref: str) -> None:
         self.source_ref = source_ref
         self.src = ls_tree(source_ref)
-        self.override_src = ls_tree(P.OVERRIDE_REF)
-        self.oracle = ls_tree(ORACLE_REF)
+        # 三个 ref 都经回落链解析（#93 路线 2）：首选不可解析时用上一次已发布的交付仓，
+        # 并在 stderr 说明用的是哪棵树。原 ref 一旦恢复，仍优先命中它。
+        self.override_src = ls_tree(P.resolve_delivery_ref("OVERRIDE_REF", P.OVERRIDE_REF))
+        self.oracle = ls_tree(P.resolve_delivery_ref("ORACLE_REF", ORACLE_REF))
         # 携带面：只从 CARRIED_REF 取，从不看主线（语义见 delivery_policy 的说明）。
-        self.carried_src = ls_tree(P.CARRIED_REF)
+        self.carried_src = ls_tree(P.resolve_delivery_ref("CARRIED_REF", P.CARRIED_REF))
         self.report: dict[str, Any] = {"source": source_ref, "actions": {}, "errors": []}
         # token 引擎预编译
         self._delete = list(P.DELETE_EXACT)

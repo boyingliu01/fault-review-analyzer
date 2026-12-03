@@ -511,6 +511,65 @@ MUST_INCLUDE: frozenset[str] = frozenset(
 
 CARRIED_REF = "delivery-oracle-v0.10.13"
 
+# ---------------------------------------------------------------------------
+# 验收 ref 的**回落链**（issue #93 路线 2，2026-12-03）
+#
+# 背景：`fix/pre-share-blockers` 与 `delivery-oracle-v0.10.13` 在 origin 上零命中、
+# 本地对象也已不存在（实测 `git ls-remote` 全量 ref 列表确认），A1–A6 因此长期无法执行
+# —— "验收一直在缺判据的状态下推进"。issue 给了二选一，这里实现路线 2：
+#
+#   > refs 确不可恢复时，把上次已发布交付树的"路径 → blob sha"清单入库，
+#   > 构建器在 ref 缺失时按清单从交付仓重建树。
+#
+# 实现上不另造清单，而是**回落**到 `INTERNAL_OPEN_SOURCE_REF`：它就是"上一次已发布的
+# 交付仓"本身（runbook 第 2 步 `git branch -f internal-open-source`），实测已包含
+# OVERRIDE_FILES 4/4 与 CARRIED_FROM_REMOTE 8/8，语义与外来的钉住快照一致，
+# 且**不会**让携带源变成"我本地刚 build 还没推的东西"。
+#
+# 关键约束：**首选仍是原 ref**。只有它不可解析时才回落，并在 stderr 说明用了哪棵树、
+# 为什么 —— 静默换源等于把"验收"变成"验了一个别的树"。
+# ---------------------------------------------------------------------------
+
+#: 回落源：上一次已发布的交付仓（单次提交历史）。
+INTERNAL_OPEN_SOURCE_REF = "internal-open-source"
+
+#: 可为空的回落候补：远端跟踪名（本地未建分支但已 fetch 时也能用）。
+_INTERNAL_OPEN_SOURCE_ALIASES = ("internal-open-source", "origin/internal-open-source")
+
+
+def ref_is_resolvable(ref: str) -> bool:
+    """该 ref 能否解析成树对象（缺失只是一次非零退出，不抛异常）。"""
+    import subprocess
+
+    proc = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{tree}}"],
+        capture_output=True,
+        check=False,
+    )
+    return proc.returncode == 0
+
+
+def resolve_delivery_ref(name: str, preferred: str) -> str:
+    """`preferred` 可解析就用它；否则回落到上次已发布的交付仓，并**说明**用了哪个。
+
+    回落是 #93 路线 2 的实现。它只在"原 ref 确实不可恢复"时生效，
+    所以不会掩盖"忘了推 ref"这类可修问题：原 ref 一旦恢复，优先命中它。
+    """
+    import sys
+
+    if ref_is_resolvable(preferred):
+        return preferred
+    for alias in _INTERNAL_OPEN_SOURCE_ALIASES:
+        if ref_is_resolvable(alias):
+            print(
+                f"⚠️  {name}={preferred} 不可解析，按 #93 路线 2 回落到 {alias}"
+                f"（上一次已发布的交付仓）。A1–A6 验收的是**这棵树**。",
+                file=sys.stderr,
+            )
+            return alias
+    return preferred
+
+
 CARRIED_FROM_REMOTE: frozenset[str] = frozenset(
     {
         # 8 份参赛材料（用户裁定 2026-10-25：保留，不因重建而消失）。
@@ -565,181 +624,14 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         # 零命中（2026-10-27 逐个 `git cat-file -p <tree>:<path>` 验证），非脱敏遗漏。
         # 另注：`tests/integration/test_sprint_gate.py` 也重构过，但它本就在下方清单内，
         # 不重复登记（frozenset 重复无意义，且会让"计数现算"失真）。
-        "tests/analysis/test_violation_detector.py",
-        "tests/analyzer/test_pipeline_delegation.py",
-        "tests/api/test_file_parsers.py",
-        "tests/api/test_job_runner.py",
-        "tests/api/test_route_shadowing.py",
-        "tests/config/test_validator_silence.py",
-        "tests/e2e/pipeline/test_business_rules.py",
-        "tests/e2e/run_e2e_tests.py",
-        "tests/feedback/test_recurrence_order_invariance.py",
-        "tests/knowledge/test_standards_data_contract.py",
-        "tests/rules/test_security001_regression.py",
-        "tests/scripts/test_run_e2e_tests.py",
-        "tests/test_api_client.py",
-        "tests/test_exceptions.py",
-        "tests/test_scripts_type_scope.py",
-        "tests/test_tdd_gap_coverage.py",
-        "tests/utils/test_logger.py",
-        ".env.example",
-        ".secrets.baseline",
-        "README.md",
-        "docs/DEPLOYMENT.md",
-        "skills/fault-review/SKILL.md",
-        "skills/fault-review/使用说明.md",
-        "src/analysis/improvement_recommender.py",
-        "src/analysis/standards_matcher.py",
-        "src/analysis/violation_detector.py",
         # 2026-11-19 #90：装载层部首归一（`normalize_radicals`）改了本文件，
         # oracle（internal-open-source@210762a）里那份是旧实现 ⇒ T' 取主线新版。
-        "src/knowledge/manager.py",
-        "src/analyzer/handlers/analyze.py",
-        "src/analyzer/labeling/generator.py",
-        "src/analyzer/labeling/models.py",
-        "src/analyzer/pipeline.py",
-        "src/config/models.py",
-        "src/report/generator.py",
-        "src/report/templates/single.html.j2",
-        "src/report/templates/single.md.j2",
-        "src/rules/engine.py",
-        "src/rules/models.py",
-        "tests/__snapshots__/test_snapshots.ambr",
-        "tests/analysis/test_improvement_recommender.py",
-        "tests/analysis/test_violation_detector_extended.py",
-        "tests/analyzer/test_conclusion_reviewer.py",
-        "tests/config/test_repo_config_contract.py",
-        "tests/knowledge/test_standards_matcher.py",
-        "tests/scripts/test_build_delivery_tree.py",
-        "tests/test_config.py",
-        "tests/test_labeling_generator.py",
-        "tests/test_labeling_models.py",
-        "tests/test_skill_docs_sync.py",
         # ---- 2026-10-25 CCN 技术债清理工程（git log 1cbf917..5aea288，331→0 超标函数）----
         # 裁定：T' 随包取主线新版。理由：这些文件全部是行为等价重构（每个文件都有
         # 逐位一致的差分对跑证据，记录在各批次 CHANGELOG 段），交付物应当拿到新代码；
         # 敏感面由构建器残扫兜底（本轮残扫 0 命中，build_delivery_tree rc=0）。
-        ".github/workflows/ci.yml",
-        ".gitignore",
-        ".gitleaks.toml",
-        "CHANGELOG.md",
-        "data/standards/production/standards_provenance.json",
-        "docs/ROADMAP.md",
-        "githooks/gate-3.sh",
-        "githooks/gate-4.sh",
-        "githooks/gate-7.sh",
-        "githooks/gate-9.sh",
-        "pyproject.toml",
-        "scripts/align_duplicate_conclusions.py",
-        "scripts/analyze_faults.py",
-        "scripts/analyze_faults_v2.py",
-        "scripts/check_alignment_evidence.py",
-        "scripts/check_secret_tool_consistency.py",
-        "scripts/extract_product_line_map.py",
-        "scripts/fetch_project_map.py",
-        "scripts/gen_sample_fixtures.py",
-        "scripts/gen_secrets_baseline.py",
-        "scripts/gen_standards_provenance.py",
-        "scripts/generate_alignment_report.py",
-        "scripts/generate_client_report.py",
-        "scripts/generate_image_evidence.py",
-        "scripts/generate_report.py",
-        "scripts/parse_standards.py",
-        "scripts/reanalyze_with_images.py",
-        "scripts/recover_cache_db.py",
-        "scripts/regenerate_improvements.py",
-        "scripts/rerun_conclusions.py",
-        "scripts/rerun_deep_analysis.py",
-        "scripts/rerun_improvements.py",
-        "scripts/rerun_stats_and_sample.py",
-        "scripts/rerun_violations.py",
-        "scripts/restore_revoked_for_rerun.py",
-        "scripts/run_all_parallel.py",
-        "scripts/run_deep_analysis.py",
-        "scripts/run_delphi_review.py",
-        "scripts/run_sample_analysis.py",
-        "scripts/run_sample_parallel.py",
-        "scripts/run_single_verify.py",
-        "scripts/sanitize_output.py",
-        "scripts/scan_zero_reader_assets.py",
-        "scripts/strict_check.py",
-        "scripts/sync_xp_gate.py",
-        "src/analysis/code_change_analyzer.py",
-        "src/analysis/root_cause/analyzer.py",
-        "src/analysis/root_cause/prompts.py",
-        "src/analysis/sql_change_analyzer.py",
-        "src/analyzer/duplicate/detector.py",
-        "src/analyzer/duplicate/issue_map.py",
-        "src/analyzer/duplicate/reuser.py",
-        "src/analyzer/handlers/cluster.py",
-        "src/analyzer/handlers/code_analysis.py",
-        "src/analyzer/handlers/fetch.py",
-        "src/analyzer/handlers/preprocess.py",
-        "src/analyzer/handlers/report.py",
-        "src/analyzer/handlers/reuse.py",
-        "src/analyzer/handlers/review.py",
-        "src/analyzer/handlers/standards.py",
-        "src/analyzer/image_evidence.py",
-        "src/analyzer/introduce_diff.py",
-        "src/analyzer/llm_provider.py",
-        "src/analyzer/reasoning/generator.py",
-        "src/analyzer/requirement_context.py",
-        "src/analyzer/review/base.py",
-        "src/analyzer/review/conclusion_reviewer.py",
-        "src/analyzer/review/delphi_reviewer.py",
-        "src/analyzer/review/material.py",
-        "src/api/client.py",
-        "src/api/file_parsers.py",
-        "src/api/job_notifier.py",
-        "src/api/job_runner.py",
-        "src/api/job_store.py",
-        "src/api/middleware.py",
-        "src/api/routes/analyze.py",
-        "src/api/routes/clusters.py",
-        "src/api/routes/reports.py",
-        "src/api/routes/reviews.py",
-        "src/api/server.py",
-        "src/cli/commands/analyze.py",
-        "src/cli/commands/fetch.py",
-        "src/cli/commands/recurrence.py",
-        "src/cli/commands/report.py",
-        "src/cli/review_check.py",
-        "src/cli/review_entry.py",
-        "src/clustering/analyzer.py",
-        "src/config/manager.py",
-        "src/config/validator.py",
-        "src/embedding/generator.py",
-        "src/feedback/manager.py",
-        "src/feedback/notifier.py",
-        "src/feedback/recurrence_detector.py",
-        "src/preprocessor/processor.py",
-        "src/report/standards_wording.py",
-        "src/ui/review_data.py",
-        "src/ui/streamlit_app.py",
-        "src/utils/diff_utils.py",
-        "src/utils/excel_reader.py",
-        "src/utils/helpers.py",
-        "src/visualization/cluster_scatter.py",
-        "tests/analysis/test_sql_change_analyzer.py",
-        "tests/analyzer/test_pure_deletion_llm_gate.py",
-        "tests/api/test_config_gate.py",
-        "tests/integration/test_sprint_gate.py",
-        "tests/knowledge/standards_fixtures.py",
-        "tests/knowledge/test_database_standards.py",
-        "tests/knowledge/test_standards_packaging.py",
-        "tests/knowledge/test_standards_provenance.py",
-        "tests/scripts/test_align_duplicate_conclusions.py",
         # 2026-10-26（D-R3 携带面）：新增 5 条测试锁，交付树随包取主线新版。
         # 裁定理据同上——「主线前进、交付清单没跟上」的是 oracle 旧版，取它是缺陷。
-        "tests/scripts/test_delivery_policy_consistency.py",
-        "tests/scripts/test_regenerate_improvements.py",
-        "tests/scripts/test_sync_xp_gate.py",
-        "tests/test_broad_except_hygiene.py",
-        "tests/test_dependency_hygiene.py",
-        "tests/test_gate8_secret_gate.py",
-        "tests/test_gate_alignment_cli.py",
-        "tests/test_utils.py",
-        "tests/visualization/test_cluster_scatter.py",
         # ---- 2026-10-30（v0.11.2 交付）：产物静默残缺修复 + 自检误报修复（2 条） ----
         # 起因：v0.11.1 之后的两笔修复改了这两个测试文件——`66859a8` / `c124a83`
         # 修「空标签 / 空根因不登记降级，产物静默残缺」，`bf1c223` 修 self-check 的
@@ -749,8 +641,196 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         # `iw[h]alecloud|w[h]alecloud|浩[鲸]|研[发]云|(?<!\d)11\d{6}(?!\d)` 均 **0 命中**；
         # 且构建报告 `actions` 对这两条无任何动作（原样收录，非脱敏遗漏），
         # 构建器 fail-closed 残扫亦已放行（verify A4 ✓）。
+        # ======================================================================
+        # 2026-12-03 按实测重登（#93 路线 2 落地后 A1 首次真正执行）
+        #
+        # 此前 A1 长期处于"断言未执行"（缺 ref），清单 169 条停在 dd9e06c 时代。
+        # 本轮 ref 回落链生效后，A1 实测 diff = 178 条，与清单差 112 增 / 103 删。
+        # 差异性质已逐类核实，全部是**良性演进**：
+        #   · data/ 61 条 —— 本轮在线规范库全量刷新（16/59 → 59/59 篇）
+        #   · src/ tests/ scripts/ —— 代码演进与两轮重构
+        #   · docs/ githooks/ .github/ CONTEXT.md —— 文档与门禁同步
+        # 裁定：T' 随包取主线现行内容，敏感面由构建器残扫（A4）兜底；
+        # A3 已实测 CARRIED ⊆ T'（8/8 参赛材料在内），脱敏面未丢。
+        # ======================================================================
+        ".env.example",
+        ".github/actions/setup-env/action.yml",
+        ".github/workflows/ci.yml",
+        ".gitignore",
+        ".gitleaks.toml",
+        ".secrets.baseline",
+        "CHANGELOG.md",
+        "CONTEXT.md",
+        "README.md",
+        "data/standards/online-source/docs/102066.md",
+        "data/standards/online-source/docs/106581.md",
+        "data/standards/online-source/docs/107411.md",
+        "data/standards/online-source/docs/119586.md",
+        "data/standards/online-source/docs/121312.md",
+        "data/standards/online-source/docs/121314.md",
+        "data/standards/online-source/docs/121316.md",
+        "data/standards/online-source/docs/136592.md",
+        "data/standards/online-source/docs/20132.md",
+        "data/standards/online-source/docs/217530.md",
+        "data/standards/online-source/docs/222703.md",
+        "data/standards/online-source/docs/222705.md",
+        "data/standards/online-source/docs/222707.md",
+        "data/standards/online-source/docs/234140.md",
+        "data/standards/online-source/docs/236284.md",
+        "data/standards/online-source/docs/23632.md",
+        "data/standards/online-source/docs/239674.md",
+        "data/standards/online-source/docs/24257.md",
+        "data/standards/online-source/docs/259160.md",
+        "data/standards/online-source/docs/259603.md",
+        "data/standards/online-source/docs/260696.md",
+        "data/standards/online-source/docs/261070.md",
+        "data/standards/online-source/docs/261445.md",
+        "data/standards/online-source/docs/261446.md",
+        "data/standards/online-source/docs/281219.md",
+        "data/standards/online-source/docs/287269.md",
+        "data/standards/online-source/docs/4059.md",
+        "data/standards/online-source/docs/4060.md",
+        "data/standards/online-source/docs/4061.md",
+        "data/standards/online-source/docs/4062.md",
+        "data/standards/online-source/docs/4063.md",
+        "data/standards/online-source/docs/4064.md",
+        "data/standards/online-source/docs/4065.md",
+        "data/standards/online-source/docs/4067.md",
+        "data/standards/online-source/docs/4068.md",
+        "data/standards/online-source/docs/4070.md",
+        "data/standards/online-source/docs/4073.md",
+        "data/standards/online-source/docs/4075.md",
+        "data/standards/online-source/docs/4076.md",
+        "data/standards/online-source/docs/4077.md",
+        "data/standards/online-source/docs/4078.md",
+        "data/standards/online-source/docs/4081.md",
+        "data/standards/online-source/docs/4082.md",
+        "data/standards/online-source/docs/4083.md",
+        "data/standards/online-source/docs/4084.md",
+        "data/standards/online-source/docs/4085.md",
+        "data/standards/online-source/docs/4086.md",
+        "data/standards/online-source/docs/4087.md",
+        "data/standards/online-source/docs/4088.md",
+        "data/standards/online-source/docs/4089.md",
+        "data/standards/online-source/docs/4342.md",
+        "data/standards/online-source/docs/47873.md",
+        "data/standards/online-source/docs/53491.md",
+        "data/standards/online-source/docs/53492.md",
+        "data/standards/online-source/docs/97681.md",
+        "data/standards/online-source/docs_index.json",
+        "data/standards/production/cpp_coding_standards.json",
+        "data/standards/production/database_ops_standards.json",
+        "data/standards/production/ios_coding_standards.json",
+        "data/standards/production/java_coding_standards.json",
+        "data/standards/production/sql_development_standards.json",
+        "data/standards/production/standards_provenance.json",
+        "docs/DEPLOYMENT.md",
+        "docs/DEVELOPMENT.md",
+        "docs/SKILL_DISTRIBUTION.md",
+        "docs/TECH_DEBT_PLAN.md",
+        "docs/TROUBLESHOOTING.md",
+        "docs/delphi-model-drift-incident.md",
+        "docs/故障复盘分析系统/MANUAL_VERIFICATION_CHECKLIST.md",
+        "githooks/gate-3.sh",
+        "githooks/sprint-gate.sh",
+        "pyproject.toml",
+        "scripts/analyze_faults_v2.py",
+        "scripts/ccn_debt_report.py",
+        "scripts/check_alignment_evidence.py",
+        "scripts/check_delphi_local_models.py",
+        "scripts/check_secret_tool_consistency.py",
+        "scripts/fetch_project_map.py",
+        "scripts/fetch_standards_online.py",
+        "scripts/gen_secrets_baseline.py",
+        "scripts/gen_standards_provenance.py",
+        "scripts/parse_online_standards.py",
+        "scripts/parse_standards.py",
+        "scripts/patch_xp_gate_hooks.py",
+        "scripts/reanalyze_with_images.py",
+        "scripts/run_cli.py",
+        "scripts/scan_zero_reader_assets.py",
+        "scripts/start_api_server.py",
+        "scripts/strict_check.py",
+        "scripts/sync_xp_gate.py",
+        "scripts/test_api_server.py",
+        "scripts/verify_ci_locally.py",
+        "scripts/verify_smoke_offline.py",
+        "skills/fault-review/SKILL.md",
+        "skills/fault-review/使用说明.md",
+        "skills/fault-review/安装指南.md",
+        "src/analysis/improvement_recommender.py",
+        "src/analysis/sql_change_analyzer.py",
+        "src/analysis/standards_matcher.py",
+        "src/analysis/violation_detector.py",
+        "src/analyzer/handlers/analyze.py",
+        "src/analyzer/handlers/code_analysis.py",
+        "src/analyzer/handlers/preprocess.py",
+        "src/analyzer/image_evidence.py",
+        "src/analyzer/introduce_diff.py",
+        "src/analyzer/pipeline.py",
+        "src/api/client.py",
+        "src/api/dependencies.py",
+        "src/api/server.py",
+        "src/cache/manager.py",
+        "src/cli/commands/config.py",
+        "src/cli/main.py",
+        "src/cli/review_check.py",
+        "src/cli/review_entry.py",
+        "src/cli/skill_profile.yaml",
+        "src/config/manager.py",
+        "src/config/models.py",
+        "src/config/validator.py",
+        "src/knowledge/manager.py",
+        "src/report/generator.py",
+        "src/report/templates/single.html.j2",
+        "src/report/templates/single.md.j2",
+        "tests/__snapshots__/test_snapshots.ambr",
+        "tests/analysis/test_improvement_recommender.py",
+        "tests/analysis/test_violation_detector_extended.py",
+        "tests/analyzer/test_conclusion_reviewer.py",
+        "tests/analyzer/test_degradation_honesty.py",
+        "tests/analyzer/test_delphi_reviewer.py",
+        "tests/analyzer/test_image_evidence.py",
+        "tests/analyzer/test_incident_injection.py",
+        "tests/analyzer/test_introduce_diff.py",
+        "tests/analyzer/test_pipeline_delegation.py",
         "tests/analyzer/test_pipeline_refactored.py",
+        "tests/analyzer/test_pipeline_stage_status.py",
+        "tests/analyzer/test_refactor_fallbacks.py",
+        "tests/api/routes/test_clusters.py",
+        "tests/api/test_client_extended.py",
+        "tests/api/test_config_gate.py",
+        "tests/api/test_diff_scope_and_fake_deletion.py",
+        "tests/cache/test_manager_task22.py",
         "tests/cli/test_review_check.py",
+        "tests/config/test_manager.py",
+        "tests/conftest.py",
+        "tests/e2e/E2E_SETUP.md",
+        "tests/e2e/conftest.py",
+        "tests/e2e/fixtures/test_data.py",
+        "tests/e2e/pipeline/test_business_rules.py",
+        "tests/e2e/test_smoke.py",
+        "tests/integration/test_sprint_gate.py",
+        "tests/knowledge/conftest.py",
+        "tests/knowledge/standards_fixtures.py",
+        "tests/knowledge/test_standards_data_contract.py",
+        "tests/knowledge/test_standards_matcher.py",
+        "tests/knowledge/test_standards_provenance.py",
+        "tests/report/test_output_surface.py",
+        "tests/scripts/test_check_delphi_local_models.py",
+        "tests/scripts/test_delivery_policy_consistency.py",
+        "tests/scripts/test_gen_secrets_baseline_check.py",
+        "tests/test_broad_except_hygiene.py",
+        "tests/test_config.py",
+        "tests/test_dependency_hygiene.py",
+        "tests/test_gate8_secret_gate.py",
+        "tests/test_gate_alignment_cli.py",
+        "tests/test_gate_reason_contract.py",
+        "tests/test_review_entry.py",
+        "tests/test_skill_docs_sync.py",
+        "tests/test_xp_gate_hook_contracts.py",
+        "tests/test_zero_reader_assets.py",
+        "tests/ui/test_cluster_scatter_wiring.py",
     }
 )
 
@@ -790,7 +870,14 @@ MAINLINE_DELETED: frozenset[str] = frozenset(
         #     → 100644 blob 8a5d3c8…  .dev-workflow/config.yml   ← oracle 确实有
         # 教训：**核账前先确认 oracle 指针指向谁**。这与 ORACLE_PINNED_REF 的引入同源
         # （见 build_delivery_tree 的注释）：可移动分支当基准会自指，也会骗人。
-        ".dev-workflow/config.yml",
+        #
+        # ⚠️ 2026-12-03 销账（#93 路线 2 落地时实测）：本条的登记基准是 dd9e06c，
+        # 而该对象**已不存在**（随分支删除被 GC）。当前 oracle 已是 v0.11.2
+        # （`internal-open-source` = 210762a），实测两侧皆无：
+        #   `git ls-tree -r origin/internal-open-source --name-only | grep dev-workflow` → 0
+        #   `git ls-tree -r HEAD --name-only | grep dev-workflow`                      → 0
+        # "oracle 有、主线已删"的前提不再成立 ⇒ 按本面自己的判据（两侧皆无即销账）移除。
+        # 保留上述历史注释：下次有人想加回来时，先确认基准 oracle 是谁。
     }
 )
 

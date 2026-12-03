@@ -39,12 +39,25 @@ from scripts.build_delivery_tree import (  # noqa: E402
     ORACLE_REF,
 )
 
-#: 构建期要解析的三个 ref；缺任一条，A1–A6 都无法执行（不是"断言失败"）。
-VERIFY_REFS: tuple[tuple[str, str], ...] = (
+#: 构建期要解析的三个 ref 的**首选名**（构建器实际读的仍是这些常量）。
+#:
+#: 解析时经 `P.resolve_delivery_ref`：首选不可解析则按 #93 路线 2 回落到
+#: 上一次已发布的交付仓（`internal-open-source`），并打印用了哪棵树。
+#: 三个都不可解析时才判"断言未执行"——那才是真的无从验收。
+_PREFERRED_REFS: tuple[tuple[str, str], ...] = (
     ("OVERRIDE_REF", P.OVERRIDE_REF),
     ("CARRIED_REF", P.CARRIED_REF),
     ("ORACLE_REF", ORACLE_REF),
 )
+
+
+def _resolved_refs() -> tuple[tuple[str, str], ...]:
+    """(名称, 实际可解析的 ref)。每次调用都现算：ref 可能刚被 fetch 下来。"""
+    return tuple((name, P.resolve_delivery_ref(name, ref)) for name, ref in _PREFERRED_REFS)
+
+
+#: 兼容既有读者：模块导入时的解析结果。
+VERIFY_REFS: tuple[tuple[str, str], ...] = _resolved_refs()
 
 # Windows 中文环境的默认 stdio 编码是 cp936；本脚本会打印 ✅/❌/emoji，
 # 不切 UTF-8 会在打印处 UnicodeEncodeError（与用哪个 shell 无关）。
@@ -67,7 +80,7 @@ def _ref_exists(ref: str) -> bool:
 
 def missing_verify_refs() -> list[tuple[str, str]]:
     """缺失的验收 ref（空 = 三个面都齐全，可以开跑 A1–A6）。"""
-    return [(name, ref) for name, ref in VERIFY_REFS if not _ref_exists(ref)]
+    return [(name, ref) for name, ref in _resolved_refs() if not _ref_exists(ref)]
 
 
 def _report_missing_refs(missing: list[tuple[str, str]]) -> None:

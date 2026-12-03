@@ -496,6 +496,35 @@ def _content_lines(lines: list[str], start: int) -> list[str]:
     return parts
 
 
+#: 说明段的起始标记。在线库里同一语义有五种写法（实测全库 423 条含说明段）：
+#:   `说明：…` / `说明 …` / `重点说明：…` / `巡检说明: …` / `> 说明：…`（引用块内）
+#: 必须以「（重点|巡检）?说明」开头，且后面紧跟冒号或空白——否则会把正文里
+#: 偶然出现的"说明"两字（如"无说明段的普通规则"里的"无"+说明）误判成段首。
+_EXPLAIN_RE = re.compile(r"(?:重点|巡检)?说明(?=\s|[:：])")
+
+
+def split_three_segments(content: str) -> tuple[str, str]:
+    """把正文切成 (正文, 说明段)，实现 #90 要求的三段切分。
+
+    三段指 **标题 / 正文 / 说明**。标题本来就是 `title` 字段；此前「说明」段一直
+    混在 `content` 里，导致 LLM 精排与 HTML 报告能判断"该加锁"，却给不出
+    "该加哪种锁、重试几次"这类**可执行判据**（J000020 的说明段正是选型依据）。
+
+    只切一次：说明段之后的内容整体归入说明（它通常包含案例、反例、巡检建议），
+    再往下切会破坏语义。找不到标记时说明段为空串，正文原样返回。
+    """
+    m = _EXPLAIN_RE.search(content)
+    if not m:
+        return content.strip(), ""
+    if m.start() == 0:
+        # 整条就是说明段（全库 420 条：PHOENIX/ES 等分册把巡检建议写在段首）。
+        # 仍切出来 —— 但正文不能留空，否则下游按 content 做召回的那一侧会丢内容。
+        # 裁定：说明段独立成字段，`content` 保留同一段文本作为兜底。
+        whole = content.strip()
+        return whole, whole
+    return content[: m.start()].strip(), content[m.start() :].strip()
+
+
 def _rule_dict(
     doc_id: int,
     name: str,
@@ -509,12 +538,16 @@ def _rule_dict(
 ) -> dict:
     """一条规则的全部字段（契约见函数内注释）。"""
     rid = f"{prefix}-{seq:04d}"
+    body, explain = split_three_segments(content)
     return {
         "id": rid,
         "category": name,
         "subcategory": subcat,
         "title": title,
-        "content": content[:800],
+        "content": body[:800],
+        # 三段切分（#90）：说明段独立成字段，便于召回/精排直接取用；
+        # `content` 只留正文，两者合起来仍等于原文（无损）。
+        "description": explain[:800],
         "level": _LEVEL_NORMALIZE.get(level, "推荐"),
         # 契约：id 必须等于 code（见 test_ids_unique_and_match_code）。
         "code": rid,

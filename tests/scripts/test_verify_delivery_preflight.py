@@ -39,7 +39,11 @@ class TestMissingRefPreflight:
     def test_missing_ref_blocks_build_with_dedicated_exit_code(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], argv_head: None
     ) -> None:
+        # 模拟"首选 ref 缺失**且**回落源也缺失"——那才是真正的无从验收。
+        # 只让回落链失效是不够的：若 internal-open-source 可解析，构建照样能跑
+        # （这正是 #93 路线 2 的目的），该测试就守错了东西。
         monkeypatch.setattr(vd, "_ref_exists", lambda ref: ref != P.OVERRIDE_REF)
+        monkeypatch.setattr(P, "resolve_delivery_ref", lambda _name, ref: ref)
         monkeypatch.setattr(vd, "run_build", lambda *_a, **_k: pytest.fail("缺 ref 时不得进入构建"))
 
         assert vd.main() == vd.MISSING_REF_EXIT_CODE
@@ -70,8 +74,14 @@ class TestMissingRefPreflight:
         assert "3 = **验收未执行**" in (vd.__doc__ or "")
 
     def test_every_build_time_ref_is_covered(self) -> None:
-        """构建器真正解析的 ref 必须全部在检查面内，加一个漏一个就白修。"""
-        checked = {ref for _name, ref in vd.VERIFY_REFS}
+        """构建器真正解析的 ref 必须全部在检查面内，加一个漏一个就白修。
+
+        判据看**首选名**（`_PREFERRED_REFS`）而不是解析后的结果：解析值会随本机
+        是否 fetch 过 / 是否建过本地分支而变化（#93 的回落链），拿它做集合断言
+        等于断言"本机恰好处于某个状态"。构建器读的正是这些首选常量，
+        它们齐全才是"不会漏检"的真判据。
+        """
+        checked = {ref for _name, ref in vd._PREFERRED_REFS}
         assert {P.OVERRIDE_REF, P.CARRIED_REF, bt.ORACLE_REF} <= checked
 
 
