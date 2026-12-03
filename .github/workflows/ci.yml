@@ -270,7 +270,11 @@ jobs:
         # 由 tests/scripts/test_gate_delivery_result.py（19 项）覆盖全部分支。
         # 这里只负责：① 拿到真实退出码 ② 落日志 ③ 交给脚本判定。
         set -euo pipefail
-        log="$(mktemp -t delivery-verify.XXXXXX.log)"
+        # `mktemp -t NAME.XXXXXX.log` 在 BSD 与 GNU mktemp 上语义不同（尾随的
+        # `.log` 不是模板一部分），minimal runner 上还可能没有 `-t`
+        # （Delphi 走查 AR-02/FC-02 指出）。改为"不带模板后缀"的最可移植形式，
+        # 后缀只用于人读，不影响判定。
+        log="$(mktemp "${TMPDIR:-/tmp}/delivery-verify.XXXXXXXX")"
         trap 'rm -f "$log"' EXIT
         code=0
         python scripts/verify_delivery.py > "$log" 2>&1 || code=$?

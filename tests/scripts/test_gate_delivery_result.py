@@ -49,16 +49,14 @@ class TestFailureAlwaysFails:
         self, gate: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """走查 AR-03 的质疑点：接受开关会不会把失败变绿？答案必须是不会。"""
-        monkeypatch.setenv(gate.ALLOW_ENV, "1")
-        rc, _ = gate.decide(f"{MARKER}\n其余日志", 2)
+        rc, _ = gate.decide(f"{MARKER}\n其余日志", 2, accepted=True)
         assert rc == gate.EXIT_VERIFY_FAILED, "ALLOW=1 不得覆盖断言失败"
 
     def test_failure_beats_fallback_marker(
         self, gate: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """同时有回落标记与失败时，以失败为准（判定顺序即契约）。"""
-        monkeypatch.setenv(gate.ALLOW_ENV, "1")
-        assert gate.decide(MARKER, 1)[0] == gate.EXIT_VERIFY_FAILED
+        assert gate.decide(MARKER, 1, accepted=True)[0] == gate.EXIT_VERIFY_FAILED
 
 
 class TestFallbackDetection:
@@ -99,8 +97,7 @@ class TestAcceptFlag:
     def test_accepted_fallback_is_green_with_warning(
         self, gate: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv(gate.ALLOW_ENV, "1")
-        rc, annotations = gate.decide(MARKER, 0)
+        rc, annotations = gate.decide(MARKER, 0, accepted=True)
         assert rc == gate.EXIT_OK
         assert any("::warning::" in a for a in annotations), "接受必须有可见留痕"
 
@@ -110,7 +107,8 @@ class TestAcceptFlag:
     ) -> None:
         """只认字符串 "1"：避免 `ALLOW=true` 这种"看起来像开"的值被误当接受。"""
         monkeypatch.setenv(gate.ALLOW_ENV, value)
-        assert gate.decide(MARKER, 0)[0] == gate.EXIT_FALLBACK_NOT_ACCEPTED
+        assert gate.fallback_accepted() is False
+        assert gate.decide(MARKER, 0, accepted=False)[0] == gate.EXIT_FALLBACK_NOT_ACCEPTED
 
 
 class TestCli:
@@ -124,3 +122,53 @@ class TestCli:
         log = tmp_path / "v.log"
         log.write_text("M1.2 验收：全部断言通过", encoding="utf-8")
         assert gate.main([str(log), "--verify-exit-code", "0"]) == gate.EXIT_OK
+
+
+class TestShellHarness:
+    """CI 里那段 shell 也要有测试（Delphi 走查 AR-03：19 项只覆盖 decide()）。
+
+    shell 层才是出错三次的地方，所以用真实 bash 跑一遍：
+    `code=0; python … || code=$?` 必须把**真实退出码**交到脚本手里。
+    """
+
+    def _run_harness(self, tmp_path: Path, verify_exit: int) -> tuple[int, str]:
+        """复刻 ci.yml 的 harness，用一个假 python 顶替 verify_delivery。"""
+        fake = tmp_path / "fake_verify.py"
+        fake.write_text(f"import sys; sys.exit({verify_exit})\n", encoding="utf-8")
+        log = tmp_path / "out.log"
+        log.write_text(
+            "M1.2 验收：全部断言通过\n" if verify_exit == 0 else "FAIL: 模拟失败\n",
+            encoding="utf-8",
+        )
+        script = (
+            "set -euo pipefail\n"
+            f"code=0\n"
+            f'"{sys.executable}" "{fake}" > "{log}" 2>&1 || code=$?\n'
+            f'"{sys.executable}" "{SCRIPT}" "{log}" --verify-exit-code "$code"\n'
+        )
+        import subprocess
+
+        proc = subprocess.run(  # noqa: S603
+            ["bash", "--noprofile", "--norc", "-c", script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env={**__import__("os").environ, gate_env(): "0"},
+            check=False,
+        )
+        return proc.returncode, proc.stdout
+
+    @pytest.mark.parametrize("verify_exit", [0, 1, 2, 127])
+    def test_real_exit_code_reaches_gate(self, tmp_path: Path, verify_exit: int, gate: Any) -> None:
+        """核心断言：`|| code=$?` 捕获的码 == 真实退出码（0/1/2/127 全覆盖）。"""
+        del gate
+        rc, out = self._run_harness(tmp_path, verify_exit)
+        if verify_exit == 0:
+            assert rc == 0, out
+        else:
+            assert rc == 1, f"非零退出应判红，实测 rc={rc}: {out}"
+            assert "::error::" in out
+
+
+def gate_env() -> str:
+    return "ALLOW_DELIVERY_FALLBACK"

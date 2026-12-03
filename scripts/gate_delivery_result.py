@@ -62,8 +62,14 @@ def fallback_accepted() -> bool:
     return os.environ.get(ALLOW_ENV, "0").strip() == "1"
 
 
-def decide(log_text: str, verify_exit_code: int) -> tuple[int, list[str]]:
+def decide(
+    log_text: str, verify_exit_code: int, *, accepted: bool = False
+) -> tuple[int, list[str]]:
     """给出 (退出码, 注解行)。注解行是 GitHub Actions 的 `::error::`/`::notice::`。
+
+    **纯函数**：`accepted` 由调用方传入，本函数不读环境变量（Delphi 走查 AR-01）。
+    这样"是否接受回落"这条分支可以被单独断言，而不必依赖 `monkeypatch.setenv` 的
+    副作用；也让 `main()` 成为唯一读环境的地方，便于审计。
 
     判定顺序见模块 docstring：**失败优先**，接受开关碰不到它。
     """
@@ -75,7 +81,7 @@ def decide(log_text: str, verify_exit_code: int) -> tuple[int, list[str]]:
     if not markers:
         return EXIT_OK, ["::notice::验收跑在首选 ref 上，无回落"]
     detail = "; ".join(markers)
-    if fallback_accepted():
+    if accepted:
         return EXIT_OK, [
             f"::warning::{ALLOW_ENV}=1 显式接受回落树，本次验收对象为：{detail}",
         ]
@@ -102,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::找不到验收日志 {args.log}，无法判定", file=sys.stderr)
         return EXIT_EMPTY_DIRECTORY
     text = args.log.read_text(encoding="utf-8", errors="replace")
-    code, annotations = decide(text, args.verify_exit_code)
+    code, annotations = decide(text, args.verify_exit_code, accepted=fallback_accepted())
     for line in annotations:
         print(line)
     if code != EXIT_OK:
