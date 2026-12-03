@@ -15,9 +15,22 @@
 # 退出码：gate 脚本的退出码（0 放行；非 0 判红）。
 set -euo pipefail
 
+# 以**脚本自身位置**定位仓库根，不依赖调用者的 CWD（走查 TC-05）：
+# `bash /path/to/scripts/run_delivery_gate.sh` 从任意目录执行都要能工作。
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(dirname "$SCRIPT_DIR")"
+cd "$REPO_ROOT"
+
+# 解释器：优先 $PYTHON（测试注入）→ python3 → python。
+PYTHON_BIN="${PYTHON:-python3}"
+
+# 待验收命令：不传参时用默认的 verify_delivery。
+# 注意本行**必须存在**：`VERIFY_CMD=("$@")` 在 `set -u` 下也会先完成赋值，
+# 随后判空回落。若删掉它，无参调用会因未定义而崩（这是走查多轮误读的点，
+# 一并在此写明，避免后人"优化"掉）。
 VERIFY_CMD=("$@")
 if [ ${#VERIFY_CMD[@]} -eq 0 ]; then
-  VERIFY_CMD=(python scripts/verify_delivery.py)
+  VERIFY_CMD=("$PYTHON_BIN" scripts/verify_delivery.py)
 fi
 
 # `mktemp -t NAME.XXXXXX.log` 在 BSD 与 GNU 上语义不同，minimal runner 还可能没有 -t。
@@ -32,4 +45,4 @@ trap 'rm -f "$log"' EXIT
 code=0
 "${VERIFY_CMD[@]}" > "$log" 2>&1 || code=$?
 
-python scripts/gate_delivery_result.py "$log" --verify-exit-code "$code"
+"$PYTHON_BIN" scripts/gate_delivery_result.py "$log" --verify-exit-code "$code"

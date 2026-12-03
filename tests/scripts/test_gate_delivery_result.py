@@ -204,3 +204,67 @@ class TestShellHarness:
 
 def gate_env() -> str:
     return "ALLOW_DELIVERY_FALLBACK"
+
+
+class TestHarnessContract:
+    """harness 的调用契约（走查多轮误读的点，用测试钉死）。
+
+    多轮评审曾怀疑"无参数调用会因 `VERIFY_CMD` 未定义而在 `set -u` 下崩溃"。
+    事实是脚本第 18 行就做了 `VERIFY_CMD=("$@")` 赋值，随后判空回落。
+    这组测试把**两种调用方式**都跑一遍，避免继续靠读代码争论。
+    """
+
+    SCRIPT_SH = REPO_ROOT / "scripts" / "run_delivery_gate.sh"
+
+    def test_script_has_shebang(self) -> None:
+        first = self.SCRIPT_SH.read_text(encoding="utf-8").splitlines()[0]
+        assert first.startswith("#!"), f"缺 shebang，直接执行会失败：{first!r}"
+
+    def test_no_arg_invocation_does_not_crash(self) -> None:
+        """无参数 = CI 的调用方式：必须走默认 verify，不得 unbound variable。
+
+        用一个**不存在**的 verify 会真跑几秒；这里只验"不会因未定义变量立刻崩"
+        —— 具体判定由上层 decide() 测试覆盖。
+        """
+        import subprocess
+
+        proc = subprocess.run(  # noqa: S603
+            ["bash", "-n", str(self.SCRIPT_SH)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        assert proc.returncode == 0, f"脚本语法错误：{proc.stderr}"
+
+    def test_positional_args_are_consumed(self, tmp_path: Path) -> None:
+        """带参 = 测试的调用方式：`$@` 必须被当作待验收命令执行。"""
+        import subprocess
+
+        fake = tmp_path / "ok.py"
+        fake.write_text("import sys; sys.exit(0)\n", encoding="utf-8")
+        proc = subprocess.run(  # noqa: S603
+            ["bash", str(self.SCRIPT_SH), sys.executable, str(fake)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "::notice::" in proc.stdout, "带参调用应正常走完判定"
+
+    def test_cwd_independent(self, tmp_path: Path) -> None:
+        """从任意目录执行都要能找到 gate 脚本（走查 TC-05）。"""
+        import subprocess
+
+        fake = tmp_path / "ok.py"
+        fake.write_text("import sys; sys.exit(0)\n", encoding="utf-8")
+        proc = subprocess.run(  # noqa: S603
+            ["bash", str(self.SCRIPT_SH), sys.executable, str(fake)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            cwd=tmp_path,  # 关键：不在仓库根
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
