@@ -249,16 +249,32 @@ jobs:
         git branch -f internal-open-source origin/internal-open-source || true
         git rev-parse --verify --quiet 'internal-open-source^{tree}'           && echo "回落源可解析" || echo "回落源不可解析：若 A1-A6 需要它，验收会 exit 3"
 
+    - name: 工具链版本对齐（detect-secrets 必须是 pyproject 锁定的版本）
+      # 验收里 A6 会用 detect-secrets 重建交付基线；版本不对时它会 exit 2 并给出
+      # "本机 1.5.55 ≠ 仓库锁定 1.5.0"。放在这里先判一次，失败原因比埋在两个
+      # 构建之后清楚得多（本机实测踩过：PATH 上另有 ~/.local/bin/detect-secrets）。
+      run: |
+        want=$(python -c "import re,pathlib;print(re.search(r'detect-secrets==([0-9.]+)', pathlib.Path('pyproject.toml').read_text()).group(1))")
+        got=$(python -c "import importlib.metadata as m;print(m.version('detect-secrets'))")
+        echo "pyproject 锁定 ${want} / 当前解释器 ${got}"
+        if [ "$want" != "$got" ]; then
+          echo "::error::detect-secrets 版本不一致（${got} ≠ ${want}），A6 会失败"
+          exit 1
+        fi
+
     - name: A1-A6 验收
       run: |
-        # `set -o pipefail` 必须在 `set +e` **之前**：否则 `python ... | tee` 里
-        # python 的失败会被 tee 的成功掩掉（Delphi 走查 AR-02 指出）。
-        # 这里仍显式读 PIPESTATUS[0]，两道保险都在。
+        # ⚠️ 不要写成 `python ... | tee log || true` 再读 PIPESTATUS：
+        # `|| true` 会把 PIPESTATUS 覆盖成 0，**失败因此被吞成成功**。
+        # 实测（2026-12-03）：verify_delivery 因 detect-secrets 版本不一致 exit 2，
+        # 用那种写法却报 exit=0 —— 这正是本 job 要防的静默失败。
+        # 正确做法：先把输出落到文件、**立刻**取 $?，再回显。
         set -euo pipefail
         set +e
-        python scripts/verify_delivery.py 2>&1 | tee /tmp/verify.log
-        code=${PIPESTATUS[0]}
+        python scripts/verify_delivery.py > /tmp/verify.log 2>&1
+        code=$?
         set -e
+        cat /tmp/verify.log
         echo "verify_delivery exit=${code}"
         if [ "$code" -ne 0 ]; then
           echo "::error::A1-A6 验收未通过（exit ${code}）——见上面的 FAIL 行"
