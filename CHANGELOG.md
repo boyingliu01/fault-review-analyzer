@@ -4,6 +4,56 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.13.0] - 2026-12-03
+
+### Added
+
+- **在线规范库全量接入：59/59 篇（此前只解析 16 篇），规则 841 → 2345 条**。
+  `DOC_MAP` 补齐 27 篇、新增 11 个家族：Java 语言编码规范、6 篇安全规范、
+  Python/Golang/ES5/ES6、PostgreSQL 全分册、Elasticsearch、国际域平台类等
+  此前**从未进入在线解析管道**，只能落在与在线源不一致的旧 PDF 产物里。
+  新增 `scripts/fetch_standards_public.py`：走规范库公开渲染层（Docsify 正文即
+  独立 markdown），免令牌即可拉全量，与文档中心 API 渠道同源同内容。
+- **解析器补齐 5 类真实排版**（此前整批漏采）：段落式 `【等级】正文`、
+  LaTeX 着色 `$\color{..}强制$`、加粗 `**强制**`、锚点式
+  `- [2.1](2.1) <a name=..>`（ES5/ES6 整篇 270 条）、祈使句式标题
+  `### 禁止…`（安全红线等 32 条）。
+- **三段切分（标题 / 正文 / 说明）**：新增 `description` 字段，419 条规则切出
+  独立说明段。J000020 的选型判据（冲突概率低用乐观锁、重试不少于 3 次）
+  不再混在正文里。
+- **CI 新增 `delivery` job**：A1–A6 交付验收接入门禁，回落标记
+  （`VERIFIED_VIA_FALLBACK`）未显式接受即判红。
+- **CI 新增 `standards` job**：规范库出处清单、解析器可复现、条数下界三道离线判据。
+
+### Fixed
+
+- **#95 Gate 8 Secret Scanning 长期红且不可信**：12 处命中逐条核实均为误报
+  （环境变量名 / 占位串 / 测试夹具），就地加 allowlist；2 个无注释语法文件
+  重生成基线收编。正反向均验证：`--check` exit 0；植入真凭据后 exit 1。
+  CI Secret Scanning 由恒红转为通过。
+- **#93 验收链路打通，A1–A6 从"断言未执行"到全部 ✓**：`fix/pre-share-blockers`
+  与 `delivery-oracle-v0.10.13` 实测不可恢复，按 issue 路线 2 实现回落链
+  （首选仍是原 ref，不可解析才回落到上一次已发布的交付仓，并在结论行显式标出）。
+- **#78 交付树实测带上 `sample_data/cache.db`**：A3 通过 + 交付树内
+  `test_review_entry.py` 25 passed。
+- **#90 三段切分落地**：说明段独立成字段；「无说明段的普通规则」不误切；
+    整条即说明时正文不变空。
+- **#88 端到端召回确认**：真实 embedding 下，J000020 从**第 563 位**升到**第 3 位**
+  （其在线版 JAVA-0022 排第 1），已出现在 `standard_matches` 里。
+- **`StandardsManager` 按 category id 静默覆盖**（Delphi 走查发现）：两个规范文件
+  声明同一 `category` 时后加载者整类替换前者且不打日志，实测 5+7 条只剩 5 条。
+  改为同 id **合并** + 撞 id 抛错。
+- **`fetch_standards_public.py` 部分拉取会发布残缺语料**：原先"先写成功的、
+  再返回非零"，网络抖动一次就把残缺语料连同索引落进仓库，且因旧文件还在、
+  下次比对显示"未变"——残缺被固化。改为**任一失败整批不写盘**。
+- **写盘崩溃安全**：改为暂存后统一 `Path.replace()`，并新增 `*.tmp-*` 残留检测
+  （跨文件替换非事务，故改为可发现 + 幂等重跑）。
+- **`UnicodeDecodeError` 未被捕获**：它是 `ValueError` 子类、**不是** `OSError`，
+  原实现会让一份非 UTF-8 规范文件崩掉整个装载。
+- **两处测试解除宿主依赖**：Delphi 全局配置（宿主 `g-*` 模型）与
+  `check-alignment` 参数契约（xp-gate 0.41 改为 `--spec/--json`）。
+  全量测试首次全绿。
+
 ## [Unreleased]
 
 ### Changed
