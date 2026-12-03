@@ -318,3 +318,25 @@ class TestHarnessContract:
         )
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert "::notice::" in proc.stdout, "符号链接下应正常走完判定"
+
+
+class TestCiWiring:
+    """CI 侧的变量接线（真实 CI 首跑 run 47071275241 才暴露的缺陷）。
+
+    仓库变量 `ALLOW_DELIVERY_FALLBACK=1` 已设置，但 workflow 里**从未把它映射到
+    `env:`** —— GitHub Actions 的 `vars.*` 不会自动出现在环境变量里。
+    后果：脚本读到空值 ⇒ 按默认"不接受回落"判红，A1–A6 明明全 ✓ 却整 job 红。
+
+    这类"配置存在但没接线"的问题本地测试发现不了（本地直接 export 即可），
+    所以用测试锁住 workflow 的接线本身。
+    """
+
+    def test_delivery_step_maps_repo_variable(self) -> None:
+        ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        step_start = ci.index("name: A1-A6 验收")
+        step_body = ci[step_start : step_start + 800]
+        assert "ALLOW_DELIVERY_FALLBACK" in step_body, "验收步骤未引用该变量"
+        assert "${{ vars.ALLOW_DELIVERY_FALLBACK }}" in step_body, (
+            "仓库变量必须显式映射到 env（vars.* 不会自动进入环境）"
+        )
+        assert "env:" in step_body, "缺少 env: 段，变量不会传进脚本"

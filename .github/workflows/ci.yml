@@ -263,6 +263,10 @@ jobs:
         fi
 
     - name: A1-A6 验收
+      # ⚠️ 仓库变量**不会自动进入 env**：必须显式映射，否则脚本读不到，
+      # 判定会按默认值（不接受回落）判红。首跑 CI 即暴露此问题（run 47071275241）。
+      env:
+        ALLOW_DELIVERY_FALLBACK: ${{ vars.ALLOW_DELIVERY_FALLBACK }}
       # 判定逻辑**不在 workflow 里**：它曾在此连续出过三个"失败被判绿"的错
       # （`|| true` 覆盖 PIPESTATUS、`if !` 取反吃掉退出码、grep 未锚定行首），
       # 而 workflow 无法被本地单测覆盖。现由 scripts/run_delivery_gate.sh 统一承载，
