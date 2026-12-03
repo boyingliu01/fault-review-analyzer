@@ -469,10 +469,21 @@ def _pdf_pipeline_entry(
     repro: dict[str, dict[str, Any]],
     source_text: str,
 ) -> dict[str, Any]:
-    """PDF 管道文件（java/security）的清单条目。"""
+    """PDF 管道文件（java/security）的清单条目。
+
+    `origin` 是**必填字段**：消费方（以及 Delphi 走查 TC-01 的对账）靠它把
+    "2345 条 = 在线 2150 + 手工 12 + PDF 遗留 183" 拆开。此前本函数漏了这个字段，
+    导致这两份文件在清单里没有来源分类，按 origin 汇总时落进 `unknown` ——
+    账对不上，也就没人能判断 183 条从哪来。
+    """
     registry = UNACCOUNTED_RULES.get(name, {})
     identical, drift, shipped_only, missing = _classify_ids_with(registry, shipped, repro)
     return {
+        "origin": "pdf_pipeline",
+        "source": (
+            "旧 PDF 抽取管道（按 #63 无法换机复跑：源 PDF 未入库）；"
+            "与在线库的同名规范不同源，新链路以 *_online_* 家族为准"
+        ),
         "shipped_count": len(shipped),
         "reparse_count": len(repro),
         "identical_ids": sorted(identical),

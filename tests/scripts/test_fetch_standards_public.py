@@ -237,3 +237,53 @@ class TestPartialFetchSafety:
         assert code != 0, "有拉取失败必须非零退出"
         assert not (docs / "a.md").exists(), "失败时不得写入任何新文件（避免残缺语料固化）"
         assert not (tmp_path / "docs_index.json").exists(), "失败时不得重建索引"
+
+
+class TestExitCodeContract:
+    """退出码契约（Delphi 走查 TC-03 / FC-01）：3 = 需人工过目，可显式放行。"""
+
+    def test_drift_yields_three(self, fetcher: Any) -> None:
+        assert fetcher._final_code(0, ["漂移"]) == 3
+
+    def test_drift_outranks_fetch_failure(self, fetcher: Any) -> None:
+        """漂移比"拉取失败"更高优先：两者都在时让人先看漂移。"""
+        assert fetcher._final_code(1, ["漂移"]) == 3
+
+    def test_accept_drift_restores_base_code(self, fetcher: Any) -> None:
+        assert fetcher._final_code(0, ["漂移"], accepted=True) == 0
+
+    def test_no_drift_keeps_base_code(self, fetcher: Any) -> None:
+        assert fetcher._final_code(0, []) == 0
+
+
+class TestAtomicWrite:
+    """崩溃安全（Delphi 走查 TC-04 / FC-03）：写盘中断不得留下混合树。"""
+
+    def test_failure_mid_write_leaves_original_untouched(
+        self, fetcher: Any, tmp_path: Path
+    ) -> None:
+        """模拟第 2 篇写入时抛错：原文件必须保持旧内容，且不残留 .tmp-*。"""
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "a.md").write_text("旧A", encoding="utf-8")
+        (docs / "b.md").write_text("旧B", encoding="utf-8")
+        fetcher.DOCS_DIR = docs
+        fetcher.INDEX_FILE = tmp_path / "docs_index.json"
+        entries = [fetcher.Entry("c", "a", "a"), fetcher.Entry("c", "b", "b")]
+        pending = [(entries[0], "a.md", "新A"), (entries[1], "b.md", "新B")]
+
+        original = fetcher._stage_entry
+
+        def boom(entry: Any, fname: str, body: str) -> Any:
+            if fname == "b.md":
+                raise OSError("模拟磁盘写满")
+            return original(entry, fname, body)
+
+        fetcher._stage_entry = boom
+        with pytest.raises(OSError):
+            fetcher._write_all(entries, pending, {})
+
+        assert (docs / "a.md").read_text(encoding="utf-8") == "旧A", "中断时不得改写已成功的文件"
+        assert (docs / "b.md").read_text(encoding="utf-8") == "旧B"
+        assert not list(docs.glob("*.tmp-*")), "临时文件必须清理干净"
+        assert not (tmp_path / "docs_index.json").exists(), "索引必须保持未写"

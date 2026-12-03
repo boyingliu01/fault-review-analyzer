@@ -176,14 +176,15 @@ class StandardsManager:
             logger.info(f"加载规范类别: {category_id}, 规则数: {len(rules)}")
             return len(rules)
 
-        except ValueError:
-            # 数据完整性错误（规则 id 撞车等）**不得**降级成"跳过这个文件"：
-            # 吞掉它就等于把"有条文被丢弃"伪装成"这个文件有点小问题"，而返回值 0
-            # 又让上层以为"空类别"是正常结果。让它穿透到调用方/测试。
-            raise
-        except Exception as e:
+        except (OSError, json.JSONDecodeError) as e:
+            # **只**把"这个文件读不到 / 不是合法 JSON"当可跳过：那是环境问题，
+            # 降级成"跳过该文件"并返回 0 是合理的（例如交付包里少一份可选库）。
             logger.error(f"加载规范文件失败 {file_path}: {e}")
             return 0
+        # 其余异常（KeyError / TypeError / AttributeError / ValueError …）**一律穿透**：
+        # 它们意味着数据形状不对或规则 id 撞车，降级成"跳过"就等于把"有条文被丢弃"
+        # 伪装成"这个文件有点小问题"，而返回值 0 又让上层以为空类别是正常结果。
+        # Delphi 走查 TC-02：原来这里是 `except Exception`，把这两类混在一起了。
 
     def _register_category(self, category: StandardCategory, file_path: Path) -> None:
         """登记一个类别；**同 id 时合并规则，不覆盖**。

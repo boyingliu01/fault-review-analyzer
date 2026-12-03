@@ -2231,6 +2231,7 @@
         "J100114"
       ],
       "missing_reasons": [],
+      "origin": "pdf_pipeline",
       "reparse_count": 132,
       "reparse_only": [],
       "shipped_count": 143,
@@ -2247,6 +2248,7 @@
         "J000135": "不在登记输入 docs/规范库内容.txt 中（重跑恒得不含它）；id 字面串出现在 docs/浩鲸在线规范库-Java编码规范.pdf 的文本层，但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）",
         "J000136": "不在登记输入 docs/规范库内容.txt 中（重跑恒得不含它）；id 字面串出现在 docs/浩鲸在线规范库-Java编码规范.pdf 的文本层，但该 PDF 文本层严重交错、标题与正文无法逐字核对，且该 PDF 未入库（换机无法复核）"
       },
+      "source": "旧 PDF 抽取管道（按 #63 无法换机复跑：源 PDF 未入库）；与在线库的同名规范不同源，新链路以 *_online_* 家族为准",
       "unverified_ids": [
         "J000129",
         "J000131",
@@ -2748,10 +2750,12 @@
         "SEC-J00040"
       ],
       "missing_reasons": [],
+      "origin": "pdf_pipeline",
       "reparse_count": 40,
       "reparse_only": [],
       "shipped_count": 40,
       "shipped_only": {},
+      "source": "旧 PDF 抽取管道（按 #63 无法换机复跑：源 PDF 未入库）；与在线库的同名规范不同源，新链路以 *_online_* 家族为准",
       "unverified_ids": []
     },
     "sql_development_standards.json": {

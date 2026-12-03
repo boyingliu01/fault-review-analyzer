@@ -27,11 +27,29 @@
 - 输入：`GET {SITE}/{BOOK_ID}/_sidebar.md`（实时，不落盘缓存，确保拿到最新目录）。
 - 输出：`data/standards/online-source/docs/{file}.md` + `docs_index.json`。
 
+## 退出码契约（互斥、有序，供自动化判定）
+
+| 码 | 含义 | 自动化应如何对待 |
+|---|---|---|
+| 0 | 成功，且无结构/内容漂移 | 通过 |
+| 1 | 有文档拉取失败（**整批未写盘**） | 失败：修网络/上游后重跑 |
+| 2 | 目录解析出 0 条（站点结构变了） | 失败：必须人工检查上游 |
+| 3 | 刷新成功，但检测到**漂移**（结构级或内容级） | **阻断**：必须人工过目后重跑 |
+
+3 的语义是"数据能动，但要人看一眼"——上游整体换版、大批改名都属于这种情况。
+人工确认这是**合法的上游修订**后，用 `--accept-drift` 重跑即放行为 0：
+
+    python scripts/fetch_standards_public.py --accept-drift
+
+这个开关是本设计的一部分，不是逃生门：它把"我确认过"这个动作显式化，
+而不是让人去改代码或忽略非零退出。
+
 ## 用法
 
-    python scripts/fetch_standards_public.py            # 拉全量并重建索引
-    python scripts/fetch_standards_public.py --check    # 只比对，不写盘（CI/巡检用）
-    python scripts/fetch_standards_public.py --dry-run  # 报告将变更的文档，不写盘
+    python scripts/fetch_standards_public.py                 # 拉全量并重建索引
+    python scripts/fetch_standards_public.py --check         # 只比对，不写盘（CI/巡检用）
+    python scripts/fetch_standards_public.py --dry-run       # 报告将变更的文档，不写盘
+    python scripts/fetch_standards_public.py --accept-drift  # 人工确认漂移合法后放行
 """
 
 from __future__ import annotations
@@ -39,6 +57,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 import urllib.error
@@ -240,57 +259,71 @@ def _plan(
     return pending, changed, failed
 
 
-def _write(entry: Entry, fname: str, body: str, legacy: dict[str, dict[str, object]]) -> None:
-    """写正文与 meta；文件名为渲染层 id 的新文档额外写一份 meta。"""
-    DOCS_DIR.mkdir(parents=True, exist_ok=True)
-    (DOCS_DIR / fname).write_text(body, encoding="utf-8")
-    if fname == f"{entry.doc_id}.md":
-        meta = {
-            "docId": entry.doc_id,
-            "title": entry.name,
-            "path": [entry.category, entry.name],
-            "bookId": 299,
-            "source": "public",
-        }
-        (DOCS_DIR / f"{entry.doc_id}.meta.json").write_text(
-            json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8"
-        )
+def _meta_for(entry: Entry, fname: str) -> dict[str, object] | None:
+    """新文档（文件名就是渲染层 id）需要一份 meta；既有数字文件名的条目不需要。"""
+    if fname != f"{entry.doc_id}.md":
+        return None
+    return {
+        "docId": entry.doc_id,
+        "title": entry.name,
+        "path": [entry.category, entry.name],
+        "bookId": 299,
+        "source": "public",
+    }
 
 
 def _rebuild_index(
-    entries: list[Entry], legacy: dict[str, dict[str, object]]
+    entries: list[Entry],
+    legacy: dict[str, dict[str, object]],
+    pending: list[tuple[Entry, str, str]],
 ) -> list[dict[str, object]]:
     """按渲染层当前目录重建索引；既有条目的 docId/path 保持不变，并记 `sha256` 指纹。
 
-    指纹取自**落盘后**的正文（`_write` 先写盘，本函数后跑），因此它描述的是
-    "仓库里这一份正文"，可直接用来复核 2150 条规则的来源（AR-02）。
+    指纹必须描述**即将落盘的正文**。原子写把新内容先放进 `*.tmp-*`，正文替换发生在
+    索引之后，所以这里**不能**从 `DOCS_DIR` 读——那样读到的是旧内容，索引会记下
+    一个与实际文件不符的指纹（`test_index_records_digest_after_write` 当场抓到）。
+    因此优先取本次待写内容，未在待写列表里的（未变更）才回落到磁盘。
     """
-    index: list[dict[str, object]] = []
-    for entry in entries:
-        old = legacy.get(entry.name)
-        fname = resolve_file(entry, legacy)
-        fp = DOCS_DIR / fname
-        digest = content_digest(fp.read_text(encoding="utf-8")) if fp.is_file() else ""
-        if old:
-            index.append({**old, "file": fname, "sha256": digest})
-            continue
-        index.append(
-            {
-                "docId": entry.doc_id,
-                "name": entry.name,
-                "path": [entry.category, entry.name],
-                "file": fname,
-                "sha256": digest,
-                "source": "public",
-            }
-        )
-    return index
+    incoming = {fname: body for _entry, fname, body in pending}
+    return [_index_row(entry, legacy, incoming) for entry in entries]
+
+
+def _digest_for(fname: str, incoming: dict[str, str]) -> str:
+    """该文件**即将落盘**正文的指纹：优先取待写内容，否则读磁盘。"""
+    if fname in incoming:
+        return content_digest(incoming[fname])
+    fp = DOCS_DIR / fname
+    return content_digest(fp.read_text(encoding="utf-8")) if fp.is_file() else ""
+
+
+def _index_row(
+    entry: Entry, legacy: dict[str, dict[str, object]], incoming: dict[str, str]
+) -> dict[str, object]:
+    """一条索引记录：既有条目保留原字段，新条目用渲染层 id。"""
+    fname = resolve_file(entry, legacy)
+    digest = _digest_for(fname, incoming)
+    old = legacy.get(entry.name)
+    if old:
+        return {**old, "file": fname, "sha256": digest}
+    return {
+        "docId": entry.doc_id,
+        "name": entry.name,
+        "path": [entry.category, entry.name],
+        "file": fname,
+        "sha256": digest,
+        "source": "public",
+    }
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="从公开渲染层拉取浩鲸在线规范库全量文档")
     parser.add_argument("--check", action="store_true", help="只比对，不写盘（有变化则 exit 1）")
     parser.add_argument("--dry-run", action="store_true", help="报告将变更的文档，不写盘")
+    parser.add_argument(
+        "--accept-drift",
+        action="store_true",
+        help="人工确认漂移（结构级/内容级）是合法的上游修订，退出码降为 0",
+    )
     return parser.parse_args(argv)
 
 
@@ -312,17 +345,63 @@ def _report(entries: list[Entry], changed: list[str], failed: list[str]) -> None
         print("失败清单: " + ", ".join(failed))
 
 
+def _stage_path(final: Path) -> Path:
+    """同目录下的临时文件名（同文件系统 ⇒ `os.replace` 原子）。"""
+    return final.with_name(f"{final.name}.tmp-{os.getpid()}")
+
+
+def _stage_entry(entry: Entry, fname: str, body: str) -> list[tuple[Path, Path]]:
+    """把一篇正文（及新文档的 meta）写到临时文件，返回待替换的 (tmp, final) 列表。"""
+    final = DOCS_DIR / fname
+    tmp = _stage_path(final)
+    tmp.write_text(body, encoding="utf-8")
+    staged = [(tmp, final)]
+    meta = _meta_for(entry, fname)
+    if meta is None:
+        return staged
+    meta_final = DOCS_DIR / f"{entry.doc_id}.meta.json"
+    meta_tmp = _stage_path(meta_final)
+    meta_tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    staged.append((meta_tmp, meta_final))
+    return staged
+
+
 def _write_all(
     entries: list[Entry],
     pending: list[tuple[Entry, str, str]],
     legacy: dict[str, dict[str, object]],
 ) -> None:
-    """写正文 + 重建索引。"""
-    for entry, fname, body in pending:
-        _write(entry, fname, body, legacy)
-    INDEX_FILE.write_text(
-        json.dumps(_rebuild_index(entries, legacy), ensure_ascii=False, indent=1), encoding="utf-8"
-    )
+    """写正文 + 重建索引，**先全部暂存再统一替换**（崩溃安全）。
+
+    为什么不是逐个 `write_text`：进程在写第 k 篇时被 kill / 磁盘写满 / 用户 Ctrl-C，
+    留下的就是"前 k 篇新、其余旧"的混合树，而索引还没更新——
+    这份混合树在下次比对时看起来完全正常（逐篇要么"已最新"要么"将变更"），
+    于是残缺被当成正常状态继续用。规范库是召回判据，这种静默混合比直接失败危险。
+
+    做法：先把所有新旧正文写到同目录下的 `*.tmp-<pid>`，全部成功后再逐个
+    `os.replace()`（同文件系统内原子），最后替换索引。任何一步失败，`.tmp-*`
+    在 `finally` 里清掉，原树保持不动。
+
+    （Delphi 走查 TC-04 / FC-03："任一失败不写盘"只覆盖**逻辑**失败，覆盖不了崩溃。）
+    """
+    DOCS_DIR.mkdir(parents=True, exist_ok=True)
+    staged: list[tuple[Path, Path]] = []
+    try:
+        for entry, fname, body in pending:
+            staged.extend(_stage_entry(entry, fname, body))
+        index_tmp = _stage_path(INDEX_FILE)
+        index_tmp.write_text(
+            json.dumps(_rebuild_index(entries, legacy, pending), ensure_ascii=False, indent=1),
+            encoding="utf-8",
+        )
+        staged.append((index_tmp, INDEX_FILE))
+    except BaseException:
+        for tmp, _final in staged:
+            tmp.unlink(missing_ok=True)
+        raise
+    # 所有内容都已落盘成功，这里只做同文件系统 rename（原子且极快）。
+    for tmp, final in staged:
+        tmp.replace(final)
     print(f"\n已写入 {len(pending)} 篇与 docs_index.json")
 
 
@@ -370,9 +449,15 @@ def _report_structure(warnings: list[str]) -> None:
         print(f"⚠️  结构漂移：{w}", file=sys.stderr)
 
 
-def _final_code(base: int, drift: list[str]) -> int:
-    """结构漂移优先于各模式的常规退出码（3 = "刷到了，但来源结构变了，需人工过目"）。"""
-    return 3 if drift else base
+def _final_code(base: int, drift: list[str], accepted: bool = False) -> int:
+    """漂移优先于各模式的常规退出码。
+
+    3 = "刷到了，但来源结构/内容变了，需人工过目"。`--accept-drift` 表示人**已经**
+    过目并确认这是合法上游修订，此时降为常规退出码（见模块 docstring 的退出码契约）。
+    """
+    if drift and not accepted:
+        return 3
+    return base
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -393,8 +478,8 @@ def main(argv: list[str] | None = None) -> int:
     _report_structure(content_drift)
     drift = drift + content_drift
     if args.check or args.dry_run:
-        return _final_code(_report_only(changed, strict=args.check), drift)
-    return _final_code(_apply(entries, pending, legacy, failed), drift)
+        return _final_code(_report_only(changed, strict=args.check), drift, args.accept_drift)
+    return _final_code(_apply(entries, pending, legacy, failed), drift, args.accept_drift)
 
 
 if __name__ == "__main__":
