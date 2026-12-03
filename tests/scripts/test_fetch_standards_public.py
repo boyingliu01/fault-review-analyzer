@@ -371,3 +371,28 @@ class TestInterruptedWriteDetection:
     def test_missing_dir_is_quiet(self, fetcher: Any, tmp_path: Path) -> None:
         fetcher.DOCS_DIR = tmp_path / "不存在"
         assert fetcher._warn_interrupted_write() == []
+
+
+class TestExitCodeInvariants:
+    """退出码不变量（Delphi 走查 AR-02）：2 与 3 互斥，且只在代码里断言、不靠注释。"""
+
+    def test_codes_are_distinct(self, fetcher: Any) -> None:
+        codes = {
+            fetcher.EXIT_OK,
+            fetcher.EXIT_FETCH_FAILED,
+            fetcher.EXIT_EMPTY_DIRECTORY,
+            fetcher.EXIT_DRIFT,
+        }
+        assert len(codes) == 4, "四个退出码必须互不相同，否则自动化无法区分"
+
+    def test_empty_directory_never_yields_drift(self, fetcher: Any, tmp_path: Path) -> None:
+        """没拿到目录时不可能同时"检测到漂移"——两者是互斥结果。
+
+        契约说 2 = 根本没解析出文档，3 = 解析到了但有漂移。这条用真实入口验证：
+        目录为空时返回 2，而不是被漂移分支改写成 3。
+        """
+        fetcher.DOCS_DIR = tmp_path / "docs"
+        fetcher.INDEX_FILE = tmp_path / "idx.json"
+        fetcher._get = lambda _url: ""
+        assert fetcher.main([]) == fetcher.EXIT_EMPTY_DIRECTORY
+        assert fetcher.main([]) != fetcher.EXIT_DRIFT
