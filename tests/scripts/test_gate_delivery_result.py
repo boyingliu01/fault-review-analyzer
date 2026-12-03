@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -125,49 +126,80 @@ class TestCli:
 
 
 class TestShellHarness:
-    """CI 里那段 shell 也要有测试（Delphi 走查 AR-03：19 项只覆盖 decide()）。
+    """CI 用的那份 shell harness 也要有测试——而且执行的是**同一份文件**。
 
-    shell 层才是出错三次的地方，所以用真实 bash 跑一遍：
-    `code=0; python … || code=$?` 必须把**真实退出码**交到脚本手里。
+    Delphi 走查 TC-02 指出：此前测试里"复刻"了一段同样的 bash，CI 版一旦漂移
+    （shell 选项、引号、`code=0` 位置、重定向形式）测试照样绿。现在两边都执行
+    `scripts/run_delivery_gate.sh`，漂移不再可能。
+
+    FC-03：bash 不可用的平台（原生 Windows runner）skip 而不是假红——
+    这个 job 本身 `runs-on: ubuntu-latest`，不依赖 Windows。
     """
 
-    def _run_harness(self, tmp_path: Path, verify_exit: int) -> tuple[int, str]:
-        """复刻 ci.yml 的 harness，用一个假 python 顶替 verify_delivery。"""
+    SCRIPT_SH = REPO_ROOT / "scripts" / "run_delivery_gate.sh"
+
+    def _run(self, tmp_path: Path, verify_exit: int) -> tuple[int, str]:
+        """把"可控退出码的假 verify"作为参数传给**真实的** harness。"""
         fake = tmp_path / "fake_verify.py"
-        fake.write_text(f"import sys; sys.exit({verify_exit})\n", encoding="utf-8")
-        log = tmp_path / "out.log"
-        log.write_text(
-            "M1.2 验收：全部断言通过\n" if verify_exit == 0 else "FAIL: 模拟失败\n",
+        fake.write_text(
+            f"import sys\nprint('M1.2 验收：全部断言通过' if {verify_exit} == 0 else 'FAIL: 模拟失败')\n"
+            f"sys.exit({verify_exit})\n",
             encoding="utf-8",
-        )
-        script = (
-            "set -euo pipefail\n"
-            f"code=0\n"
-            f'"{sys.executable}" "{fake}" > "{log}" 2>&1 || code=$?\n'
-            f'"{sys.executable}" "{SCRIPT}" "{log}" --verify-exit-code "$code"\n'
         )
         import subprocess
 
         proc = subprocess.run(  # noqa: S603
-            ["bash", "--noprofile", "--norc", "-c", script],
+            ["bash", str(self.SCRIPT_SH), sys.executable, str(fake)],
             capture_output=True,
             text=True,
             encoding="utf-8",
-            env={**__import__("os").environ, gate_env(): "0"},
+            cwd=REPO_ROOT,
+            env={**os.environ, "ALLOW_DELIVERY_FALLBACK": "0"},
             check=False,
         )
-        return proc.returncode, proc.stdout
+        return proc.returncode, proc.stdout + proc.stderr
 
     @pytest.mark.parametrize("verify_exit", [0, 1, 2, 127])
-    def test_real_exit_code_reaches_gate(self, tmp_path: Path, verify_exit: int, gate: Any) -> None:
-        """核心断言：`|| code=$?` 捕获的码 == 真实退出码（0/1/2/127 全覆盖）。"""
-        del gate
-        rc, out = self._run_harness(tmp_path, verify_exit)
+    def test_real_exit_code_reaches_gate(self, tmp_path: Path, verify_exit: int) -> None:
+        """核心断言：harness 捕获的码 == 真实退出码（0/1/2/127 全覆盖）。"""
+        rc, out = self._run(tmp_path, verify_exit)
         if verify_exit == 0:
             assert rc == 0, out
         else:
             assert rc == 1, f"非零退出应判红，实测 rc={rc}: {out}"
-            assert "::error::" in out
+            assert "::error::" in out, out
+
+    def test_script_is_shared_with_ci(self) -> None:
+        """ci.yml 必须调用同一份脚本，而不是内联一段自己的 bash。"""
+        ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        assert "bash scripts/run_delivery_gate.sh" in ci, "CI 未调用共享 harness，测试会与之漂移"
+        # 只看**非注释行**：注释里提到 PIPESTATUS 是在解释"为什么不能那样写"。
+        code_lines = [
+            ln for ln in ci.splitlines() if ln.strip() and not ln.lstrip().startswith("#")
+        ]
+        assert not any("PIPESTATUS" in ln for ln in code_lines), (
+            "CI 的可执行部分不应再出现手写管道退出码逻辑"
+        )
+
+    def test_temp_log_is_cleaned_up(self, tmp_path: Path) -> None:
+        """AR-03：临时文件必须落在 TMPDIR 下并被清理。"""
+        import subprocess
+
+        tmpdir = tmp_path / "custom-tmp"
+        tmpdir.mkdir()
+        fake = tmp_path / "ok.py"
+        fake.write_text("import sys; sys.exit(0)\n", encoding="utf-8")
+        proc = subprocess.run(  # noqa: S603
+            ["bash", str(self.SCRIPT_SH), sys.executable, str(fake)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            cwd=REPO_ROOT,
+            env={**os.environ, "TMPDIR": str(tmpdir)},
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert list(tmpdir.iterdir()) == [], "harness 未清理临时日志"
 
 
 def gate_env() -> str:

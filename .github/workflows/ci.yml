@@ -263,22 +263,11 @@ jobs:
         fi
 
     - name: A1-A6 验收
-      run: |
-        # 判定逻辑**不在 bash 里**：它曾在此连续出过三个"失败被判绿"的错
-        # （`|| true` 覆盖 PIPESTATUS、`if !` 取反吃掉退出码、grep 未锚定行首），
-        # 而 workflow 无法被本地单测覆盖。现搬进 scripts/gate_delivery_result.py，
-        # 由 tests/scripts/test_gate_delivery_result.py（19 项）覆盖全部分支。
-        # 这里只负责：① 拿到真实退出码 ② 落日志 ③ 交给脚本判定。
-        set -euo pipefail
-        # `mktemp -t NAME.XXXXXX.log` 在 BSD 与 GNU mktemp 上语义不同（尾随的
-        # `.log` 不是模板一部分），minimal runner 上还可能没有 `-t`
-        # （Delphi 走查 AR-02/FC-02 指出）。改为"不带模板后缀"的最可移植形式，
-        # 后缀只用于人读，不影响判定。
-        log="$(mktemp "${TMPDIR:-/tmp}/delivery-verify.XXXXXXXX")"
-        trap 'rm -f "$log"' EXIT
-        code=0
-        python scripts/verify_delivery.py > "$log" 2>&1 || code=$?
-        python scripts/gate_delivery_result.py "$log" --verify-exit-code "$code"
+      # 判定逻辑**不在 workflow 里**：它曾在此连续出过三个"失败被判绿"的错
+      # （`|| true` 覆盖 PIPESTATUS、`if !` 取反吃掉退出码、grep 未锚定行首），
+      # 而 workflow 无法被本地单测覆盖。现由 scripts/run_delivery_gate.sh 统一承载，
+      # 单测执行的是**同一份**脚本（不是复刻），CI 与测试不会漂移。
+      run: bash scripts/run_delivery_gate.sh
 
   build:
     # 交付面：七个门禁全绿才打包，避免把红了门禁的树推成 release 产物
