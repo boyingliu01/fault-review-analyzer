@@ -264,40 +264,17 @@ jobs:
 
     - name: A1-A6 验收
       run: |
-        # 三个易错点（Delphi 走查 AR-01/AR-02 指出，均已规避）：
-        #  ① 不要 `python ... | tee log || true` 再读 PIPESTATUS —— `|| true` 会把
-        #    PIPESTATUS 覆盖成 0，失败被吞成成功（本机实测复现过）。
-        #  ② 不在**全局**切换 `set +e`/`set -e`：若进程被信号杀掉（OOM/超时），
-        #    errexit 的恢复不保证执行。改用 `if ! cmd; then` 局部化。
-        #  ③ 回显日志不要无脑 `cat`：文件缺失时 cat 会失败并掩盖真实退出码。
+        # 判定逻辑**不在 bash 里**：它曾在此连续出过三个"失败被判绿"的错
+        # （`|| true` 覆盖 PIPESTATUS、`if !` 取反吃掉退出码、grep 未锚定行首），
+        # 而 workflow 无法被本地单测覆盖。现搬进 scripts/gate_delivery_result.py，
+        # 由 tests/scripts/test_gate_delivery_result.py（19 项）覆盖全部分支。
+        # 这里只负责：① 拿到真实退出码 ② 落日志 ③ 交给脚本判定。
         set -euo pipefail
-        # 用 `|| code=$?` 而不是 `if ! cmd; then code=$?`：
-        # 后者在 `if !` 的取反语义下，`$?` 已经是**取反后的 0**，原始退出码丢失
-        # （本机实测：verify_delivery 真实 exit 2，`if !` 写法却打印 exit=0）。
+        log="$(mktemp -t delivery-verify.XXXXXX.log)"
+        trap 'rm -f "$log"' EXIT
         code=0
-        python scripts/verify_delivery.py > /tmp/verify.log 2>&1 || code=$?
-        if [ "$code" -ne 0 ]; then
-          [ -s /tmp/verify.log ] && tail -40 /tmp/verify.log || true
-          echo "::error::A1-A6 验收未通过（exit ${code}）——见上面的 FAIL 行"
-          exit "$code"
-        fi
-        # 到这里 code 必为 0：先判"是否跑在回落树上"，再决定是否接受。
-        tail -20 /tmp/verify.log || true
-        if ! grep -q 'VERIFIED_VIA_FALLBACK:' /tmp/verify.log; then
-          echo "验收跑在首选 ref 上，无回落"
-          exit 0
-        fi
-        # ⚠️ ALLOW_DELIVERY_FALLBACK **只**影响"回落是否可接受"，
-        # **不会**把断言失败变绿 —— 失败在上面已经 exit 了（走查 AR-03 的质疑点，
-        # 这里显式写明，避免以后有人把它挪到失败分支上）。
-        if [ "${ALLOW_DELIVERY_FALLBACK:-0}" = "1" ]; then
-          echo "::warning::验收使用了回落树，且 ALLOW_DELIVERY_FALLBACK=1 显式接受"
-          exit 0
-        fi
-        echo "::error::验收跑在**回落树**上（见 VERIFIED_VIA_FALLBACK 行）。"
-        echo "  这通常意味着 fix/pre-share-blockers 或 delivery-oracle-v0.10.13 未推送。"
-        echo "  补推 ref 后重跑；确属 #93 路线 2 的预期行为时，设 ALLOW_DELIVERY_FALLBACK=1。"
-        exit 1
+        python scripts/verify_delivery.py > "$log" 2>&1 || code=$?
+        python scripts/gate_delivery_result.py "$log" --verify-exit-code "$code"
 
   build:
     # 交付面：七个门禁全绿才打包，避免把红了门禁的树推成 release 产物
