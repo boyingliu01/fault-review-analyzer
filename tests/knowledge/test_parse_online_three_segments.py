@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import sys
 from pathlib import Path
@@ -87,6 +88,32 @@ class TestSplitThreeSegments:
             assert (body + explain).replace(" ", "") == text.replace(" ", ""), text
 
 
+def _rule_to_document_body() -> Any:
+    """取 `_rule_to_document` 的 AST 函数节点（找不到即失败，不返回 None）。"""
+    src = (REPO_ROOT / "src" / "analysis" / "standards_matcher.py").read_text(encoding="utf-8")
+    nodes = ast.walk(ast.parse(src))
+    funcs = [n for n in nodes if isinstance(n, ast.FunctionDef) and n.name == "_rule_to_document"]
+    assert funcs, "未找到 _rule_to_document"
+    return funcs[0]
+
+
+def _rule_attrs(node: ast.AST) -> set[str]:
+    """该 AST 里所有 `rule.<attr>` 形式的属性名集合。
+
+    只看 Attribute 节点，因此 docstring / 注释 / 字符串里的同名字样都不会误伤。
+    """
+    return {
+        n.attr
+        for n in ast.walk(node)
+        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "rule"
+    }
+
+
+def _recall_document_attrs() -> set[str]:
+    """`_rule_to_document` 实际引用的 `rule.<attr>` 名集合。"""
+    return _rule_attrs(_rule_to_document_body())
+
+
 class TestFieldContract:
     """`content` / `description` 的字段契约（Delphi 走查 TC-02 / FC-02）。
 
@@ -97,18 +124,16 @@ class TestFieldContract:
     """
 
     def test_content_is_the_only_recall_field(self) -> None:
-        """召回文档只由 id/subcategory/title/content 组成，不含 description。"""
-        import inspect
+        """召回文档只由 id/subcategory/title/content 组成，不含 description。
 
-        matcher_src = (REPO_ROOT / "src" / "analysis" / "standards_matcher.py").read_text(
-            encoding="utf-8"
+        用 **AST** 而不是源码文本匹配（Delphi 走查 TC-04/FC-01）：文本匹配会被
+        docstring、注释、变量名里的 `rule.description` 误伤，也会在重构后静默失效。
+        """
+        attrs = _recall_document_attrs()
+        assert "content" in attrs, "召回文档必须包含 content"
+        assert "description" not in attrs, (
+            "召回文档不得读 rule.description——整条即说明的规则会让同一段文字重复计分"
         )
-        assert "rule.content}" in matcher_src, "召回文档应拼 rule.content"
-        # 该方法的实现体里不得出现 rule.description
-        idx = matcher_src.index("def _rule_to_document")
-        body = matcher_src[idx : idx + 400]
-        assert ".description" not in body, "召回文档不得读 description（会造成同一段文字重复计分）"
-        del inspect
 
     def test_whole_item_rules_have_equal_fields(self, parser: Any) -> None:
         """整条即说明时 content == description —— 这是兜底，不是缺陷。"""

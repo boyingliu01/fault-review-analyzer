@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""本地复现 CI 六个门禁 job 的判据（`lint` / `type` / `test` / `smoke` / `security` / `standards`）。
+"""本地复现 CI 七个门禁 job 的判据（lint / type / test / smoke / security / standards / delivery）。
 
 ## 为什么需要这个脚本
 
@@ -284,6 +284,16 @@ def build_steps(*, quick: bool, with_gitleaks: bool) -> list[Step]:
                 "tests/knowledge/test_standards_data_contract.py",
                 "-q",
             ],
+        )
+    )
+
+    # ── job: delivery ────────────────────────────────────────────────────
+    # 对齐 ci.yml 的 `delivery` job：A1–A6 验收 + 回落标记判定。
+    steps.append(
+        Step(
+            "delivery",
+            "A1–A6 交付验收（ci.yml:delivery）",
+            [_py(), str(REPO_ROOT / "scripts" / "verify_delivery.py")],
         )
     )
 

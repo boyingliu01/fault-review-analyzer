@@ -226,9 +226,56 @@ jobs:
     - name: 条数下界（防静默缩水）
       run: python -m pytest tests/knowledge/test_standards_provenance.py tests/knowledge/test_standards_data_contract.py -q
 
+  delivery:
+    name: Delivery Acceptance (A1-A6)
+    runs-on: ubuntu-latest
+    # 交付验收（M1.2 的 A1–A6）。**回落不是沉默通过**（Delphi 走查 AR-01/FC-01 三席一致）：
+    # #93 路线 2 让缺 ref 时回落到上一次已发布的交付仓，断言照样能过——
+    # 但那验的是**另一棵树**。`verify_delivery.py` 的结论行会输出
+    # `VERIFIED_VIA_FALLBACK: <name>=<preferred> -> <actual>`，本 job 消费它：
+    #   · 出现该前缀 ⇒ **判红**，除非本 PR 显式声明接受（`ALLOW_DELIVERY_FALLBACK=1`，
+    #     通过仓库变量/环境变量给出，是"我知道并接受"的动作，不是默认值）；
+    #   · 三个 ref 都不可解析 ⇒ verify_delivery 自己 exit 3，本 job 红。
+    # 换言之：标记是给 CI 读的，不是给人 grep 的。
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0   # 需要 internal-open-source 等远端 ref 才能解析回落源
+    - uses: ./.github/actions/setup-env
+
+    - name: 远端 ref 可见（回落源需要）
+      run: |
+        git fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*' || true
+        git branch -f internal-open-source origin/internal-open-source || true
+        git rev-parse --verify --quiet 'internal-open-source^{tree}'           && echo "回落源可解析" || echo "回落源不可解析：若 A1-A6 需要它，验收会 exit 3"
+
+    - name: A1-A6 验收
+      run: |
+        set +e
+        python scripts/verify_delivery.py 2>&1 | tee /tmp/verify.log
+        code=${PIPESTATUS[0]}
+        set -e
+        echo "verify_delivery exit=${code}"
+        if [ "$code" -ne 0 ]; then
+          echo "::error::A1-A6 验收未通过（exit ${code}）——见上面的 FAIL 行"
+          exit "$code"
+        fi
+        if grep -q 'VERIFIED_VIA_FALLBACK:' /tmp/verify.log; then
+          if [ "${ALLOW_DELIVERY_FALLBACK:-0}" = "1" ]; then
+            echo "::warning::验收使用了回落树，且 ALLOW_DELIVERY_FALLBACK=1 显式接受"
+          else
+            echo "::error::验收跑在**回落树**上（见 VERIFIED_VIA_FALLBACK 行）。"
+            echo "  这通常意味着 fix/pre-share-blockers 或 delivery-oracle-v0.10.13 未推送。"
+            echo "  补推 ref 后重跑；确属 #93 路线 2 的预期行为时，设 ALLOW_DELIVERY_FALLBACK=1。"
+            exit 1
+          fi
+        else
+          echo "验收跑在首选 ref 上，无回落"
+        fi
+
   build:
-    # 交付面：六个门禁全绿才打包，避免把红了门禁的树推成 release 产物
-    needs: [lint, type, test, smoke, security, standards]
+    # 交付面：七个门禁全绿才打包，避免把红了门禁的树推成 release 产物
+    needs: [lint, type, test, smoke, security, standards, delivery]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
 
