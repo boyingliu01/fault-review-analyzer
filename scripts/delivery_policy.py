@@ -653,6 +653,10 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         # 裁定：T' 随包取主线现行内容，敏感面由构建器残扫（A4）兜底；
         # A3 已实测 CARRIED ⊆ T'（8/8 参赛材料在内），脱敏面未丢。
         # ======================================================================
+        # ---- 2026-12-03 三段切分（#90）后重登 ----
+        # 规范库产物新增 `description` 字段（说明段独立），下列文件的 blob 随之变化。
+        # ---- 2026-12-03 三段切分（#90）：产物新增 description 字段 ----
+        # 下列 7 个规范库文件因此 blob 变化（其余库的说明段为 0 或已一致）。
         ".env.example",
         ".github/actions/setup-env/action.yml",
         ".github/workflows/ci.yml",
@@ -718,12 +722,19 @@ INTENTIONAL_DIFF: frozenset[str] = frozenset(
         "data/standards/online-source/docs/53492.md",
         "data/standards/online-source/docs/97681.md",
         "data/standards/online-source/docs_index.json",
+        "data/standards/production/android_coding_standards.json",
         "data/standards/production/cpp_coding_standards.json",
+        "data/standards/production/database_design_online_standards.json",
         "data/standards/production/database_ops_standards.json",
+        "data/standards/production/framework_dev_standards.json",
         "data/standards/production/ios_coding_standards.json",
         "data/standards/production/java_coding_standards.json",
+        "data/standards/production/java_runtime_standards.json",
+        "data/standards/production/react_coding_standards.json",
+        "data/standards/production/rn_coding_standards.json",
         "data/standards/production/sql_development_standards.json",
         "data/standards/production/standards_provenance.json",
+        "data/standards/production/vue_coding_standards.json",
         "docs/DEPLOYMENT.md",
         "docs/DEVELOPMENT.md",
         "docs/SKILL_DISTRIBUTION.md",
