@@ -220,22 +220,49 @@ class TestHarnessContract:
         first = self.SCRIPT_SH.read_text(encoding="utf-8").splitlines()[0]
         assert first.startswith("#!"), f"缺 shebang，直接执行会失败：{first!r}"
 
-    def test_no_arg_invocation_does_not_crash(self) -> None:
-        """无参数 = CI 的调用方式：必须走默认 verify，不得 unbound variable。
+    def test_no_arg_invocation_uses_default_command(self, tmp_path: Path) -> None:
+        """无参数 = CI 的调用方式：默认回落必须真的被执行（走查 AR-01）。
 
-        用一个**不存在**的 verify 会真跑几秒；这里只验"不会因未定义变量立刻崩"
-        —— 具体判定由上层 decide() 测试覆盖。
+        假 `python3` 转发到真解释器并**记录 argv**，于是：
+        ① argv 里应出现 `scripts/verify_delivery.py`（默认回落生效）；
+        ② 脚本不应因 `set -u` 崩在未定义变量上（用 returncode 与 marker 双重判定）。
+
+        注意：假 `python3` 同时承担"运行 verify"和"运行 gate 脚本"两种角色，
+        所以这里只断言**参数形态**，不断言 gate 的输出内容——
+        gate 自己的输出会被 write 到 harness 的日志文件里，不回到 stdout。
         """
         import subprocess
 
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        argv_log = tmp_path / "argv.txt"
+        fake_py = bindir / "python3"
+        fake_py.write_text(
+            f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{argv_log}"\nexec {sys.executable} "$@"\n',
+            encoding="utf-8",
+        )
+        fake_py.chmod(0o755)
+
         proc = subprocess.run(  # noqa: S603
-            ["bash", "-n", str(self.SCRIPT_SH)],
+            ["bash", str(self.SCRIPT_SH)],  # 无参数
             capture_output=True,
             text=True,
             encoding="utf-8",
+            env={
+                **os.environ,
+                "PATH": f"{bindir}:{os.environ['PATH']}",
+                "PYTHON": "",
+                "ALLOW_DELIVERY_FALLBACK": "0",
+            },
             check=False,
         )
-        assert proc.returncode == 0, f"脚本语法错误：{proc.stderr}"
+        argv_text = argv_log.read_text(encoding="utf-8") if argv_log.is_file() else ""
+        assert "verify_delivery.py" in argv_text, (
+            f"无参调用未使用默认 verify 命令（VERIFY_CMD 回落失效）：argv={argv_text!r}"
+        )
+        assert "gate_delivery_result.py" in argv_text, f"未调用 gate 脚本：argv={argv_text!r}"
+        # 走到这里说明两次调用都完成了，控制流没有崩在 set -u 上。
+        assert proc.returncode in (0, 1), f"异常退出码 {proc.returncode}: {proc.stderr}"
 
     def test_positional_args_are_consumed(self, tmp_path: Path) -> None:
         """带参 = 测试的调用方式：`$@` 必须被当作待验收命令执行。"""
@@ -268,3 +295,26 @@ class TestHarnessContract:
             check=False,
         )
         assert proc.returncode == 0, proc.stdout + proc.stderr
+
+    def test_symlinked_script_resolves_repo_root(self, tmp_path: Path) -> None:
+        """被 `ln -s` 到别处时仍要能定位仓库根（走查 FC-02）。
+
+        裸 `dirname "${BASH_SOURCE[0]}"` 在符号链接下得到的是链接所在目录，
+        实测会拼出 `//scripts/gate_delivery_result.py` 而失败。
+        """
+        import subprocess
+
+        fake = tmp_path / "ok.py"
+        fake.write_text("import sys; sys.exit(0)\n", encoding="utf-8")
+        link = tmp_path / "linked_gate.sh"
+        link.symlink_to(self.SCRIPT_SH)
+        proc = subprocess.run(  # noqa: S603
+            ["bash", str(link), sys.executable, str(fake)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            cwd=tmp_path,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "::notice::" in proc.stdout, "符号链接下应正常走完判定"
