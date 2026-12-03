@@ -287,3 +287,87 @@ class TestAtomicWrite:
         assert (docs / "b.md").read_text(encoding="utf-8") == "旧B"
         assert not list(docs.glob("*.tmp-*")), "临时文件必须清理干净"
         assert not (tmp_path / "docs_index.json").exists(), "索引必须保持未写"
+
+
+class TestAcceptDriftEndToEnd:
+    """`--accept-drift` 的端到端行为（Delphi 走查 FC-01）：
+
+    此前只测了 `_final_code` 这个纯函数，没人验证**命令行旗标真的传到了那里**。
+    一个没人调用的逃生舱等于没有逃生舱。
+    """
+
+    def _drifting_run(self, fetcher: Any, tmp_path: Path, argv: list[str]) -> tuple[int, str]:
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        # 既有条目全部失配 ⇒ 触发结构级漂移（check_structure 判据②）
+        fetcher.DOCS_DIR = docs
+        fetcher.INDEX_FILE = tmp_path / "docs_index.json"
+        fetcher.build_name_map = lambda: {f"gone{i}": {} for i in range(10)}
+        fetcher._get = lambda url: (
+            "* 分类\n  * [新文档](d1.md)\n" if url.endswith("_sidebar.md") else "正文"
+        )
+        code = fetcher.main(argv)
+        return code, (docs / "d1.md").read_text(encoding="utf-8")
+
+    def test_drift_blocks_by_default(self, fetcher: Any, tmp_path: Path) -> None:
+        code, body = self._drifting_run(fetcher, tmp_path, [])
+        assert code == fetcher.EXIT_DRIFT, "默认遇漂移应返回 3"
+        assert body == "正文", "漂移不阻断写盘（数据仍要落地，只是退出码要求人看）"
+
+    def test_accept_drift_flag_reaches_exit_code(self, fetcher: Any, tmp_path: Path) -> None:
+        code, _body = self._drifting_run(fetcher, tmp_path, ["--accept-drift"])
+        assert code == fetcher.EXIT_OK, "显式放行后应回到 0"
+
+    def test_flag_is_parsed(self, fetcher: Any) -> None:
+        """命令行真的认得这个旗标（拼错会 argparse 退出 2，而不是静默忽略）。"""
+        assert fetcher._parse_args(["--accept-drift"]).accept_drift is True
+        assert fetcher._parse_args([]).accept_drift is False
+
+
+class TestOnlinePathFailure:
+    """在线刷新路径的网络失败处理（FC-01）：不得让异常冒到 CI 之外。"""
+
+    def test_sidebar_failure_returns_empty_directory_code(
+        self, fetcher: Any, tmp_path: Path
+    ) -> None:
+        """目录拉不到 ⇒ EXIT_EMPTY_DIRECTORY（2），且不写任何文件。"""
+        fetcher.DOCS_DIR = tmp_path / "docs"
+        fetcher.INDEX_FILE = tmp_path / "idx.json"
+
+        def boom(url: str) -> str:
+            raise RuntimeError("模拟上游不可达")
+
+        fetcher._get = boom
+        assert fetcher.main([]) == fetcher.EXIT_EMPTY_DIRECTORY
+        assert not (tmp_path / "idx.json").exists()
+
+    def test_empty_sidebar_is_not_silently_accepted(self, fetcher: Any, tmp_path: Path) -> None:
+        """侧边栏解析出 0 条 ⇒ 判 2（站点改版），绝不"清空索引后退出 0"。"""
+        fetcher.DOCS_DIR = tmp_path / "docs"
+        fetcher.INDEX_FILE = tmp_path / "idx.json"
+        fetcher._get = lambda _url: "# 没有任何文档条目\n"
+        assert fetcher.main([]) == fetcher.EXIT_EMPTY_DIRECTORY
+
+
+class TestInterruptedWriteDetection:
+    """跨文件替换非事务（TC-03 / FC-02）：中断必须可被发现，而不是静静留着混合树。"""
+
+    def test_leftover_tmp_is_reported(self, fetcher: Any, tmp_path: Path) -> None:
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "a.md.tmp-999").write_text("半截", encoding="utf-8")
+        fetcher.DOCS_DIR = docs
+        warnings = fetcher._warn_interrupted_write()
+        assert warnings, "残留临时文件必须告警"
+        assert any("中断" in w for w in warnings)
+
+    def test_clean_dir_is_quiet(self, fetcher: Any, tmp_path: Path) -> None:
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "a.md").write_text("正常", encoding="utf-8")
+        fetcher.DOCS_DIR = docs
+        assert fetcher._warn_interrupted_write() == []
+
+    def test_missing_dir_is_quiet(self, fetcher: Any, tmp_path: Path) -> None:
+        fetcher.DOCS_DIR = tmp_path / "不存在"
+        assert fetcher._warn_interrupted_write() == []

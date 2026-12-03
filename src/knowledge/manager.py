@@ -176,9 +176,15 @@ class StandardsManager:
             logger.info(f"加载规范类别: {category_id}, 规则数: {len(rules)}")
             return len(rules)
 
-        except (OSError, json.JSONDecodeError) as e:
-            # **只**把"这个文件读不到 / 不是合法 JSON"当可跳过：那是环境问题，
-            # 降级成"跳过该文件"并返回 0 是合理的（例如交付包里少一份可选库）。
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+            # **只**把"这个文件读不到 / 编码坏了 / 不是合法 JSON"当可跳过：
+            # 那是环境或数据文件本身的问题，降级成"跳过该文件"并返回 0 是合理的
+            # （例如交付包里少一份可选库、某份文件被存成了 GBK）。
+            #
+            # `UnicodeDecodeError` 必须显式列出：它是 `ValueError` 的子类、
+            # **不是** `OSError` 的子类（实测 MRO：UnicodeDecodeError → UnicodeError
+            # → ValueError）。漏了它，一份非 UTF-8 的规范文件会当场崩溃整个装载，
+            # 而不是像"读不到"那样被跳过（Delphi 走查反复指出的边界）。
             logger.error(f"加载规范文件失败 {file_path}: {e}")
             return 0
         # 其余异常（KeyError / TypeError / AttributeError / ValueError …）**一律穿透**：

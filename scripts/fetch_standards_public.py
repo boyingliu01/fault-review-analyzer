@@ -75,6 +75,14 @@ SITE = "https://docs.iwhalecloud.com"
 BOOK_ID = "bidjvsL"
 
 #: 超时与重试：内部站点偶发抖动不应让整批失败。
+#: 退出码（契约见模块 docstring）。代码里**一律引用常量**，不写裸数字：
+#: docstring 的表格与实现分处两地，裸数字迟早会与文档漂移（Delphi 走查 FC-03）。
+EXIT_OK = 0  #: 成功，无漂移
+EXIT_FETCH_FAILED = 1  #: 有文档拉取失败（整批未写盘）
+EXIT_EMPTY_DIRECTORY = 2  #: 目录解析出 0 条（站点结构变了）
+EXIT_DRIFT = 3  #: 刷新成功但检测到漂移（结构级/内容级），需人工过目
+
+#: 漂移对各模式的优先级高于常规退出码。
 _TIMEOUT = 60
 _RETRIES = 3
 
@@ -219,13 +227,38 @@ def _warn_mass_rewrite(changed: list[str], total: int) -> list[str]:
     ]
 
 
+def _warn_interrupted_write() -> list[str]:
+    """判据④：上次写入没有走完（残留 `*.tmp-*`）。
+
+    跨文件替换**不是事务性的**：`_write_all` 逐个 `Path.replace()`，进程若在两次
+    替换之间被 kill，落下的就是"部分新、部分旧"的混合树。文件系统层面无法零窗口
+    地做到这一点（目录级 replace 也要求目标为空，仍要两次移动）。
+    可以做到的是**让它是可发现的**：正常路径会把临时文件全部 replace 掉，
+    残留 `*.tmp-*` 只可能来自一次未完成的写入 ⇒ 当场告警，请人确认后重跑即可
+    （重跑是幂等的，会补全所有篇目）。
+    """
+    if not DOCS_DIR.is_dir():
+        return []
+    leftovers = sorted(p.name for p in DOCS_DIR.glob("*.tmp-*"))
+    if not leftovers:
+        return []
+    return [
+        f"检测到 {len(leftovers)} 个未完成的临时文件（{leftovers[:3]}）："
+        f"上次写入可能中途中断，目录处于『部分新、部分旧』状态 —— 请重跑本脚本以补全"
+    ]
+
+
 def check_structure(entries: list[Entry], legacy: dict[str, dict[str, object]]) -> list[str]:
     """结构级漂移检测：返回告警文案（空 = 结构正常）。
 
     只判与"来源可信度"直接相关的事，不判内容（内容变更本来就是常态）。
     任一命中都由调用方把退出码改成 3，不静默继续。
     """
-    return _warn_shrink(len(entries), len(legacy)) + _warn_lost(entries, legacy)
+    return (
+        _warn_shrink(len(entries), len(legacy))
+        + _warn_lost(entries, legacy)
+        + _warn_interrupted_write()
+    )
 
 
 def _normalize(text: str) -> str:
@@ -408,10 +441,10 @@ def _write_all(
 def _report_only(changed: list[str], strict: bool) -> int:
     """--check / --dry-run 的返回值：有变更时 --check 判非零（供 CI 巡检）。"""
     if not changed:
-        return 0
+        return EXIT_OK
     preview = ", ".join(changed[:20]) + (" …" if len(changed) > 20 else "")
     print(f"\n将变更: {preview}")
-    return 1 if strict else 0
+    return EXIT_FETCH_FAILED if strict else EXIT_OK
 
 
 def _apply(
@@ -435,12 +468,12 @@ def _apply(
             f"修好网络/上游后重跑。",
             file=sys.stderr,
         )
-        return 1
+        return EXIT_FETCH_FAILED
     if not pending:
         print("无变更，未写盘。")
-        return 0
+        return EXIT_OK
     _write_all(entries, pending, legacy)
-    return 0
+    return EXIT_OK
 
 
 def _report_structure(warnings: list[str]) -> None:
@@ -456,7 +489,7 @@ def _final_code(base: int, drift: list[str], accepted: bool = False) -> int:
     过目并确认这是合法上游修订，此时降为常规退出码（见模块 docstring 的退出码契约）。
     """
     if drift and not accepted:
-        return 3
+        return EXIT_DRIFT
     return base
 
 
@@ -466,7 +499,7 @@ def main(argv: list[str] | None = None) -> int:
         entries = _load_entries()
     except RuntimeError as e:
         print(f"❌ {e}", file=sys.stderr)
-        return 2
+        return EXIT_EMPTY_DIRECTORY
     legacy = build_name_map()
     # 结构级漂移先算再拉：它决定"这次拿到的东西还能不能当同一份来源用"（AR-02）。
     drift = check_structure(entries, legacy)
