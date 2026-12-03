@@ -101,3 +101,31 @@ class TestBuilderMissingRef:
         err = capsys.readouterr().err
         assert "缺少验收 ref" in err
         assert "gone-ref" in err
+
+
+class TestFallbackIsVisible:
+    """回落必须在**结论面**可见，不能只打在 stderr（Delphi 走查 AR-01/TC-01/FC-01 三席一致）。
+
+    回落让"忘推 ref"这种可修的操作失误看起来像通过：A1–A6 会在另一棵树上判绿。
+    stderr 不是门禁，所以 `verify_delivery` 的结论行必须显式带出
+    `VERIFIED_VIA_FALLBACK:` 前缀，供 CI grep / 判定。
+    """
+
+    def test_fallback_is_recorded(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(P, "ref_is_resolvable", lambda ref: ref in {"internal-open-source"})
+        P.reset_fallbacks()
+        assert P.resolve_delivery_ref("OVERRIDE_REF", "gone-ref") == "internal-open-source"
+        assert P.FALLBACKS_USED == [("OVERRIDE_REF", "gone-ref", "internal-open-source")]
+
+    def test_no_fallback_prefers_original(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(P, "ref_is_resolvable", lambda _ref: True)
+        P.reset_fallbacks()
+        assert P.resolve_delivery_ref("OVERRIDE_REF", "good-ref") == "good-ref"
+        assert P.FALLBACKS_USED == []
+
+    def test_reset_clears_history(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(P, "ref_is_resolvable", lambda ref: ref == "internal-open-source")
+        P.resolve_delivery_ref("X", "gone")
+        assert P.FALLBACKS_USED
+        P.reset_fallbacks()
+        assert P.FALLBACKS_USED == []

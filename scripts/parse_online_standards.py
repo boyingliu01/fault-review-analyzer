@@ -500,7 +500,34 @@ def _content_lines(lines: list[str], start: int) -> list[str]:
 #:   `说明：…` / `说明 …` / `重点说明：…` / `巡检说明: …` / `> 说明：…`（引用块内）
 #: 必须以「（重点|巡检）?说明」开头，且后面紧跟冒号或空白——否则会把正文里
 #: 偶然出现的"说明"两字（如"无说明段的普通规则"里的"无"+说明）误判成段首。
-_EXPLAIN_RE = re.compile(r"(?:重点|巡检)?说明(?=\s|[:：])")
+#: 允许前面有 markdown 强调标记（`**说明：**` 是全库实测存在的第 5 种写法）。
+#: 段首必须是词边界：`说明` 之前不能紧贴汉字。否则 `备注说明：` 会被切在"备注"
+#: 之后，把"备注"误当正文——实测该形态存在于 J000124 的 `**说明：**`。
+_EXPLAIN_RE = re.compile(r"(?<![\u4e00-\u9fff])(?:重点|巡检)?说明(?=\s|[:：])")
+
+#: 疑似说明段段首但未被 `_EXPLAIN_RE` 覆盖的形态（如未来的 `备注说明：`）。
+#: 命中即打印告警——**静默漏切**会让说明段悄悄留在正文里，
+#: 而下游靠"有没有 description"判断是否可执行判据（Delphi 走查 TC-03）。
+_UNMATCHED_EXPLAIN_RE = re.compile(r"(?:^|[\s。；;])[^\s：:，。]{2,4}说明\s*[:：]")
+
+#: 未匹配告警去重用的集合（同一篇文档里相同形态只报一次）。
+_WARNED_UNMATCHED: set[str] = set()
+
+
+def _warn_unmatched_explain(content: str) -> None:
+    """疑似说明段段首却没被覆盖 ⇒ 打一次告警，便于发现新的排版变体。"""
+    hit = _UNMATCHED_EXPLAIN_RE.search(content)
+    if not hit:
+        return
+    marker = hit.group(0).strip()
+    if marker in _WARNED_UNMATCHED:
+        return
+    _WARNED_UNMATCHED.add(marker)
+    print(
+        f"[WARN] 未识别的说明段段首「{marker}」——该条说明段未切出，"
+        f"若这是新的排版变体，请把它加进 _EXPLAIN_RE（#90）",
+        file=sys.stderr,
+    )
 
 
 def split_three_segments(content: str) -> tuple[str, str]:
@@ -513,8 +540,11 @@ def split_three_segments(content: str) -> tuple[str, str]:
     只切一次：说明段之后的内容整体归入说明（它通常包含案例、反例、巡检建议），
     再往下切会破坏语义。找不到标记时说明段为空串，正文原样返回。
     """
-    m = _EXPLAIN_RE.search(content)
+    # 先剥掉 markdown 强调标记再找段首：`**说明：**` 是实测存在的第 5 种写法。
+    plain = re.sub(r"\*\*|__", "", content)
+    m = _EXPLAIN_RE.search(plain)
     if not m:
+        _warn_unmatched_explain(content)
         return content.strip(), ""
     if m.start() == 0:
         # 整条就是说明段（全库 420 条：PHOENIX/ES 等分册把巡检建议写在段首）。
@@ -545,8 +575,17 @@ def _rule_dict(
         "subcategory": subcat,
         "title": title,
         "content": body[:800],
-        # 三段切分（#90）：说明段独立成字段，便于召回/精排直接取用；
-        # `content` 只留正文，两者合起来仍等于原文（无损）。
+        # 三段切分（#90）：说明段独立成字段。
+        #
+        # ⚠️ 字段契约（Delphi 走查 TC-02/FC-02 要求写明）：
+        #   · `content` 是**唯一**用于召回的正文（`StandardsMatcher._rule_to_document`
+        #     只拼 `title` + `content`），`description` **不参与**召回打分；
+        #   · 对"整条即说明"的规则（全库 382 条），两者取同一段文本——
+        #     这是**有意的兜底**，不是重复：`content` 为空会让按正文召回的一侧丢内容。
+        #   · 因此下游若要拼接两者，必须先判等（`if description != content`），
+        #     否则同一段文字会被计入两次。该约束由
+        #     `tests/knowledge/test_parse_online_three_segments.py` 的
+        #     `test_content_is_the_only_recall_field` 锁定。
         "description": explain[:800],
         "level": _LEVEL_NORMALIZE.get(level, "推荐"),
         # 契约：id 必须等于 code（见 test_ids_unique_and_match_code）。

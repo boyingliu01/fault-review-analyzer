@@ -85,3 +85,75 @@ class TestSplitThreeSegments:
         for text in samples:
             body, explain = parser.split_three_segments(text)
             assert (body + explain).replace(" ", "") == text.replace(" ", ""), text
+
+
+class TestFieldContract:
+    """`content` / `description` 的字段契约（Delphi 走查 TC-02 / FC-02）。
+
+    评审担心"整条即说明"时两字段相同会导致下游重复召回。事实是：
+    · 召回侧（`StandardsMatcher._rule_to_document`）**只拼 content**，不读 description；
+    · 但下游若把两者拼接，必须先去重。
+    这组测试把这条契约钉死，避免以后有人改了召回面却不知道会重复计数。
+    """
+
+    def test_content_is_the_only_recall_field(self) -> None:
+        """召回文档只由 id/subcategory/title/content 组成，不含 description。"""
+        import inspect
+
+        matcher_src = (REPO_ROOT / "src" / "analysis" / "standards_matcher.py").read_text(
+            encoding="utf-8"
+        )
+        assert "rule.content}" in matcher_src, "召回文档应拼 rule.content"
+        # 该方法的实现体里不得出现 rule.description
+        idx = matcher_src.index("def _rule_to_document")
+        body = matcher_src[idx : idx + 400]
+        assert ".description" not in body, "召回文档不得读 description（会造成同一段文字重复计分）"
+        del inspect
+
+    def test_whole_item_rules_have_equal_fields(self, parser: Any) -> None:
+        """整条即说明时 content == description —— 这是兜底，不是缺陷。"""
+        body, explain = parser.split_three_segments("说明 整条都是说明段的规则。")
+        assert body == explain, "整条即说明时两字段应相同（保证 content 不为空）"
+
+    def test_split_rules_have_distinct_fields(self, parser: Any) -> None:
+        """正常的"正文 + 说明"切分后两字段必须不同，否则下游去重会误删。"""
+        body, explain = parser.split_three_segments("规则正文。说明：解释文字。")
+        assert body != explain
+
+
+class TestUnmatchedVariantGuard:
+    """未覆盖的说明段段首必须**告警**，而不是静默漏切（Delphi 走查 TC-03）。
+
+    段首集合是封闭的（说明/重点说明/巡检说明 + markdown 强调）。上游若引入新变体
+    （如 `备注说明：`），静默漏切会让说明段留在正文里，而下游靠"有没有 description"
+    判断能否给出可执行判据——漏了没人知道。
+    """
+
+    def test_bold_variant_is_supported(self, parser: Any) -> None:
+        """`**说明：**` 是实测存在的第 5 种写法（J000124）。"""
+        body, explain = parser.split_three_segments("正则匹配速度 **说明：**使用时注意")
+        assert body == "正则匹配速度"
+        assert explain.startswith("**说明：**")
+
+    def test_unknown_variant_warns(self, parser: Any, capsys: pytest.CaptureFixture[str]) -> None:
+        """未知变体不切分，但要打告警。"""
+        parser._WARNED_UNMATCHED.clear()
+        body, explain = parser.split_three_segments("正文内容。备注说明：新的排版变体")
+        assert explain == "", "未知变体不应被强行切分"
+        assert body == "正文内容。备注说明：新的排版变体", "内容保持原样"
+        err = capsys.readouterr().err
+        assert "未识别的说明段段首" in err, f"必须告警，实测 stderr={err!r}"
+
+    def test_warning_is_deduplicated(self, parser: Any, capsys: pytest.CaptureFixture[str]) -> None:
+        """同一形态只报一次，避免 2000+ 条解析刷屏。"""
+        parser._WARNED_UNMATCHED.clear()
+        for _ in range(3):
+            parser.split_three_segments("正文。备注说明：同样的变体")
+        assert capsys.readouterr().err.count("未识别的说明段段首") == 1
+
+    def test_no_warning_for_normal_rules(
+        self, parser: Any, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        parser._WARNED_UNMATCHED.clear()
+        parser.split_three_segments("这是一条普通的、没有任何说明段的规则。")
+        assert "未识别的说明段段首" not in capsys.readouterr().err

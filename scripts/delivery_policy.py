@@ -549,11 +549,17 @@ def ref_is_resolvable(ref: str) -> bool:
     return proc.returncode == 0
 
 
-def resolve_delivery_ref(name: str, preferred: str) -> str:
-    """`preferred` 可解析就用它；否则回落到上次已发布的交付仓，并**说明**用了哪个。
+#: 本次进程中发生过回落的 (名称, 首选ref, 实际ref) —— 供验收侧判定"这棵树是不是原树"。
+FALLBACKS_USED: list[tuple[str, str, str]] = []
 
-    回落是 #93 路线 2 的实现。它只在"原 ref 确实不可恢复"时生效，
-    所以不会掩盖"忘了推 ref"这类可修问题：原 ref 一旦恢复，优先命中它。
+
+def resolve_delivery_ref(name: str, preferred: str) -> str:
+    """`preferred` 可解析就用它；否则回落到上次已发布的交付仓。
+
+    ⚠️ 回落**确实会**让"忘推 ref"这种可修的操作失误看起来像通过
+    （Delphi 走查 AR-01/TC-01/FC-01 三席一致指出）：A1–A6 会在另一棵树上判绿。
+    stderr 不是门禁，所以本函数除了打印，还把回落记录进 `FALLBACKS_USED`，
+    由 `verify_delivery.py` 在**结论行**上显式标出，供 CI/人判定。
     """
     import sys
 
@@ -566,8 +572,14 @@ def resolve_delivery_ref(name: str, preferred: str) -> str:
                 f"（上一次已发布的交付仓）。A1–A6 验收的是**这棵树**。",
                 file=sys.stderr,
             )
+            FALLBACKS_USED.append((name, preferred, alias))
             return alias
     return preferred
+
+
+def reset_fallbacks() -> None:
+    """清空回落记录（每个验收进程开始时调用一次，避免跨调用累积）。"""
+    FALLBACKS_USED.clear()
 
 
 CARRIED_FROM_REMOTE: frozenset[str] = frozenset(

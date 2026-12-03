@@ -317,8 +317,24 @@ def main() -> int:
         for f in failures:
             print(f"FAIL: {f}", file=sys.stderr)
         return 2
-    print("M1.2 验收：全部断言通过")
+    _print_success()
     return 0
+
+
+def _print_success() -> None:
+    """打印"全部断言通过"结论行，并**显式**带出这棵树是不是原树。
+
+    回落发生时断言照样全过，但它验的是上一次已发布的交付仓，不是首选 ref 指向的
+    那棵树。只打在 stderr 的话 grep 得到、门禁判不到（Delphi 走查 AR-01/TC-01 三席一致
+    指出这一条），所以结论行必须用固定前缀 `VERIFIED_VIA_FALLBACK:` 供 CI 判定。
+    """
+    if not P.FALLBACKS_USED:
+        print("M1.2 验收：全部断言通过")
+        return
+    # 验收要跑两次构建（A5 幂等），回落会被记录两次，去重后再打。
+    for name, preferred, actual in dict.fromkeys(P.FALLBACKS_USED):
+        print(f"VERIFIED_VIA_FALLBACK: {name}={preferred} -> {actual}")
+    print("M1.2 验收：全部断言通过（⚠️ 回落树，见上方 VERIFIED_VIA_FALLBACK 行）")
 
 
 if __name__ == "__main__":
