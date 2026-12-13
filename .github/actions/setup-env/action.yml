@@ -1,0 +1,41 @@
+name: 门禁环境准备
+
+description: >
+  五个门禁 job（lint / type / test / smoke / security）共用的 Python 环境：
+  释放 runner 磁盘 + 安装项目与 dev 依赖。抽成一个 composite action 的唯一目的
+  是"同一份安装口径只写一次"——分散到 5 个 job 里迟早会出现"某个 job 少装一个包"
+  这种最难查的 CI 漂移。工具版本一律由 pyproject 决定，此处不重抄版本号。
+
+inputs:
+  python-version:
+    description: "解释器版本；除 test job 的兼容矩阵外统一 3.12"
+    required: false
+    default: "3.12"
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+        cache: pip
+        cache-dependency-path: pyproject.toml
+
+    - name: Free disk space
+      # 依赖含 torch/cuda 全家桶（约 10GB+），runner 预装组件不清理会
+      # 在 Install dependencies 阶段 OOM（[Errno 28] No space left on device）
+      shell: bash
+      run: |
+        sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/powershell /usr/share/swift
+        sudo apt-get clean
+        df -h /
+
+    - name: Install dependencies
+      # 2026-11-04 实测：Secret Scanning job 红在 triton-3.9.0.whl（286MB）下载到 115MB 被
+      # 掐断（"not enough bytes were received"×6）。torch 全家桶时代码超时的默认 resume 重试
+      # 不够用；上限调高是瞬断容错，不是放宽任何判定。
+      shell: bash
+      env:
+        PIP_RESUME_RETRIES: "10"
+      run: pip install -e ".[dev]"

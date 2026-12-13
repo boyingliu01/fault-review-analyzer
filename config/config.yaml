@@ -1,0 +1,91 @@
+api:
+  base_url: "https://platform.example.com"
+  api_key: ""  # Set via DEVCLOUD_ACCESS_TOKEN env var
+  timeout: 30
+  retry: 3
+  api_path_prefix: "/portal/ai-gateway/devspace/rpc/v3/work-item"
+
+llm:
+  # 无 provider 项（#28）：LLMConfig.provider 已删——create_llm_provider() 从不读它，
+  # 端点完全由下面的 base_url 决定。配 provider 只会让人以为换供应商只要改这一行。
+  # 信息安全性定案（2026-10-13）：全链路只走 OpenAI 兼容的自建网关（provider=custom），不接任何外部
+  # provider（火山方舟等已从默认配置移除）。base_url 写死内网，防止 .env 缺配时
+  # 静默回落公网。
+  model: "local-qwen3.8-27b"
+  # 模型选型（2026-10-27 实测裁定，3 模型 × 6 单号端到端对比，全局正式安装的包）：
+  #   local-qwen3.8-27b        6/6 全正常、零静默缺口、保留根因均值最高（1.5 条/单）← 默认
+  #   local-deepseek-v4-flash  6 单里 1 次标签全空（靠降级兜底）、1 次结论被复审全撤
+  #   local-qwen3.8-flash      6 单里 3 次结论被复审全撤（产出多但通过率低）
+  # 注意：隔离层测不出差异（三模型 JSON 解析率均 100%、空响应率均 0%），差异只在
+  # 真实业务 prompt 的长链路下才暴露 ⇒ 换模型前按同样口径端到端复测，别只看单次调用。
+  # 代价：27b 约 12s/次，deepseek 约 3s/次。复盘是低频任务，稳定性优先。
+  # 三者均为内网 vLLM，切换不涉及数据出境。
+  api_key: ""  # Set via LLM_API_KEY env var
+  base_url: "https://llm-gateway.example.com"
+  # 根因分析等结论生成场景需要稳定的输出，高温会放大幻觉（0.7 曾导致
+  # 900001 把修复动作脑补成设计缺陷），默认 0.1，可经 LLM_TEMPERATURE 覆盖
+  temperature: 0.1
+  max_tokens: 4096
+
+embedding:
+  provider: "custom"
+  model: "local-bge-m3"
+  api_key: ""  # Set via EMBEDDING_API_KEY env var
+  base_url: "https://llm-gateway.example.com/v1"
+
+clustering:
+  algorithm: "hdbscan"
+  min_cluster_size: 2
+  min_samples: 1
+  metric: "cosine"
+
+cache:
+  enabled: true
+  ttl: 86400
+  storage: "sqlite"
+
+rules:
+  builtin_enabled: true
+  custom_paths:
+    - "./data/rules/custom/"
+
+# Delphi 式违规复审（多专家匿名多轮共识，类似代码走查）：
+# 对正则初筛的全部违规候选做语义复核，共识误报撤销、共识成立附依据、
+# 专家分歧保留并标记待人工裁决。评审温度默认 0.1（低温保证稳定输出）。
+# 信息安全性定案（2026-10-13）：评审专家统一走自建网关上的三个模型
+# （local-deepseek-v4-flash / local-qwen3.8-flash / local-qwen3.8-27b），
+# 均为内网 vLLM，不接任何外部 provider。model 显式写出，不继承主 llm 段。
+review:
+  enabled: true
+  max_rounds: 2
+  context_lines: 12
+  reviewers:
+    - persona: "strict_rule_checker"      # 逐字对照条款构成要件
+      model: "local-deepseek-v4-flash"
+    - persona: "runtime_behavior_analyst" # 分析真实运行行为（线程/数据流）
+      model: "local-qwen3.8-flash"
+  conclusion_review:
+    # 结论域复审（复盘结论 confirmed/refuted 复核）——独立灰度开关，
+    # 默认关闭；批量重审走 scripts/rerun_conclusions.py 编程传参启用。
+    # 三专家统一走自建网关上的三个模型。
+    enabled: false
+    reviewers:
+      - persona: "fact_evidence_auditor"
+        model: "local-deepseek-v4-flash"
+      - persona: "fix_vs_intro_discriminator"
+        model: "local-qwen3.8-flash"
+      - persona: "severity_scope_adjudicator"
+        model: "local-qwen3.8-27b"
+
+output:
+  format: "markdown"
+  directory: "./output/"
+
+logging:
+  # #12：这三项由 src/utils/logger.py::setup_logging 消费，CLI 与 API 两个进程入口各自
+  # 启动时装配一次。format 是"选内置形态"而非裸 loguru 格式串：console=DEV 彩色单行
+  # （含 correlation_id 列），json=PROD 每行一条 JSON（loguru serialize，含完整 traceback）。
+  # 可用 LOG_LEVEL / LOG_FORMAT / LOG_FILE 环境变量覆盖（见 .env.example）。
+  level: "INFO"
+  format: "console"
+  file: null

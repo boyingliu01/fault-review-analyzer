@@ -1,0 +1,329 @@
+name: CI
+
+# 五个门禁 job 按「能独立失败」拆分（方案 §3-M2）：lint / type / test / smoke / security。
+# 合并成单 job 时，PR 页面只能看到「CI 红了」，看不到是哪一面红的；且前面步骤超时
+# 会让后面的密钥扫描压根不跑（security 被 test 挡住 = 密钥门禁形同虚设）。
+#
+# 两条贯穿全文件的约定：
+#   1. 覆盖率阈值**不在这里写**。唯一事实源是 pyproject `[tool.coverage.report] fail_under`
+#      （pytest-cov 自动读取），这里再抄一个数字就会重演「CI=80 / pyproject=82」的打架。
+#   2. 工具版本一律由 pyproject 决定（见 .github/actions/setup-env），CI 不重抄版本号。
+
+on:
+  push:
+    branches: [ main, master, develop ]
+  pull_request:
+    branches: [ main, master ]
+
+# 最小权限：这些 job 只读仓库（checkout + 跑测试），不需要写任何资源。
+# 不声明时 GitHub 给的是仓库默认权限（老仓库常是 write-all），checkov 的
+# CKV2_GHA_1 正是拦这个：一个只读的 CI 不该带着写权限的令牌跑第三方动作。
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: ./.github/actions/setup-env
+
+    - name: Run linting
+      # 范围含 scripts/：此前只覆盖 src/ tests/，运维脚本（含原子写契约那批）
+      # 一直在门禁外。豁免面见 pyproject [tool.ruff] exclude 的逐文件注记。
+      run: |
+        ruff check src/ tests/ scripts/
+        ruff format --check src/ tests/ scripts/
+
+    - name: xp-gate 门禁口径的**仓库侧**判据（#45 防回退）
+      # 为什么单列这一步：`scripts/sync_xp_gate.py` 的钩子体判据此前**只存在于手动复验**
+      # （AGENTS.md 写"跨机复验判据 = --check"），CI 从不跑它 —— 2026-10-02 Delphi 走查
+      # 的 architecture 专家把这个不一致点为 Major：文档说"CI 是唯一事实源"，
+      # 而防回退判据却只在人记得跑的时候才跑。
+      #
+      # ⚠️ 这里**故意不跑 `sync_xp_gate.py --check`**：它比对的是 `$HOME/.config/xp-gate/`
+      # 下的全局层，runner 上没有该目录时它会报"✅ 一致（0 份副本）"并退 0 ——
+      # **检查了零个对象**。把一个空跑的判据放进 CI 只会新增一条假绿，
+      # 与本仓正在清理的"摆设检查"同类。
+      # CI 能判的是**仓库侧逻辑**（判据本身是否还能识别病灶），故跑那批测试：
+      # 它们用临时 fixture 构造三种钩子体（修复在位 / 修复被抹 / 无该分支），
+      # 真值判据不依赖任何本机状态。真·跨机复验仍以 `python scripts/sync_xp_gate.py --check`
+      # 在**目标机**上跑为准（见 AGENTS.md）。
+      run: pytest tests/scripts/test_sync_xp_gate.py -q -p no:cacheprovider
+
+    - name: mypy 作用域口径与 CI 一致（#45 同批）
+      # 同类"只活在本机"的口径：钩子适配器跑的 mypy 作用域必须等于本 job（mypy src/ + mypy scripts/），
+      # 否则"改了 githooks/ 不等于改了本机实际跑的代码"会反向复现——CI 绿而钩子红。
+      # 判据从两个文件里抽出来比对，不重抄命令字符串（见该测试模块 docstring）。
+      run: pytest tests/test_gate_mypy_scope.py -q -p no:cacheprovider
+
+    - name: Delphi 席位模型守卫（禁止海外贵模型）
+      # 2026-10-03 事故：某项目的 .delphi-config.json 把 architecture 席位设成
+      # b-claude-4.8-opus、feasibility 设成 gpt-5.5，26 轮 × 3 席位 = 78 次调用
+      # 打穿 100 元/天配额，全平台无模型可用。
+      #
+      # 为什么 CI 要跑这条：DSH 侧的白名单只约束 DSH 自己的 agent 调用；Delphi 走
+      # `delphi-external-review.cjs` 直连网关，把配置里的 model 原样发出、零校验，
+      # 而网关暴露 203 个模型（含 49 个海外贵模型）⇒ 配置文件写什么就能打到什么。
+      # 这条检查是本仓侧唯一能拦它的地方。
+      #
+      # 判据与形状兼容性见脚本 docstring；本步骤自带 21 条行为锁测试。
+      #
+      # ⚠️ CI 上这条命令本身会走「配置不存在 → 跳过 → exit 0」：`.delphi-config.json`
+      # 是**本机文件**（.gitignore 覆盖），runner 上没有。这是**有意**的，不是假绿
+      # —— 它是给**本机**开发者/agent 用的当场拦截；CI 的真实防护面是上面的
+      # 21 条行为锁测试（用临时 fixture 构造 profile/flat 两种形状 + 事故配置，
+      # 真值判据不依赖任何本机状态）。与 `sync_xp_gate.py --check` 那条
+      # 「不能把在 runner 上必然空跑的判据当绿」的教训一致，这里把两者的
+      # 分工写在旁边，而不是让读者以为命令本身在 CI 上判了什么。
+      run: |
+        pytest tests/scripts/test_check_delphi_local_models.py -q -p no:cacheprovider
+        python scripts/check_delphi_local_models.py
+
+  type:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: ./.github/actions/setup-env
+
+    - name: Run type checking
+      # scripts/ 是硬门禁，不做「先告警后转硬」——warn-only 门禁与本仓正在清理的
+      # 「摆设检查」是同一类东西（今天 detect-secrets 那步就是这么静默失效的）。
+      # 一次性调研脚本的豁免面锁在 pyproject [[tool.mypy.overrides]]，
+      # 边界由 tests/test_scripts_type_scope.py 守住（只减不增）。
+      run: |
+        mypy src/
+        mypy scripts/
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.11', '3.12']
+
+    steps:
+    - uses: actions/checkout@v4
+    - uses: ./.github/actions/setup-env
+      with:
+        python-version: ${{ matrix.python-version }}
+
+    - name: Install gitleaks (Gate 8 behavior locks need it)
+      # tests/test_gate8_secret_gate.py 在 gitleaks 缺失时**整域 skip**，而 skip 在 CI 上算绿。
+      # 没有这一步，"暂存密钥必须阻断提交"那条主防线的双向锁只活在作者本机，CI 永远假绿。
+      uses: ./.github/actions/install-gitleaks
+
+    - name: Assert gitleaks is reachable
+      # 把"静默 skip"变成"硬失败"：上面那步没接通 PATH 时，pytest 依旧全绿，门禁形同摆设。
+      run: |
+        set -euo pipefail
+        command -v gitleaks
+        gitleaks version
+
+    - name: Run tests
+      # -m "not e2e"：e2e 需要真实 DEVCLOUD_ACCESS_TOKEN（tests/e2e 全域 92 条，实测
+      # 全部带 e2e 标记）。不排除时它们在 CI 上只是 skip，但会参与收集与网络预检，
+      # 显式排除让「CI 跑的是哪一批」写在命令里而不是写在 skip 里。
+      #
+      # 覆盖率门禁就在这一步**本地**完成：pytest-cov 读 pyproject 的
+      # `[tool.coverage.report] fail_under`（现 82%），不达标即 exit 1。
+      # 这里**故意不再有** "Upload coverage" 步骤（#47，2026-10-03 删除）：
+      # codecov-action 无 token 时对 private 仓库恒失败（`Token required - not
+      # valid tokenless upload`），而 `fail_ci_if_error: false` 把它吞成绿色 ——
+      # 于是那一步从合并进来那天起**一次都没成功过**，却每次留 3 行 error 日志，
+      # 且"结构性失败"与"上传服务抖动"在观感上无从区分。
+      # ⇒ 删掉不会让覆盖率失去牙齿（判定全在下面这条命令里完成）；
+      #   将来真要覆盖率趋势，连同 `CODECOV_TOKEN`（仓库 secrets，严禁入库）
+      #   与 `fail_ci_if_error: true` 一起加回，不要留"无 token + 失败不阻塞"的中间态。
+      run: pytest tests/ -m "not e2e" --cov=src --cov-report=xml --cov-report=term
+
+  smoke:
+    # 离线冒烟：不联网、不需要任何 API key。`actions/checkout` 本身就是 fresh clone，
+    # sample_data/ 随仓库分发（合成 fixture，假 urId 900001+），无需另拷数据。
+    # 断言的是**内容**而不只是退出码——`--dry-run` 返回 0 但识别出 0 对重复单，
+    # 同样是一条链路都没跑通，只查退出码的门禁会在这种情况下全绿。
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: ./.github/actions/setup-env
+
+    - name: Offline smoke test (fixture 生成 → 消费闭环)
+      run: |
+        set -euo pipefail
+        python scripts/gen_sample_fixtures.py --out /tmp/smoke_sample
+        python scripts/align_duplicate_conclusions.py \
+          --out-dir /tmp/smoke_sample/output \
+          --cache-db /tmp/smoke_sample/cache.db \
+          --dry-run | tee /tmp/smoke_generated.log
+        grep -F "复用 1 对（dry-run）: [(900001, 900002)]" /tmp/smoke_generated.log
+
+    - name: Offline smoke test (入库样本 sample_data/ 被真正消费)
+      run: |
+        set -euo pipefail
+        python scripts/align_duplicate_conclusions.py \
+          --out-dir sample_data/output \
+          --cache-db sample_data/cache.db \
+          --dry-run | tee /tmp/smoke_committed.log
+        grep -F "复用 1 对（dry-run）: [(900001, 900002)]" /tmp/smoke_committed.log
+
+  security:
+    name: Secret Scanning
+    runs-on: ubuntu-latest
+    # 密钥泄漏防线：与本地 xp-gate Gate 8 同源的两个扫描器，工作树 + 全历史双扫。
+    # 验收标准（方案 §3-M2）：往仓库里塞一个假 `LLM_API_KEY=` 形态串，本 job 必须变红。
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0   # gitleaks 全历史扫描需要完整提交树
+
+    - uses: ./.github/actions/setup-env   # detect-secrets 版本由 pyproject 锁定
+
+    - name: detect-secrets (基线外新密钥即失败)
+      # 此前这里跑 `detect-secrets scan --baseline .secrets.baseline`——该命令只是把
+      # 更新后的基线打到 stdout，**永远退出 0**，所以基线落后 4 处（文档日志样例 +
+      # CLI 里的环境变量名字面量）而 CI 一直全绿。改为 --check：出现基线外 finding
+      # 退出 1，工具版本与基线不一致退出 2（详见 scripts/gen_secrets_baseline.py）。
+      run: python scripts/gen_secrets_baseline.py --check
+
+    - name: Gitleaks (full-history secret scan)
+      # 固定版本二进制由 composite action 装进 PATH（与 test job 同一份安装口径，
+      # 版本号只写一处）。仓库自带 .gitleaks.toml 规则；无需 action license。
+      uses: ./.github/actions/install-gitleaks
+
+    - name: Scan full history
+      # 8.30.1 下 `detect` 需要 git 仓库，工作目录即 checkout 出来的仓库根。
+      run: gitleaks detect --config .gitleaks.toml --redact --exit-code 1
+
+  standards:
+    name: Standards Integrity
+    runs-on: ubuntu-latest
+    # 规范库完整性（离线，不访问外网）：
+    # 规范库是召回判据的来源，一旦与登记输入脱节就会"用过期判据做召回"（#63/#90）。
+    # 这里只做**仓库内可判定**的三件事，不拉取上游（网络抖动不该让 CI 变红）：
+    #   ① 出处清单与现实一致（tests/knowledge/test_standards_provenance.py）；
+    #   ② 条数下界（MIN_RULES）——防静默缩水；
+    #   ③ 解析器可复现：重跑一遍必须与入库产物**零差异**。
+    # 第③条正是 `fetch_standards_public.py` 退出码 3 的消费面：结构漂移时手动刷新
+    # 产出的树与入库产物不一致，本 job 会红，人必须过目后才能提交
+    # （Delphi 走查 TC-05：退出码原设计出来却没有消费者，等于没有信号）。
+    steps:
+    - uses: actions/checkout@v4
+    - uses: ./.github/actions/setup-env
+
+    - name: 规范库是否随本仓分发
+      id: lib
+      # 公开仓不含公司规范库（`data/standards/production/` 被 .gitignore 排除），
+      # 此时"清单与现实一致"这类断言问的对象不存在。**明确 skip，不静默 pass**。
+      run: |
+        if [ -d data/standards/production ] && ls data/standards/production/*_standards.json >/dev/null 2>&1; then
+          echo "available=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "available=false" >> "$GITHUB_OUTPUT"
+          echo "::notice::本仓不含公司规范库（公开仓形态），规范库完整性检查跳过"
+        fi
+
+    - name: 出处清单与现实一致
+      if: steps.lib.outputs.available == 'true'
+      run: python scripts/gen_standards_provenance.py --check
+
+    - name: 解析器可复现（重跑产物必须零差异）
+      if: steps.lib.outputs.available == 'true'
+      run: |
+        python scripts/parse_online_standards.py
+        python scripts/gen_standards_provenance.py --write
+        if ! git diff --quiet -- data/standards/production; then
+          echo "::error::规范库产物与解析器重跑结果不一致——入库数据被手改，或解析器漂移。"
+          git diff --stat -- data/standards/production
+          exit 1
+        fi
+
+    - name: 条数下界（防静默缩水）
+      if: steps.lib.outputs.available == 'true'
+      run: python -m pytest tests/knowledge/test_standards_provenance.py tests/knowledge/test_standards_data_contract.py -q
+
+  delivery:
+    name: Delivery Acceptance (A1-A6)
+    runs-on: ubuntu-latest
+    # 交付验收（M1.2 的 A1–A6）。**回落不是沉默通过**（Delphi 走查 AR-01/FC-01 三席一致）：
+    # #93 路线 2 让缺 ref 时回落到上一次已发布的交付仓，断言照样能过——
+    # 但那验的是**另一棵树**。`verify_delivery.py` 的结论行会输出
+    # `VERIFIED_VIA_FALLBACK: <name>=<preferred> -> <actual>`，本 job 消费它：
+    #   · 出现该前缀 ⇒ **判红**，除非本 PR 显式声明接受（`ALLOW_DELIVERY_FALLBACK=1`，
+    #     通过仓库变量/环境变量给出，是"我知道并接受"的动作，不是默认值）；
+    #   · 三个 ref 都不可解析 ⇒ verify_delivery 自己 exit 3，本 job 红。
+    # 换言之：标记是给 CI 读的，不是给人 grep 的。
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0   # 需要 internal-open-source 等远端 ref 才能解析回落源
+    - uses: ./.github/actions/setup-env
+
+    - name: 远端 ref 可见（回落源需要）
+      id: oracle
+      run: |
+        git fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*' || true
+        git branch -f internal-open-source origin/internal-open-source || true
+        if git rev-parse --verify --quiet 'internal-open-source^{tree}' >/dev/null; then
+          echo "available=true" >> "$GITHUB_OUTPUT"
+          echo "回落源可解析"
+        else
+          echo "available=false" >> "$GITHUB_OUTPUT"
+          # 公开仓没有这个 ref（内部交付仓不随公开面分发），本 job 的验收对象不存在。
+          # **明确 skip，不静默 pass**：跳过等于"这项没验证过"，不是"验证通过了"。
+          echo "::notice::内部交付 ref 不存在（公开仓形态），A1–A6 验收跳过"
+        fi
+
+    - name: 工具链版本对齐（detect-secrets 必须是 pyproject 锁定的版本）
+      # 验收里 A6 会用 detect-secrets 重建交付基线；版本不对时它会 exit 2 并给出
+      # "本机 1.5.55 ≠ 仓库锁定 1.5.0"。放在这里先判一次，失败原因比埋在两个
+      # 构建之后清楚得多（本机实测踩过：PATH 上另有 ~/.local/bin/detect-secrets）。
+      run: |
+        want=$(python -c "import re,pathlib;print(re.search(r'detect-secrets==([0-9.]+)', pathlib.Path('pyproject.toml').read_text()).group(1))")
+        got=$(python -c "import importlib.metadata as m;print(m.version('detect-secrets'))")
+        echo "pyproject 锁定 ${want} / 当前解释器 ${got}"
+        if [ "$want" != "$got" ]; then
+          echo "::error::detect-secrets 版本不一致（${got} ≠ ${want}），A6 会失败"
+          exit 1
+        fi
+
+    - name: A1-A6 验收
+      # 内部交付仓不在公开面 ⇒ 公开仓里没有可验收的 oracle 树，明确跳过（见上一步的 notice）。
+      if: steps.oracle.outputs.available == 'true'
+      # ⚠️ 仓库变量**不会自动进入 env**：必须显式映射，否则脚本读不到，
+      # 判定会按默认值（不接受回落）判红。首跑 CI 即暴露此问题（run 47071275241）。
+      env:
+        ALLOW_DELIVERY_FALLBACK: ${{ vars.ALLOW_DELIVERY_FALLBACK }}
+      # 判定逻辑**不在 workflow 里**：它曾在此连续出过三个"失败被判绿"的错
+      # （`|| true` 覆盖 PIPESTATUS、`if !` 取反吃掉退出码、grep 未锚定行首），
+      # 而 workflow 无法被本地单测覆盖。现由 scripts/run_delivery_gate.sh 统一承载，
+      # 单测执行的是**同一份**脚本（不是复刻），CI 与测试不会漂移。
+      run: bash scripts/run_delivery_gate.sh
+
+  build:
+    # 交付面：七个门禁全绿才打包，避免把红了门禁的树推成 release 产物
+    needs: [lint, type, test, smoke, security, standards, delivery]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: Install build dependencies
+      run: pip install build twine
+
+    - name: Build package
+      run: python -m build
+
+    - name: Check package
+      run: twine check dist/*
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: dist
+        path: dist/

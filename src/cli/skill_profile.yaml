@@ -1,0 +1,40 @@
+# 单故障复盘 skill 的配置档（issue #26），随包分发，`fault-review` 默认加载。
+#
+# 这里只回答两件事：**复盘链路该开哪些能力**，以及 **example_platform 预设的公司网关缺省值**。
+# **key 永不落档**——LLM/DEVCLOUD 的凭据只走环境变量（当前目录 `.env`），写进这里
+# 会被提交、被打进 wheel 分发给别人。`llm.base_url` 是内网地址、**不是凭据**，
+# 作为 example_platform 预设的缺省值随包分发是安全的（#26 REQ-5 评审定稿）；团队自建网关
+# 或地址迁移时，用环境变量 `LLM_BASE_URL` 覆盖（env > 本档 > pydantic 默认 的既有
+# 解析顺序，零新机制）。
+#
+# 生效范围：显式传 `-c` 时，仓库根的 `config/config.yaml` **不再参与**（ConfigManager
+# 只读一个 yaml，再用 env 覆盖），所以本文件没写的段落取 pydantic 默认值 + env。
+
+# example_platform 预设：公司 LLM 网关缺省端点（OpenAI 兼容）。LLM_BASE_URL 未设时生效，
+# 显式设置 env 时被覆盖。模型名用 local_ 前缀的公司本地模型（凭据小节见使用说明）。
+llm:
+  base_url: "https://llm-gateway.example.com"
+
+review:
+  # 违规域 Delphi 复审：规则引擎 + 违规检测器的初筛召回高、精确率有限，
+  # 语义级判定交给多专家匿名多轮共识（共识误报撤销、分歧保留并标记待人工）。
+  enabled: true
+
+  # 结论域 Delphi 复审：对复盘根因结论做 confirmed / refuted 复核。
+  #
+  # #26 决策表要求"分析链路全保留"，所以 skill 默认两处都开；主程序侧仍按灰度关闭
+  # （models.py 的 default=False 不动）——差别只在这份分发用的配置档。
+  conclusion_review:
+    enabled: true
+    # `model: ""` = 继承 llm.model，这是 ReviewerConfig 的既定语义。
+    #
+    # #80 起**代码默认值也是空**（不再写死公司网关的 local-* 模型名），这里显式留空
+    # 是把"分发档不背任何具体模型名"写成可读的契约：别的团队换网关不用改本文件，
+    # 专家跟着 LLM_MODEL 走。想恢复多模型交叉评审（更强的独立性），在你自己的
+    # -c 档里显式填可访问的模型名——写死别人的模型名会让专家调用全 404，复审
+    # 静默兜底成 diverged（"复核过、有分歧"与"一次都没复核"在产物里长得一样）。
+    reviewers:
+      - persona: fact_evidence_auditor
+        model: ""
+      - persona: fix_vs_intro_discriminator
+        model: ""

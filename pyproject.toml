@@ -1,0 +1,536 @@
+[project]
+name = "fault-review-analyzer"
+version = "0.17.0"
+description = "AI驱动的故障复盘分析工具"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [
+    {name = "Fault Review Analyzer Team"}
+]
+keywords = ["fault", "analysis", "ai", "llm", "clustering"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+
+# 核心依赖 = 单故障复盘链路（issue #26 的 skill 分发面）真正需要装的东西。
+# 判据是**运行期 import 实测**，不是"代码里写了什么"：`fault-review` 从命令行
+# 进到 run_single 全程不 import 向量化/聚类/降维，所以它们不进核心集
+# （torch 经 sentence-transformers 传递，实测单个故障复盘要白装 ~2GB）。
+# 聚类族（embedding 本地通道 + HDBSCAN + 降维 + 其 sklearn 后端）整体下沉到
+# extra `batch`（issue #26 评审定名：与"批量分析"语义对齐，替代旧名 `clustering`）：
+# 批量分析、聚类、Streamlit 视图装它，单故障复盘不装。
+# ⚠️ 这些包在 src/ 内一律是函数内懒加载，从不在模块顶层 import——加回核心集
+# 不会让任何功能"突然变好"，只会让每次 `pip install` 都背上 torch。
+# 由 tests/test_dependency_hygiene.py 双向锁住（核心集禁入 + 懒加载不许变顶层）。
+dependencies = [
+    "typer>=0.9.0",
+    "pydantic>=2.0.0",
+    "pydantic-settings>=2.0.0",
+    "pyyaml>=6.0.0",
+    # 上界是**防御性**的，不是任何现存故障的解药：httpx 与 starlette 都尚未发布 1.x 之外的
+    # 兼容承诺，下界单写等于把破坏性升级交给运气。实测（2026-09-30）`pip index versions
+    # starlette`：最新 1.7.0、最后一个 0.x = 0.52.1，1.0.0 起为 breaking 线。
+    # ⚠️ 不要给这两行编造"因为 X 所以失败"的归因：曾有一版说法称 starlette 1.x 改了
+    # `TestClient.__init__` 的 base_url 默认值致测试全红，实测**不成立**——实装 starlette
+    # 1.3.1 上该默认值仍是 'http://testserver'，`TestClient(app)` 正常可用；那次 37 条红的
+    # 真因在 `src/api/server.py` 的 `httpx.AsyncClient()`（默认 trust_env=True 撞上畸形
+    # `NO_PROXY` 键），与本文件无关。
+    "httpx>=0.25.0,<1.0",
+    "openai>=1.0.0,<2.25",
+    # 重复单识别的 issue-no 映射表与 Excel 单号列表都走 pandas（src/analyzer/duplicate、
+    # src/utils/excel_reader 顶层 import），单故障链路确实会加载它，留在核心集。
+    "pandas>=2.0.0",
+    "numpy>=1.24.0",
+    "jinja2>=3.1.0",
+    "loguru>=0.7.0",
+    "rich>=13.0.0",
+    "python-dotenv>=1.0.0",
+    "aiosqlite>=0.19.0",
+    "fastapi>=0.109.0",
+    # starlette 显式列为**直接依赖**，而不是只靠 fastapi 的传递依赖：fastapi 0.139.2 只声明
+    # `starlette>=0.46.0`（无上界，实测 importlib.metadata.requires），因此对 fastapi 加约束
+    # 表达不了对 starlette 的约束。下界 0.46.0 取自 fastapi 自己的声明，与 `<1.0` 构成
+    # 非空区间 [0.46.0, 1.0)，pip 解析时被挡在 1.0 之前（实测 `pip index versions starlette`：
+    # 最新 1.7.0、最后一个 0.x = 0.52.1）。
+    # 同样**不要**给它编造因果归因——见上方 httpx 条目的说明：本轮 37 条红与本声明无关。
+    "starlette>=0.46.0,<1.0",
+    "uvicorn>=0.27.0",
+    "python-multipart>=0.0.6",
+    "openpyxl>=3.1.0",
+]
+
+[project.optional-dependencies]
+# 聚类与本地向量通道：从核心集下沉而来，版本区间原样保留，一处声明。
+# 旧名 `clustering` → `batch`（#26 评审定名）：语义是"批量分析才需要"，不做兼容别名
+# （两套语义重叠的 extra 长期并存比一次明确迁移更糟），CHANGELOG 已声明破坏性变更。
+#: 聚类三件：纯 CPU（约 250 MB），`analyze batch` / 聚类散点图必需。
+#: **不含** sentence-transformers —— 它会把整套 CUDA 运行库拖进来（实测 +4.1 GB，
+#: 其中 nvidia 3.0 GB + torch 1.1 GB），而它只在 `EMBEDDING_PROVIDER=local` 时才会
+#: 被懒加载（见 `src/embedding/generator.py::_LOCAL_PROVIDERS`）。默认走 HTTP
+#: embedding 的部署与开发环境完全用不到它。
+#: 判据：`tests/test_dependency_hygiene.py`（batch 的构成与审查面都锁在这里）。
+clustering = [
+    "hdbscan>=0.8.0",
+    # src/clustering/analyzer.py 直接 import sklearn（另一处调用点 `src/analysis/clustering.py`
+    # 已随 #60 作为零读者删除），此前仅靠 hdbscan/sentence-transformers 的传递依赖侥幸可用，
+    # 必须显式声明。
+    "scikit-learn>=1.3.0",
+    "umap-learn>=0.5.0",
+]
+#: 本地向量通道：`sentence-transformers` 及其全部传递依赖（含 torch / CUDA）。
+#: 仅在 `EMBEDDING_PROVIDER=local|sentence-transformers` 时需要。
+local-embedding = [
+    "sentence-transformers>=2.2.0",
+]
+#: 兼容名：`[batch]` 保持"聚类 + 本地向量"的旧含义，既有安装脚本与 CI 不受影响。
+#:
+#: 想省 4.1 GB 请改用 `[clustering]`（默认 HTTP embedding 的绝大多数场景够用）：
+#:     pip install -e ".[dev-slim]"      # 开发：聚类 + UI，无 torch
+#:     pip install .[clustering]          # 部署：只装聚类
+#: 本 extra 保留是为了不破坏已发布的安装指引——新增能力走新名，旧名只做加法。
+batch = [
+    "fault-review-analyzer[clustering]",
+    "fault-review-analyzer[local-embedding]",
+]
+# Streamlit 视图：单故障复盘 CLI 与批量分析都不 import 它，只有本地 UI 需要。
+# 自 dev 迁出（dev 经下面的 [ui] 自查引用拿到），版本区间原样保留。
+ui = [
+    "streamlit>=1.30.0",
+    "plotly>=5.0.0",
+]
+dev = [
+    # 自查引用 ×2：dev 必须能跑聚类与 UI 的测试，但版本区间只有一份事实源
+    # （上面的 batch / ui extra）。在这里再手抄一遍就是下次升级只改一边的那条漂移，
+    # 已由 tests/test_dependency_hygiene.py 的 dev 禁重复声明锁挡住。
+    # （[ui] 自查引用是 CI 的硬前提：tests/ui/ 顶层 `from streamlit.testing.v1 import
+    #  AppTest`，dev 丢了它 CI 收集期就 ImportError——架构评审 R2 critical。）
+    # 自查引用 ×2（batch / ui）。注意 `dev` 是**完整**开发集：含 `[batch]` ⇒ 含
+    # `sentence-transformers` ⇒ 含整套 torch+CUDA（实测 4.1 GB）。这是 CI 的硬前提
+    # （`.github/actions/setup-env` 跑 `pip install -e ".[dev]"`，聚类/本地向量相关
+    # 测试需要它），**不要**为了省空间把它从这里删掉——要轻量开发集请用 `[dev-slim]`。
+    "fault-review-analyzer[batch]",
+    "fault-review-analyzer[ui]",
+    "pytest>=7.0.0",
+    # addopts 里的 `-n 4 --dist worksteal`（并行门禁）依赖它；缺了 pytest 直接
+    # exit 4 (unrecognized arguments)，故必须是硬声明而非可选（2026-10-10）。
+    "pytest-xdist>=3.0.0",
+    "pytest-cov>=4.0.0",
+    "pytest-asyncio>=0.21.0",
+    "pytest-mock>=3.10.0",
+    "pytest-playwright>=0.4.0",
+    "playwright>=1.40.0",
+    "syrupy>=4.0.0",
+    "faker>=18.0.0",
+    "ruff>=0.1.0",
+    "mypy>=1.0.0",
+    "pre-commit>=3.0.0",
+    # 两条硬约束，缺一不可：① 必须是**公共 PyPI 上真实存在**的版本——CI runner 只有公共索引，
+    #    曾锁 1.5.47（本机一份无 dist-info 的手工拷贝，pip 在任何环境都装不到），结果
+    #    五个门禁 job 全部死在 setup-env，连 lint 都跑不到；② 必须与 .secrets.baseline 的
+    #    `version` 字段一致——插件集/哈希随版本变化，`gen_secrets_baseline.py --check` 对
+    #    版本不一致直接 exit 2。升级 = 换版本 + 重跑 scripts/gen_secrets_baseline.py + git add。
+    #    注意本机 PATH 上那份 1.5.47 与公共 1.5.0 不是新旧关系而是不同构建：插件集
+    #    27 vs 22（1.5.0 多 OpenAI/PyPI/GitLab/Telegram/IPPublic 五个 detector），
+    #    同树实测 finding 数却 69 vs 97（那份拷贝的关键字规则更宽），二者互不兼容，
+    #    谁生成基线就得谁校验——本机那份已记为待清（见 issue #46）。
+    "detect-secrets==1.5.0",
+    "types-PyYAML>=6.0.0",
+    # CI 走查（2026-11-04）：tests/scripts/test_ccn_debt_report.py::TestLiveRun 的真量具依赖。
+    # runner 上缺 lizard 时脚本起不来，三条口径锁变 JSONDecodeError/退出码假红（作者本机装了所以绿）。
+    # 锁 1.21.3 = 测试 docstring 实测记录的版本（该版 `-C 5` 不产生 Warnings 区块，解析逻辑按此写的）；
+    # 公共 PyPI 真实存在（已查证 releases），吸取 detect-secrets 1.5.47 只活在主机的教训。
+    "lizard==1.21.3",
+]
+
+#: 轻量开发集：能改代码、跑单测、跑 UI 测试，但**不含** `sentence-transformers`
+#: 及其传递依赖（torch + CUDA，实测 4.1 GB）。
+#:
+#: 适用：`EMBEDDING_PROVIDER` 走 HTTP（example_platform / openai 等）的日常开发。
+#: 本机实测：此组合下 `pytest tests/` **3686 passed** —— 因为
+#: `sentence-transformers` 在 `src/` 里只有懒加载路径（`provider=local` 才触发），
+#: 测试里也只有字符串引用（依赖声明检查）。
+#:
+#: 不适用：要跑 `provider=local` 的本地向量通道时——那需要 `[batch]`。
+dev-slim = [
+    "fault-review-analyzer[clustering]",
+    "fault-review-analyzer[ui]",
+    "pytest>=7.0.0",
+    "pytest-xdist>=3.0.0",
+    "pytest-cov>=4.0.0",
+    "pytest-asyncio>=0.21.0",
+    "pytest-mock>=3.10.0",
+    "pytest-playwright>=0.4.0",
+    "playwright>=1.40.0",
+    "syrupy>=4.0.0",
+    "faker>=18.0.0",
+    "ruff>=0.1.0",
+    "mypy>=1.0.0",
+    "pre-commit>=3.0.0",
+    "detect-secrets==1.5.0",
+    "types-PyYAML>=6.0.0",
+    "lizard==1.21.3",
+]
+e2e = [
+    "pytest>=7.0.0",
+    "pytest-playwright>=0.4.0",
+    "playwright>=1.40.0",
+]
+# issue #44  originally 登记了三条"src/ 在用但没声明"的第三方 import，并选路线 1
+# （声明为可选 extra）而不是路线 2（判定死能力并删除）。**2026-10-06 #60 复核后改判**：
+#   shap / matplotlib -- 唯一调用点 src/analysis/explainability.py 实测在 src/ 内零读者、
+#                        无任何 CLI/API 入口可达，本机与 CI 也都没装（恒走降级）⇒ 该模块
+#                        已删，`[explain]` extra 与配套的 2 条 mypy override 同批删除。
+#                        留下它们等于"为一个不存在的调用点声明依赖"——正是 #44 要治的病。
+#   watchdog           -- **2026-10-08 #65 同批改判**：#60 当时判它"有真实调用点"是拿
+#                        `src/rules/engine_enhanced.py` 自己的 import 当读者，而那个模块
+#                        本身在 `src/` 内零读者（旧扫描器靠 `check`/`create` 这类通用名
+#                        顶命）。判据收紧后 engine_enhanced + advanced_models +
+#                        condition_evaluator 一并删除 ⇒ `[rules-watch]` extra 与其 mypy
+#                        override 同批退场，理由与 `[explain]` 完全一致。
+# 判据命令：`python scripts/scan_zero_reader_assets.py`（A 类零读者模块）与
+# `tests/test_scripts_type_scope.py::test_src_has_no_undeclared_third_party_import`
+# （声明面 vs 实际 import 面，删除后仍应判绿——src/ 已不再 import shap/matplotlib/watchdog）。
+# 若将来重建可解释性或规则热重载能力，先写清"哪个入口调用它"，再按 #44 路线 1 补回 extra。
+
+[project.scripts]
+fault-analyzer = "src.cli.main:app"
+fault-analyzer-api = "src.api.server:main"
+# 单故障复盘独立入口（issue #26 的 skill 分发面）：一条命令 → JSON + HTML。
+# 独立成一个脚本而不是让外部团队去拼 `analyze single` + `report generate`，
+# 理由见 src/cli/review_entry.py 模块 docstring。
+# v0.7.0 命令名迁移：fault-review-single → fault-review（issue #26 评审定名，
+# 与项目名对齐）；v0.8.0（#69）移除 deprecated 别名 fault-review-single。
+# 现为命令组（review + publish）：入口是 main()，它把 `fault-review <单号>`
+# 归一化成 `review <单号>`，所以既有用法不变（D1 / AC-18）。
+fault-review = "src.cli.review_entry:main"
+# 自检独立入口（issue #26 REQ-4）：前置探测凭据与连通性。独立成脚本而不是 review
+# app 的子命令——`fault-review <单号>` 的单命令直呼形态不能被命令组翻转，
+# 理由见 src/cli/review_check.py 模块 docstring。
+fault-review-check = "src.cli.review_check:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src"]
+# ⚠️ #48 方案 A：规范库随 wheel 分发。`packages = ["src"]` 原本意味着 wheel 里没有 data/，
+# pip 装完按包位置推出的 <site-packages>/data/standards 必然不存在 ⇒ 规范匹配整块静默为空
+# （只有 manager.py 一行 WARNING）。这里把 production 的三份 *_standards.json 打进
+# src/data/standards/production/，并由 knowledge.manager._get_default_data_dir() 在安装态
+# 优先探测该路径（源码检出仍走仓库根 data/standards/production）。
+# 判据：tests/knowledge/test_standards_packaging.py（wheel 内含这三份 + 安装态能装载非空）。
+force-include = { "data/standards/production/android_coding_standards.json" = "src/data/standards/production/android_coding_standards.json", "data/standards/production/android_java_coding_standards.json" = "src/data/standards/production/android_java_coding_standards.json", "data/standards/production/cpp_coding_standards.json" = "src/data/standards/production/cpp_coding_standards.json", "data/standards/production/database_design_online_all_standards.json" = "src/data/standards/production/database_design_online_all_standards.json", "data/standards/production/database_design_online_standards.json" = "src/data/standards/production/database_design_online_standards.json", "data/standards/production/database_design_standards.json" = "src/data/standards/production/database_design_standards.json", "data/standards/production/database_ops_standards.json" = "src/data/standards/production/database_ops_standards.json", "data/standards/production/devops_online_standards.json" = "src/data/standards/production/devops_online_standards.json", "data/standards/production/elasticsearch_design_standards.json" = "src/data/standards/production/elasticsearch_design_standards.json", "data/standards/production/es5_coding_standards.json" = "src/data/standards/production/es5_coding_standards.json", "data/standards/production/es6_coding_standards.json" = "src/data/standards/production/es6_coding_standards.json", "data/standards/production/framework_dev_standards.json" = "src/data/standards/production/framework_dev_standards.json", "data/standards/production/golang_coding_standards.json" = "src/data/standards/production/golang_coding_standards.json", "data/standards/production/international_platform_standards.json" = "src/data/standards/production/international_platform_standards.json", "data/standards/production/ios_coding_standards.json" = "src/data/standards/production/ios_coding_standards.json", "data/standards/production/java_coding_standards.json" = "src/data/standards/production/java_coding_standards.json", "data/standards/production/java_online_coding_standards.json" = "src/data/standards/production/java_online_coding_standards.json", "data/standards/production/java_runtime_standards.json" = "src/data/standards/production/java_runtime_standards.json", "data/standards/production/python_coding_standards.json" = "src/data/standards/production/python_coding_standards.json", "data/standards/production/react_coding_standards.json" = "src/data/standards/production/react_coding_standards.json", "data/standards/production/rn_coding_standards.json" = "src/data/standards/production/rn_coding_standards.json", "data/standards/production/security_online_standards.json" = "src/data/standards/production/security_online_standards.json", "data/standards/production/security_standards.json" = "src/data/standards/production/security_standards.json", "data/standards/production/sql_development_standards.json" = "src/data/standards/production/sql_development_standards.json", "data/standards/production/vue_coding_standards.json" = "src/data/standards/production/vue_coding_standards.json" }
+
+[tool.hatch.build.targets.sdist]
+# sdist 打包面：hatchling 默认把**整个仓库**打进 sdist（它不读 `.gitignore`），
+# 于是本地跑过测试后 `python -m build` 会带上 `.pytest-tmp/`——那里有测试自建的
+# 悬空符号链接，`tarfile` 在 Python 3.14 上直接抛 `AbsoluteLinkError` 让 build 失败
+# （CI 实测：9 个 job 全绿、只有 build 红）。同理排除各类缓存与本地产物。
+#
+# 只列**必须发出去**的东西，其余按 hatchling 默认即可：源码 `src/`、
+# 元数据、以及 wheel 里由 force-include 带入的规范库（sdist 里是源路径）。
+include = [
+    "src",
+    "data/standards/production",
+    "pyproject.toml",
+    "README.md",
+    "CHANGELOG.md",
+]
+exclude = [
+    ".pytest-tmp*",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".pytest_cache",
+    ".archlint-cache",
+    ".venv",
+    "output",
+    "logs",
+    "htmlcov",
+    ".coverage",
+    "dist",
+    "build",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+# `-m "not e2e"` 放在这里而不是各调用点重复传：门禁钩子跑的是裸 `pytest --cov`，
+# 而 tests/e2e/* 需要内网可达 + 真实 DEVCLOUD_ACCESS_TOKEN（tests/e2e/conftest.py 自动打标）。
+# 不在默认集合里排除，离线机器上 Gate 5 就会被两条网络失败恒拦（2026-09-30 实测
+# getaddrinfo failed ×2 → exit 1）。命令行传 `-m e2e` 会覆盖此默认值，CI 的显式
+# `-m "not e2e"` 同样幂等。
+# `-n 4`（pytest-xdist）：原为 `-n auto`（2026-10-10 实测固化，全量 2555 条从串行
+# 30-45 分钟降到 ~2.5 分钟）。2026-12-04 在 8 核 WSL（memory=8GB 上限）上实测
+# 并发 worker 数是内存主因，故改为固定 4：
+#   同机 ABBA 各两遍，`pytest --cov=src tests/analyzer`（609 条收集）的
+#   全部后代进程 RSS 峰值 / 墙钟：
+#     -n 2 → 789MB / 788MB，墙钟 28s
+#     -n 4 → 1245MB，        墙钟 27s
+#     -n 8 → 2179MB / 2190MB，墙钟 22s
+#   ⇒ 4 个 worker 用 57% 的内存买到与 8 个几乎相同的耗时（27s vs 22s）；
+#   8 个则接近线性膨胀（每个 worker 各装一份应用依赖栈 + coverage）。
+#   事故背景：13:48 该机 swap 被写满到 0kB，连 zsh 都分配不到页，整机卡死。
+#   吞吐仍是 `-n 4` 明显优于串行，故不退回 -n0。
+#   注意：`-n auto` 在核数更多的机器上会线性变差内存，这也是不用 auto 的原因。
+# 分布策略两轮实测（同机同 HEAD 各两遍）：
+#   --dist loadfile（按文件分组，规避跨文件共享状态冲突）: 171.8s / 174.3s
+#   --dist worksteal（单条分发+空闲窃取，尾部负载更均衡）: 145.0s（↓16%）
+# worksteal 快的原因：loadfile 尾部被"单文件最重者"钉死（integration 下的
+# sprint_gate ~20 条子进程用例、visualization 的 umap JIT 文件各占一个 worker
+# 数十秒，其余 worker 早已跑完空转）；worksteal 允许把同一文件的剩余用例分给
+# 空闲 worker。代价是同文件用例可跨 worker 并行 ⇒ 写测试更要避免共享可变状态
+# （这也已写进 CONTRIBUTING 分层规范）。已验证：
+#   ① 裸全量 2555 passed / 3 skipped（145.0s）；
+#   ② 门禁等价调用 `pytest --cov=src` 2555 passed，覆盖率 90.77% ≥ 82% 门禁。
+# 注意：① 仓内 basetemp 固定为 .pytest-tmp（见 addopts 末项），pytest 每次启动会
+# 清空同名旧目录 ⇒ 不会按后缀增殖；仓内换成其他名字会被
+# tests/pytest_basetemp_guard.py 直接拒（exit 4）。若某台机器上启动清理仍触发
+# 宿主 bulk-delete 守卫 INTERNALERROR，先 mv 走 .pytest-tmp 再跑；
+# ② 调试单条用例时可 `-n0` 关并行，省 worker 启动开销；
+# ③ 确需文件级隔离的重度共享状态文件，可在该文件内用文件锁自保（当前无需）。
+addopts = "-v --tb=short --ignore=tests/e2e/ui -m \"not e2e\" -n 4 --dist worksteal --basetemp=.pytest-tmp"
+filterwarnings = [
+    "ignore::DeprecationWarning",
+    # 这一条**不能**写成 `ignore::starlette.exceptions.StarletteDeprecationWarning`（2026-10-02 实测）：
+    # 该类比名在 starlette **1.2.0** 才出现（逐版本核对：0.46.0/0.52.1/1.0.0/1.1.0 均无，
+    # 1.2.0 起才有），而本仓 starlette 下界是 0.46.0 ⇒ CI 全新解析可能装到 <1.2.0，
+    # 此时 pytest 解析 warning filter 会**在跑任何测试之前**以 exit 4 (usage error) 失败：
+    #   AttributeError: module 'starlette.exceptions' has no attribute 'StarletteDeprecationWarning'
+    # 实测后果：CI 的 lint job 与该矩阵的每个 test job 全红，且 0 条测试被执行（本机因 venv 里
+    # 恰好是 1.3.1 而完全看不出来）。故改为**按消息匹配**，不引用任何可能不存在的类：
+    # 该警告由 `starlette/testclient.py` 在 `import httpx2` 失败时发出，纯文本匹配与类名无关。
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+    "ignore:n_jobs value 1 overridden:UserWarning",
+    "ignore:n_neighbors is larger than the dataset:UserWarning",
+    "ignore:Spectral initialisation failed:UserWarning",
+]
+markers = [
+    "e2e: end-to-end tests",
+    "ui: UI tests requiring browser",
+    "slow: slow running tests",
+]
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
+omit = [
+    "tests/*",
+    "*/__pycache__/*",
+    "*/__init__.py",
+    "src/cli/*",
+    "src/ui/*",  # UI模块需要端到端测试，不适合单元测试
+]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "raise NotImplementedError",
+    "if TYPE_CHECKING:",
+    "if __name__ == .__main__.:",
+]
+# 覆盖率门禁的**唯一事实源**：pytest-cov 会自动读取本值（实测输出
+# "Required test coverage of X% reached"），因此 githooks/adapters/python.sh 与 CI
+# 一律**不再**重复传 --cov-fail-under，避免多处硬编码漂移（曾出现 pyproject=79.9
+# 与文档宣称 80% 不一致）。
+# 基线：2026-10-08 实测裸 `pytest --cov` = **90.71%**（2516 passed / 2 skipped /
+# 93 deselected，7726 stmts / 577 miss / 2196 branch / 241 partial）。该批次含 #65
+# 零读者清面（删 1849 行源码 + 1416 行测试）以及 #54/#57/#58/#59/#60/#61/#63/#64。
+# ⚠️ 这个读数相对 88.07% 的 +2.64pp **不是 #65 单批次的净效应**，也无需拆出来：
+# 想归因只能逐批次重跑，而本行只承诺"当前 HEAD 的实测值"。
+# 此前记录：2026-10-02 实测裸 `pytest --cov` = **88.07%**（2440 passed / 2 skipped /
+# 93 deselected，8863 stmts / 868 miss / 2506 branch / 334 partial）。该批次含
+# #33/#34/#39 的零读者资产清面（删 1010 行源码 + 606 行测试）与并行任务组的改动。
+# ⚠️ 删资产对覆盖率是**双向**的，不要假定期望方向：删掉的 `src/utils/metrics.py`
+# 由 30 条用例覆盖到 ~100%，它离场会把分子分母一起拉低；同批删掉的
+# `tests/test_data_flow_validation.py` 等只影响分子侧的分母不变部分。实测净效应
+# 是 88.99% → 88.07%（−0.92pp），主因是删除的模块本身覆盖率高于全仓均值。
+# 再往前：2026-09-30 裸 `pytest --cov` = 88.99%（2258 passed / 93 deselected）；
+# 2026-09-14 `pytest tests/ -m "not e2e" --cov=src` = 86.45%
+# （8823 stmts / 993 miss / 2524 branch / 347 partial，1892 passed）。
+# 取 82 而非贴近 86：CI 上 e2e 因无 DEVCLOUD_ACCESS_TOKEN 全部 skip，86.45% 是下界而非
+# 上界，此处留出后续重构批次的波动余量；提高阈值时请同步改写此处基线。
+fail_under = 82
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+force-exclude = true
+exclude = [
+    # 非 Python 文件：xp-gate pre-commit Gate 1 用 `ruff check <全部暂存文件>`
+    # 显式传参调用；ruff 对显式路径只强制 exclude、不强制 include(*.py)，故任何
+    # 非 .py 文件都会被当 Python 解析，产生 invalid-syntax / F821 假阳性并 BLOCK
+    # 提交（force-exclude=true 亦拦不住）。故此处尽量穷举本仓可能入库的非 Python
+    # 文件类型（按扩展名 + 无扩展名 dotfile），一次性排除、杜绝"打地鼠"式复发。
+    # 这些扩展名/文件本就非 Python，ruff 不应触碰；不影响 `ruff check src/ tests/`。
+    # 配置 / 文档 / 数据
+    "*.yaml", "*.yml", "*.json", "*.toml", "*.md", "*.sh", "*.baseline",
+    "*.example", "*.env", "*.txt", "*.cfg", "*.ini", "*.lock", "*.log",
+    "*.db", "*.sqlite", "*.sqlite3",
+    # 备份 / 补丁 / 编辑器临时件（ruff 对未知扩展名按 Python 解析，
+    # *.json.backup 这类"二级扩展名"尤其不会被 *.json 命中）
+    "*.backup", "*.bak", "*.orig", "*.rej", "*.tmp", "*.swp", "*.swo",
+    "*.diff", "*.patch",
+    # 模板 / 前端
+    "*.html", "*.j2", "*.jinja", "*.jinja2", "*.css", "*.js",
+    # 表格 / 图像 / 文档二进制
+    "*.xlsx", "*.xls", "*.csv", "*.tsv",
+    "*.png", "*.jpg", "*.jpeg", "*.gif", "*.ico", "*.pdf", "*.svg",
+    # 无扩展名 dotfile（按文件名）
+    ".gitignore", ".gitattributes", ".editorconfig", ".dockerignore",
+    ".python-version",
+    "pre-commit",
+    "tests/__snapshots__",
+    ".qoder",
+    ".sprint-state",
+    # scripts/temp/ 是 gitignored 草稿区（.gitignore:58，本机 34 个未跟踪 py 文件）。
+    # 本应靠 ruff 的 respect-gitignore 就够，但实测在 `ruff format --check src/ tests/
+    # scripts/` 多根参数下时有时无（一次报 31 个草稿待重排，一次全绿），本地与 CI
+    # 门禁口径必须可复现，故显式排除。与 [tool.mypy] exclude 同源。
+    "scripts/temp",
+    # 根目录一次性调研/演示脚本与 playwright 配置：历史产物，从未被
+    # `ruff check src/ tests/` 覆盖。显式逐文件排除（ruff 的 exclude glob
+    # 无根目录锚定语义，"/*.py" 会误伤 src/tests，禁止使用）。
+    # scripts/ 运维脚本（rerun_*.py 等）保持清洁并持续纳管。
+    #
+    # ✅ #34 已落地（2026-10-02）：本节原列 **18 个**根目录脚本，现为**空**。
+    # 逐条处置见 `output/issue-34-acceptance.md`；判据是两类动作，不是一刀切：
+    #   · 删除 16 个（`fetch_*` 6 个、`validate_*` 2 个、`parse_swagger.py`、
+    #     `phase2_real_analysis.py`、`run_explainability_test.py`、`demo_*` 2 个、
+    #     `playwright.config.py`、`example_observability.py`）——全部有 git 历史可回退。
+    #     其中 `playwright.config.py` 实测**从未被 pytest 加载**（名字像 pytest 插件，
+    #     却没有 `pytest_plugins` 引用、也不是 conftest.py：`--browser`/`--headed`
+    #     来自 pytest-playwright 插件），且带 2 处 F821（`pytest` 未 import）。
+    #   · 收编 1 个：`run_cli.py` → `scripts/run_cli.py`（补 `.env` 按仓库根解析+lint 清洁）。
+    # `debug_recommendations.py`/`example_feedback.py` 更早（#33/#39 同批）已删。
+    #
+    # ⚠️ **本清单只减不增**，由 `tests/test_ruff_exclude_lock.py` 的等值/上限断言钉住：
+    # 往这里加一行 = 让一个新文件退出 lint 门禁，必须先在评审里说明为什么它不能修。
+    # scripts/ 下早期一次性分析/验证脚本（非运维脚本）
+    # ⚠️ 本小节**不放生成器脚本**：`scripts/parse_standards.py` 曾是这里的一员，
+    # #63 把它移出（2026-10-06）——它是 `data/standards/production/*.json` 的**唯一生成链路**，
+    # 被排除就等于"产出一套安全规则下界的代码从不被静态检查"。移出后 CI 的
+    # `ruff check scripts/` 真实覆盖它（实测 5 条 E741/F841 已修，重跑输出 sha256 逐字节不变）。
+    "scripts/run_sample_analysis.py",
+    "scripts/analyze_faults.py",
+    "scripts/run_sample_parallel.py",
+    "scripts/analyze_faults_v2.py",
+    "scripts/apply_violation_review.py",
+    "scripts/inspect_swagger.py",
+    "scripts/run_single_verify.py",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",      # pycodestyle errors
+    "W",      # pycodestyle warnings
+    "F",      # pyflakes
+    "I",      # isort
+    "B",      # flake8-bugbear
+    "C4",     # flake8-comprehensions
+    "UP",     # pyupgrade
+    "ARG",    # flake8-unused-arguments
+    "SIM",    # flake8-simplify
+    "TCH",    # flake8-type-checking
+    "PTH",    # flake8-use-pathlib
+]
+ignore = [
+    "E501",   # line too long (handled by formatter)
+    "B008",   # do not perform function calls in argument defaults
+    "ARG001", # unused function argument
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ARG001", "ARG002", "S101", "PTH123"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["src"]
+
+[tool.mypy]
+python_version = "3.12"
+# scripts/ 目录无 __init__.py：直接扫描会解析为顶层模块（rerun_conclusions），
+# 而 tests/scripts 测试以包形式导入（scripts.rerun_conclusions），两个模块名
+# 指向同一文件导致 "Source file found twice" 崩溃。显式包基让 mypy 统一按
+# 文件系统路径从 rootdir 推断全限定名（scripts.* 为 namespace 包），消除撞名
+explicit_package_bases = true
+# scripts/temp/ 是 gitignored 草稿区（.gitignore:58，0 个 tracked 文件），只在本机存在。
+# 不排除会让 `mypy scripts/` 本地报 72 条草稿错误而 CI 全绿 —— 本地与 CI 口径必须一致，
+# 否则门禁在开发者机器上等于噪音。
+#
+# 与 [tool.ruff] exclude 同源（该处 :215 已写明 "与 [tool.mypy] exclude 同源"）：
+# 下面是那段"历史产物"口径在 mypy 侧的对应物，使 `mypy .` 与本仓声明的
+# `mypy src/` + `mypy scripts/`（CI type job，亦即 pre-commit 适配器口径）得到同一结论。
+# 背景：pre-commit 适配器原先跑 `mypy .`，而 CI 只跑 src/ + scripts/ ⇒ 钩子恒红
+# （实测 87 条 error）且与任何真实缺陷无关，阻断包括纯文档在内的所有提交。
+# 现在两侧口径一致，`mypy .` 也是 0 error。
+#
+# ⚠️ 三条子模式都必须**根锚定**（`^` 起头），且此处**只用单引号字面串**（TOML 基本串
+#    要写 `\\.`，容易被读成误伤 src 的写法）：
+#      ① `scripts/temp/`             —— gitignored 草稿区（原地保留）
+#      ② `tests/`                    —— CI 从不跑 `mypy tests/`，测试域无门禁面
+#      ③ `[^/]+\.py$` 带 `^` 前缀    —— 仅根目录直属 .py（fetch_*.py 等历史脚本）
+#    **反例（实测，切勿改成这样）**：把 ③ 写成不带 `^` 的 `(^|/)(…|[^/]+\.py$|…)`，
+#    `[^/]+\.py$` 会匹配**任意** .py 的 basename（`src/api/client.py` 同样命中 `client.py`）
+#    ⇒ `mypy .` 报 "There are no .py[i] files in directory '.'"，**src/ 整个被掏空**。
+#    这与 pyproject.toml:219 记录的 ruff `/*.py` 教训同源：排除表达式必须锚定，
+#    否则静默变绿比报错更危险（实测三种写法的命中矩阵见 tests/test_gate_mypy_scope.py）。
+exclude = '^(scripts/temp/|tests/|[^/]+\.py$)'
+warn_return_any = true
+warn_unused_configs = true
+# issue #42：让**失效的 `# type: ignore` 进 CI type 门禁**。
+#
+# 危害不是"漏报真实错误"（未使用的 ignore 不会让真实错误消失；漏报的是"该有 ignore
+# 却没有"，那种情况 mypy 本来就会报 error 并被抓到），而是**死豁免误导后来人**：
+# 读 `src/report/generator.py` 那几行的人会以为这里有类型问题，从而不敢动它。
+# 开工时实测 `mypy src/ --warn-unused-ignores` 报 8 errors / 3 files；本次实跑时
+# 已收敛为 7 errors / 2 files（并行批次各有推进），且**行号已漂移**——
+# issue #42 正文里引用的那组行号是当时的快照，不是现在的判据。
+# **判据一律以命令当场输出为准，不要在文档里钉住会漂移的计数。**
+#
+# ⚠️ 只开这一个开关：**不要**顺手加 `strict = true`——它会一次性放出一批新错误，
+# 与"清死豁免"混在一起就无法逐条判断改动是否必要。要上 strict 请另立 issue。
+warn_unused_ignores = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+strict_optional = true
+show_error_codes = true
+show_column_numbers = true
+
+[[tool.mypy.overrides]]
+module = [
+    "hdbscan.*",
+    "umap.*",
+    "sentence_transformers.*",
+    "sklearn.*",
+    "plotly.*",
+    "pandas",
+    "numpy",
+    "streamlit.*",
+    "openpyxl.*",
+]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+# 测试用 AsyncMock/MagicMock 替换 pipeline 私有方法（mock 注入惯用法），
+# mypy 的 method-assign 对此误报，测试域内豁免
+disable_error_code = ["method-assign"]
+
+[[tool.mypy.overrides]]
+# scripts/ 下早期一次性分析脚本：与 [tool.ruff] exclude 的同一批文件（见该处注记），
+# 从未被任何调用方或测试引用，产出物是当次调研的 stdout。
+# ⚠️ 只减不增 —— CI type job 以 `mypy scripts/` 为硬门禁，新增条目等于把脚本推出门禁；
+#    由 tests/test_scripts_type_scope.py 锁死（条目必须同时被 ruff exclude、禁止嵌套与通配条目）。
+module = ["scripts.analyze_faults", "scripts.analyze_faults_v2"]
+ignore_errors = true

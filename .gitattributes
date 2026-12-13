@@ -1,0 +1,31 @@
+# =============================================================================
+# 换行符与二进制规范化 —— 保障跨平台协作（内部开源贡献者可能用 Linux/macOS/Windows）
+# 仓库启用 core.autocrlf=true（Windows）；本文件把关键规则显式化、平台无关。
+# =============================================================================
+
+# Shell 脚本强制 LF：xp-gate git hooks（.git/hooks + githooks/*.sh）需在
+# Linux/macOS/WSL 下可执行，CRLF 会导致 `\r` 命令未找到而门禁整体失效。
+*.sh text eol=lf
+
+# Windows 批处理/PowerShell 保持 CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# 密钥基线强制 LF：scripts/gen_secrets_baseline.py 以 newline="\n" 写出并自检
+# has_crlf=False；本仓 core.autocrlf=true，若不显式钉 eol=lf，Windows 检出会被
+# 换成 CRLF（git 已报 "LF will be replaced by CRLF"），使基线的字节形态随平台漂移。
+/.secrets.baseline text eol=lf
+
+# 二进制文件禁止任何换行符转换（避免 diff/合并损坏）
+*.db binary
+*.sqlite binary
+*.sqlite3 binary
+*.xlsx binary
+*.xls binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary

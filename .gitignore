@@ -1,0 +1,190 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.pytest_cache/
+# 本机门禁/测试的 --basetemp 落点（AGENTS.md：宿主 safe-delete 守卫杀全量跑，
+# 必须指到仓内 ⇒ 每次提交都会再生，不入库）
+.pytest-bt*/
+.pytest-tmp*/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.venv
+venv/
+ENV/
+.idea/
+.vscode/
+*.swp
+
+output/
+# 例外：测试金字塔体检报告是项目质量保证凭据（入库、随版本演进更新），
+# 其余 output/ 产物（报告导出、图片证据缓存、jobs 导出）仍是运行时产物。
+!output/
+output/*
+!output/test-pyramid-audit.md
+# 间歇性测试泄漏产物：某测试把 MagicMock 的 repr 当路径建目录（元凶未定，
+# 守卫插件三轮全量跑 0 命中未复现；见 output/test-pyramid-audit.md §四.4）
+MagicMock/
+
+# xp-gate 的 bypass 审计日志：钩子每次记录 UI 门禁/等 bypass 时**在工作区根**写一份，
+# 内含本机用户名（user 字段）与被绕过的理由。它不是项目产物、也不该进版本库，
+# 但此前从未被忽略 —— 于是每次 `XP_GATE_SKIP_UI_GATES=1` 的提交之后，工作区都会
+# 多出一个未跟踪文件，得手工 `git clean` 才干净（2026-10-26 交付批次实测）。
+.audit-log.jsonl
+.audit-log-*.jsonl
+*.xlsx
+!data/*.xlsx
+docs/*.pdf
+swagger.txt
+# 根目录临时测试草稿（#34 已清面，2026-10-02）。
+# 规则一直是 `/test_*.py`：只挡**仓库根**的通配，不挡 tests/ 下的正式用例。
+# 实测代价（#34 处置时发现）：这条规则让 4 个根目录测试脚本
+# （test_explainability_minimal.py、test_feedback_{final,simple,standalone}.py）
+# **只存在于部分机器上**——本机有、CI 与别人机器没有，于是"跑过没跑过"取决于
+# 你在哪台机器上，且它们从不进任何门禁面（gitignore 面外 ⇒ ruff/mypy/覆盖率都看不到）。
+# 那 4 个文件已随 #34 删除（它们引用的 src/feedback/trigger.py 同批删除）。
+# **保留规则本身**（本机草稿仍有价值），但把口径收窄到"只有确实临时才用"：
+# 正式用例一律放 tests/，根目录 `test_*.py` 不再作为交付物存在。
+/test_*.py
+*.log
+*.swo
+*~
+.DS_Store
+# ⚠️ #48 方案 A：规范库要随 wheel 分发，故必须入库。原来一条 `data/`（带斜杠）会整目录排除，
+# 而 git **不会进入被忽略的目录**去找回包含子文件 ⇒ 光加 `!data/.../x.json` 无效。
+# 正确写法是逐层"忽略目录内容但保留目录本身可下探"：先 `data/*` 再逐条放开祖先目录，
+# 最后放行 production 下的两份 *_standards.json。cache.db / mock / 其它数据仍被忽略。
+data/*
+!data/standards/
+data/standards/*
+# 合成规范样例**随公开仓分发**（真实库不随）：它是公开面唯一可用的规范库，
+# 让装载/召回/匹配的代码路径在没有公司资产时仍能被完整测试。
+!data/standards/example/
+!data/standards/production/
+data/standards/production/*
+!data/standards/production/*_standards.json
+# #63：规范库的**出处清单**也必须入库 —— 它是"哪些规则能由登记输入复现"的唯一可审计事实源，
+# 且 `--check` 在 fresh checkout/CI 上也要能跑（清单只记仓库事实、不记宿主状态，故换机等值）。
+# 文件名**故意不匹配** `*_standards.json`：`StandardsManager` 与测试取证面都按那个 glob 枚举，
+# 匹配上就等于把一份审计产物当成规则库装载。
+!data/standards/production/standards_provenance.json
+# 在线规范库的**登记输入**（研发云文档中心 API 拉取的 markdown 原文）必须入库 ——
+# 否则 `scripts/parse_online_standards.py` 的产物无法在 fresh checkout 上复现/复核
+# （正是 #63 病灶的形态：产物入库、生成输入不在）。docs_index.json 记录 docId→标题导航。
+!data/standards/online-source/
+data/standards/online-source/*
+!data/standards/online-source/docs/
+!data/standards/online-source/docs/*.md
+!data/standards/online-source/docs_index.json
+*.db
+.env
+config.yaml
+.omo/
+
+.worktrees/
+
+# 工具生成物/临时文件
+.xp-gate/
+.code-walkthrough-result.json
+# Delphi 评审本机输入：当场生成的 diff 与专家回执，不入库。
+# 席位配置例外：**仓库根**的 `.delphi-config.json` 是本项目固定三席（无明文密钥）
+# 的项目级事实源，必须随仓库分发；子目录副本仍忽略，防止按 cwd 切换配置。
+.delphi-config.json
+!/.delphi-config.json
+.delphi-input.*
+.delphi-expert-*.json
+.quality-history.jsonl
+commit-msg.txt
+issue-body.md
+# 历史 key 替换清单（曾记录真实凭据明文，永久不入库）
+replacements.txt
+scripts/temp/
+# Qoder 平台生成物（repo wiki 等）
+.qoder/
+
+# 复盘数据归档：含真实客户故障数据（脱敏清单第 1 节 A 类），永久不入库。
+# 必须用 /* 排除内容而非排除目录本身，否则 git 不下降进目录，
+# 下面的 ! 例外规则静默失效。
+复盘数据归档-*/*
+# 例外：归档说明是数据来源与再生成步骤的凭据，不含故障明细，入库。
+!复盘数据归档-*/归档说明.md
+# 归档打包产物（约 47MB，且内容同上）
+复盘数据归档-*.zip
+# 走查/验收截图含真实客户界面数据
+review/*.png
+
+# 本机工作目录（#67 收口清理，2026-10-10）：
+# - .delphi-work/   Delphi 评审的本机工件（评审输出/调试脚本，环境事实不入库）
+# - .verify-tmp/    VERIFY 阶段临时验证产物
+# - .workbuddy/     WorkBuddy 会话/记忆数据（平台生成物）
+.delphi-work/
+.verify-tmp/
+.workbuddy/
+uv.lock
+
+# Delphi 走查的可再生分片（decisions.md 已登记"549 份分片材料 .md/.err 属可再生输入，
+# 未入库"）：只忽略 `cw-*.md` 分片与 `*.err` 重定向；`cw-*.json` 台账是记录在案的
+# 复核依据，仍应入库，所以不做目录级通配。
+.sprint-state/phase-outputs/*.err
+.sprint-state/phase-outputs/cw-*.md
+.sprint-state/phase-outputs/cw-*.txt
+
+# archlint 的本地分析缓存（跑 gate-arch 就会变，属机器产物，不该进版本库）
+.archlint-cache/
+
+# 一键安装脚本的本地沙箱（装/卸验证用；实际安装目录在 %LOCALAPPDATA% 下）
+.install-test/
+
+# ---------------------------------------------------------------------------
+# 公开仓不发布的公司私有资产
+# ---------------------------------------------------------------------------
+# 这些内容属于公司/客户资产，**不进入 GitHub 公开仓**；推内部仓时再纳入。
+# 公开与否的判据与扫描见 scripts/check_public_ready.py。
+参赛材料/
+
+# 真实规范库（公司资产：在公开规范基础上加入了公司特有约定）
+data/standards/production/
+# 规范原文（59 篇，公司资产）
+data/standards/online-source/
+# 真实故障单数据（客户业务数据）
+task_*_full_data.json
+task_*_analysis_data.json
+# 内部 API 定义
+swagger.json
+# 生产环境 API 文档（含真实端点与凭据形态）
+生产环境api.txt
+docs/研发云API/
+# 公司规范原文（文本事实源，与 data/standards/online-source 同源）
+docs/规范库内容.txt
+# 研发云集成改造方案（内部方案文档，含端点与平台约束）
+docs/研发云集成改造方案.md
+
+# 开发过程记录（sprint 台账 / 阶段产物 / 脱敏映射表 / speckit 规格）
+# 这些是内部研发过程资产：含真实单号、内网链接与客户名，对公开仓无价值。
+.sprint-history/
+.sprint-state/
+.sprint-state-archive/
+.speckit/
+
+# 公开仓不发布的本机/个人配置（**放在文件末尾**：gitignore 后写的规则赢，
+# 上面的 `!/.delphi-config.json` 例外是给内部仓用的，公开仓一律排除）
+.delphi-config.json
+.claude/settings.local.json

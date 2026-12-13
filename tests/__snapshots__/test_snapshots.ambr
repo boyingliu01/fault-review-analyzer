@@ -1,0 +1,926 @@
+# serializer version: 1
+# name: TestBatchReportSnapshot.test_markdown_snapshot
+  '''
+  # 批量故障分析报告
+  
+  ## 总体概览
+  
+  - **总任务数**: 3
+  - **聚类数量**: 2
+  
+  
+  3 单 2 簇，主因是入参校验缺失
+  
+  
+  ## 聚类汇总
+  
+  
+  ### 聚类 1 (2 个任务)
+  
+  两单同类：入参未判空
+  
+  
+  标签: 空指针
+  
+  
+  
+  | 任务ID | 标题 |
+  | --- | --- |
+  
+  | 12345 | 订单服务崩溃 |
+  
+  
+  
+  
+  ### 聚类 2 (1 个任务)
+  
+  配置项缺失
+  
+  
+  标签: 配置错误
+  
+  
+  
+  
+  
+  
+  
+  ## 整体建议
+  
+  
+  1. 把入参非空断言加进提交前检查
+  
+  
+  
+  ---
+  *批量分析报告 - 生成时间: FROZEN-GENERATED-AT*
+  
+  '''
+# ---
+# name: TestDegenerateReportSnapshot.test_markdown_snapshot
+  '''
+  # 故障复盘分析报告
+  
+  ## 基本信息
+  
+  - **任务ID**: 99999
+  - **标题**: 
+  - **概要**: 
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  ---
+  *本文件由故障复盘分析程序自动生成，是复盘会前的参考输入而非复盘结论；每条判定都附证据，是否采纳由人工复盘会议决定。根因结论不给出模型自评置信度。*
+  
+  *报告生成时间: FROZEN-GENERATED-AT*
+  
+  '''
+# ---
+# name: TestLabelGenerationResultSnapshot.test_snapshot
+  dict({
+    'cluster_id': 12345,
+    'labels': list([
+      dict({
+        'category': '代码质量',
+        'description': '空值未检查',
+        'name': '空指针',
+      }),
+      dict({
+        'category': '测试覆盖',
+        'description': '',
+        'name': '边界缺失',
+      }),
+    ]),
+    'reasoning': 'diff 显示判空分支被删除',
+    'summary': '入参未判空导致崩溃',
+  })
+# ---
+# name: TestRootCauseAnalysisResultSnapshot.test_snapshot
+  dict({
+    'analysis_summary': '变更删除了判空分支',
+    'management_factors': list([
+    ]),
+    'process_factors': list([
+      '评审未覆盖空值路径',
+    ]),
+    'root_causes': list([
+      dict({
+        'cause_type': '代码缺陷',
+        'description': '未对返回结果判空',
+        'evidence': list([
+          '第 42 行 getName() 未判空',
+          '接口文档标注可空',
+        ]),
+      }),
+    ]),
+    'task_id': 12345,
+    'technical_factors': list([
+      '判空分支被移除',
+    ]),
+  })
+# ---
+# name: TestSingleReportSnapshot.test_html_snapshot
+  '''
+  <!DOCTYPE html>
+  <html lang="zh-CN">
+  <head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>故障复盘分析报告 - 12345</title>
+  <style>
+  /* `overflow-wrap: anywhere`：长路径 / 提交哈希 / SQL 标识符是单个不可断 token，
+     390 宽度下会把整页撑出横向滚动（实测 375 → 1256px），列表项与表格尤其如此。 */
+  body { font-family: "Microsoft YaHei", Arial, sans-serif; line-height: 1.6; overflow-wrap: anywhere; max-width: 1100px; margin: 0 auto; padding: clamp(16px, 4vw, 40px); color: #1a202c; }
+  h1 { color: #2c3e50; }
+  h2 { color: #34495e; border-bottom: 2px solid #eee; padding-bottom: 10px; }
+  h3 { color: #4a5568; }
+  /* #82 可读性：正文限宽居中；长文本与代码保留原始换行；表格改为可横向滚动。 */
+  .prose { white-space: pre-wrap; word-break: break-word; }
+  .code { background: #f6f8fa; border: 1px solid #e1e4e8; border-radius: 4px; padding: 10px 12px; white-space: pre-wrap; word-break: break-word; max-height: 60vh; overflow: auto; font-size: 0.9em; }
+  .table-wrap { overflow-x: auto; }
+  .table-wrap table { border-collapse: collapse; }
+  .table-wrap th, .table-wrap td { border: 1px solid #e1e4e8; padding: 6px 10px; text-align: left; }
+  .toc { background: #f7fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 10px 16px; margin: 16px 0 24px; }
+  .toc ul { margin: 6px 0 0 0; padding-left: 20px; }
+  .toc a { color: #2b6cb0; text-decoration: none; }
+  .toc a:hover { text-decoration: underline; }
+  .match-note { background: #eef2f7; padding: 10px 15px; border-left: 4px solid #718096; margin: 8px 0; }
+  .section { margin-bottom: 30px; }
+  .label { display: inline-block; background: #e3f2fd; padding: 5px 10px; margin: 5px; border-radius: 4px; }
+  .root-cause { background: #fff3e0; padding: 15px; border-left: 4px solid #ff9800; margin: 10px 0; }
+  .violation { background: #fde8e8; padding: 10px 15px; border-left: 4px solid #e53e3e; margin: 8px 0; }
+  .match { background: #ebf8ff; padding: 10px 15px; border-left: 4px solid #3182ce; margin: 8px 0; }
+  .review { background: #edf2f7; padding: 12px 15px; border-left: 4px solid #4a5568; margin: 8px 0; }
+  /* 图表：**纯 CSS 条形图，无 JS、无外部依赖**——报告要能被转发、离线打开，
+     引 CDN 会让收件人看到空白。宽度用百分比内联给出（见模板循环），
+     这里只管外观。 */
+  .chart { margin: 14px 0 22px; }
+  .chart-title { font-weight: 600; color: #4a5568; margin-bottom: 6px; }
+  .chart-row { display: flex; align-items: center; gap: 8px; margin: 3px 0; font-size: 0.92em; }
+  .chart-label { flex: 0 0 auto; min-width: 6em; max-width: 14em; color: #4a5568; overflow-wrap: anywhere; }
+  .chart-bar-wrap { flex: 1 1 auto; background: #edf2f7; border-radius: 3px; overflow: hidden; }
+  .chart-bar { height: 14px; background: #4299e1; }
+  .chart-value { flex: 0 0 auto; font-variant-numeric: tabular-nums; color: #2d3748; min-width: 2em; text-align: right; }
+  .improvement { background: #e8f5e9; padding: 10px 15px; margin: 5px 0; border-radius: 4px; }
+  .meta { color: #666; font-size: 0.9em; }
+  /* 边界声明要盖过 .meta 的浅灰小字：它是这份文件对读者唯一 self-describing 的
+     "我只是参考输入"提示，被转发的 HTML 里没人会去翻手册。 */
+  .disclaimer { color: #b31d1d; font-size: 0.95em; font-weight: 600; }
+  /* 证据缺口区块（#32）：结论是在缺证据的情况下得出的，这件事必须在结论**前面**被看到。
+     转发的 HTML 里没有手册、也没有 stderr——只有这一块能替本次运行说话。 */
+  .gap { background: #fffbea; border: 1px solid #f6c343; border-left: 5px solid #e0a800; padding: 12px 16px; margin: 10px 0; }
+  .gap h2 { border-bottom: none; margin-top: 0; color: #8a6100; }
+  .gap ul { margin: 8px 0 0 0; }
+  .gap li { margin-bottom: 6px; }
+  /* 阶段状态徽标（#26 REQ-3）：六阶段执行状态的机器可判枚举，同源呈现给人看。
+     degraded ≠ failed：前者是"在降级状态下得出"，后者是"这一步没有产出"。 */
+  .badge { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 10px; margin-left: 8px; vertical-align: middle; border: 1px solid; }
+  .badge-success { background: #e6f6e6; color: #1a7f37; border-color: #1a7f37; }
+  .badge-no_material { background: #eef2f7; color: #57606a; border-color: #57606a; }
+  .badge-degraded { background: #fff8e1; color: #9a6700; border-color: #9a6700; }
+  .badge-failed { background: #ffebe9; color: #cf222e; border-color: #cf222e; }
+  </style>
+  </head>
+  <body><h1>故障复盘分析报告</h1>
+  
+  <nav class="toc">
+  <p class="meta">章节导航</p>
+  <ul>
+  
+  <li><a href="#basic">基本信息</a></li>
+  
+  <li><a href="#segments">故障详情</a></li>
+  
+  <li><a href="#code-change">代码变更分析</a></li>
+  
+  <li><a href="#violations">规范违规检测</a></li>
+  
+  <li><a href="#standards">规范匹配</a></li>
+  
+  <li><a href="#labels">分类标签</a></li>
+  
+  <li><a href="#root-causes">根因分析</a></li>
+  
+  <li><a href="#conclusion-review">结论域复审</a></li>
+  
+  <li><a href="#delphi-audit">违规复审审计（Delphi）</a></li>
+  
+  <li><a href="#improvements">改进建议与行动项</a></li>
+  
+  </ul>
+  </nav>
+  
+  
+  <div class="section">
+  <h2 id="basic">基本信息</h2>
+  <p><strong>任务ID:</strong> 12345</p>
+  <p><strong>标题:</strong> 空指针异常导致订单服务崩溃 &lt;script&gt;</p>
+  
+  <p class="prose"><strong>概要:</strong> 生产环境订单提交链路不可用，持续 12 分钟</p>
+  
+  </div>
+  
+  
+  <div class="section">
+  <h2 id="segments">故障详情</h2>
+  
+  <h3>需求</h3>
+  
+  <p class="prose">需求未说明入参可空</p>
+  
+  
+  <h3>开发</h3>
+  
+  <p class="prose">修复空指针检查</p>
+  
+  
+  <h3>测试</h3>
+  
+  <p class="prose">补充边界测试用例</p>
+  
+  
+  <h3>introduce_task_diff</h3>
+  
+  <pre class="code">+  String name = user.getName().trim();</pre>
+  
+  
+  </div>
+  
+  
+  
+  <div class="section">
+  <h2 id="code-change">代码变更分析</h2>
+  
+  <h3>变更概览</h3>
+  <ul>
+  <li>提交次数: 2</li>
+  <li>变更文件数: 3</li>
+  
+  <li>作者: 张三, 李四</li>
+  
+  
+  <li>涉及模块: order-service, order-dao</li>
+  
+  </ul>
+  
+  
+  <h3>Diff统计</h3>
+  <ul>
+  <li>新增行数: 128</li>
+  <li>删除行数: 17</li>
+  </ul>
+  
+  
+  <h3>检测到的代码模式</h3>
+  <ul>
+  
+  <li>null_check_removed</li>
+  
+  <li>method_signature_change</li>
+  
+  </ul>
+  
+  
+  <h3>分析摘要</h3>
+  <p>本次变更移除了入参判空分支。</p>
+  
+  </div>
+  
+  
+  
+  <div class="section">
+  <h2 id="violations">规范违规检测</h2>
+  
+  <div class="violation">
+  <p><strong>[warning] 空 catch 块 (J000066)</strong>: 捕获异常后未做任何处理</p>
+  
+  <p><strong>证据:</strong> OrderService.java:88 catch (Exception e) {}
+  OrderDao.java:23</p>
+  
+  
+  <p class="meta">认定说明: 异常被吞掉导致故障静默</p>
+  
+  
+  <p class="meta">Delphi 复审: 共识确认 — 共识确认</p>
+  
+  </div>
+  
+  </div>
+  
+  
+  
+  <div class="section">
+  <h2 id="standards">规范匹配</h2>
+  <p>故障分析结论与研发规范库的语义匹配结果：</p>
+  
+  
+  <div class="match">
+  <p><strong>J000102 外部入参必须校验</strong> [违反] (强制) - 相似度: 0.87</p>
+  
+  <p class="meta">证据: 规范原文要求对所有外部入参做非空校验</p>
+  
+  </div>
+  
+  
+  </div>
+  
+  
+  
+  <div class="section">
+  <h2 id="labels">分类标签</h2>
+  
+  <span class="label"><strong>空异常捕获</strong> (代码质量) - 未正确处理空值</span>
+  
+  <span class="label"><strong>缺少边界检查</strong> (测试覆盖) - 边界条件未覆盖</span>
+  
+  </div>
+  
+  
+  
+  
+  
+  <div class="section">
+  <h2 id="root-causes">根因分析</h2>
+  
+  <h3>代码缺陷</h3>
+  
+  <div class="root-cause">
+  <p>未对返回结果进行空值检查</p>
+  
+  <p><strong>证据:</strong></p>
+  <ul>
+  
+  <li>第 42 行直接调用 getName() 未判空</li>
+  
+  <li>上游接口文档标注可空</li>
+  
+  </ul>
+  
+  
+  <p class="meta">结论域复审: 复审确认 — 三位专家均以 diff 原文为反证锚点确认</p>
+  
+  </div>
+  
+  
+  <h3>流程缺陷</h3>
+  
+  <div class="root-cause">
+  <p>代码评审未覆盖空值路径</p>
+  
+  <p><strong>证据:</strong></p>
+  <ul>
+  
+  <li>评审记录中无该文件的空值讨论</li>
+  
+  </ul>
+  
+  
+  </div>
+  
+  
+  </div>
+  
+  
+  
+  
+  <div class="section">
+  <h2 id="conclusion-review">结论域复审</h2>
+  <p>多专家匿名共识裁决复盘结论（Delphi）：</p>
+  
+  
+  
+  
+  <div class="review"><p><strong>[配置缺陷]</strong> 配置项缺失导致空指针 — 复审撤销 — diff 中无相关配置改动</p></div>
+  
+  
+  </div>
+  
+  
+  
+  <div class="section">
+  <h2 id="delphi-audit">违规复审审计（Delphi）</h2>
+  <p class="meta">复审时间: 2026-09-01T10:00:00 ｜ 方法: delphi_unanimous ｜ 专家: expert-a, expert-b, expert-c ｜ 轮次上限: 2</p>
+  
+  
+  <div class="review"><p><strong>魔法数字 (J000999)</strong>: 出现未命名常量 — 撤销（误报） ｜ 该数字为协议规定的固定值</p></div>
+  
+  
+  </div>
+  
+  
+  
+  <div class="section">
+  <h2 id="improvements">改进建议与行动项</h2>
+  
+  <div class="improvement">
+  <p><strong>1. [P0] 对订单入参统一加非空断言与契约测试</strong></p>
+  <p class="meta">针对根因: 未对返回结果进行空值检查 ｜ 类别: 代码质量</p>
+  
+  <p>验收标准: 契约测试覆盖全部可空入参</p>
+  
+  
+  <p>预期效果: 消除同类空指针崩溃</p>
+  
+  
+  <p class="meta">关联规范: J000066, J000102</p>
+  
+  </div>
+  
+  </div>
+  
+  
+  <div class="meta">
+  <p class="disclaimer">本文件由故障复盘分析程序自动生成，是复盘会前的参考输入而非复盘结论；每条判定都附证据，是否采纳由人工复盘会议决定。根因结论不给出模型自评置信度。</p>
+  <p>报告生成时间: FROZEN-GENERATED-AT</p>
+  </div>
+  </body>
+  </html>
+  
+  '''
+# ---
+# name: TestSingleReportSnapshot.test_json_snapshot
+  dict({
+    'charts': list([
+    ]),
+    'code_change_analysis': dict({
+      'analysis_text': '本次变更移除了入参判空分支。',
+      'detected_patterns': list([
+        dict({
+          'type': 'null_check_removed',
+        }),
+        dict({
+          'type': 'method_signature_change',
+        }),
+      ]),
+      'diff_stats': dict({
+        'total_added': 128,
+        'total_removed': 17,
+      }),
+      'summary': dict({
+        'authors': list([
+          '张三',
+          '李四',
+        ]),
+        'modules': list([
+          'order-service',
+          'order-dao',
+        ]),
+        'total_commits': 2,
+        'total_files_changed': 3,
+      }),
+    }),
+    'conclusion_review': dict({
+      'conclusion_status': 'reviewed',
+      'revoked': list([
+        dict({
+          'cause_type': '配置缺陷',
+          'conclusion_reason': 'diff 中无相关配置改动',
+          'description': '配置项缺失导致空指针',
+        }),
+      ]),
+    }),
+    'deep_root_causes': list([
+    ]),
+    'degradations': list([
+    ]),
+    'delphi_review': dict({
+      'max_rounds': 2,
+      'method': 'delphi_unanimous',
+      'reviewed_at': '2026-09-01T10:00:00',
+      'reviewers': list([
+        'expert-a',
+        'expert-b',
+        'expert-c',
+      ]),
+      'revoked': list([
+        dict({
+          'delphi_reason': '该数字为协议规定的固定值',
+          'delphi_verdict': 'false_positive',
+          'message': '出现未命名常量',
+          'rule_id': 'J000999',
+          'rule_name': '魔法数字',
+        }),
+      ]),
+    }),
+    'improvements': list([
+      dict({
+        'acceptance_criteria': '契约测试覆盖全部可空入参',
+        'category': '代码质量',
+        'expected_impact': '消除同类空指针崩溃',
+        'measure': '对订单入参统一加非空断言与契约测试',
+        'priority': 'P0',
+        'root_cause': '未对返回结果进行空值检查',
+        'rule_ids': list([
+          'J000066',
+          'J000102',
+        ]),
+      }),
+    ]),
+    'labels': list([
+      dict({
+        'category': '代码质量',
+        'confidence': 0.95,
+        'description': '未正确处理空值',
+        'name': '空异常捕获',
+      }),
+      dict({
+        'category': '测试覆盖',
+        'confidence': 0.8,
+        'description': '边界条件未覆盖',
+        'name': '缺少边界检查',
+      }),
+    ]),
+    'metadata': dict({
+      'disclaimer': '本文件由故障复盘分析程序自动生成，是复盘会前的参考输入而非复盘结论；每条判定都附证据，是否采纳由人工复盘会议决定。根因结论不给出模型自评置信度。',
+      'generated_at': 'FROZEN-GENERATED-AT',
+    }),
+    'root_cause_groups': list([
+      dict({
+        'cause_type': '代码缺陷',
+        'causes': list([
+          dict({
+            'cause_type': '代码缺陷',
+            'conclusion_reason': '三位专家均以 diff 原文为反证锚点确认',
+            'conclusion_verdict': 'confirmed',
+            'description': '未对返回结果进行空值检查',
+            'evidence': list([
+              '第 42 行直接调用 getName() 未判空',
+              '上游接口文档标注可空',
+            ]),
+          }),
+        ]),
+      }),
+      dict({
+        'cause_type': '流程缺陷',
+        'causes': list([
+          dict({
+            'cause_type': '流程缺陷',
+            'description': '代码评审未覆盖空值路径',
+            'evidence': list([
+              '评审记录中无该文件的空值讨论',
+            ]),
+          }),
+        ]),
+      }),
+    ]),
+    'root_causes': list([
+      dict({
+        'cause_type': '代码缺陷',
+        'conclusion_reason': '三位专家均以 diff 原文为反证锚点确认',
+        'conclusion_verdict': 'confirmed',
+        'description': '未对返回结果进行空值检查',
+        'evidence': list([
+          '第 42 行直接调用 getName() 未判空',
+          '上游接口文档标注可空',
+        ]),
+      }),
+      dict({
+        'cause_type': '流程缺陷',
+        'description': '代码评审未覆盖空值路径',
+        'evidence': list([
+          '评审记录中无该文件的空值讨论',
+        ]),
+      }),
+    ]),
+    'segments': list([
+      dict({
+        'content': '需求未说明入参可空',
+        'metadata': dict({
+        }),
+        'type': '需求',
+      }),
+      dict({
+        'content': '修复空指针检查',
+        'metadata': dict({
+        }),
+        'type': '开发',
+      }),
+      dict({
+        'content': '补充边界测试用例',
+        'metadata': dict({
+        }),
+        'type': '测试',
+      }),
+      dict({
+        'content': '+  String name = user.getName().trim();',
+        'metadata': dict({
+        }),
+        'type': 'introduce_task_diff',
+      }),
+    ]),
+    'sql_change_summary': None,
+    'sql_probe_chain': list([
+    ]),
+    'stage_status': dict({
+    }),
+    'standard_matches': list([
+      dict({
+        'confidence': 0.91,
+        'evidence': '规范原文要求对所有外部入参做非空校验',
+        'level': '强制',
+        'relation': 'violated',
+        'rule_id': 'J000102',
+        'rule_title': '外部入参必须校验',
+        'similarity': 0.8734,
+      }),
+    ]),
+    'standards_match_mode': None,
+    'standards_match_note': '',
+    'standards_section_visible': True,
+    'suggestions': list([
+      '加强空值检查编码规范',
+      '补充边界条件测试用例',
+    ]),
+    'summary': '生产环境订单提交链路不可用，持续 12 分钟',
+    'task_data': dict({
+      'priority': 'high',
+      'status': 'closed',
+      'summary': '生产环境订单提交链路不可用，持续 12 分钟',
+      'task_id': 12345,
+      'title': '空指针异常导致订单服务崩溃 <script>',
+    }),
+    'task_id': 12345,
+    'title': '空指针异常导致订单服务崩溃 <script>',
+    'toc': list([
+      dict({
+        'id': 'basic',
+        'title': '基本信息',
+      }),
+      dict({
+        'id': 'segments',
+        'title': '故障详情',
+      }),
+      dict({
+        'id': 'code-change',
+        'title': '代码变更分析',
+      }),
+      dict({
+        'id': 'violations',
+        'title': '规范违规检测',
+      }),
+      dict({
+        'id': 'standards',
+        'title': '规范匹配',
+      }),
+      dict({
+        'id': 'labels',
+        'title': '分类标签',
+      }),
+      dict({
+        'id': 'root-causes',
+        'title': '根因分析',
+      }),
+      dict({
+        'id': 'conclusion-review',
+        'title': '结论域复审',
+      }),
+      dict({
+        'id': 'delphi-audit',
+        'title': '违规复审审计（Delphi）',
+      }),
+      dict({
+        'id': 'improvements',
+        'title': '改进建议与行动项',
+      }),
+    ]),
+    'violations': list([
+      dict({
+        'delphi_reason': '共识确认',
+        'delphi_verdict': 'violation',
+        'evidence': '''
+          OrderService.java:88 catch (Exception e) {}
+          OrderDao.java:23
+        ''',
+        'justification': '异常被吞掉导致故障静默',
+        'message': '捕获异常后未做任何处理',
+        'rule_id': 'J000066',
+        'rule_name': '空 catch 块',
+        'severity': 'warning',
+      }),
+    ]),
+  })
+# ---
+# name: TestSingleReportSnapshot.test_markdown_snapshot
+  '''
+  # 故障复盘分析报告
+  
+  ## 基本信息
+  
+  - **任务ID**: 12345
+  - **标题**: 空指针异常导致订单服务崩溃 <script>
+  - **概要**: 生产环境订单提交链路不可用，持续 12 分钟
+  
+  
+  ## 故障详情
+  
+  
+  ### 需求
+  
+  需求未说明入参可空
+  
+  
+  ### 开发
+  
+  修复空指针检查
+  
+  
+  ### 测试
+  
+  补充边界测试用例
+  
+  
+  ### introduce_task_diff
+  
+  +  String name = user.getName().trim();
+  
+  
+  
+  
+  
+  ## 代码变更分析
+  
+  
+  ### 变更概览
+  
+  - 提交次数: 2
+  - 变更文件数: 3
+  
+  - 作者: 张三, 李四
+  
+  
+  - 涉及模块: order-service, order-dao
+  
+  
+  
+  
+  ### Diff统计
+  
+  - 新增行数: 128
+  - 删除行数: 17
+  
+  
+  
+  ### 检测到的代码模式
+  
+  
+  - null_check_removed
+  
+  - method_signature_change
+  
+  
+  
+  
+  ### 分析摘要
+  
+  本次变更移除了入参判空分支。
+  
+  
+  
+  
+  
+  ## 规范违规检测
+  
+  
+  - **[warning] 空 catch 块 (J000066)**: 捕获异常后未做任何处理
+  
+    - 证据: OrderService.java:88 catch (Exception e) {}
+  OrderDao.java:23
+  
+  
+    - 认定说明: 异常被吞掉导致故障静默
+  
+  
+    - Delphi 复审: 共识确认 — 共识确认
+  
+  
+  
+  
+  
+  ## 规范匹配
+  
+  故障分析结论与研发规范库的语义匹配结果：
+  
+  
+  - **J000102 外部入参必须校验** [违反] (强制) - 相似度: 0.87
+    证据: 规范原文要求对所有外部入参做非空校验
+  
+  
+  
+  
+  
+  
+  ## 分类标签
+  
+  
+  - **空异常捕获** (代码质量)
+    未正确处理空值
+  
+  
+  - **缺少边界检查** (测试覆盖)
+    边界条件未覆盖
+  
+  
+  
+  
+  
+  ## 根因分析
+  
+  
+  ### 代码缺陷
+  
+  
+  未对返回结果进行空值检查
+  
+  **证据**:
+  
+  - 第 42 行直接调用 getName() 未判空
+  
+  - 上游接口文档标注可空
+  
+  
+    - 结论域复审: 复审确认 — 三位专家均以 diff 原文为反证锚点确认
+  
+  
+  
+  
+  ### 流程缺陷
+  
+  
+  代码评审未覆盖空值路径
+  
+  **证据**:
+  
+  - 评审记录中无该文件的空值讨论
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  ## 结论域复审
+  
+  多专家匿名共识裁决复盘结论（Delphi）：
+  
+  
+  
+  
+  
+  - **[配置缺陷] 配置项缺失导致空指针** — 复审撤销 — diff 中无相关配置改动
+  
+  
+  
+  
+  
+  ## 违规复审审计（Delphi）
+  
+  - 复审时间: 2026-09-01T10:00:00 ｜ 方法: delphi_unanimous ｜ 专家: expert-a, expert-b, expert-c ｜ 轮次上限: 2
+  
+  
+  - **魔法数字 (J000999)**: 出现未命名常量 — 撤销（误报） ｜ 该数字为协议规定的固定值
+  
+  
+  
+  
+  
+  ## 改进建议与行动项
+  
+  
+  1. **[P0] 对订单入参统一加非空断言与契约测试**
+     - 针对根因: 未对返回结果进行空值检查
+     - 类别: 代码质量
+     - 验收标准: 契约测试覆盖全部可空入参
+     - 预期效果: 消除同类空指针崩溃
+     - 关联规范: J000066, J000102
+  
+  
+  
+  
+  ---
+  *本文件由故障复盘分析程序自动生成，是复盘会前的参考输入而非复盘结论；每条判定都附证据，是否采纳由人工复盘会议决定。根因结论不给出模型自评置信度。*
+  
+  *报告生成时间: FROZEN-GENERATED-AT*
+  
+  '''
+# ---
