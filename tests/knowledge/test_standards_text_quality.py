@@ -25,6 +25,13 @@ from scripts import standards_text_quality as _tq
 from src.analysis.standards_matcher import StandardsMatcher
 from src.core.models import StandardRule
 from src.knowledge.manager import StandardsManager, normalize_radicals
+from tests.knowledge.conftest import HAS_REAL_STANDARDS, SKIP_REASON_REAL_STANDARDS
+
+pytestmark = pytest.mark.skipif(
+    not HAS_REAL_STANDARDS,
+    reason=SKIP_REASON_REAL_STANDARDS,
+)
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRODUCTION_DIR = REPO_ROOT / "data" / "standards" / "production"

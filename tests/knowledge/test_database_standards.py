@@ -24,7 +24,10 @@ import pytest
 
 from src.analysis.sql_change_analyzer import SqlStatementCategory
 from src.core.models import VIOLATION_CATEGORIES
-from tests.knowledge.conftest import HAS_REAL_STANDARDS, SKIP_REASON_REAL_STANDARDS
+from tests.knowledge.conftest import (
+    HAS_TRACKED_STANDARDS,
+    SKIP_REASON_REAL_STANDARDS,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRODUCTION_DIR = REPO_ROOT / "data" / "standards" / "production"
@@ -45,6 +48,10 @@ def db_standards() -> dict[str, Any]:
     return json.loads(DB_STANDARDS.read_text(encoding="utf-8"))
 
 
+@pytest.mark.skipif(
+    not HAS_TRACKED_STANDARDS,
+    reason=SKIP_REASON_REAL_STANDARDS,
+)
 class TestFileStructure:
     # @test REQ-51-6 数据库模型变更证据（#51/#69）
     # @covers AC-51-7-1
@@ -89,6 +96,10 @@ class TestFileStructure:
             assert required in covered, f"没有规则引用解析器类别 {required}"
 
 
+@pytest.mark.skipif(
+    not HAS_TRACKED_STANDARDS,
+    reason=SKIP_REASON_REAL_STANDARDS,
+)
 class TestLoaderAndMatcher:
     """StandardsManager 实际加载（读 production 那份，非 fixture 复刻品）。"""
 
@@ -123,7 +134,7 @@ class TestLoaderAndMatcher:
 
 
 @pytest.mark.skipif(
-    not HAS_REAL_STANDARDS,
+    not HAS_TRACKED_STANDARDS,
     reason=SKIP_REASON_REAL_STANDARDS + "（本组读的是真实库的出处清单，公开仓不含该文件）",
 )
 class TestProvenanceEntry:
@@ -141,7 +152,7 @@ class TestProvenanceEntry:
 
 
 @pytest.mark.skipif(
-    not HAS_REAL_STANDARDS,
+    not HAS_TRACKED_STANDARDS,
     reason=SKIP_REASON_REAL_STANDARDS + '（公开仓里规范库不入库，故无"是否被跟踪"可言）',
 )
 def test_file_is_git_tracked() -> None:

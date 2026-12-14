@@ -18,6 +18,31 @@
 
 ### Fixed
 
+- **公开仓形态下 51 个测试失败 / 7 个 error**（CI test job 红）。根因是同一件事的多种表现：
+  公司规范库与本地席位配置不随公开仓分发，而一批用例把"它们存在"当成了前提。
+
+  处理原则：**用两个不同的判据，而不是一个布尔值**——
+
+  | 判据 | 含义 | 谁用 |
+  |---|---|---|
+  | `HAS_REAL_STANDARDS` | 工作区有库文件 | **内容类**断言（能读、能匹配、能召回） |
+  | `HAS_TRACKED_STANDARDS` | 库被 git 跟踪 | **入库类**断言（会被打进 wheel、在出处清单里） |
+
+  合成一个布尔值会让其中一类给出错误结论：本地把私有库放工作区（未跟踪）时，
+  "内容能读"成立而"会被打包"不成立。两条判据各自 `skip` 并写明**不同**的原因，
+  读者能区分"没库"与"库没入库"。
+
+  受影响面：`tests/knowledge/*`（内容/入库两类分开）、`tests/test_review_entry.py`
+  （入口链路需真实库）、`tests/analysis/test_violation_detector_extended.py`
+  （规则 ID 对真实库语义）、`tests/scripts/test_{delivery_policy_consistency,ccn_debt_report}.py`
+  （交付清单引用规范库路径）。
+
+- **lint job 的席位治理检查在公开仓必失败**：`check_delphi_local_models.py` 要求
+  `.delphi-config.json` 逐席精确等于三个本地模型，而该文件不随公开仓分发。
+  改为**有文件才检查**，没有则打 `::notice::` 明确跳过（不是静默通过）。
+
+### Fixed
+
 - **公开仓构建失败：`force-include` 要求公司规范库存在**（CI 9 个 job 全红）。
   `[tool.hatch.build.targets.wheel.force-include]` 对**不存在的源直接抛**
   `FileNotFoundError`，而公开仓把规范库 `.gitignore` 掉了 ⇒

@@ -29,7 +29,11 @@ from pathlib import Path
 
 import pytest
 
-from tests.knowledge.conftest import HAS_REAL_STANDARDS, SKIP_REASON_REAL_STANDARDS
+from tests.knowledge.conftest import (
+    HAS_REAL_STANDARDS,
+    HAS_TRACKED_STANDARDS,
+    SKIP_REASON_REAL_STANDARDS,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -75,7 +79,7 @@ def _git_ls_files(path: str) -> set[str]:
 
 
 @pytest.mark.skipif(
-    not HAS_REAL_STANDARDS,
+    not HAS_TRACKED_STANDARDS,
     reason=SKIP_REASON_REAL_STANDARDS
     + '（本组断言的是"真实库已入库以便打包"，公开仓里前提不成立）',
 )

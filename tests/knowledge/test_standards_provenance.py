@@ -38,7 +38,12 @@ from typing import Any
 
 import pytest
 
-from tests.knowledge.conftest import HAS_REAL_STANDARDS, SKIP_REASON_REAL_STANDARDS
+from tests.knowledge.conftest import (
+    HAS_REAL_STANDARDS,
+    HAS_TRACKED_STANDARDS,
+    SKIP_REASON_NOT_TRACKED,
+    SKIP_REASON_REAL_STANDARDS,
+)
 from tests.knowledge.standards_fixtures import (
     MIN_RULES,
     PRODUCTION_DIR,
@@ -86,8 +91,8 @@ def provenance() -> dict[str, Any]:
 
 
 @pytest.mark.skipif(
-    not HAS_REAL_STANDARDS,
-    reason=SKIP_REASON_REAL_STANDARDS + "（本组断言真实库的契约与入库状态，公开仓里前提不成立）",
+    not HAS_TRACKED_STANDARDS,
+    reason=SKIP_REASON_NOT_TRACKED + "（出处清单描述的是分发面里的库）",
 )
 class TestManifestIsWhatRealitySays:
     """A 组：入库那份清单必须与**当场重算**逐字节相等。"""
@@ -195,6 +200,10 @@ class TestManifestIsWhatRealitySays:
             )
 
 
+@pytest.mark.skipif(
+    not HAS_REAL_STANDARDS,
+    reason=SKIP_REASON_REAL_STANDARDS,
+)
 class TestRerunsAreByteIdentical:
     """B 组（AC1）：确定性。同一输入跑两次必须逐字节相同。"""
 
@@ -452,6 +461,10 @@ def _reason_offences(name: str, entry: dict[str, Any]) -> list[str]:
     return offenders
 
 
+@pytest.mark.skipif(
+    not HAS_REAL_STANDARDS,
+    reason=SKIP_REASON_REAL_STANDARDS,
+)
 class TestUnaccountedRegistryIsLive:
     """登记表本身的健康度：不许有陈旧条目（替已经不存在的差异作证）。"""
 

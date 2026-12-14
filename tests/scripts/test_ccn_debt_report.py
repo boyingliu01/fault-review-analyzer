@@ -31,7 +31,7 @@ from pathlib import Path
 import pytest
 
 from scripts import ccn_debt_report as report
-from tests.knowledge.conftest import HAS_REAL_STANDARDS
+from tests.knowledge.conftest import HAS_TRACKED_STANDARDS
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "ccn_debt_report.py"
@@ -209,7 +209,7 @@ class TestArchivedSprintScriptsAreExcludedFromTheDefaultFace:
             assert not target.startswith(".sprint-"), f"{target} 不该进默认扫描面"
 
     @pytest.mark.skipif(
-        not HAS_REAL_STANDARDS,
+        not HAS_TRACKED_STANDARDS,
         reason=(
             "归档脚本住在 .sprint-state/.sprint-history（开发过程资产），公开仓按设计不入库；"
             '"归档是否仍在库里"这个问题在公开仓不适用，内部仓会执行本用例。'

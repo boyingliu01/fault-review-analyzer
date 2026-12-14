@@ -71,7 +71,14 @@ from src.analysis.standards_matcher import (
     StandardsMatcher,
 )
 from src.knowledge.manager import StandardsManager
+from tests.knowledge.conftest import HAS_REAL_STANDARDS, SKIP_REASON_REAL_STANDARDS
 from tests.knowledge.standards_fixtures import expected_min_rules, production_files
+
+pytestmark = pytest.mark.skipif(
+    not HAS_REAL_STANDARDS,
+    reason=SKIP_REASON_REAL_STANDARDS,
+)
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRODUCTION_DIR = REPO_ROOT / "data" / "standards" / "production"

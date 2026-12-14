@@ -32,16 +32,31 @@ EXAMPLE_STANDARDS_DIR = REPO_ROOT / "data" / "standards" / "example"
 #: 判据刻意用"**已被 git 跟踪**"而不是"文件存在"：开发者本机可能把私有规范库
 #: 放在工作区（被 .gitignore 排除），此时文件在、但对公开仓而言它不属于这份代码。
 #: 打包、入库、出处清单这些断言问的都是"**分发面**里有没有"，故一律看索引。
-def _tracked(rel: str) -> bool:
-    r = subprocess.run(
-        ["git", "ls-files", "--error-unmatch", rel],
+#: 两种形态都要能判"有没有真实库"：
+#:   · **公开仓 CI**：文件不在（被 .gitignore 排除）→ False
+#:   · **开发者本机 / 内部仓**：文件在。此时不论是否被 git 跟踪都应真跑——
+#:     开发者把私有库放在工作区（未跟踪）正是预期用法，判 False 会让
+#:     185 项用例在本地全部跳过，"本地全绿"变成"本地啥都没测"。
+#: **内容测试**用的判据：本地有库文件就真跑（开发者把私有库放工作区是预期用法）。
+HAS_REAL_STANDARDS = bool(list(REAL_STANDARDS_DIR.glob("*_standards.json")))
+
+#: **入库测试**用的判据：库必须被 git 跟踪（打包/出处清单问的是"分发面里有没有"）。
+#: 与上一条分开是必要的：本地有库但未跟踪时，"内容能读"成立而"会被打包"不成立，
+#: 用同一个布尔值会让其中一类用例给出错误结论。
+HAS_TRACKED_STANDARDS = (
+    subprocess.run(
+        ["git", "ls-files", "--error-unmatch", "data/standards/production"],
         cwd=REPO_ROOT,
         capture_output=True,
-    )
-    return r.returncode == 0
+    ).returncode
+    == 0
+)
 
-
-HAS_REAL_STANDARDS = _tracked("data/standards/production")
+#: 入库类断言被跳过时的原因（与内容类分开，读者能区分"没库"与"库没入库"）。
+SKIP_REASON_NOT_TRACKED = (
+    "规范库在工作区但未被 git 跟踪（公开仓的预期形态）："
+    '"会被打进 wheel"这类断言不适用。内部仓会执行本用例。'
+)
 
 #: 跳过原因。文案里写清"为什么跳过"与"怎么补上"，避免读者以为是被遗漏了。
 SKIP_REASON_REAL_STANDARDS = (

@@ -78,7 +78,14 @@ jobs:
       # 分工写在旁边，而不是让读者以为命令本身在 CI 上判了什么。
       run: |
         pytest tests/scripts/test_check_delphi_local_models.py -q -p no:cacheprovider
-        python scripts/check_delphi_local_models.py
+        # 席位治理针对**内部部署**：它要求 `.delphi-config.json` 逐席精确等于三个
+        # 本地模型（含本机网关指向），而该文件不随公开仓分发。
+        # 没有它时**明确 skip**（不是静默 pass）：公开仓的走查席位由使用者自己配。
+        if [ -f .delphi-config.json ]; then
+          python scripts/check_delphi_local_models.py
+        else
+          echo "::notice::无 .delphi-config.json（公开仓形态），席位治理检查跳过"
+        fi
 
   type:
     runs-on: ubuntu-latest

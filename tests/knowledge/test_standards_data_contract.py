@@ -60,7 +60,10 @@ from typing import Any
 
 import pytest
 
-from tests.knowledge.conftest import HAS_REAL_STANDARDS, SKIP_REASON_REAL_STANDARDS
+from tests.knowledge.conftest import (
+    HAS_TRACKED_STANDARDS,
+    SKIP_REASON_REAL_STANDARDS,
+)
 from tests.knowledge.standards_fixtures import (
     MIN_RULES as _MIN_RULES,
 )
@@ -194,7 +197,7 @@ def standards_files() -> dict[str, dict[str, Any]]:
 
 
 @pytest.mark.skipif(
-    not HAS_REAL_STANDARDS,
+    not HAS_TRACKED_STANDARDS,
     reason=SKIP_REASON_REAL_STANDARDS + "（本组断言真实库的契约与入库状态，公开仓里前提不成立）",
 )
 class TestProductionDataContract:
@@ -332,6 +335,10 @@ def _disk_rule_ids() -> set[str]:
     return ids
 
 
+@pytest.mark.skipif(
+    not HAS_TRACKED_STANDARDS,
+    reason=SKIP_REASON_REAL_STANDARDS,
+)
 class TestCommittedDataIsWhatTheChainActuallyLoads:
     """AC4：**读入库那份**（而不是 fixture 复刻品）才能真正锁住这条链路。"""
 
@@ -392,6 +399,10 @@ class TestCommittedDataIsWhatTheChainActuallyLoads:
         )
 
 
+@pytest.mark.skipif(
+    not HAS_TRACKED_STANDARDS,
+    reason=SKIP_REASON_REAL_STANDARDS,
+)
 class TestCommittedDataMatchesReparse:
     """把"入库数据 vs 重跑解析"的分歧变成**可判假**的事实。
 
@@ -494,7 +505,7 @@ class TestCommittedDataMatchesReparse:
 
 
 @pytest.mark.skipif(
-    not HAS_REAL_STANDARDS,
+    not HAS_TRACKED_STANDARDS,
     reason=SKIP_REASON_REAL_STANDARDS + "（本组断言真实库的契约与入库状态，公开仓里前提不成立）",
 )
 class TestTrackingSurfaceIsReflectedFaithfully:

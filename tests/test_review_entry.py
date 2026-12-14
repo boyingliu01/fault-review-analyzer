@@ -26,6 +26,7 @@ from src.cache.manager import CacheManager
 from src.cli.review_entry import DEFAULT_PROFILE_PATH, app
 from src.config import ConfigManager
 from src.report.generator import REVIEW_DISCLAIMER
+from tests.knowledge.conftest import HAS_REAL_STANDARDS
 
 if TYPE_CHECKING:
     from typer.testing import Result
@@ -154,6 +155,10 @@ def _base_args(ws: dict[str, Path]) -> list[str]:
     ]
 
 
+@pytest.mark.skipif(
+    not HAS_REAL_STANDARDS,
+    reason="需要真实规范库（公司资产，不随公开仓分发）；本组断言依赖真实规则的匹配结果",
+)
 class TestReviewSingleHappyPath:
     """一条命令 → 两份文件，且两份出自同一次渲染。"""
 
@@ -226,6 +231,10 @@ class TestReviewSingleHappyPath:
         assert "[失败]" in _output(result)
 
 
+@pytest.mark.skipif(
+    not HAS_REAL_STANDARDS,
+    reason="需要真实规范库（公司资产，不随公开仓分发）；本组断言依赖真实规则的匹配结果",
+)
 class TestReviewSingleArgumentGuardrails:
     """参数与凭据的守门：宁可启动就拒，不要跑完十几分钟给一份哑产物。"""
 
@@ -358,6 +367,10 @@ class TestReviewSingleArgumentGuardrails:
         )
 
 
+@pytest.mark.skipif(
+    not HAS_REAL_STANDARDS,
+    reason="本组断言「源码检出自带规范库」，而公开仓按设计不含公司规范库",
+)
 class TestStandardsLibraryPreflight:
     """规范库为空 → 启动就拒（k8 干净 venv 装 wheel 实测抓到的交付缺陷）。
 
@@ -424,6 +437,10 @@ class TestStandardsLibraryPreflight:
         assert result.exit_code == 0, _output(result)
 
 
+@pytest.mark.skipif(
+    not HAS_REAL_STANDARDS,
+    reason="本组经 review 入口跑完整链路，需要真实规范库（公司资产，不随公开仓分发）",
+)
 class TestSkillProfileIsEffective:
     """随包配置档：开关必须真的落到 AppConfig 上，否则"看着能配、实际没人读"。"""
 
@@ -485,6 +502,10 @@ class TestSkillProfileIsEffective:
         )
 
 
+@pytest.mark.skipif(
+    not HAS_REAL_STANDARDS,
+    reason="需要真实规范库（公司资产，不随公开仓分发）；本组断言依赖真实规则的匹配结果",
+)
 class TestSeatPreflight:
     """#87：运行入口的席位归属闸门（自检之外的第二道）。
 
@@ -604,6 +625,10 @@ class TestSeatPreflight:
         assert result.exit_code == 0, _output(result)
 
 
+@pytest.mark.skipif(
+    not HAS_REAL_STANDARDS,
+    reason="需要真实规范库（公司资产，不随公开仓分发）；本组断言依赖真实规则的匹配结果",
+)
 class TestOfflineSmokeFixture:
     """仓内合成样本必须能被**真实链路**读起来——这是无凭据时唯一的自检路径。
 

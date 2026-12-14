@@ -37,6 +37,13 @@ from src.analysis.standards_matcher import (
     StandardsMatcher,
 )
 from src.knowledge.manager import StandardsManager
+from tests.knowledge.conftest import HAS_REAL_STANDARDS, SKIP_REASON_REAL_STANDARDS
+
+pytestmark = pytest.mark.skipif(
+    not HAS_REAL_STANDARDS,
+    reason=SKIP_REASON_REAL_STANDARDS,
+)
+
 
 if TYPE_CHECKING:
     from src.embedding.generator import EmbeddingGenerator

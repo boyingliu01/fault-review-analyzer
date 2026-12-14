@@ -26,7 +26,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from scripts import delivery_policy as P  # noqa: E402
 from scripts.build_delivery_tree import _matches_pattern, is_excluded  # noqa: E402
-from tests.knowledge.conftest import HAS_REAL_STANDARDS  # noqa: E402
+from tests.knowledge.conftest import HAS_TRACKED_STANDARDS  # noqa: E402
 
 # 构建器保证出现在交付树 T' 里的路径面：它们与排除面互斥是政策文件的基本前提
 _MUST_APPEAR_IN_T: tuple[str, ...] = ("MUST_INCLUDE", "REINSTATE_FILES", "OVERRIDE_FILES")
@@ -182,7 +182,7 @@ def _tracked_paths() -> frozenset[str]:
 
 
 @pytest.mark.skipif(
-    not HAS_REAL_STANDARDS,
+    not HAS_TRACKED_STANDARDS,
     reason=(
         "交付清单引用规范库（公司资产）。公开仓里这些路径按设计不在索引中，"
         '"清单条目是否指向存在文件"这个问题不适用；内部仓会执行本用例。'

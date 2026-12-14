@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from src.analysis.violation_detector import VIOLATION_PATTERNS, ViolationDetector
+from tests.knowledge.conftest import HAS_REAL_STANDARDS
 
 
 class TestViolationDetectorBoundary:
@@ -580,6 +581,10 @@ def _shared_ids(by_id: dict[str, list[str]]) -> dict[str, list[str]]:
     return {rule_id: keys for rule_id, keys in by_id.items() if len(keys) > 1}
 
 
+@pytest.mark.skipif(
+    not HAS_REAL_STANDARDS,
+    reason="本组把规则 ID 映射到真实规范库的语义，公开仓不含该库故跳过",
+)
 class TestRuleIdLibraryAlignment:
     """内置模式的 rule_id 必须指向规范库中语义一致的条目（issue #89）"""
 
