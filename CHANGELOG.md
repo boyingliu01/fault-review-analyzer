@@ -18,6 +18,15 @@
 
 ### Fixed
 
+- **`tomllib` 破坏 Python 3.10 兼容**：新加的两处测试辅助直接 `import tomllib`
+  （**3.11+** 标准库），会让整个文件在 3.10 上**收集期报错**（不是 skip）。
+  改用项目既有做法 `pytest.importorskip("tomllib")`，把"没有这个模块"变成"跳过"。
+
+- **`.secrets.baseline` 未收录新建的 `.delphi-config.json.example`**，
+  detect-secrets 因此报"基线外新发现"。已按既有流程重生成。
+
+### Fixed
+
 - **公开仓形态下 51 个测试失败 / 7 个 error**（CI test job 红）。根因是同一件事的多种表现：
   公司规范库与本地席位配置不随公开仓分发，而一批用例把"它们存在"当成了前提。
 

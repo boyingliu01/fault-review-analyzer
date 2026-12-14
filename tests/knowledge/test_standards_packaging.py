@@ -35,13 +35,15 @@ from tests.knowledge.conftest import (
     SKIP_REASON_REAL_STANDARDS,
 )
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-
 
 def _pyproject() -> dict:
-    """读 pyproject.toml（tomllib 标准库，无需第三方依赖）。"""
-    import tomllib
+    """读 pyproject.toml。
 
+    `tomllib` 是 **3.11+** 标准库，而本仓最低支持 3.10 —— 直接 import 会让整个文件
+    在 3.10 上**收集期报错**（不是 skip）。用 `importorskip` 把"没有 tomllib"
+    变成"跳过"，与 `tests/test_skill_docs_sync.py` 的既有做法一致。
+    """
+    tomllib = pytest.importorskip("tomllib", reason="读 pyproject 需要 3.11+ 的 tomllib")
     return tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
 
