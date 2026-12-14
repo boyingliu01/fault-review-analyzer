@@ -16,6 +16,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **CI 改用 `[dev-slim]`**：`dev` 经 `[batch]` 拉 `sentence-transformers` → `torch` →
+  整套 CUDA 运行库（实测约 4.1 GB），而本仓的它**只有懒加载路径**
+  （`EMBEDDING_PROVIDER=local` 才触发），测试里也只有字符串引用，没有一处真 import。
+  本地以 `dev-slim` 形态跑全量 **3736 passed / 0 failed**，与装 `dev` 时一致；
+  两者差异**只有 `[batch]` 这一项**。历史上 Secret Scanning 就红在
+  triton-3.9.0.whl 下到 115/286 MB 被掐断——少装 4 GB 换来的是更短的下载与更低的瞬断概率。
+
 ### Fixed
 
 - **provider 判定不再依赖枚举公司专有名称**（脱敏时暴露的真实缺陷）。

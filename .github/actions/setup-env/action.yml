@@ -32,10 +32,15 @@ runs:
         df -h /
 
     - name: Install dependencies
-      # 2026-11-04 实测：Secret Scanning job 红在 triton-3.9.0.whl（286MB）下载到 115MB 被
-      # 掐断（"not enough bytes were received"×6）。torch 全家桶时代码超时的默认 resume 重试
-      # 不够用；上限调高是瞬断容错，不是放宽任何判定。
+      # ⚠️ 用 `dev-slim` 而非 `dev`：后者经 `[batch]` 拉 `sentence-transformers` →
+      # `torch` → 整套 CUDA 运行库（实测约 4.1 GB）。而本仓的 `sentence-transformers`
+      # **只有懒加载路径**（`EMBEDDING_PROVIDER=local` 才触发），测试里也只有字符串引用
+      # （依赖声明检查），没有一处真 import。
+      #
+      # 这不是"为了快而少装"：本地以 `dev-slim` 形态跑全量 **3736 passed / 0 failed**，
+      # 与装 `dev` 时一致。CI 装 4 GB 只换来更长的下载与更高的瞬断概率——
+      # 历史上 Secret Scanning 就红在 triton-3.9.0.whl 下到 115/286 MB 被掐断。
       shell: bash
       env:
         PIP_RESUME_RETRIES: "10"
-      run: pip install -e ".[dev]"
+      run: pip install -e ".[dev-slim]"
