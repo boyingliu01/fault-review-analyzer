@@ -54,6 +54,7 @@ class TestWheelContents:
         """
         import importlib.util
 
+        pytest.importorskip("hatchling", reason="构建钩子测试需要 hatchling")
         spec = importlib.util.spec_from_file_location("hb", REPO_ROOT / "hatch_build.py")
         assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)

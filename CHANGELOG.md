@@ -18,6 +18,17 @@
 
 ### Fixed
 
+- **构建钩子测试在 CI 上必然失败**（test job 三个 Python 版本全红）。测试需要
+  `import hatchling` 才能构造 hook 实例，而 hatchling 是**构建期**依赖、不在
+  `[dev-slim]` 里 ⇒ `ModuleNotFoundError`。
+
+  处理：把 `hatchling>=1.27` 加进 `[dev]` 与 `[dev-slim]`，而**不是**用
+  `importorskip` 让它跳过——那几条用例锁的正是"公开仓能否构建"，
+  是最不该被静默跳过的一类。（`importorskip` 仍保留，作为没有构建工具的
+  极端环境下的兜底。）
+
+### Fixed
+
 - **`tomllib` 破坏 Python 3.10 兼容**：新加的两处测试辅助直接 `import tomllib`
   （**3.11+** 标准库），会让整个文件在 3.10 上**收集期报错**（不是 skip）。
   改用项目既有做法 `pytest.importorskip("tomllib")`，把"没有这个模块"变成"跳过"。

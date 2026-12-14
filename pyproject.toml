@@ -147,6 +147,10 @@ dev = [
     # 锁 1.21.3 = 测试 docstring 实测记录的版本（该版 `-C 5` 不产生 Warnings 区块，解析逻辑按此写的）；
     # 公共 PyPI 真实存在（已查证 releases），吸取 detect-secrets 1.5.47 只活在主机的教训。
     "lizard==1.21.3",
+    # 构建钩子测试要**真的** import hatchling（`hatch_build.py` 用它做类型基类）。
+    # 不装会让那几条用例变成 skip —— 而它们锁的正是"公开仓能否构建"，
+    # 那是最不该被静默跳过的一类。
+    "hatchling>=1.27",
 ]
 
 #: 轻量开发集：能改代码、跑单测、跑 UI 测试，但**不含** `sentence-transformers`
@@ -176,6 +180,10 @@ dev-slim = [
     "detect-secrets==1.5.0",
     "types-PyYAML>=6.0.0",
     "lizard==1.21.3",
+    # 构建钩子测试要**真的** import hatchling（`hatch_build.py` 用它做类型基类）。
+    # 不装会让那几条用例变成 skip —— 而它们锁的正是"公开仓能否构建"，
+    # 那是最不该被静默跳过的一类。
+    "hatchling>=1.27",
 ]
 e2e = [
     "pytest>=7.0.0",

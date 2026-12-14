@@ -278,6 +278,8 @@ def _run_hook(root: Path, build_data: dict, *, files: list[str] | None) -> None:
     """
     import importlib.util
 
+    # hatchling 是**构建期**依赖，不在 dev-slim 里 ⇒ 没装时跳过而不是报错。
+    pytest.importorskip("hatchling", reason="构建钩子测试需要 hatchling")
     spec = importlib.util.spec_from_file_location("hatch_build_ut", REPO_ROOT / "hatch_build.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
