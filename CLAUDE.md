@@ -414,6 +414,15 @@ pytest tests/ -v --cov=src # 阈值由 pytest-cov 自动读 pyproject 的 fail_u
    不依赖任何仓库外文件；全仓 `git grep "SQL缺陷分析结果" -- tests` 0 命中；`addopts` 的 `--ignore`
    只排除 `tests/e2e/ui`，该文件在默认跑内。
 
+## 公开仓形态
+
+本仓库同时存在**两种形态**：内部形态（公司资产齐全）与公开形态（公司资产被
+`.gitignore` 排除）。改动测试或打包配置前先读 `docs/公开仓运维备忘.md` ——
+里面记了双判据（`HAS_REAL_STANDARDS` / `HAS_TRACKED_STANDARDS`）、
+`force-include` 对缺失源必报错、以及"最低 Python 版本"等已踩过的坑。
+
+公开前自检：`python scripts/check_public_ready.py`（任一击中即 exit 1）。
+
 ## Issue 面板与功能路标
 
 见 `AGENTS.md`「Issue 面板与功能路标」与 `docs/ROADMAP.md` §0：**面板只放可判假的债与缺陷，

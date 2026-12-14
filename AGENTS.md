@@ -488,6 +488,16 @@ docs(readme): update installation instructions
 - 附测试证据 (`pytest`输出或覆盖率变化)
 - UI/报告变更需附截图或示例
 
+### 公开仓形态
+
+同一份代码有**内部形态**与**公开形态**（公司资产被 `.gitignore` 排除）。
+两者都要能跑；判据与已踩的坑见 `docs/公开仓运维备忘.md`。要点：
+
+- 测试判据要**两个**布尔值：`HAS_REAL_STANDARDS`（有文件 → 内容类断言）与
+  `HAS_TRACKED_STANDARDS`（被 git 跟踪 → 入库类断言）。合成一个会给出错误结论
+- `force-include` 对不存在的源**必然报错** ⇒ 打包映射由 `hatch_build.py` 按实际文件生成
+- 本地默认解释器证明不了 `requires-python` 下限可用（`tomllib` 等是 3.11+）
+
 ### Issue 面板与功能路标
 
 **面板只放"可判假的债与缺陷"，特性意图放 `docs/ROADMAP.md`。** 分类判据表在
