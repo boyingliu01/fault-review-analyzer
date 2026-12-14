@@ -1,4 +1,4 @@
-"""复盘分析数据层测试 - 批次加载/推断、帕累托降序、内部平台链接、违规条款、原子写。
+"""复盘分析数据层测试 - 批次加载/推断、帕累托降序、缺陷详情链接、违规条款、原子写。
 
 覆盖 REQ-1（批次隔离）、REQ-2（帕累托降序）、REQ-3（规范条款内容）、REQ-5（urid 链接）。
 """
@@ -366,11 +366,11 @@ class TestViolationContent:
 
 
 class TestDetailUrl:
-    """内部平台链接测试。"""
+    """缺陷详情链接测试。"""
 
     # @test REQ-5
     def test_build_detail_url_default(self, monkeypatch):
-        """默认模板生成内部平台链接。"""
+        """默认模板生成缺陷详情链接。"""
         # 清空环境变量用默认值
         monkeypatch.delenv("RDEV_DETAIL_URL_TEMPLATE", raising=False)
         url = review_data.build_detail_url(52013490)
@@ -385,7 +385,7 @@ class TestDetailUrl:
 
     # @test REQ-5
     def test_build_detail_df_has_url_column(self, sample_recs, monkeypatch):
-        """明细表包含内部平台链接列。
+        """明细表包含缺陷详情链接列。
 
         **必须显式清空环境变量**：本用例断言的是"默认模板"，而开发者本机的 `.env`
         往往设了 `RDEV_DETAIL_URL_TEMPLATE`（指向真实平台）。不清空就会拿本机配置
@@ -393,9 +393,9 @@ class TestDetailUrl:
         """
         monkeypatch.delenv("RDEV_DETAIL_URL_TEMPLATE", raising=False)
         df = review_data.build_detail_df(sample_recs)
-        assert "内部平台链接" in df.columns
+        assert "缺陷详情链接" in df.columns
         # 验证 urid 1001 的链接
         row = df[df["urId"] == 1001].iloc[0]
-        assert row["内部平台链接"] == (
+        assert row["缺陷详情链接"] == (
             "https://platform.example.com/portal/devspace/spa/task/pc/1001"
         )

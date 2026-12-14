@@ -27,7 +27,7 @@
 | [ ] Python 3.10+ 环境已配置 | ⬜ | `python --version` |
 | [ ] 依赖已安装 | ⬜ | `pip install -e ".[dev]"` |
 | [ ] `.env` 文件已配置 | ⬜ | 复制 `.env.example` 并填写 |
-| [ ] API Token 有效 | ⬜ | 可访问内部平台平台 |
+| [ ] API Token 有效 | ⬜ | 可访问内部平台 |
 | [ ] LLM API Key 已配置 | ⬜ | 用于根因分析 |
 | [ ] Embedding API Key 已配置 | ⬜ | 用于向量生成 |
 | [ ] 测试数据文件已准备 | ⬜ | `data/测试用故障单号列表.xlsx` |

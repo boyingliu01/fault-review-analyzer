@@ -76,7 +76,7 @@
 
 **批注清理**：加载 `annotations.json` 时过滤掉 batches.json 中不存在的 batch_id，避免孤儿批注。
 
-### 3.3 内部平台链接配置
+### 3.3 缺陷详情链接配置
 
 - 在 `.env` 新增：`RDEV_DETAIL_URL_TEMPLATE=https://platform.example.com/portal/devspace/spa/task/pc/{urId}`
 - 默认值兜底：`https://platform.example.com/portal/devspace/spa/task/pc/{urId}`
@@ -151,7 +151,7 @@
 
 ### 4.5 urid 链接（需求5）
 
-- **方案 A（采用）**：`build_detail_df` 新增 `内部平台链接` 列（URL 字符串），用 `column_config.LinkColumn` 渲染；urId 列保留 int 不动
+- **方案 A（采用）**：`build_detail_df` 新增 `缺陷详情链接` 列（URL 字符串），用 `column_config.LinkColumn` 渲染；urId 列保留 int 不动
 - 或 **方案 B**：urId 列本身放 URL，配 `display_text=r".*pc/(\d+)"` 提取 urId 数字作显示文本
 - **明确**：LinkColumn 的 cell 值必须是 URL 字符串，**不是** markdown（Streamlit 不在 dataframe 单元格渲染 markdown）
 - `review_data.py` 提供 `build_detail_url(urid)` 生成 URL
@@ -182,7 +182,7 @@
 | `test_orphan_progress` | 孤儿 progress 归入"未归档"批次 |
 | `test_build_summary_sorted` | 根因降序 + 累计占比计算 |
 | `test_build_violation_with_content` | 违规分布含条款内容列（rule_id 聚合、rule_name 首次值） |
-| `test_build_detail_url` | urid → 内部平台链接（模板占位符替换） |
+| `test_build_detail_url` | urid → 缺陷详情链接（模板占位符替换） |
 | `test_batches_atomic_write` | batches.json 原子写（tmp+rename）+ JSON 损坏回退 |
 
 **UI 层测试（test_streamlit_app.py，重写匹配新结构）**：

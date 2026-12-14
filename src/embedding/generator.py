@@ -68,7 +68,6 @@ _OPENAI_COMPATIBLE_PROVIDERS = frozenset(
         "openai",
         "zhipu",
         "volcengine",
-        "example_platform",
         "azure",
         "ollama",
         "vllm",

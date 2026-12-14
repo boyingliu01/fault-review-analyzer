@@ -5,7 +5,7 @@
 - 左侧批次导览（批次列表 + 批注 + 统计）
 - 右侧帕累托图（根因降序 + 累计占比线）
 - 规范违规分布（含条款内容）
-- 缺陷明细（内部平台链接 + 筛选 + 联动）
+- 缺陷明细（缺陷详情链接 + 筛选 + 联动）
 - 单起缺陷详情（随明细选中联动）
 """
 
@@ -484,7 +484,7 @@ class FaultAnalysisUI:
         imp_summary_df: pd.DataFrame | None = None,
         scatter_event: object = None,
     ) -> tuple[pd.DataFrame, object]:
-        """渲染缺陷明细表（含筛选 + 联动 + 内部平台链接），返回过滤后表和选择事件。
+        """渲染缺陷明细表（含筛选 + 联动 + 缺陷详情链接），返回过滤后表和选择事件。
 
         联动来源：帕累托图选中根因 → 根因筛选；改进措施帕累托选中措施 →
         改进措施筛选；规范违规分布选中条款 → 规范条款筛选（再次点击取消
@@ -1076,11 +1076,11 @@ def _echo_empty_result(search_query: str, search_mask: pd.Series | None) -> None
 
 
 def _render_detail_dataframe(filtered: pd.DataFrame) -> object:
-    """渲染明细表（内部平台链接用 LinkColumn，单行选择用于联动详情）。"""
+    """渲染明细表（缺陷详情链接用 LinkColumn，单行选择用于联动详情）。"""
     column_config = {
         "urId": st.column_config.NumberColumn("urId", width="small"),
-        "内部平台链接": st.column_config.LinkColumn(
-            "内部平台链接", display_text="查看", width="small"
+        "缺陷详情链接": st.column_config.LinkColumn(
+            "缺陷详情链接", display_text="查看", width="small"
         ),
     }
     return st.dataframe(

@@ -1,4 +1,4 @@
-"""复盘分析结果数据加载 - 从 output/progress_*.json 读取分析结果，支持批次隔离、帕累托降序、内部平台链接、规范条款内容。
+"""复盘分析结果数据加载 - 从 output/progress_*.json 读取分析结果，支持批次隔离、帕累托降序、缺陷详情链接、规范条款内容。
 
 数据来源:
 - output/progress_*.json: 每起缺陷的分析结果
@@ -257,7 +257,7 @@ def add_annotation(batch_id: str, text: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 内部平台链接
+# 缺陷详情链接
 # ---------------------------------------------------------------------------
 def build_detail_url(urid: int) -> str:
     """生成内部平台缺陷明细页链接。"""
@@ -399,13 +399,13 @@ def _detail_row(urid: int, rec: dict[str, Any]) -> dict[str, Any]:
         "改进建议数": len(improvements),
         "改进建议摘要": _improvement_brief(improvements),
         "有代码变更": "是" if rec.get("has_code_change") else "否",
-        "内部平台链接": build_detail_url(urid),
+        "缺陷详情链接": build_detail_url(urid),
         "处理耗时(秒)": round(rec.get("processing_time", 0), 1),
     }
 
 
 def build_detail_df(recs: dict[int, dict[str, Any]]) -> pd.DataFrame:
-    """构建缺陷明细表（含内部平台链接列，支持筛选）。"""
+    """构建缺陷明细表（含缺陷详情链接列，支持筛选）。"""
     return pd.DataFrame([_detail_row(urid, rec) for urid, rec in recs.items()])
 
 

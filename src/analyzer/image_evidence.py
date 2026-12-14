@@ -321,7 +321,7 @@ class ImageEvidenceExtractor:
     # 配置
     # ------------------------------------------------------------------
     def _load_llm_config(self) -> tuple[str, str, str]:
-        """从 ConfigManager 读取 LLM 配置（视觉模型走同一 example_platform 代理）。"""
+        """从 ConfigManager 读取 LLM 配置（视觉模型走同一个 LLM 网关）。"""
         if self._api_key and self._base_url:
             return self._api_key, self._base_url, resolve_vision_model(self._vision_model, "")
         from src.config.manager import ConfigManager

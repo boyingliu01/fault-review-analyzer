@@ -93,7 +93,7 @@ class TestAppRender:
 
     # @test REQ-4
     def test_app_renders_detail_table(self, app):
-        """渲染缺陷明细表（含内部平台链接列）。"""
+        """渲染缺陷明细表（含缺陷详情链接列）。"""
         app.run()
         assert not app.exception
 
@@ -115,11 +115,11 @@ class TestSelectionMode:
 
 
 class TestDetailLink:
-    """验证 urid 内部平台链接。"""
+    """验证 urid 缺陷详情链接。"""
 
     # @test REQ-5
     def test_detail_link_url_format(self, monkeypatch):
-        """内部平台链接 URL 格式正确（断言默认模板，故须清空本机覆盖值）。"""
+        """缺陷详情链接 URL 格式正确（断言默认模板，故须清空本机覆盖值）。"""
         from src.ui.review_data import build_detail_url
 
         monkeypatch.delenv("RDEV_DETAIL_URL_TEMPLATE", raising=False)
