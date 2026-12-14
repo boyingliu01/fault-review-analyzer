@@ -326,6 +326,13 @@ class TestGlobalConfigPathCoverage:
         assert len(models) == len(set(models)), f"席位模型重复：{models}"
 
 
+@pytest.mark.skipif(
+    not (Path(__file__).resolve().parents[2] / ".delphi-config.json").is_file(),
+    reason=(
+        ".delphi-config.json 是本地席位配置（含本机网关指向），不随公开仓分发；"
+        "公开仓用 .delphi-config.json.example，本组逐席精确比对因此跳过"
+    ),
+)
 class TestProjectConfigIsPinned:
     """项目配置必须**逐席精确等于**三个本地模型（2026-11-02 用户要求）。
 

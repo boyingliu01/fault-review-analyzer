@@ -11,6 +11,7 @@ import ast
 import importlib.util
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, cast
 
@@ -41,25 +42,47 @@ def _load_installer() -> Any:
 
 
 class TestWheelContents:
-    def test_every_standards_json_is_force_included(self) -> None:
-        wheel = _pyproject()["tool"]["hatch"]["build"]["targets"]["wheel"]
-        force_include: dict[str, str] = wheel["force-include"]
-        on_disk = sorted(p.name for p in STANDARDS_DIR.glob("*_standards.json"))
-        assert on_disk, "规范库目录为空，契约测试失去意义"
+    def test_standards_are_mapped_by_the_build_hook(self) -> None:
+        """规范库的打包映射由 `hatch_build.py` 生成，**不在静态配置里**。
 
-        missing = [
-            name
-            for name in on_disk
-            if force_include.get(f"data/standards/production/{name}")
-            != f"src/data/standards/production/{name}"
-        ]
-        assert not missing, f"未打进 wheel 的规范库文件：{missing}"
+        原因：`force-include` 对不存在的源直接抛 `FileNotFoundError`，而公开仓
+        把公司规范库 `.gitignore` 掉了 ⇒ `pip install -e` 会红在 setup 阶段。
+        钩子按实际存在的文件生成映射，两种形态都能构建。
 
-    def test_no_stale_force_include_entries(self) -> None:
+        本断言检查"钩子真的会映射每个存在的文件"——用临时目录起一个假源，
+        不依赖仓库里当前是否真有规范库。
+        """
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("hb", REPO_ROOT / "hatch_build.py")
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            prod = root / module.SOURCE_DIR
+            prod.mkdir(parents=True)
+            for name in ("a_standards.json", "b_standards.json"):
+                (prod / name).write_text("{}", encoding="utf-8")
+            hook = module.StandardsForceIncludeHook.__new__(module.StandardsForceIncludeHook)
+            object.__setattr__(hook, "_BuildHookInterface__root", str(root))
+            build_data: dict = {}
+            hook.initialize("standard", build_data)
+
+        force = build_data["force_include"]
+        assert len(force) == 2, f"钩子未映射全部规范库：{force}"
+        assert all(v.startswith("src/data/standards/production/") for v in force.values())
+
+    def test_build_hook_is_registered(self) -> None:
+        """钩子必须注册：留在静态配置里的话，公开仓构建必失败。"""
+        hooks = _pyproject()["tool"]["hatch"]["build"].get("hooks", {})
+        assert hooks.get("custom", {}).get("path") == "hatch_build.py"
+
+    def test_no_static_force_include_left(self) -> None:
+        """静态 force-include 会绕过钩子，重新引入"缺文件即失败"。"""
         wheel = _pyproject()["tool"]["hatch"]["build"]["targets"]["wheel"]
-        entries = wheel["force-include"]
-        stale = [src for src in entries if not (REPO_ROOT / src).is_file()]
-        assert not stale, f"force-include 指向不存在的文件：{stale}"
+        assert "force-include" not in wheel
 
 
 class TestEntryPoints:

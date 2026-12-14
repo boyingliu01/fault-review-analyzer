@@ -16,6 +16,21 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **公开仓构建失败：`force-include` 要求公司规范库存在**（CI 9 个 job 全红）。
+  `[tool.hatch.build.targets.wheel.force-include]` 对**不存在的源直接抛**
+  `FileNotFoundError`，而公开仓把规范库 `.gitignore` 掉了 ⇒
+  `pip install -e ".[dev-slim]"` 在 setup 阶段就失败，没有一个 job 跑到测试。
+
+  改为 `hatch_build.py` 构建钩子**按实际存在的文件生成映射**：有库就打包
+  （25 份，与原先一致），没库就跳过（运行时规范匹配为空，但代码可用——
+  与 `knowledge/manager.py` 的降级口径同构）。
+
+  本地双形态验证：有库 `wheel 含 25 份`、无库 `构建成功`、无库 `editable 安装成功`。
+  判据：`tests/knowledge/test_standards_packaging.py::TestBuildHookHandlesMissingLibrary`（4 项）
+  + `tests/test_packaging_contract.py` 的两条改写。
+
 ### Changed
 
 - **CI 改用 `[dev-slim]`**：`dev` 经 `[batch]` 拉 `sentence-transformers` → `torch` →

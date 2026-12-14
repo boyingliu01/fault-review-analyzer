@@ -32,6 +32,16 @@ import pytest
 from tests.knowledge.conftest import HAS_REAL_STANDARDS, SKIP_REASON_REAL_STANDARDS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _pyproject() -> dict:
+    """读 pyproject.toml（tomllib 标准库，无需第三方依赖）。"""
+    import tomllib
+
+    return tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 PRODUCTION = REPO_ROOT / "data" / "standards" / "production"
 STANDARDS_JSONS = [
     "data/standards/production/java_coding_standards.json",
@@ -210,3 +220,70 @@ class TestInstalledModePathResolution:
         monkeypatch.setenv("STANDARDS_DATA_DIR", str(target))
         m = StandardsManager.__new__(StandardsManager)
         assert m._get_default_data_dir() == target
+
+
+class TestBuildHookHandlesMissingLibrary:
+    """规范库缺席时**仍要能构建**（公开仓形态）。
+
+    **这条来自一次真实的 CI 全红**：`force-include` 对不存在的源直接抛
+    `FileNotFoundError: Forced include not found`，而公开仓把公司规范库
+    `.gitignore` 掉了 ⇒ `pip install -e ".[dev-slim]"` 在 setup 阶段就失败，
+    9 个 job 全部红在"装依赖"，没有一个跑到测试。
+
+    修法是把映射移进 `hatch_build.py`，按实际存在的文件生成。本组只锁
+    "钩子的判据正确"（不跑构建——构建已在本地双形态验证过）：
+    有库时全部映射、没库时零映射。
+    """
+
+    def test_hook_registered(self) -> None:
+        hooks = _pyproject()["tool"]["hatch"]["build"].get("hooks", {})
+        assert hooks.get("custom", {}).get("path") == "hatch_build.py", (
+            "构建钩子未注册——force-include 若留在静态配置里，公开仓构建必失败"
+        )
+
+    def test_static_force_include_is_gone(self) -> None:
+        """静态 force-include 会绕过钩子，重新引入"缺文件即失败"。"""
+        wheel = _pyproject()["tool"]["hatch"]["build"]["targets"]["wheel"]
+        assert "force-include" not in wheel, (
+            "wheel.force-include 又出现了——它对不存在的源直接抛错，公开仓会红"
+        )
+
+    def test_hook_maps_every_present_file(self, tmp_path: Path) -> None:
+        """有库时：每个 `*_standards.json` 都要被映射到包内路径。"""
+        build_data: dict = {}
+        _run_hook(tmp_path, build_data, files=["a_standards.json", "b_standards.json"])
+        force = build_data["force_include"]
+        assert len(force) == 2
+        assert all(v.startswith("src/data/standards/production/") for v in force.values())
+
+    def test_hook_maps_nothing_when_absent(self, tmp_path: Path) -> None:
+        """没库时：零映射，构建照常（不是"造个占位文件糊弄过去"）。"""
+        build_data: dict = {}
+        _run_hook(tmp_path, build_data, files=None)
+        assert build_data.get("force_include", {}) == {}
+
+
+def _run_hook(root: Path, build_data: dict, *, files: list[str] | None) -> None:
+    """在临时目录里跑一次 build hook。`files=None` 表示不建 production 目录。
+
+    直接调用 `initialize()` 是安全的：它只读 `self.root` 并改 `build_data`，
+    不碰 hatchling 的 builder 状态。构造走真实的 `__init__`（hatchling 的
+    `root` 是只读 property，`__new__` + 手工塞属性会失败）。
+    """
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("hatch_build_ut", REPO_ROOT / "hatch_build.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    if files is not None:
+        prod = root / module.SOURCE_DIR
+        prod.mkdir(parents=True)
+        for name in files:
+            (prod / name).write_text("{}", encoding="utf-8")
+
+    hook = module.StandardsForceIncludeHook.__new__(module.StandardsForceIncludeHook)
+    # hatchling 的 root 是 property，底层存 `_root`；测试里直接设它。
+    object.__setattr__(hook, "_BuildHookInterface__root", str(root))
+    hook.initialize("standard", build_data)
