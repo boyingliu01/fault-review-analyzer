@@ -73,7 +73,9 @@ class TestStashAndRestore:
         assert mod._restore(moved) == []
         assert asset.read_text(encoding="utf-8") == "公司资产"
 
-    def test_absent_path_is_skipped_quietly(self, mod: Any, tmp_path: Path, monkeypatch: Any) -> None:
+    def test_absent_path_is_skipped_quietly(
+        self, mod: Any, tmp_path: Path, monkeypatch: Any
+    ) -> None:
         """本来就不存在的路径：不当作"已移走"，也不报错。"""
         monkeypatch.setattr(mod, "REPO_ROOT", tmp_path)
         assert mod._stash(["not-there.txt"], tmp_path / "stash") == []
