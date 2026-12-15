@@ -488,6 +488,45 @@ docs(readme): update installation instructions
 - 附测试证据 (`pytest`输出或覆盖率变化)
 - UI/报告变更需附截图或示例
 
+### 内外部质量的定义（用户裁定，2026-12-15）
+
+**这是本文档里唯一由用户明确定义、需要频繁检查的判据。**
+
+#### 内部质量达标 = 全仓代码全部符合 xp-gate 的质量门禁要求
+
+```bash
+# 一条命令看全（缺哪个工具会明说，不会静默跳过）
+xp-gate check .          # 或按需只跑某门：xp-gate check . --gates complexity
+
+# 分项自查（与 CI 同口径）
+ruff check src/ tests/ scripts/
+ruff format --check src/ tests/ scripts/
+mypy src/
+python scripts/ccn_debt_report.py            # 超标函数总数必须为 0
+python scripts/scan_zero_reader_assets.py    # 零读者模块必须为 0
+pytest tests/ -q --cov=src                   # 阈值由 pyproject 的 fail_under 决定
+```
+
+#### 外部质量达标 = 没有 open issue，没有未关闭的已知缺陷
+
+```bash
+gh issue list --state open     # 必须为空
+gh pr list --state open        # 必须为空
+```
+
+"已知缺陷"的范围包含：面板上的 issue、`docs/ROADMAP.md` §8 里登记的未定位缺陷、
+以及任何在文档里被标为"已知问题"却没有对应 issue 的条目。
+
+#### 检查时不要混为一谈
+
+| 维度 | 管什么 | 不管什么 |
+|---|---|---|
+| 内部质量 | 代码本身：风格、类型、复杂度、死代码、测试覆盖 | 功能对不对、用户能不能用 |
+| 外部质量 | 已知问题的处置状态 | 代码写得怎么样 |
+
+两个都达标才算整体达标。**内部全绿但 open issue 一堆**是常见状态——
+那说明代码规范，但问题没解决完。
+
 ### 公开仓形态
 
 同一份代码有**内部形态**与**公开形态**（公司资产被 `.gitignore` 排除）。

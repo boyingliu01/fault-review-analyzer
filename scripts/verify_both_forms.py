@@ -173,35 +173,54 @@ def _pytest_output() -> tuple[str, int]:
     return proc.stdout + proc.stderr, proc.returncode
 
 
-def main(argv: list[str] | None = None) -> int:
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="双形态验证（内部形态 / 公开形态）")
     parser.add_argument("--only", choices=("internal", "public"), help="只跑一种形态")
     parser.add_argument("--quiet", action="store_true", help="不打印 pytest 细节")
-    args = parser.parse_args(argv)
+    return parser.parse_args(argv)
 
+
+def _announce() -> None:
+    """开跑前说明会动什么——这是破坏性动作，必须先讲清楚。"""
     print("双形态验证：同一棵树在两种资产配置下都要能跑\n")
     print("公开形态会临时移走：")
     for rel in PUBLIC_ABSENT:
         print(f"  - {rel:32} {ABSENT_REASONS.get(rel, '')}")
     print()
 
-    results: list[FormResult] = []
-    if args.only in (None, "internal"):
-        results.append(run_form("内部形态", hide_public=False, quiet=args.quiet))
-    if args.only in (None, "public"):
-        results.append(run_form("公开形态", hide_public=True, quiet=args.quiet))
 
+def _run_selected(only: str | None, *, quiet: bool) -> list[FormResult]:
+    """按 --only 跑指定形态（缺省全跑）。"""
+    plan = [
+        ("内部形态", False),
+        ("公开形态", True),
+    ]
+    wanted = {"internal": "内部形态", "public": "公开形态"}
+    return [
+        run_form(name, hide_public=hide, quiet=quiet)
+        for name, hide in plan
+        if only is None or wanted.get(only) == name
+    ]
+
+
+def _report(results: list[FormResult]) -> int:
     print("\n结果：")
     for r in results:
         print(r.line())
-
     if all(r.ok for r in results):
         print(
-            "\n✅ 两种形态均无失败（skipped 的含义见 tests/knowledge/conftest.py 的 SKIP_REASON）"
+            "\n✅ 两种形态均无失败"
+            "（skipped 的含义见 tests/knowledge/conftest.py 的 SKIP_REASON）"
         )
         return 0
     print("\n❌ 存在失败——修完再跑本脚本", file=sys.stderr)
     return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
+    _announce()
+    return _report(_run_selected(args.only, quiet=args.quiet))
 
 
 if __name__ == "__main__":

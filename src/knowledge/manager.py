@@ -79,6 +79,19 @@ def _reject_duplicate_ids(incoming: StandardCategory, known: set[str], file_path
     )
 
 
+def _first_with_rules(here: Path, family: str) -> Path | None:
+    """按"源码检出 → wheel 安装态"顺序找第一个真有规则的 `standards/<family>`。
+
+    `here` 是 `src/knowledge` 目录；两种布局只差一层父目录：
+    仓库根是 `here.parent.parent`，包内是 `here.parent`。
+    """
+    for base in (here.parent.parent, here.parent):
+        candidate = base / "data" / "standards" / family
+        if candidate.is_dir() and any(candidate.glob("*_standards.json")):
+            return candidate
+    return None
+
+
 class StandardsManager:
     """规范知识库管理器 - 负责加载和管理研发规范"""
 
@@ -120,29 +133,18 @@ class StandardsManager:
             return Path(override)
 
         here = Path(__file__).parent  # src/knowledge
-        candidates = [
-            # 1) 源码检出 / editable：仓库根 data/standards/production
-            here.parent.parent / "data" / "standards" / "production",
-            # 2) wheel 安装态：force-include 打进 src/data/standards/production
-            here.parent / "data" / "standards" / "production",
-        ]
-        for production_dir in candidates:
-            if production_dir.exists() and any(production_dir.glob("*_standards.json")):
-                return production_dir
+        # 1/2) 真实库：源码检出 / wheel 安装态
+        if found := _first_with_rules(here, "production"):
+            return found
         # 3) 合成样例库：**公开仓里唯一可用的库**，随 wheel 分发（见 hatch_build.py）。
         #    放在 production 之后是有意的——真实库优先，样例只在没有真实库时兜底。
         #    没有这一条的话，公开仓装完会落到第 4 条的 mock（不存在）⇒ 规范匹配为空。
-        example_candidates = [
-            here.parent.parent / "data" / "standards" / "example",
-            here.parent / "data" / "standards" / "example",
-        ]
-        for example_dir in example_candidates:
-            if example_dir.exists() and any(example_dir.glob("*_standards.json")):
-                logger.warning(
-                    f"未找到真实规范库，回退到合成样例库: {example_dir}"
-                    r"（规则内容为虚构，仅供跑通链路；真实库请用 STANDARDS_DATA_DIR 指向）"
-                )
-                return example_dir
+        if found := _first_with_rules(here, "example"):
+            logger.warning(
+                f"未找到真实规范库，回退到合成样例库: {found}"
+                r"（规则内容为虚构，仅供跑通链路；真实库请用 STANDARDS_DATA_DIR 指向）"
+            )
+            return found
         # 4) 回退 mock（仅源码检出有意义）
         return here.parent.parent / "data" / "standards" / "mock"
 
