@@ -108,7 +108,9 @@ class StandardsManager:
 
         1. 仓库根 `data/standards/production`（源码检出 / editable 安装的真实位置）；
         2. 包内 `src/data/standards/production`（wheel 安装态，由 force-include 打进来）；
-        3. 回退到仓库根 `data/standards/mock`（开发用样例，非产线）。
+        3. 合成样例库 `example/`（**公开仓里唯一可用的库**，随 wheel 分发；
+           命中时打 WARNING，因为规则内容是虚构的）；
+        4. 回退到仓库根 `data/standards/mock`（不存在，保留为最后兜底）。
 
         ⚠️ 历史病灶（#48 修复前）：只有第 1 条 ⇒ pip 装完 `<site-packages>/data/standards`
         不存在 ⇒ 规范匹配整块静默为空（只一行 WARNING）。第 2 条就是为堵这个洞。
@@ -127,7 +129,21 @@ class StandardsManager:
         for production_dir in candidates:
             if production_dir.exists() and any(production_dir.glob("*_standards.json")):
                 return production_dir
-        # 3) 回退 mock（仅源码检出有意义）
+        # 3) 合成样例库：**公开仓里唯一可用的库**，随 wheel 分发（见 hatch_build.py）。
+        #    放在 production 之后是有意的——真实库优先，样例只在没有真实库时兜底。
+        #    没有这一条的话，公开仓装完会落到第 4 条的 mock（不存在）⇒ 规范匹配为空。
+        example_candidates = [
+            here.parent.parent / "data" / "standards" / "example",
+            here.parent / "data" / "standards" / "example",
+        ]
+        for example_dir in example_candidates:
+            if example_dir.exists() and any(example_dir.glob("*_standards.json")):
+                logger.warning(
+                    f"未找到真实规范库，回退到合成样例库: {example_dir}"
+                    r"（规则内容为虚构，仅供跑通链路；真实库请用 STANDARDS_DATA_DIR 指向）"
+                )
+                return example_dir
+        # 4) 回退 mock（仅源码检出有意义）
         return here.parent.parent / "data" / "standards" / "mock"
 
     def _load_all(self) -> None:

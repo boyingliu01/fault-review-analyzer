@@ -26,6 +26,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -337,3 +338,54 @@ class TestExampleLibraryAlwaysShips:
         targets = list(build_data["force_include"].values())
         assert all("production" not in t for t in targets), "不该凭空映射 production"
         assert any("example" in t for t in targets)
+
+
+class TestExampleLibraryFallback:
+    """没有真实库时要回退到**合成样例**，而不是落到不存在的 mock。
+
+    **这条来自一次发版事故的二次发现**：v0.18.0 修好了"合成库进 wheel"，
+    但 `_get_default_data_dir()` 的探测链只认 `production/`——
+    库在包里却**装载不到**，干净环境装完仍是"规范匹配为空"。
+
+    "包装进去了"与"用得上"是两件事，必须分别验。
+    """
+
+    def _resolve_with_example_only(self, monkeypatch: Any, tmp_path: Path) -> Path:
+        """建一个只有 `data/standards/example/` 的假布局，驱动探测。"""
+        import importlib
+
+        manager = importlib.import_module("src.knowledge.manager")
+        fake_pkg = tmp_path / "pkg" / "src" / "knowledge"
+        fake_pkg.mkdir(parents=True)
+        fake_pkg.joinpath("__init__.py").write_text("", encoding="utf-8")
+        example = tmp_path / "pkg" / "data" / "standards" / "example"
+        example.mkdir(parents=True)
+        (example / "demo_coding_standards.json").write_text("{}", encoding="utf-8")
+        monkeypatch.setattr(manager, "__file__", str(fake_pkg / "manager.py"))
+        monkeypatch.delenv("STANDARDS_DATA_DIR", raising=False)
+        return manager.StandardsManager()._data_dir
+
+    def test_falls_back_to_example_when_production_absent(
+        self, monkeypatch: Any, tmp_path: Path
+    ) -> None:
+        resolved = self._resolve_with_example_only(monkeypatch, tmp_path)
+        assert resolved.name == "example", (
+            f"没有真实库时应回退到 example，实际解析到 {resolved}——公开仓装完会得到『规范匹配为空』"
+        )
+
+    def test_production_wins_over_example(self, monkeypatch: Any, tmp_path: Path) -> None:
+        """两者都在时必须选 production：样例的规则内容是虚构的。"""
+        import importlib
+
+        manager = importlib.import_module("src.knowledge.manager")
+        fake_pkg = tmp_path / "pkg" / "src" / "knowledge"
+        fake_pkg.mkdir(parents=True)
+        fake_pkg.joinpath("__init__.py").write_text("", encoding="utf-8")
+        for sub in ("production", "example"):
+            d = tmp_path / "pkg" / "data" / "standards" / sub
+            d.mkdir(parents=True)
+            (d / "x_standards.json").write_text("{}", encoding="utf-8")
+        monkeypatch.setattr(manager, "__file__", str(fake_pkg / "manager.py"))
+        monkeypatch.delenv("STANDARDS_DATA_DIR", raising=False)
+        resolved = manager.StandardsManager()._data_dir
+        assert resolved.name == "production", f"真实库在场时不该选样例，实际 {resolved}"

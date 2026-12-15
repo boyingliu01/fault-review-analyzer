@@ -14,6 +14,27 @@
 >
 > 相应地，本文件不引用任何内网地址、真实单号或客户名称；示例一律用占位符。
 
+## [0.18.2] - 2026-12-15
+
+### Fixed
+
+- **合成规范库"装进去了但用不上"**。v0.18.1 修好了打包，但
+  `_get_default_data_dir()` 的探测链只认 `production/` —— 库在包里却装载不到，
+  干净环境装完仍是"规范匹配为空"。
+
+  实测复现（干净 venv 装 wheel）：
+
+      WARNING  规范数据目录不存在: .../site-packages/data/standards/mock
+      自动探测到的类别: 0 | 规则: 0
+
+  探测链补上 `example/` 回退，**排在 production 之后**（真实库优先，样例只在
+  没有真实库时兜底，且命中时打 WARNING——规则内容是虚构的）。
+
+  **教训**："包装进去了"与"用得上"是两件事，必须分别验。首发时只验了前者。
+
+  判据：`tests/knowledge/test_standards_packaging.py::TestExampleLibraryFallback`（2 项），
+  其中一条锁"两者都在时选 production"。
+
 ## [0.18.1] - 2026-12-15
 
 ### Fixed
