@@ -94,7 +94,7 @@ cp .env.example .env
 pip install fault_review_analyzer-<版本>-py3-none-any.whl
 ```
 
-- **规范库已随 wheel 分发**（#48 方案 A，见[规范库说明](#规范库说明)），安装态会自动探测到
+- **规范库在内部仓形态下随 wheel 分发**（#48 方案 A，见[规范库说明](#规范库说明)），安装态会自动探测到
   `src/data/standards/production/`，**无需**手动设 `STANDARDS_DATA_DIR`。
 - wheel **不含** `sample_data/`（离线自检样例）与 `data/` 下的其他资源。
 

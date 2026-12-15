@@ -36,9 +36,16 @@ pip install -e ".[dev]"
 pip install fault_review_analyzer-<版本>-py3-none-any.whl
 ```
 
-规范库已随 wheel 分发（#48 方案 A），安装态自动探测，无需额外设置。
+**规范库需自备**。本公开仓只带一套**结构同构的合成样例**
+（`data/standards/example/`，8 条虚构规则），用于跑通装载/召回/匹配的代码路径。
+真实规范库属于公司资产，不随本仓分发；需要时把 `*_standards.json` 放进
+`data/standards/production/`（该目录已被 `.gitignore` 排除），或用
+`STANDARDS_DATA_DIR` 指向你的库目录。
 
-> ⚠️ 本仓库**未发布到 PyPI**（实测 404，且仓库为 PRIVATE），所以 `pip install fault-review-analyzer`
+没有规范库时程序**不会崩**，但规范匹配结果为空、并且会明确告警——那是
+"没有规范可比"，不是"这单没违规"。
+
+> ⚠️ 本仓库**未发布到 PyPI**，所以 `pip install fault-review-analyzer`
 > 在别的机器上不成立。渠道只有两条：自己构建 wheel（`python scripts/build_wheel.py`）或
 > 用别人构建好的 `dist\*.whl`。
 
@@ -108,12 +115,9 @@ cp .env.example .env
 - `LLM_BASE_URL`: LLM 端点（填了 `LLM_API_KEY` 就必须填，否则拒绝启动——防止内部故障数据被静默送往公网）
 - `EMBEDDING_PROVIDER`: Embedding服务提供商（**真参与分发**：按 provider 选客户端实现）
 
-> **默认已锁内网 example_platform**：`config/config.yaml` 把 LLM 默认到 `local-qwen3.8-27b`、
-> embedding 默认到 `example_platform`/`local-bge-m3`（均为内网 vLLM 网关，不接任何外部 provider）。
-> 模型选型来自 2026-10-27 三模型端到端实测（27b 6/6 全正常、零静默缺口；理由与复测方法见
-> `config/config.yaml` 里 `llm.model` 的注释）。
-> 所以通常只需在 `.env` 填 `DEVCLOUD_ACCESS_TOKEN` 与 `LLM_API_KEY`，`LLM_BASE_URL` 会自动落到
-> 内网默认；显式设置 `LLM_BASE_URL` 时才覆盖。
+> **`config/config.yaml` 里的端点与模型是内部部署的默认值**，开箱即用只对内部网络成立。
+> 在别处使用时请显式设置 `LLM_BASE_URL` / `EMBEDDING_BASE_URL` 指向你自己的
+> OpenAI 兼容网关，并把 `EMBEDDING_PROVIDER` 设为 `custom`。
 >
 > 无 `LLM_PROVIDER`：该配置项已删除（#28）。它曾经存在但从不影响行为——`create_llm_provider()`
 > 一律返回 OpenAI 兼容客户端，端点完全由 `LLM_BASE_URL` 决定；配一个不存在的供应商名也照跑。
