@@ -39,6 +39,12 @@ from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 SOURCE_DIR = "data/standards/production"
 TARGET_DIR = "src/data/standards/production"
 
+#: **合成样例库**：公开仓里唯一可用的规范库，必须随包分发——
+#: 否则公开仓装出来的 wheel 完全没有规范可比，用户看到的是"规范匹配为空"。
+#: 它是我们自己的数据，不受外置影响，所以**无条件映射**（存在即打包）。
+EXAMPLE_DIR = "data/standards/example"
+EXAMPLE_TARGET = "src/data/standards/example"
+
 
 class StandardsForceIncludeHook(BuildHookInterface):  # type: ignore[misc]
     """按实际存在的规范库文件生成 force-include 映射。"""
@@ -51,9 +57,16 @@ class StandardsForceIncludeHook(BuildHookInterface):  # type: ignore[misc]
         `version` 参数由 hatchling 传入（"standard"/"editable" 等），本钩子两种模式
         都要生效——`pip install -e` 走的正是 editable 分支，而 CI 红就红在那里。
         """
-        source = Path(self.root) / SOURCE_DIR
+        force_include: dict[str, str] = build_data.setdefault("force_include", {})
+        # 合成样例：无条件（它是公开仓唯一可用的库）
+        self._map(force_include, EXAMPLE_DIR, EXAMPLE_TARGET, pattern="*.json")
+        # 真实库：存在才映射（公开仓没有）
+        self._map(force_include, SOURCE_DIR, TARGET_DIR, pattern="*_standards.json")
+
+    def _map(self, force_include: dict[str, str], rel: str, target: str, *, pattern: str) -> None:
+        """把 `rel` 下匹配 pattern 的文件映射到 wheel 内 `target`。目录不存在则跳过。"""
+        source = Path(self.root) / rel
         if not source.is_dir():
             return
-        force_include: dict[str, str] = build_data.setdefault("force_include", {})
-        for path in sorted(source.glob("*_standards.json")):
-            force_include[str(path)] = f"{TARGET_DIR}/{path.name}"
+        for path in sorted(source.glob(pattern)):
+            force_include[str(path)] = f"{target}/{path.name}"

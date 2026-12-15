@@ -14,6 +14,25 @@
 >
 > 相应地，本文件不引用任何内网地址、真实单号或客户名称；示例一律用占位符。
 
+## [Unreleased]
+
+### Fixed
+
+- **v0.18.0 的 wheel 里两种规范库都没有**（发版后发现）。构建钩子只映射了
+  `data/standards/production/`（公开仓里不存在），忘了映射
+  `data/standards/example/`。于是公开仓装出来的包**完全没有规范可比**——
+  用户看到"规范匹配为空"，而那是本仓最核心的能力之一。
+
+  两类库的映射语义本就不同，钩子现在分开处理：
+
+  | 库 | 条件 | 理由 |
+  |---|---|---|
+  | `example/` | **存在即打包** | 公开仓唯一可用的库，我们自己的数据 |
+  | `production/` | 存在才打包 | 公司资产，公开仓没有 |
+
+  判据：`tests/knowledge/test_standards_packaging.py::TestExampleLibraryAlwaysShips`（2 项），
+  其中一条专门验证"公开仓形态（无 production）下 example 仍被打包"。
+
 ## [0.18.0] - 2026-12-15
 
 ### Docs

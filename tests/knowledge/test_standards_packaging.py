@@ -269,7 +269,20 @@ class TestBuildHookHandlesMissingLibrary:
         assert build_data.get("force_include", {}) == {}
 
 
-def _run_hook(root: Path, build_data: dict, *, files: list[str] | None) -> None:
+def _seed(directory: Path, names: list[str]) -> None:
+    """在临时目录里造一组占位 json 文件。"""
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (directory / name).write_text("{}", encoding="utf-8")
+
+
+def _run_hook(
+    root: Path,
+    build_data: dict,
+    *,
+    files: list[str] | None,
+    example_files: list[str] | None = None,
+) -> None:
     """在临时目录里跑一次 build hook。`files=None` 表示不建 production 目录。
 
     直接调用 `initialize()` 是安全的：它只读 `self.root` 并改 `build_data`，
@@ -286,12 +299,41 @@ def _run_hook(root: Path, build_data: dict, *, files: list[str] | None) -> None:
     spec.loader.exec_module(module)
 
     if files is not None:
-        prod = root / module.SOURCE_DIR
-        prod.mkdir(parents=True)
-        for name in files:
-            (prod / name).write_text("{}", encoding="utf-8")
+        _seed(root / module.SOURCE_DIR, files)
+    if example_files is not None:
+        _seed(root / module.EXAMPLE_DIR, example_files)
 
     hook = module.StandardsForceIncludeHook.__new__(module.StandardsForceIncludeHook)
     # hatchling 的 root 是 property，底层存 `_root`；测试里直接设它。
     object.__setattr__(hook, "_BuildHookInterface__root", str(root))
     hook.initialize("standard", build_data)
+
+
+class TestExampleLibraryAlwaysShips:
+    """合成样例库必须**无条件**随包分发。
+
+    **这条来自一次真实的发版事故**：v0.18.0 首次构建的 wheel 里两种库都没有——
+    构建钩子只映射了 `data/standards/production/`（公开仓里不存在），
+    忘了映射 `data/standards/example/`。于是公开仓装出来的包**完全没有规范可比**，
+    用户看到的是"规范匹配为空"，而那是本仓最核心的能力之一。
+
+    公开仓里 example 是唯一可用的规范库，所以它与 production 的映射语义**不同**：
+    - example：存在即打包（我们自己的数据，不受外置影响）
+    - production：存在才打包（公司资产，公开仓没有）
+    """
+
+    def test_hook_maps_example_library(self, tmp_path: Path) -> None:
+        build_data: dict = {}
+        _run_hook(tmp_path, build_data, files=None, example_files=["demo_coding_standards.json"])
+        force = build_data["force_include"]
+        assert any("standards/example" in v for v in force.values()), (
+            f"合成样例库没被映射进 wheel：{force}——公开仓装出来将没有规范可比"
+        )
+
+    def test_example_mapped_even_without_production(self, tmp_path: Path) -> None:
+        """公开仓形态（无 production）下，example 仍必须被打包。"""
+        build_data: dict = {}
+        _run_hook(tmp_path, build_data, files=None, example_files=["demo_coding_standards.json"])
+        targets = list(build_data["force_include"].values())
+        assert all("production" not in t for t in targets), "不该凭空映射 production"
+        assert any("example" in t for t in targets)
