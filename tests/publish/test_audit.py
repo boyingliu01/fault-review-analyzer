@@ -325,6 +325,10 @@ class TestWrite:
         assert write_audit(tmp_path, record) is False
         assert list(tmp_path.iterdir()) == []
 
+
+class TestWriteFailures:
+    """写入链路被拒时的终态：一律 False、不留半成品、失败被吞掉。"""
+
     def test_open_failure_is_swallowed(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

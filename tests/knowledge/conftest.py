@@ -83,12 +83,9 @@ def example_standards_dir() -> Path:
     return EXAMPLE_STANDARDS_DIR
 
 
-@pytest.fixture
-def standards_data_dir(tmp_path):
-    standards_dir = tmp_path / "standards" / "mock"
-    standards_dir.mkdir(parents=True)
-
-    java_standards = {
+def _java_standards_payload() -> dict:
+    """java_coding 规范样例：两条规则，其中一条带 examples。"""
+    return {
         "version": "1.0",
         "category": "java_coding",
         "name": "Java编码规范",
@@ -117,7 +114,10 @@ def standards_data_dir(tmp_path):
         ],
     }
 
-    database_standards = {
+
+def _database_standards_payload() -> dict:
+    """database_design 规范样例：一条无 examples 的规则。"""
+    return {
         "version": "1.0",
         "category": "database_design",
         "name": "数据库设计规范",
@@ -136,14 +136,24 @@ def standards_data_dir(tmp_path):
         ],
     }
 
+
+def _write_mock_standards(standards_dir: Path) -> None:
+    """把两份样例规范写进 mock 目录。"""
     # 显式 UTF-8：产品侧读规范库固定 encoding="utf-8"，夹具按默认 locale（中文
     # Windows 是 cp936）写会造出"生产者 GBK、消费者 UTF-8"的假红。
     (standards_dir / "java_coding_standards.json").write_text(
-        json.dumps(java_standards, ensure_ascii=False), encoding="utf-8"
+        json.dumps(_java_standards_payload(), ensure_ascii=False), encoding="utf-8"
     )
     (standards_dir / "database_standards.json").write_text(
-        json.dumps(database_standards, ensure_ascii=False), encoding="utf-8"
+        json.dumps(_database_standards_payload(), ensure_ascii=False), encoding="utf-8"
     )
+
+
+@pytest.fixture
+def standards_data_dir(tmp_path):
+    standards_dir = tmp_path / "standards" / "mock"
+    standards_dir.mkdir(parents=True)
+    _write_mock_standards(standards_dir)
 
     return standards_dir
 

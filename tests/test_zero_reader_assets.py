@@ -320,18 +320,10 @@ class TestCriterionActuallyDetects:
 class TestBlindSpotFixes:
     """#65：读者判定必须**可归因**，不能只看"名字撞上了"。
 
-    前四条形态来自本仓实测（不是假想的反例）：
+    两条形态来自本仓实测（不是假想的反例）：
       · `src/security/prompt_guard.py` 靠 `validate` 顶命（那 4 个文件里的 `validate`
         是它们自己的方法/函数）——**漏判**。
       · `src/i18n/manager.py` 靠 `get`/`t`/`language` 顶命（`dict.get` 与别人的参数名）——**漏判**。
-      · `src/rules/engine.py` 用 `from .models import Rule`（相对导入）——旧归一逻辑解析不出
-        模块路径，一旦改成只认 import 证据就会**误判**整个 `src/rules/`。
-      · 进程入口（`[project.scripts]` 与 `streamlit run` 的目标）永远没有 import 读者，
-        按 import 判会**误判**——但豁免面必须是"可判假的声明"，不能是"文件里有 `__main__`"。
-      · 最后一条（`test_launch_evidence_must_not_be_a_substring`）由 push 走查提出：
-        启动证据用子串匹配时，`src.boot` 会靠文档里的 `src.boot_ext` 买到豁免。
-        本仓**当前无实例**（改前后豁免面逐条相同，见
-        `test_entry_point_face_stays_small_on_real_tree`），锁的是方向——误豁免就是漏报。
     """
 
     def test_generic_name_hit_is_not_a_reader(self, tmp_path, monkeypatch) -> None:
@@ -385,6 +377,15 @@ class TestBlindSpotFixes:
             "唯一定义面 + 对方的参数名 = 读者：这是 i18n/manager.py 漏判的第二层"
         )
 
+
+class TestImportEvidenceParsing:
+    """导入语句必须解析成模块路径证据（相对导入与别名 import 都算读者）。
+
+    · `src/rules/engine.py` 用 `from .models import Rule`（相对导入）——旧归一逻辑解析不出
+      模块路径，一旦改成只认 import 证据就会**误判**整个 `src/rules/`。
+    · `import a.b.c as d` 的读者证据是 `a.b.c`，别名 `d` 不进路径面。
+    """
+
     def test_relative_import_counts_as_reader(self, tmp_path, monkeypatch) -> None:
         """`from .live import x` 必须解析成 `src.pkg.live` 的读者（否则整包误报）。"""
         _write_file(tmp_path, "src/pkg/__init__.py", "")
@@ -403,6 +404,50 @@ class TestBlindSpotFixes:
         assert "src/pkg/live.py" not in _dead_paths(scanner), (
             "相对导入没被解析成 import 证据：实测会让 src/rules/（from .models import Rule）整包误报"
         )
+
+    def test_aliased_module_import_credits_the_module_not_the_alias(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """`import a.b.c as d` 的读者证据是 `a.b.c`，别名 `d` 不进路径面。
+
+        两面都锁：① 行为面——只写别名式 import 的消费者必须让 `live.py` 活着（删掉
+        `alias.name` 那条登记就会误伤真实读者）；② 结构面——解析结果里不得出现 `d`，
+        因为读者面里每个模块路径都带点，别名名永不含点，那条登记是**惰形**的。
+        惰形的行本批被两位专家各自读成"幽灵读者"，删掉它比留着解释便宜。
+        """
+        import ast
+
+        _write_file(tmp_path, "src/pkg/live.py", "def thing() -> int:\n    return 3\n")
+        _write_file(
+            tmp_path,
+            "src/pkg/consumer.py",
+            "import src.pkg.live as L\n\n\ndef go() -> int:\n    return L.thing()\n",
+        )
+        _write_file(
+            tmp_path,
+            "tests/test_live.py",
+            "from src.pkg.live import thing\n\n\ndef test_t() -> None:\n    assert thing() == 3\n",
+        )
+        scanner = _synthetic_scanner(tmp_path, monkeypatch)
+        assert "src/pkg/live.py" not in _dead_paths(scanner), (
+            "别名式 import 不计算读者：以 `import x.y as z` 接线的面会被误判成零读者"
+        )
+
+        node = ast.parse("import src.pkg.live as L").body[0]
+        paths, _syms = scanner._resolve_import("src/pkg/consumer.py", node)
+        assert paths == {"src.pkg.live"}, f"别名解析进了路径面（惰形行）：{sorted(paths)}"
+
+
+class TestEntryPointExemptions:
+    """入口豁免面必须是"可判假的声明"，不能是"文件里有 `__main__`"。
+
+    · 进程入口（`[project.scripts]` 与 `streamlit run` 的目标）永远没有 import 读者，
+      按 import 判会**误判**整个入口面。
+    · `test_launch_evidence_must_not_be_a_substring` 由 push 走查提出：启动证据用子串
+      匹配时，`src.boot` 会靠文档里的 `src.boot_ext` 买到豁免。本仓**当前无实例**
+      （改前后豁免面逐条相同，见 `test_entry_point_face_stays_small_on_real_tree`），
+      锁的是方向——误豁免就是漏报。
+    """
 
     def test_declared_entry_point_is_exempt(self, tmp_path, monkeypatch) -> None:
         """`[project.scripts]` 声明的入口不经 import 抵达，不得按"零 import 读者"判死。"""
@@ -477,38 +522,6 @@ class TestBlindSpotFixes:
             "# 启动\n\n```bash\npython -m src.boot_ext\npython src/boot.py\n```\n",
         )
         assert "src/boot.py" not in _dead_paths(scanner), "整词记载的真实入口被判死"
-
-    def test_aliased_module_import_credits_the_module_not_the_alias(
-        self, tmp_path, monkeypatch
-    ) -> None:
-        """`import a.b.c as d` 的读者证据是 `a.b.c`，别名 `d` 不进路径面。
-
-        两面都锁：① 行为面——只写别名式 import 的消费者必须让 `live.py` 活着（删掉
-        `alias.name` 那条登记就会误伤真实读者）；② 结构面——解析结果里不得出现 `d`，
-        因为读者面里每个模块路径都带点，别名名永不含点，那条登记是**惰形**的。
-        惰形的行本批被两位专家各自读成"幽灵读者"，删掉它比留着解释便宜。
-        """
-        import ast
-
-        _write_file(tmp_path, "src/pkg/live.py", "def thing() -> int:\n    return 3\n")
-        _write_file(
-            tmp_path,
-            "src/pkg/consumer.py",
-            "import src.pkg.live as L\n\n\ndef go() -> int:\n    return L.thing()\n",
-        )
-        _write_file(
-            tmp_path,
-            "tests/test_live.py",
-            "from src.pkg.live import thing\n\n\ndef test_t() -> None:\n    assert thing() == 3\n",
-        )
-        scanner = _synthetic_scanner(tmp_path, monkeypatch)
-        assert "src/pkg/live.py" not in _dead_paths(scanner), (
-            "别名式 import 不计算读者：以 `import x.y as z` 接线的面会被误判成零读者"
-        )
-
-        node = ast.parse("import src.pkg.live as L").body[0]
-        paths, _syms = scanner._resolve_import("src/pkg/consumer.py", node)
-        assert paths == {"src.pkg.live"}, f"别名解析进了路径面（惰形行）：{sorted(paths)}"
 
     def test_entry_point_face_stays_small_on_real_tree(self) -> None:
         """真实仓库的豁免面必须**逐条可核**：只允许声明式入口 + 有启动证据的 `__main__` 模块。

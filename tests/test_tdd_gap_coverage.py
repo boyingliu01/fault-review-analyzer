@@ -128,7 +128,10 @@ class TestAnalyzeDiffEdgeCases:
 # P0: get_commits() 并发获取 + 部分失败
 # ---------------------------------------------------------------------------
 class TestGetCommitsConcurrency:
-    """get_commits 调用内部平台 task-branch changes/content API 的行为规格。"""
+    """get_commits 调用内部平台 task-branch changes/content API 的端点行为。
+
+    成功返回、任务无分支（业务空）与错误向上传播三条路径。
+    """
 
     @pytest.fixture
     def client(self) -> APIClient:
@@ -218,6 +221,14 @@ class TestGetCommitsConcurrency:
             pytest.raises(APIConnectionError),
         ):
             await client.get_commits(12345)
+
+
+class TestGetCommitsResponseParsing:
+    """get_commits 的响应字段解析与 with_content 请求参数。"""
+
+    @pytest.fixture
+    def client(self) -> APIClient:
+        return APIClient(base_url="http://test", api_key="key", timeout=5, retry=1)
 
     @pytest.mark.asyncio
     async def test_empty_file_list(self, client: APIClient) -> None:

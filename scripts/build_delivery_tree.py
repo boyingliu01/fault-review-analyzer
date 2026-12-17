@@ -179,17 +179,37 @@ def is_excluded(path: str) -> bool:
     return _in_excluded_dir(path)
 
 
-class DeliveryBuilder:
-    def __init__(self, source_ref: str) -> None:
+def _renamed(path: str) -> str | None:
+    """目录改名规则（delivery_policy.RENAME_DIRS）命中的输出路径；未命中为 None。"""
+    for src, dst in P.RENAME_DIRS:
+        if path.startswith(src):
+            return dst + path[len(src) :]
+    return None
+
+
+def _fix_mode(path: str, mode: str) -> str:
+    """脚本目录下的 .sh 要给执行位，其余模式原样。"""
+    if path.startswith(P.EXEC_BIT_DIRS) and path.endswith(".sh"):
+        return "100755"
+    return mode
+
+
+def _run_in_index(env: dict[str, str], *a: str) -> None:
+    """在临时 index 上跑一条 git 子命令（write_tree 的落库通道）。"""
+    subprocess.run(["git", *a], env=env, capture_output=True, check=True)
+
+
+class ContentRewriter:
+    """交付树的**内容改写面**：token 替换、文件级特例、规范库裁剪、残扫。
+
+    与 `DeliveryBuilder` 的分工：那边管"遍历哪些条目、产出哪棵树"，这边管
+    "一个条目的字节怎么变、越界怎么判"。预编译的 token / 残扫正则与 report
+    回写通道都由构造时传入——错误仍汇进构建器同一份 `report["errors"]`。
+    """
+
+    def __init__(self, source_ref: str, report: dict[str, Any]) -> None:
         self.source_ref = source_ref
-        self.src = ls_tree(source_ref)
-        # 三个 ref 都经回落链解析（#93 路线 2）：首选不可解析时用上一次已发布的交付仓，
-        # 并在 stderr 说明用的是哪棵树。原 ref 一旦恢复，仍优先命中它。
-        self.override_src = ls_tree(P.resolve_delivery_ref("OVERRIDE_REF", P.OVERRIDE_REF))
-        self.oracle = ls_tree(P.resolve_delivery_ref("ORACLE_REF", ORACLE_REF))
-        # 携带面：只从 CARRIED_REF 取，从不看主线（语义见 delivery_policy 的说明）。
-        self.carried_src = ls_tree(P.resolve_delivery_ref("CARRIED_REF", P.CARRIED_REF))
-        self.report: dict[str, Any] = {"source": source_ref, "actions": {}, "errors": []}
+        self.report = report
         # token 引擎预编译
         self._delete = list(P.DELETE_EXACT)
         self._replace = sorted(P.REPLACE_EXACT.items(), key=lambda kv: -len(kv[0]))
@@ -197,14 +217,9 @@ class DeliveryBuilder:
         self._ticket_rx = re.compile(rf"(?<![0-9])(?:{ticket_re})(?![0-9])")
         self._residual_rx = [(name, re.compile(rx)) for name, rx in P.RESIDUAL_PATTERNS]
 
-    # -- 分类 ---------------------------------------------------------------
-    def _renamed(self, path: str) -> str | None:
-        for src, dst in P.RENAME_DIRS:
-            if path.startswith(src):
-                return dst + path[len(src) :]
-        return None
+    def _fail(self, msg: str) -> None:
+        self.report["errors"].append(msg)
 
-    # -- 内容改写 -------------------------------------------------------------
     def _apply_tokens(self, text: str, _path: str) -> tuple[str, dict[str, int]]:
         counts: dict[str, int] = {}
         for pat in self._delete:
@@ -238,9 +253,6 @@ class DeliveryBuilder:
                 counts[f"[{path}] {old[:20]}…"] = n
         return text, counts
 
-    def _fail(self, msg: str) -> None:
-        self.report["errors"].append(msg)
-
     def _allowlist_for(self, path: str, name: str) -> frozenset[str]:
         """该路径/规则名对应的放行值集合（无命中则空集）。"""
         allow: frozenset[str] = frozenset()
@@ -258,27 +270,9 @@ class DeliveryBuilder:
         ellipsis = "…" if len(bad) > 8 else ""
         return f"{path}: [{name}] 命中 {bad[:8]}{ellipsis}"
 
-    def _scan_residual(self, text: str, path: str) -> list[str]:
+    def scan_residual(self, text: str, path: str) -> list[str]:
         found = (self._one_residual(text, path, name, rx) for name, rx in self._residual_rx)
         return [problem for problem in found if problem is not None]
-
-    # -- 主流程 ---------------------------------------------------------------
-    def _override_entry(self, path: str, sha: str) -> tuple[BuildEntry | None, str | None]:
-        """处理 OVERRIDE_FILES 里的一条；返回 (条目, 失败原因)。
-
-        两条 fail-closed 都在这里：override 源缺失、override 无操作。
-        """
-        if path not in self.override_src:
-            return None, f"override 源缺失：{path} 在 {P.OVERRIDE_REF} 中不存在"
-        if self.override_src[path][1] == sha:
-            # no-op 覆盖今天不改变任何字节，因此不会报错；但它会在源树此后演进时
-            # 把交付物静默冻结在 pre-share 旧版（那条分支不会跟着主线走）。
-            # 已实测三个此类条目（ci.yml / .gitleaks.toml / gate-8.sh），故 fail-closed。
-            return None, (
-                f"override 无操作：{path} 在 {P.OVERRIDE_REF} 与源树内容相同——"
-                "保留它会在源树演进后静默把交付物冻结在旧版，请从 OVERRIDE_FILES 删除"
-            )
-        return (self.override_src[path][0], self.override_src[path][1], "override", None), None
 
     def _pinned_blob_ok(self, path: str, sha: str) -> bool:
         """规范库 blob 必须等于钉住的那份；否则 fail 并返回 False。"""
@@ -312,11 +306,11 @@ class DeliveryBuilder:
         new_text, counts = self._apply_file_replace(trimmed, path)
         new_text, more = self._apply_tokens(new_text, path)
         counts.update(more)
-        for problem in self._scan_residual(new_text, out_path):
+        for problem in self.scan_residual(new_text, out_path):
             self._fail(f"残扫命中：{problem}")
         return new_text, counts
 
-    def _rewrite_entry(self, path: str, out_path: str, mode: str, sha: str) -> BuildEntry | None:
+    def rewrite_entry(self, path: str, out_path: str, mode: str, sha: str) -> BuildEntry | None:
         """普通文件的改写路径（二进制透传 / 文本改写 + 残扫）。"""
         raw = blob(self.source_ref, sha)
         if b"\0" in raw:
@@ -328,9 +322,61 @@ class DeliveryBuilder:
         action = "token-rewrite" if counts else "verbatim"
         return (mode, new_text, action, counts or None)
 
+
+class DeliveryBuilder:
+    """交付树 T' 的构建器：清单驱动，而不是两树 diff。
+
+    四个数据面在 `__init__` 里各自解析一次：`src`（源树）、`override_src`
+    （显式覆盖面 OVERRIDE_REF）、`carried_src`（只从已发布交付仓携带的面）、
+    `oracle`（仅作 `verify` 的对照参照，从不作为构建输入）。
+
+    语义要点：
+
+    - **fail-closed**：未知真实单号、残扫越界、override 源缺失 / 无操作、携带面
+      缺文件……任一命中都记进 `report["errors"]`，`main` 据此 exit 2；
+    - **幂等**：同源树重跑产出同一 tree hash（经临时 index 的 `git write-tree`）；
+    - **改写面在 `ContentRewriter`**：token 替换、文件级特例、规范库裁剪与残扫
+      都不碰本类状态，本类只回答"遍历哪些条目、产出哪棵树"。
+    """
+
+    def __init__(self, source_ref: str) -> None:
+        self.source_ref = source_ref
+        self.src = ls_tree(source_ref)
+        # 三个 ref 都经回落链解析（#93 路线 2）：首选不可解析时用上一次已发布的交付仓，
+        # 并在 stderr 说明用的是哪棵树。原 ref 一旦恢复，仍优先命中它。
+        self.override_src = ls_tree(P.resolve_delivery_ref("OVERRIDE_REF", P.OVERRIDE_REF))
+        self.oracle = ls_tree(P.resolve_delivery_ref("ORACLE_REF", ORACLE_REF))
+        # 携带面：只从 CARRIED_REF 取，从不看主线（语义见 delivery_policy 的说明）。
+        self.carried_src = ls_tree(P.resolve_delivery_ref("CARRIED_REF", P.CARRIED_REF))
+        self.report: dict[str, Any] = {"source": source_ref, "actions": {}, "errors": []}
+        # 改写面整体交给协作者：token 引擎与残扫正则在那里预编译，
+        # report 仍用构建器这一份（错误、动作都汇到同一份报告）。
+        self._rewriter = ContentRewriter(source_ref, self.report)
+
+    def _fail(self, msg: str) -> None:
+        self.report["errors"].append(msg)
+
+    # -- 主流程 ---------------------------------------------------------------
+    def _override_entry(self, path: str, sha: str) -> tuple[BuildEntry | None, str | None]:
+        """处理 OVERRIDE_FILES 里的一条；返回 (条目, 失败原因)。
+
+        两条 fail-closed 都在这里：override 源缺失、override 无操作。
+        """
+        if path not in self.override_src:
+            return None, f"override 源缺失：{path} 在 {P.OVERRIDE_REF} 中不存在"
+        if self.override_src[path][1] == sha:
+            # no-op 覆盖今天不改变任何字节，因此不会报错；但它会在源树此后演进时
+            # 把交付物静默冻结在 pre-share 旧版（那条分支不会跟着主线走）。
+            # 已实测三个此类条目（ci.yml / .gitleaks.toml / gate-8.sh），故 fail-closed。
+            return None, (
+                f"override 无操作：{path} 在 {P.OVERRIDE_REF} 与源树内容相同——"
+                "保留它会在源树演进后静默把交付物冻结在旧版，请从 OVERRIDE_FILES 删除"
+            )
+        return (self.override_src[path][0], self.override_src[path][1], "override", None), None
+
     def _record_rename(self, path: str) -> str:
         """算出输出路径并记录重命名动作；返回 out_path。"""
-        out_path = self._renamed(path) or path
+        out_path = _renamed(path) or path
         if out_path != path:
             self.report["actions"][path] = f"rename→{out_path}"
         return out_path
@@ -355,7 +401,7 @@ class DeliveryBuilder:
         if path in P.OVERRIDE_FILES:
             self._apply_override(result, out_path, path, sha)
             return
-        built = self._rewrite_entry(path, out_path, mode, sha)
+        built = self._rewriter.rewrite_entry(path, out_path, mode, sha)
         if built is not None:
             result[out_path] = built
 
@@ -401,7 +447,7 @@ class DeliveryBuilder:
         **豁免的前提是扫过并且逐条登记，不是不扫**。
         """
         text = blob(P.CARRIED_REF, sha).decode("utf-8", errors="surrogateescape")
-        for problem in self._scan_residual(text, path):
+        for problem in self._rewriter.scan_residual(text, path):
             self._fail(f"携带文件残扫越界：{problem}")
         unknown_rx = re.compile(r"(?<![0-9])(11[0-9]{6})(?![0-9])")
         known = set(P.TICKET_MAP) | P.SYNTHETIC_TICKETS
@@ -457,25 +503,17 @@ class DeliveryBuilder:
             idx = str(Path(td) / "index")
             env = {**os.environ, "GIT_INDEX_FILE": idx}
 
-            def g(*a: str) -> None:
-                subprocess.run(["git", *a], env=env, capture_output=True, check=True)
-
-            g("read-tree", "--empty")
+            _run_in_index(env, "read-tree", "--empty")
             for path, entry in sorted(built.items()):
                 sha = self._resolve_sha(entry, path)
-                mode = self._fix_mode(path, entry[0])
-                g("update-index", "--add", "--cacheinfo", f"{mode},{sha},{path}")
+                mode = _fix_mode(path, entry[0])
+                _run_in_index(env, "update-index", "--add", "--cacheinfo", f"{mode},{sha},{path}")
             tree = (
                 subprocess.run(["git", "write-tree"], env=env, capture_output=True, check=True)
                 .stdout.decode()
                 .strip()
             )
         return tree
-
-    def _fix_mode(self, path: str, mode: str) -> str:
-        if path.startswith(P.EXEC_BIT_DIRS) and path.endswith(".sh"):
-            return "100755"
-        return mode
 
     def emit_dir(self, built: dict[str, BuildEntry], out: Path) -> None:
         self._write_files(built, out)
@@ -491,7 +529,7 @@ class DeliveryBuilder:
                     check=True,
                 ).stdout
             )
-            if self._fix_mode(path, entry[0]) == "100755":
+            if _fix_mode(path, entry[0]) == "100755":
                 fp.chmod(0o755)
 
     # -- 交付树自洽：密钥基线重生成 ---------------------------------------------

@@ -59,6 +59,53 @@ def _unreliable_changes(commit: dict[str, Any]) -> list[dict[str, Any]]:
     return [c for c in changes if c.get("diff_unreliable") and c.get("file_path")]
 
 
+def _change_reason(change: Any) -> str:
+    """单个 code_change 的不可信原因（可能为空串）。"""
+    return (change or {}).get("diff_unreliable_reason") or ""
+
+
+def _split_rule_label(rule_label: str) -> tuple[str, str]:
+    """`"J000066:empty_catch"` → `("J000066", "empty_catch")`；无冒号时 id 为空。"""
+    parts = rule_label.split(":", 1) if ":" in rule_label else ["", rule_label]
+    if len(parts) > 1:
+        return parts[0], parts[1]
+    return "", parts[0]
+
+
+def _violation_from_detail(detail: dict[str, Any]) -> dict[str, Any]:
+    """`rule_details` 项 → 统一 violation 字典（逐规则对齐）。"""
+    return {
+        "rule_id": detail.get("rule_id", ""),
+        # 展示用可读名称（中文描述），对齐 RulesEngine 路径
+        "rule_name": detail.get("description", ""),
+        "severity": "warning",
+        "message": detail.get("description", ""),
+        "evidence": detail.get("evidence", []),
+    }
+
+
+def _violation_from_label(rule_label: str, detection: Any) -> dict[str, Any]:
+    """`violated_rules` 项 → 统一 violation 字典（无 rule_details 时的回退口径）。"""
+    rule_id, rule_name = _split_rule_label(rule_label)
+    return {
+        "rule_id": rule_id,
+        "rule_name": rule_name,
+        "severity": "warning",
+        "message": detection.violation_type or "",
+        "evidence": [detection.evidence] if detection.evidence else [],
+    }
+
+
+def _violations_of(detection: Any) -> list[dict]:
+    """把 ViolationDetection 转成统一的 violation 字典列表。"""
+    # 优先用 rule_details（逐规则对齐）：旧实现所有规则共用
+    # violation_types[0] 作为 message，多规则命中时 message 与
+    # rule_id 错位（如 SEC-J00033 显示"非线程安全集合"）。
+    if detection.rule_details:
+        return [_violation_from_detail(d) for d in detection.rule_details]
+    return [_violation_from_label(label, detection) for label in detection.violated_rules]
+
+
 class CodeAnalysisHandler:
     """代码变更分析与规范违规初筛的**唯一实现**。
 
@@ -171,19 +218,14 @@ class CodeAnalysisHandler:
         return next((c.get("diff_scope") or "" for c in commits_data if c.get("diff_scope")), "")
 
     @staticmethod
-    def _change_reason(change: Any) -> str:
-        """单个 code_change 的不可信原因（可能为空串）。"""
-        return (change or {}).get("diff_unreliable_reason") or ""
-
-    @classmethod
-    def _unreliable_reasons(cls, unreliable_commits: list[dict[str, Any]]) -> list[str]:
+    def _unreliable_reasons(unreliable_commits: list[dict[str, Any]]) -> list[str]:
         """收集不可信原因，去重保序。"""
         # dict 保插入序：既去重又不丢"首次出现"的顺序
         seen = dict.fromkeys(
             reason
             for commit in unreliable_commits
             for change in commit.get("code_changes") or []
-            if (reason := cls._change_reason(change))
+            if (reason := _change_reason(change))
         )
         return list(seen)
 
@@ -234,45 +276,9 @@ class CodeAnalysisHandler:
             raise RuntimeError(msg)
         return detector
 
-    @staticmethod
-    def _violation_from_detail(detail: dict[str, Any]) -> dict[str, Any]:
-        """`rule_details` 项 → 统一 violation 字典（逐规则对齐）。"""
-        return {
-            "rule_id": detail.get("rule_id", ""),
-            # 展示用可读名称（中文描述），对齐 RulesEngine 路径
-            "rule_name": detail.get("description", ""),
-            "severity": "warning",
-            "message": detail.get("description", ""),
-            "evidence": detail.get("evidence", []),
-        }
-
-    @staticmethod
-    def _split_rule_label(rule_label: str) -> tuple[str, str]:
-        """`"J000066:empty_catch"` → `("J000066", "empty_catch")`；无冒号时 id 为空。"""
-        parts = rule_label.split(":", 1) if ":" in rule_label else ["", rule_label]
-        if len(parts) > 1:
-            return parts[0], parts[1]
-        return "", parts[0]
-
-    def _violation_from_label(self, rule_label: str, detection: Any) -> dict[str, Any]:
-        """`violated_rules` 项 → 统一 violation 字典（无 rule_details 时的回退口径）。"""
-        rule_id, rule_name = self._split_rule_label(rule_label)
-        return {
-            "rule_id": rule_id,
-            "rule_name": rule_name,
-            "severity": "warning",
-            "message": detection.violation_type or "",
-            "evidence": [detection.evidence] if detection.evidence else [],
-        }
-
-    def _violations_of(self, detection: Any) -> list[dict]:
-        """把 ViolationDetection 转成统一的 violation 字典列表。"""
-        # 优先用 rule_details（逐规则对齐）：旧实现所有规则共用
-        # violation_types[0] 作为 message，多规则命中时 message 与
-        # rule_id 错位（如 SEC-J00033 显示"非线程安全集合"）。
-        if detection.rule_details:
-            return [self._violation_from_detail(d) for d in detection.rule_details]
-        return [self._violation_from_label(label, detection) for label in detection.violated_rules]
+    # 字符串拆分是纯函数，实现住模块级；类上保留同名静态入口——
+    # `CodeAnalysisHandler._split_rule_label(...)` 是既有调用点/测试的入口。
+    _split_rule_label = staticmethod(_split_rule_label)
 
     def detect_violations(self, diff_content: str, task_data: TaskInfo) -> list[dict]:
         """用 ViolationDetector 做规范违规初筛（候选，后续由 Delphi 复审裁决）。
@@ -294,7 +300,7 @@ class CodeAnalysisHandler:
         detection = detector.detect(fault_info)
         if not detection.is_violation:
             return []
-        return self._violations_of(detection)
+        return _violations_of(detection)
 
     @staticmethod
     def _commit_summary(commit: dict[str, Any]) -> str | None:

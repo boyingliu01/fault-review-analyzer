@@ -88,8 +88,6 @@ class FeedbackManager:
 
     def get_feedback(self, feedback_id: str) -> Feedback | None:
         """获取反馈"""
-        import json
-
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
@@ -104,29 +102,10 @@ class FeedbackManager:
             if not row:
                 return None
 
-            return Feedback(
-                id=row["id"],
-                task_id=row["task_id"],
-                feedback_type=FeedbackType(row["feedback_type"]),
-                original_result=json.loads(row["original_result"]),
-                corrected_result=json.loads(row["corrected_result"])
-                if row["corrected_result"]
-                else None,
-                rating=FeedbackRating(row["rating"]),
-                comment=row["comment"],
-                created_by=row["created_by"],
-                created_at=self._parse_datetime(row["created_at"]),
-                reviewed=bool(row["reviewed"]),
-                reviewed_by=row["reviewed_by"],
-                reviewed_at=self._parse_datetime(row["reviewed_at"])
-                if row["reviewed_at"]
-                else None,
-            )
+            return self._row_to_feedback(row)
 
     def get_feedback_by_task(self, task_id: str) -> list[Feedback]:
         """获取任务的所有反馈"""
-        import json
-
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
@@ -138,27 +117,7 @@ class FeedbackManager:
             )
             rows = cursor.fetchall()
 
-            return [
-                Feedback(
-                    id=row["id"],
-                    task_id=row["task_id"],
-                    feedback_type=FeedbackType(row["feedback_type"]),
-                    original_result=json.loads(row["original_result"]),
-                    corrected_result=json.loads(row["corrected_result"])
-                    if row["corrected_result"]
-                    else None,
-                    rating=FeedbackRating(row["rating"]),
-                    comment=row["comment"],
-                    created_by=row["created_by"],
-                    created_at=self._parse_datetime(row["created_at"]),
-                    reviewed=bool(row["reviewed"]),
-                    reviewed_by=row["reviewed_by"],
-                    reviewed_at=self._parse_datetime(row["reviewed_at"])
-                    if row["reviewed_at"]
-                    else None,
-                )
-                for row in rows
-            ]
+            return [self._row_to_feedback(row) for row in rows]
 
     @staticmethod
     def _list_filters(

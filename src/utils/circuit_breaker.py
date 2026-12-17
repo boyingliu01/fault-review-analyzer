@@ -33,6 +33,17 @@ class CircuitBreakerError(Exception):
         super().__init__(f"Circuit breaker '{name}' is open. Will retry after {reset_timeout:.1f}s")
 
 
+def _reset_window_elapsed(last_failure_time: float | None, reset_timeout: float) -> bool:
+    """距上次失败是否已过重置窗口（熔断器据此尝试半开恢复）。
+
+    只回答"时间到了没有"，不碰实例状态——它是纯谓词，住在模块级，
+    `CircuitBreaker.state` 拿自己的字段来问它。
+    """
+    if last_failure_time is None:
+        return False
+    return time.monotonic() - last_failure_time >= reset_timeout
+
+
 class CircuitBreaker:
     """Circuit breaker for protecting external API calls.
 
@@ -74,7 +85,9 @@ class CircuitBreaker:
     @property
     def state(self) -> CircuitState:
         """Get current circuit state, updating if reset timeout expired."""
-        if self._state == CircuitState.OPEN and self._should_attempt_reset():
+        if self._state == CircuitState.OPEN and _reset_window_elapsed(
+            self._last_failure_time, self.reset_timeout
+        ):
             self._transition_to(CircuitState.HALF_OPEN)
         return self._state
 
@@ -92,13 +105,6 @@ class CircuitBreaker:
     def is_half_open(self) -> bool:
         """Check if circuit is half-open (testing recovery)."""
         return self.state == CircuitState.HALF_OPEN
-
-    def _should_attempt_reset(self) -> bool:
-        """Check if enough time has passed to attempt recovery."""
-        if self._last_failure_time is None:
-            return False
-        elapsed = time.monotonic() - self._last_failure_time
-        return elapsed >= self.reset_timeout
 
     def _transition_to(self, new_state: CircuitState) -> None:
         """Transition to a new state."""

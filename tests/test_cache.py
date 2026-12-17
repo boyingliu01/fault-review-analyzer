@@ -116,6 +116,37 @@ class TestCacheManager:
 
             assert manager2.get_task(12345) is None
 
+    def test_update_existing_cache(self, cache_manager):
+        cache_manager.save_task(12345, {"task_id": 12345, "title": "Old Title"})
+        cache_manager.save_task(12345, {"task_id": 12345, "title": "New Title"})
+
+        loaded = cache_manager.get_task(12345)
+
+        assert loaded["title"] == "New Title"
+
+    def test_load_task_alias(self, cache_manager):
+        cache_manager.save_task(12345, {"task_id": 12345, "title": "Test"})
+
+        loaded = cache_manager.load_task(12345)
+
+        assert loaded is not None
+        assert loaded["task_id"] == 12345
+
+    def test_get_task_not_found(self, cache_manager):
+        loaded = cache_manager.get_task(99999)
+        assert loaded is None
+
+
+class TestCacheManagerQueries:
+    """失效、索引、状态与统计：读侧口径与过期态的判定。"""
+
+    @pytest.fixture
+    def cache_manager(self, temp_dir):
+        db_path = temp_dir / "cache.db"
+        cache_manager = CacheManager(db_path=db_path, ttl=60)
+        yield cache_manager
+        cache_manager.close()
+
     def test_cache_invalidation(self, cache_manager):
         task_data = {"task_id": 12345, "title": "Test"}
         cache_manager.save_task(12345, task_data)
@@ -162,14 +193,6 @@ class TestCacheManager:
 
             assert cache_manager.get_status(12345) == CacheStatus.EXPIRED
 
-    def test_update_existing_cache(self, cache_manager):
-        cache_manager.save_task(12345, {"task_id": 12345, "title": "Old Title"})
-        cache_manager.save_task(12345, {"task_id": 12345, "title": "New Title"})
-
-        loaded = cache_manager.get_task(12345)
-
-        assert loaded["title"] == "New Title"
-
     def test_cache_stats(self, cache_manager):
         cache_manager.save_task(1, {"task_id": 1})
         cache_manager.save_task(2, {"task_id": 2})
@@ -187,18 +210,6 @@ class TestCacheManager:
 
         assert len(all_tasks) == 2
         assert any(t["task_id"] == 1 for t in all_tasks)
-
-    def test_load_task_alias(self, cache_manager):
-        cache_manager.save_task(12345, {"task_id": 12345, "title": "Test"})
-
-        loaded = cache_manager.load_task(12345)
-
-        assert loaded is not None
-        assert loaded["task_id"] == 12345
-
-    def test_get_task_not_found(self, cache_manager):
-        loaded = cache_manager.get_task(99999)
-        assert loaded is None
 
     def test_cache_cleanup(self, temp_dir):
         db_path = temp_dir / "cache_cleanup.db"

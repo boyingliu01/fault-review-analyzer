@@ -36,6 +36,57 @@ def _is_empty_object_url(url: str) -> bool:
     return any(marker in url for marker in _EMPTY_OBJECT_URL_MARKERS)
 
 
+def _full_task_payloads() -> tuple[dict, dict, dict]:
+    """test_get_full_task 的三份 mock 响应：任务主体 / commits / 生产信息。"""
+    mock_task_response = {
+        "taskId": 12345,
+        "taskTitle": "Test Task",
+        "comments": "Test description",
+        "finishFlag": 0,
+        "taskPriId": 10,
+        "createdDate": "2024-01-15T10:00:00",
+    }
+    mock_commits_response = {
+        "data": {
+            "branchInfo": {
+                "branchName": "feature-123",
+                "repoName": "repo",
+                "headCommitId": "abc",
+                "lastCommitId": "def",
+            },
+            "changeFileDetailList": [
+                {
+                    "filePath": "file.py",
+                    "operType": "modified",
+                    "diffContent": "diff",
+                    "headContent": "old",
+                    "latestContent": "new",
+                }
+            ],
+        }
+    }
+    mock_production_response = {
+        "incidentTime": "2024-01-15T11:00:00",
+        "symptoms": "Error occurred",
+        "logs": ["ERROR log"],
+        "stackTraces": ["stack"],
+        "resolution": "Fixed",
+    }
+    return mock_task_response, mock_commits_response, mock_production_response
+
+
+def _assert_parses(client: APIClient, *values) -> None:
+    """断言每个输入都能被 `_parse_datetime` 解析（原用例逐条 `is not None` 断言）。"""
+    for value in values:
+        assert client._parse_datetime(value) is not None
+
+
+def _assert_unparsable(client: APIClient, *values) -> None:
+    """断言每个输入一律返回 None（空串 / None / 非法格式，不抛异常）。"""
+    for value in values:
+        assert client._parse_datetime(value) is None
+
+
 class TestAPIClient:
     @pytest.fixture
     def api_client(self):
@@ -436,40 +487,8 @@ class TestAPIClientExtended:
     @pytest.mark.asyncio
     async def test_get_full_task(self, api_client):
         """测试获取完整任务信息"""
-        mock_task_response = {
-            "taskId": 12345,
-            "taskTitle": "Test Task",
-            "comments": "Test description",
-            "finishFlag": 0,
-            "taskPriId": 10,
-            "createdDate": "2024-01-15T10:00:00",
-        }
-        mock_commits_response = {
-            "data": {
-                "branchInfo": {
-                    "branchName": "feature-123",
-                    "repoName": "repo",
-                    "headCommitId": "abc",
-                    "lastCommitId": "def",
-                },
-                "changeFileDetailList": [
-                    {
-                        "filePath": "file.py",
-                        "operType": "modified",
-                        "diffContent": "diff",
-                        "headContent": "old",
-                        "latestContent": "new",
-                    }
-                ],
-            }
-        }
-        mock_production_response = {
-            "incidentTime": "2024-01-15T11:00:00",
-            "symptoms": "Error occurred",
-            "logs": ["ERROR log"],
-            "stackTraces": ["stack"],
-            "resolution": "Fixed",
-        }
+        payloads = _full_task_payloads()
+        mock_task_response, mock_commits_response, mock_production_response = payloads
 
         async def mock_request(method, url, **kwargs):
             if "changes/content" in url:
@@ -694,53 +713,29 @@ class TestAPIClientExtended:
         assert result.month == 1
         assert result.day == 15
 
-        # YYYY-MM-DDTHH:MM:SS
-        result = api_client._parse_datetime("2024-01-15T10:30:45")
-        assert result is not None
-
-        # YYYY-MM-DDTHH:MM:SS.fffff
-        result = api_client._parse_datetime("2024-01-15T10:30:45.123456")
-        assert result is not None
-
-        # YYYY-MM-DD
-        result = api_client._parse_datetime("2024-01-15")
-        assert result is not None
-
         # YYYY/MM/DD HH:MM:SS
         result = api_client._parse_datetime("2024/01/15 10:30:45")
         assert result is not None
         assert result.year == 2024
-
-        # YYYY/MM/DD
-        result = api_client._parse_datetime("2024/01/15")
-        assert result is not None
-
-        # ISO format with timezone
-        result = api_client._parse_datetime("2024-01-15T10:30:45+08:00")
-        assert result is not None
-
-        # ISO format with Z
-        result = api_client._parse_datetime("2024-01-15T10:30:45Z")
-        assert result is not None
 
         # Timestamp
         result = api_client._parse_datetime(1705294245)
         assert result is not None
         assert result.year == 2024
 
-        # None/empty
-        result = api_client._parse_datetime("")
-        assert result is None
+        # 其余"应能解析"的形态：ISO 带毫秒 / 纯日期 / 斜杠日期 / 带时区 / Z
+        _assert_parses(
+            api_client,
+            "2024-01-15T10:30:45",
+            "2024-01-15T10:30:45.123456",
+            "2024-01-15",
+            "2024/01/15",
+            "2024-01-15T10:30:45+08:00",
+            "2024-01-15T10:30:45Z",
+        )
 
-        result = api_client._parse_datetime(None)
-        assert result is None
-
-        # Invalid format should return None (not raise)
-        result = api_client._parse_datetime("invalid-date")
-        assert result is None
-
-        result = api_client._parse_datetime("abc123")
-        assert result is None
+        # None/空串/非法格式返回 None（不抛异常）
+        _assert_unparsable(api_client, "", None, "invalid-date", "abc123")
 
     def test_map_priority(self, api_client):
         """测试优先级映射"""

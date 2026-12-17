@@ -9,7 +9,7 @@ from src.report.models import BatchReport, ClusterReport
 
 
 class TestReportGeneratorEnhanced:
-    """Tests for ReportGenerator with multiple output formats."""
+    """generate_single 的各输出格式与全量字段渲染。"""
 
     @pytest.fixture
     def sample_task_data(self):
@@ -44,38 +44,6 @@ class TestReportGeneratorEnhanced:
             }
         ]
 
-    @pytest.fixture
-    def sample_cluster_report(self):
-        """Create sample cluster report for testing."""
-        return ClusterReport(
-            cluster_id=1,
-            task_count=10,
-            labels=[{"name": "性能问题", "category": "perf"}],
-            common_root_causes=[],
-            summary="这是一个聚类",
-            suggestions=["建议1"],
-        )
-
-    @pytest.fixture
-    def sample_batch_report(self):
-        """Create sample batch report for testing."""
-        return BatchReport(
-            total_tasks=100,
-            cluster_count=5,
-            cluster_reports=[
-                ClusterReport(
-                    cluster_id=1,
-                    task_count=20,
-                    labels=[],
-                    common_root_causes=[],
-                    summary="聚类1",
-                    suggestions=[],
-                )
-            ],
-            overall_summary="批量分析总结",
-            recommendations=["建议1"],
-        )
-
     def test_generate_single_markdown_format(self, sample_task_data):
         """Test generate_single with MARKDOWN format."""
         generator = ReportGenerator()
@@ -109,6 +77,72 @@ class TestReportGeneratorEnhanced:
         with pytest.raises(ValueError, match="Unsupported report format"):
             # 刻意传枚举外的值，验证守卫分支；调用方是 CLI 时会先经 parse_report_format 拦下
             generator.generate_single(sample_task_data, format="unsupported")  # type: ignore[arg-type]
+
+    def test_generate_single_with_all_data_html(self, sample_task_data):
+        """Test generate_single with all data types in HTML format."""
+        generator = ReportGenerator()
+        segments = [{"type": "开发阶段", "content": "开发内容"}]
+        labels = [{"name": "bug", "category": "issue", "confidence": 0.9, "description": "Bug"}]
+        root_causes = [
+            {
+                "cause_type": "代码错误",
+                "description": "描述",
+                "evidence": ["证据"],
+                "confidence": 0.8,
+            }
+        ]
+        suggestions = ["建议1", "建议2"]
+
+        report = generator.generate_single(
+            sample_task_data,
+            segments=segments,
+            labels=labels,
+            root_causes=root_causes,
+            suggestions=suggestions,
+            format=ReportFormat.HTML,
+        )
+
+        assert "<!DOCTYPE html>" in report
+        assert "开发阶段" in report
+        assert "bug" in report
+        assert "代码错误" in report
+        assert "建议1" in report
+
+
+class TestReportGeneratorClusterAndBatch:
+    """generate_cluster / generate_batch 的多格式输出。"""
+
+    @pytest.fixture
+    def sample_cluster_report(self):
+        """Create sample cluster report for testing."""
+        return ClusterReport(
+            cluster_id=1,
+            task_count=10,
+            labels=[{"name": "性能问题", "category": "perf"}],
+            common_root_causes=[],
+            summary="这是一个聚类",
+            suggestions=["建议1"],
+        )
+
+    @pytest.fixture
+    def sample_batch_report(self):
+        """Create sample batch report for testing."""
+        return BatchReport(
+            total_tasks=100,
+            cluster_count=5,
+            cluster_reports=[
+                ClusterReport(
+                    cluster_id=1,
+                    task_count=20,
+                    labels=[],
+                    common_root_causes=[],
+                    summary="聚类1",
+                    suggestions=[],
+                )
+            ],
+            overall_summary="批量分析总结",
+            recommendations=["建议1"],
+        )
 
     def test_generate_cluster_markdown_format(self, sample_cluster_report):
         """Test generate_cluster with MARKDOWN format."""
@@ -148,6 +182,10 @@ class TestReportGeneratorEnhanced:
         with pytest.raises(ValueError, match="Unsupported report format"):
             generator.generate_batch(sample_batch_report, format=ReportFormat.HTML)
 
+
+class TestReportGeneratorContentAndFormats:
+    """ReportData 直出内容与格式扩展名。"""
+
     def test_generate_report_data_html_format(self):
         """Test generate with ReportData in HTML format."""
         generator = ReportGenerator()
@@ -180,33 +218,3 @@ class TestReportGeneratorEnhanced:
         assert generator._get_format_extension(ReportFormat.HTML) == "html"
         assert generator._get_format_extension(ReportFormat.PDF) == "pdf"
         assert generator._get_format_extension(ReportFormat.JSON) == "json"
-
-    def test_generate_single_with_all_data_html(self, sample_task_data):
-        """Test generate_single with all data types in HTML format."""
-        generator = ReportGenerator()
-        segments = [{"type": "开发阶段", "content": "开发内容"}]
-        labels = [{"name": "bug", "category": "issue", "confidence": 0.9, "description": "Bug"}]
-        root_causes = [
-            {
-                "cause_type": "代码错误",
-                "description": "描述",
-                "evidence": ["证据"],
-                "confidence": 0.8,
-            }
-        ]
-        suggestions = ["建议1", "建议2"]
-
-        report = generator.generate_single(
-            sample_task_data,
-            segments=segments,
-            labels=labels,
-            root_causes=root_causes,
-            suggestions=suggestions,
-            format=ReportFormat.HTML,
-        )
-
-        assert "<!DOCTYPE html>" in report
-        assert "开发阶段" in report
-        assert "bug" in report
-        assert "代码错误" in report
-        assert "建议1" in report

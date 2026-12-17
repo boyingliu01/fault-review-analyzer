@@ -43,7 +43,7 @@ def _config(**sections: dict[str, Any]) -> dict[str, Any]:
 
 
 class TestConfigValidator:
-    """Tests for ConfigValidator."""
+    """整体形态与 api 段：必填非空 + URL/前缀格式的无条件强制。"""
 
     @pytest.fixture
     def validator(self):
@@ -132,6 +132,15 @@ class TestConfigValidator:
         is_valid, errors = validator.validate_dict(config)
         assert is_valid is False
         assert any("API path prefix must start with" in err for err in errors)
+
+
+class TestConfigValidatorOptionalChannels:
+    """llm / embedding 段：可选能力按"是否启用"分段校验。"""
+
+    @pytest.fixture
+    def validator(self):
+        """Create a ConfigValidator instance."""
+        return ConfigValidator()
 
     # ------------------------------------------------------------------
     # llm 段：可选能力
@@ -239,6 +248,15 @@ class TestConfigValidator:
         config = _config(embedding={"provider": "volcengine", "model": "m", "api_key": "k"})
         embedding_errors = validator._validate_embedding_config_dict(config["embedding"])
         assert embedding_errors == []
+
+
+class TestConfigValidatorCacheAndErrors:
+    """cache 段必填项 + 多错误一次性上报。"""
+
+    @pytest.fixture
+    def validator(self):
+        """Create a ConfigValidator instance."""
+        return ConfigValidator()
 
     # ------------------------------------------------------------------
     # cache 段

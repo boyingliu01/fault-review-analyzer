@@ -24,6 +24,44 @@ def _stub_cloud_config_manager() -> ConfigManager:
     return ConfigManager().load(validate=False)
 
 
+def _analyze_single_mock_result():
+    """`/analyze` 单任务用例的模拟 PipelineResult：每个字段给一份代表值。"""
+    from src.analyzer.pipeline import PipelineResult
+
+    return PipelineResult(
+        task_id=12345,
+        task_data={"title": "Test Task"},
+        labels=[
+            {
+                "name": "bug",
+                "confidence": 0.9,
+                "category": "defect",
+                "description": "代码缺陷",
+            }
+        ],
+        root_causes=[
+            {
+                "cause_type": "logic",
+                "description": "逻辑错误",
+                "evidence": ["code review"],
+                "confidence": 0.8,
+            }
+        ],
+        deep_root_causes={"layer1": "analysis"},
+        violations=[
+            {
+                "rule_id": "R001",
+                "rule_name": "Test Rule",
+                "severity": "high",
+                "message": "违规",
+                "evidence": "code",
+            }
+        ],
+        report="<html>Report</html>",
+        error="",
+    )
+
+
 def load_start_api_server() -> ModuleType:
     """Load the standalone API launcher module."""
     script_path = Path(__file__).parents[2] / "scripts" / "start_api_server.py"
@@ -207,42 +245,7 @@ class TestAnalyzeEndpoints:
             mock_instance = AsyncMock()
             mock_instance.__aenter__.return_value = mock_instance
 
-            # 创建模拟的 PipelineResult
-            from src.analyzer.pipeline import PipelineResult
-
-            mock_result = PipelineResult(
-                task_id=12345,
-                task_data={"title": "Test Task"},
-                labels=[
-                    {
-                        "name": "bug",
-                        "confidence": 0.9,
-                        "category": "defect",
-                        "description": "代码缺陷",
-                    }
-                ],
-                root_causes=[
-                    {
-                        "cause_type": "logic",
-                        "description": "逻辑错误",
-                        "evidence": ["code review"],
-                        "confidence": 0.8,
-                    }
-                ],
-                deep_root_causes={"layer1": "analysis"},
-                violations=[
-                    {
-                        "rule_id": "R001",
-                        "rule_name": "Test Rule",
-                        "severity": "high",
-                        "message": "违规",
-                        "evidence": "code",
-                    }
-                ],
-                report="<html>Report</html>",
-                error="",
-            )
-
+            mock_result = _analyze_single_mock_result()
             mock_instance.run_single.return_value = mock_result
             mock_pipeline.return_value = mock_instance
 

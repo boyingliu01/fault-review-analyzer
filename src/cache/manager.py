@@ -7,6 +7,61 @@ from typing import Any
 
 from src.cache.models import CacheStatus
 
+#: 两张同构表（#67 方案 A）：原始工单 `cache` 与分析产物 `analysis`。
+#: 读/写路径此前各写一遍同样的 SQL 与过期口径，这里各收敛成一份。
+_SELECT_CACHE = "SELECT * FROM cache WHERE task_id = ?"
+_SELECT_ANALYSIS = "SELECT * FROM analysis WHERE task_id = ?"
+_DELETE_EXPIRED_CACHE = "DELETE FROM cache WHERE task_id = ? AND expires_at = ?"
+_DELETE_EXPIRED_ANALYSIS = "DELETE FROM analysis WHERE task_id = ? AND expires_at = ?"
+_INSERT_CACHE = (
+    "INSERT OR REPLACE INTO cache (task_id, data, created_at, expires_at) VALUES (?, ?, ?, ?)"
+)
+_INSERT_ANALYSIS = (
+    "INSERT OR REPLACE INTO analysis (task_id, data, created_at, expires_at) VALUES (?, ?, ?, ?)"
+)
+
+
+def _read_live_row(
+    connection: sqlite3.Connection,
+    select_sql: str,
+    delete_expired_sql: str,
+    task_id: int,
+) -> dict[str, Any] | None:
+    """按 task_id 读一行并做**惰性过期**（cache 与 analysis 同一口径）。
+
+    过期行当场删除而不是读出来再丢：`get_task` 与 `load_analysis` 此前各写一遍
+    这段逻辑（含 `json.loads` 归一），改一处漏一处就是两套过期口径。
+    """
+    row = connection.execute(select_sql, (task_id,)).fetchone()
+    if row is None:
+        return None
+    expires_at = datetime.fromisoformat(row["expires_at"])
+    if datetime.now() > expires_at:
+        connection.execute(delete_expired_sql, (task_id, row["expires_at"]))
+        return None
+    data = json.loads(row["data"])
+    return data if isinstance(data, dict) else None
+
+
+def _write_row(
+    connection: sqlite3.Connection,
+    insert_sql: str,
+    task_id: int,
+    payload: dict[str, Any],
+    created_at: datetime,
+    expires_at: datetime,
+) -> None:
+    """写一行（两表同构：同一组四列、同一套时间戳格式）。"""
+    connection.execute(
+        insert_sql,
+        (
+            task_id,
+            json.dumps(payload, ensure_ascii=False),
+            created_at.isoformat(),
+            expires_at.isoformat(),
+        ),
+    )
+
 
 class CacheManager:
     def __init__(self, db_path: Path | str, ttl: int = 86400):
@@ -89,28 +144,11 @@ class CacheManager:
 
     def get_task(self, task_id: int) -> dict[str, Any] | None:
         with self._lock, self._connection:
-            cursor = self._connection.execute(
-                "SELECT * FROM cache WHERE task_id = ?",
-                (task_id,),
-            )
-            row = cursor.fetchone()
+            return _read_live_row(self._connection, _SELECT_CACHE, _DELETE_EXPIRED_CACHE, task_id)
 
-            if row is None:
-                return None
-
-            expires_at = datetime.fromisoformat(row["expires_at"])
-            if datetime.now() > expires_at:
-                self._connection.execute(
-                    "DELETE FROM cache WHERE task_id = ? AND expires_at = ?",
-                    (task_id, row["expires_at"]),
-                )
-                return None
-
-            data = json.loads(row["data"])
-            return data if isinstance(data, dict) else None
-
-    def load_task(self, task_id: int) -> dict[str, Any] | None:
-        return self.get_task(task_id)
+    #: `load_task` 与 `get_task` 是同一实现（`test_load_task_alias` 锁的就是这条），
+    #: 这里直接给别名，不再留一份只做转发的方法体。
+    load_task = get_task
 
     def save_task(self, task_id: int, data: dict[str, Any]) -> None:
         now = datetime.now()
@@ -118,18 +156,7 @@ class CacheManager:
 
         # 连接上下文管理器保证成功时 commit、异常时 rollback，避免事务残留在共享连接上
         with self._lock, self._connection:
-            self._connection.execute(
-                """
-                INSERT OR REPLACE INTO cache (task_id, data, created_at, expires_at)
-                VALUES (?, ?, ?, ?)
-                """,
-                (
-                    task_id,
-                    json.dumps(data, ensure_ascii=False),
-                    now.isoformat(),
-                    expires_at.isoformat(),
-                ),
-            )
+            _write_row(self._connection, _INSERT_CACHE, task_id, data, now, expires_at)
 
     def save_analysis(self, task_id: int, analysis: dict[str, Any]) -> None:
         """保存分析产物（#67 方案 A）。参数校验 fail-fast：写侧 bug 当场炸，不静默入库。"""
@@ -140,38 +167,14 @@ class CacheManager:
         now = datetime.now()
         expires_at = now + timedelta(seconds=self.ttl)
         with self._lock, self._connection:
-            self._connection.execute(
-                """
-                INSERT OR REPLACE INTO analysis (task_id, data, created_at, expires_at)
-                VALUES (?, ?, ?, ?)
-                """,
-                (
-                    task_id,
-                    json.dumps(analysis, ensure_ascii=False),
-                    now.isoformat(),
-                    expires_at.isoformat(),
-                ),
-            )
+            _write_row(self._connection, _INSERT_ANALYSIS, task_id, analysis, now, expires_at)
 
     def load_analysis(self, task_id: int) -> dict[str, Any] | None:
         """读取分析产物；惰性过期（与 get_task 同模式：过期行当场删除）。"""
         with self._lock, self._connection:
-            cursor = self._connection.execute(
-                "SELECT * FROM analysis WHERE task_id = ?",
-                (task_id,),
+            return _read_live_row(
+                self._connection, _SELECT_ANALYSIS, _DELETE_EXPIRED_ANALYSIS, task_id
             )
-            row = cursor.fetchone()
-            if row is None:
-                return None
-            expires_at = datetime.fromisoformat(row["expires_at"])
-            if datetime.now() > expires_at:
-                self._connection.execute(
-                    "DELETE FROM analysis WHERE task_id = ? AND expires_at = ?",
-                    (task_id, row["expires_at"]),
-                )
-                return None
-            data = json.loads(row["data"])
-            return data if isinstance(data, dict) else None
 
     def invalidate(self, task_id: int | None = None) -> None:
         with self._lock, self._connection:
@@ -183,8 +186,8 @@ class CacheManager:
                 self._connection.execute("DELETE FROM cache")
                 self._connection.execute("DELETE FROM analysis")
 
-    def invalidate_all(self) -> None:
-        self.invalidate(None)
+    #: 同上：`invalidate_all()` ≡ `invalidate(None)`，别名即可。
+    invalidate_all = invalidate
 
     def get_status(self, task_id: int) -> CacheStatus:
         with self._lock:

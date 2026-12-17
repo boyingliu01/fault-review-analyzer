@@ -8,6 +8,32 @@ import pytest
 from src.analyzer.pipeline import AnalysisPipeline, PipelineConfig, PipelineResult
 
 
+def _clustering_mock_tasks() -> list:
+    """test_run_clustering 的两份 mock 任务：task_id 与 run_clustering 入参一一对应。"""
+    from datetime import datetime
+
+    from src.api.models import TaskInfo
+
+    return [
+        TaskInfo(
+            task_id=12345,
+            title="Task 1",
+            description="Description 1",
+            status="open",
+            priority="medium",
+            create_time=datetime.now(),
+        ),
+        TaskInfo(
+            task_id=12346,
+            title="Task 2",
+            description="Description 2",
+            status="open",
+            priority="medium",
+            create_time=datetime.now(),
+        ),
+    ]
+
+
 class TestPipelineConfig:
     def test_default_config(self):
         config = PipelineConfig()
@@ -214,33 +240,12 @@ class TestAnalysisPipeline:
     @pytest.mark.asyncio
     async def test_run_clustering(self, mock_config, pipeline_config):
         """测试聚类分析"""
-        from datetime import datetime
-
-        from src.api.models import TaskInfo
-
         pipeline = AnalysisPipeline(
             config=mock_config,
             pipeline_config=pipeline_config,
         )
 
-        mock_tasks = [
-            TaskInfo(
-                task_id=12345,
-                title="Task 1",
-                description="Description 1",
-                status="open",
-                priority="medium",
-                create_time=datetime.now(),
-            ),
-            TaskInfo(
-                task_id=12346,
-                title="Task 2",
-                description="Description 2",
-                status="open",
-                priority="medium",
-                create_time=datetime.now(),
-            ),
-        ]
+        mock_tasks = _clustering_mock_tasks()
 
         with patch.object(pipeline, "_fetch_task", new_callable=AsyncMock) as mock_fetch:
             mock_fetch.side_effect = lambda tid: next(

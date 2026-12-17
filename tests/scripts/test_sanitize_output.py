@@ -25,7 +25,7 @@ _TEST_DOMAIN = "dev.corp-internal.example"
 
 
 class TestSanitizer:
-    """规则引擎行为锁定。"""
+    """故障单号一致性映射：同号同映射、不同号递增、id_base 可调、不误伤。"""
 
     def test_fault_id_consistent_mapping(self) -> None:
         s = Sanitizer()
@@ -56,6 +56,10 @@ class TestSanitizer:
         out, _ = s.sanitize_text("https://x.example.com/task/11223344/detail")
         assert "11223344" not in out
         assert "/task/90010001/detail" in out
+
+
+class TestSanitizerEndpointsAndEmails:
+    """内网域占位与邮箱打码：注入才生效、白名单只认精确域。"""
 
     def test_inner_domain_placeholder(self) -> None:
         s = Sanitizer(inner_domains=[_TEST_DOMAIN])
@@ -97,6 +101,10 @@ class TestSanitizer:
         s = Sanitizer(inner_domains=[_TEST_DOMAIN])
         out, _ = s.sanitize_text(f"b@{_TEST_DOMAIN}")
         assert out == "<redacted>@example.com"
+
+
+class TestSanitizerIpAndNames:
+    """私网 IP、客户名与关键词：锚定/邻接/长词优先的行为锁定。"""
 
     def test_private_ip(self) -> None:
         out, rep = Sanitizer().sanitize_text(

@@ -92,6 +92,29 @@ def _first_with_rules(here: Path, family: str) -> Path | None:
     return None
 
 
+def _merge_category(
+    existing: StandardCategory, incoming: StandardCategory, file_path: Path
+) -> StandardCategory:
+    """把同 id 的后加载类别并入先加载者；重复规则 id 只保留先加载那份并告警。
+
+    纯数据变换（入参即全部状态），所以住在模块级：`StandardsManager` 只负责装载
+    编排，合并口径不该挂在实例上。
+    """
+    known = {rule.id for rule in existing.rules}
+    _reject_duplicate_ids(incoming, known, file_path)
+    merged = StandardCategory(
+        id=existing.id,
+        name=existing.name,
+        description=existing.description,
+        rules=existing.rules + [rule for rule in incoming.rules if rule.id not in known],
+    )
+    logger.warning(
+        f"规范类别 {existing.id} 被多个文件声明（{file_path.name} 与已加载的一份），"
+        f"已合并为 {len(merged.rules)} 条规则，而不是覆盖"
+    )
+    return merged
+
+
 class StandardsManager:
     """规范知识库管理器 - 负责加载和管理研发规范"""
 
@@ -225,26 +248,7 @@ class StandardsManager:
         if existing is None:
             self._categories[category.id] = category
             return
-        self._categories[category.id] = self._merge_category(existing, category, file_path)
-
-    @staticmethod
-    def _merge_category(
-        existing: StandardCategory, incoming: StandardCategory, file_path: Path
-    ) -> StandardCategory:
-        """把同 id 的后加载类别并入先加载者；重复规则 id 只保留先加载那份并告警。"""
-        known = {rule.id for rule in existing.rules}
-        _reject_duplicate_ids(incoming, known, file_path)
-        merged = StandardCategory(
-            id=existing.id,
-            name=existing.name,
-            description=existing.description,
-            rules=existing.rules + [rule for rule in incoming.rules if rule.id not in known],
-        )
-        logger.warning(
-            f"规范类别 {existing.id} 被多个文件声明（{file_path.name} 与已加载的一份），"
-            f"已合并为 {len(merged.rules)} 条规则，而不是覆盖"
-        )
-        return merged
+        self._categories[category.id] = _merge_category(existing, category, file_path)
 
     def load_category(self, category_id: str) -> StandardCategory | None:
         """加载指定类别"""

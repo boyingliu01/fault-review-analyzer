@@ -253,6 +253,156 @@ BUILTIN_RULES: list[dict] = [
 ]
 
 
+def _commit_parts(commit: dict[str, Any]) -> list[str]:
+    """单个 commit 的可检查内容：有 diff 取新增行（跳过测试文件），否则降级取 message。"""
+    diff = commit.get("diff", "")
+    if not diff:
+        # 降级：使用commit message
+        return [commit.get("message", "")]
+    return [
+        added for file_path, added in iter_added_lines_by_file(diff) if not is_test_file(file_path)
+    ]
+
+
+def _collect_dev_content(dev: dict[str, Any]) -> list[str]:
+    """从 development 段收集可检查的代码内容（diff 新增行 / 降级 commit message / 新代码）。"""
+    code_parts: list[str] = []
+    # 首先尝试从commits中获取diff（按文件段拆分，只取新增行）
+    for commit in dev.get("commits", []):
+        code_parts.extend(_commit_parts(commit))
+    # code_changes 只检测新代码；old_content 是变更前代码，
+    # 混入会把"被删除的代码"误判为本次引入的违规
+    for change in dev.get("code_changes", []):
+        new_content = change.get("new_content", "")
+        if new_content and not is_test_file(change.get("file_path", "")):
+            code_parts.append(new_content)
+    return code_parts
+
+
+def _collect_code_content(task_data: dict[str, Any]) -> str:
+    """把 task_data 里所有可检查的代码内容拼成一段（限 500KB）。"""
+    dev = task_data.get("development")
+    code_parts = _collect_dev_content(dev) if isinstance(dev, dict) else []
+    # 使用 join 代替 += 拼接，限制总大小
+    return "\n".join(code_parts)[:_MAX_CONTENT_SIZE]
+
+
+def _excluded(rule: Rule, code_content: str) -> bool:
+    """`exclude_pattern` 负向排除：命中即不触发。
+
+    #72：防 java-001 getter 链、java-003 已关闭资源等安全形态误报。
+    """
+    if not rule.exclude_pattern:
+        return False
+    return bool(re.search(rule.exclude_pattern, code_content, rule.flags))
+
+
+def _context_in_window(
+    pattern: str,
+    context_pattern: str,
+    code_content: str,
+    flags: int,
+    window_lines: int = 60,
+) -> bool:
+    """#72：主 pattern 命中处**相邻窗口**内是否存在 context 信号。
+
+    与 violation_detector._context_within_window 语义对齐：对每个主 pattern
+    命中行，只在其上/下 window_lines 行窗口内找 context，任一命中返回 True。
+    解决 java-004 旧全局 re.search 把同文件远距离并发信号误接到单线程局部
+    集合的误报（12049314 实测 71%~83% 集合在并发窗口之外）。
+    """
+    lines = code_content.splitlines()
+    try:
+        for m in re.finditer(pattern, code_content, flags):
+            match_line = code_content.count("\n", 0, m.start())
+            lo = max(0, match_line - window_lines)
+            hi = min(len(lines), match_line + window_lines + 1)
+            window_text = "\n".join(lines[lo:hi])
+            if re.search(context_pattern, window_text, flags):
+                return True
+    except re.error:
+        return False
+    return False
+
+
+def _evidence_line(code_content: str, start: int, end: int) -> str:
+    """取匹配区间所在的整行（去掉首尾空白），超长截断。"""
+    line_start = code_content.rfind("\n", 0, start) + 1
+    line_end = code_content.find("\n", end)
+    if line_end == -1:
+        line_end = len(code_content)
+    return code_content[line_start:line_end].strip()[:_EVIDENCE_LINE_CHARS]
+
+
+def _group_value(match: re.Match[str], value_group: Any) -> str:
+    """取指定捕获组的值；组不存在或超出 lastindex 时返回空串。"""
+    if not match.lastindex:
+        return ""
+    if match.lastindex < value_group:
+        return ""
+    return match.group(value_group) or ""
+
+
+def _value_excluded(
+    match: re.Match[str], value_group: Any, value_exclude: str | None, flags: int
+) -> bool:
+    """`options.value_group` + `options.value_exclude` 的捕获组后置排除。
+
+    如 security-001 排除点分配置键路径误报：取值命中 exclude 正则时该匹配不算违规。
+    两个旋钮缺一即不做后置排除；捕获组取不到值也算"不排除"。
+    """
+    if not value_group or not value_exclude:
+        return False
+    value = _group_value(match, value_group)
+    if not value:
+        return False
+    return bool(re.fullmatch(value_exclude, value, flags))
+
+
+def _finditer_safe(rule: Rule, code_content: str) -> Iterator[re.Match[str]]:
+    """按规则 flags 迭代匹配；非法正则只告警、返回空迭代（不中断整轮扫描）。"""
+    try:
+        yield from re.finditer(rule.pattern, code_content, rule.flags)
+    except re.error as e:
+        logger.warning(f"规则 {rule.id} 正则执行失败: {e}")
+
+
+def _evidence_of(
+    match: re.Match[str],
+    code_content: str,
+    value_group: Any,
+    value_exclude: str | None,
+    flags: int,
+) -> str:
+    """单次匹配的证据行；被 value_exclude 排除或所在行为空时返回空串。"""
+    if _value_excluded(match, value_group, value_exclude, flags):
+        return ""
+    return _evidence_line(code_content, match.start(), match.end())
+
+
+def _match_with_context(rule: Rule, code_content: str) -> list[str]:
+    """正则匹配并返回带上下文的证据行（最多5条）。
+
+    旧实现用 re.findall + str(m)：带分组的 pattern 只返回分组元组，
+    证据沦为裸关键词（如 ['KEY','key',...]），无法复核。此处改为
+    返回完整匹配所在的代码行；每条规则使用自己的 flags。
+
+    规则可通过 options.value_group + options.value_exclude 对命中的
+    捕获组做后置排除（如 security-001 排除点分配置键路径误报）。
+    """
+    evidences: list[str] = []
+    options = rule.options or {}
+    value_group = options.get("value_group")
+    value_exclude = options.get("value_exclude")
+    for m in _finditer_safe(rule, code_content):
+        line = _evidence_of(m, code_content, value_group, value_exclude, rule.flags)
+        if line:
+            evidences.append(line)
+        if len(evidences) >= _MAX_EVIDENCES:
+            break
+    return evidences
+
+
 class RulesEngine:
     """规则引擎：**唯一**的规则装载入口（#36）。
 
@@ -367,42 +517,6 @@ class RulesEngine:
         """Get rules by category."""
         return [r for r in self._rules.values() if r.category == category]
 
-    @staticmethod
-    def _commit_parts(commit: dict[str, Any]) -> list[str]:
-        """单个 commit 的可检查内容：有 diff 取新增行（跳过测试文件），否则降级取 message。"""
-        diff = commit.get("diff", "")
-        if not diff:
-            # 降级：使用commit message
-            return [commit.get("message", "")]
-        return [
-            added
-            for file_path, added in iter_added_lines_by_file(diff)
-            if not is_test_file(file_path)
-        ]
-
-    @staticmethod
-    def _collect_dev_content(dev: dict[str, Any]) -> list[str]:
-        """从 development 段收集可检查的代码内容（diff 新增行 / 降级 commit message / 新代码）。"""
-        code_parts: list[str] = []
-        # 首先尝试从commits中获取diff（按文件段拆分，只取新增行）
-        for commit in dev.get("commits", []):
-            code_parts.extend(RulesEngine._commit_parts(commit))
-        # code_changes 只检测新代码；old_content 是变更前代码，
-        # 混入会把"被删除的代码"误判为本次引入的违规
-        for change in dev.get("code_changes", []):
-            new_content = change.get("new_content", "")
-            if new_content and not is_test_file(change.get("file_path", "")):
-                code_parts.append(new_content)
-        return code_parts
-
-    @staticmethod
-    def _collect_code_content(task_data: dict[str, Any]) -> str:
-        """把 task_data 里所有可检查的代码内容拼成一段（限 500KB）。"""
-        dev = task_data.get("development")
-        code_parts = RulesEngine._collect_dev_content(dev) if isinstance(dev, dict) else []
-        # 使用 join 代替 += 拼接，限制总大小
-        return "\n".join(code_parts)[:_MAX_CONTENT_SIZE]
-
     def _context_gate_passes(self, rule: Rule, code_content: str) -> bool:
         """`context_pattern` 正向前提：代码里没有该上下文时不触发。
 
@@ -415,31 +529,19 @@ class RulesEngine:
         # 作用域限定：只在主 pattern 命中行 ±窗口内找 context，
         # 避免同文件全局匹配把远距离并发信号误接到单线程集合
         # （12049314 实测 71%~83% 误报，见 #72）。
-        return self._context_in_window(rule.pattern, rule.context_pattern, code_content, rule.flags)
-
-    @staticmethod
-    def _excluded(rule: Rule, code_content: str) -> bool:
-        """`exclude_pattern` 负向排除：命中即不触发。
-
-        #72：防 java-001 getter 链、java-003 已关闭资源等安全形态误报。
-        """
-        if not rule.exclude_pattern:
-            return False
-        return bool(re.search(rule.exclude_pattern, code_content, rule.flags))
+        return _context_in_window(rule.pattern, rule.context_pattern, code_content, rule.flags)
 
     def _should_scan(self, rule: Rule, code_content: str) -> bool:
         """该规则是否要在当前内容上跑主 pattern：启用 + 过正向前提 + 未被负向排除。"""
         if not rule.enabled or not rule.pattern:
             return False
-        return self._context_gate_passes(rule, code_content) and not self._excluded(
-            rule, code_content
-        )
+        return self._context_gate_passes(rule, code_content) and not _excluded(rule, code_content)
 
     def _rule_violation(self, rule: Rule, code_content: str) -> RuleViolation | None:
         """单条规则对当前内容的判定结果；不触发返回 None。"""
         if not self._should_scan(rule, code_content):
             return None
-        evidence = self._match_with_context(rule, code_content)
+        evidence = _match_with_context(rule, code_content)
         if not evidence:
             return None
         return RuleViolation(
@@ -462,116 +564,10 @@ class RulesEngine:
         生产环境违规（如 900001 在 __tests__/DeepLink.test.js 中的
         mock token 被误判为敏感信息硬编码）。
         """
-        code_content = self._collect_code_content(task_data)
+        code_content = _collect_code_content(task_data)
         violations: list[RuleViolation] = []
         for rule in self._rules.values():
             violation = self._rule_violation(rule, code_content)
             if violation is not None:
                 violations.append(violation)
         return violations
-
-    @staticmethod
-    def _context_in_window(
-        pattern: str,
-        context_pattern: str,
-        code_content: str,
-        flags: int,
-        window_lines: int = 60,
-    ) -> bool:
-        """#72：主 pattern 命中处**相邻窗口**内是否存在 context 信号。
-
-        与 violation_detector._context_within_window 语义对齐：对每个主 pattern
-        命中行，只在其上/下 window_lines 行窗口内找 context，任一命中返回 True。
-        解决 java-004 旧全局 re.search 把同文件远距离并发信号误接到单线程局部
-        集合的误报（12049314 实测 71%~83% 集合在并发窗口之外）。
-        """
-        lines = code_content.splitlines()
-        try:
-            for m in re.finditer(pattern, code_content, flags):
-                match_line = code_content.count("\n", 0, m.start())
-                lo = max(0, match_line - window_lines)
-                hi = min(len(lines), match_line + window_lines + 1)
-                window_text = "\n".join(lines[lo:hi])
-                if re.search(context_pattern, window_text, flags):
-                    return True
-        except re.error:
-            return False
-        return False
-
-    @staticmethod
-    def _evidence_line(code_content: str, start: int, end: int) -> str:
-        """取匹配区间所在的整行（去掉首尾空白），超长截断。"""
-        line_start = code_content.rfind("\n", 0, start) + 1
-        line_end = code_content.find("\n", end)
-        if line_end == -1:
-            line_end = len(code_content)
-        return code_content[line_start:line_end].strip()[:_EVIDENCE_LINE_CHARS]
-
-    @staticmethod
-    def _group_value(match: re.Match[str], value_group: Any) -> str:
-        """取指定捕获组的值；组不存在或超出 lastindex 时返回空串。"""
-        if not match.lastindex:
-            return ""
-        if match.lastindex < value_group:
-            return ""
-        return match.group(value_group) or ""
-
-    @staticmethod
-    def _value_excluded(
-        match: re.Match[str], value_group: Any, value_exclude: str | None, flags: int
-    ) -> bool:
-        """`options.value_group` + `options.value_exclude` 的捕获组后置排除。
-
-        如 security-001 排除点分配置键路径误报：取值命中 exclude 正则时该匹配不算违规。
-        两个旋钮缺一即不做后置排除；捕获组取不到值也算"不排除"。
-        """
-        if not value_group or not value_exclude:
-            return False
-        value = RulesEngine._group_value(match, value_group)
-        if not value:
-            return False
-        return bool(re.fullmatch(value_exclude, value, flags))
-
-    @staticmethod
-    def _finditer_safe(rule: Rule, code_content: str) -> Iterator[re.Match[str]]:
-        """按规则 flags 迭代匹配；非法正则只告警、返回空迭代（不中断整轮扫描）。"""
-        try:
-            yield from re.finditer(rule.pattern, code_content, rule.flags)
-        except re.error as e:
-            logger.warning(f"规则 {rule.id} 正则执行失败: {e}")
-
-    @staticmethod
-    def _evidence_of(
-        match: re.Match[str],
-        code_content: str,
-        value_group: Any,
-        value_exclude: str | None,
-        flags: int,
-    ) -> str:
-        """单次匹配的证据行；被 value_exclude 排除或所在行为空时返回空串。"""
-        if RulesEngine._value_excluded(match, value_group, value_exclude, flags):
-            return ""
-        return RulesEngine._evidence_line(code_content, match.start(), match.end())
-
-    @staticmethod
-    def _match_with_context(rule: Rule, code_content: str) -> list[str]:
-        """正则匹配并返回带上下文的证据行（最多5条）。
-
-        旧实现用 re.findall + str(m)：带分组的 pattern 只返回分组元组，
-        证据沦为裸关键词（如 ['KEY','key',...]），无法复核。此处改为
-        返回完整匹配所在的代码行；每条规则使用自己的 flags。
-
-        规则可通过 options.value_group + options.value_exclude 对命中的
-        捕获组做后置排除（如 security-001 排除点分配置键路径误报）。
-        """
-        evidences: list[str] = []
-        options = rule.options or {}
-        value_group = options.get("value_group")
-        value_exclude = options.get("value_exclude")
-        for m in RulesEngine._finditer_safe(rule, code_content):
-            line = RulesEngine._evidence_of(m, code_content, value_group, value_exclude, rule.flags)
-            if line:
-                evidences.append(line)
-            if len(evidences) >= _MAX_EVIDENCES:
-                break
-        return evidences

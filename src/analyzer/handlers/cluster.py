@@ -20,6 +20,47 @@ if TYPE_CHECKING:
     from src.core.task_models import TaskInfo
 
 
+def _build(factory: Callable[[], Any] | None, name: str) -> Any:
+    """按工厂取依赖；未装配立即报错，不静默走出第二条路径。"""
+    if factory is None:
+        msg = f"ClusterHandler 缺少 {name} 依赖装配"
+        raise RuntimeError(msg)
+    return factory()
+
+
+def _task_base_text(processed_tasks: list[ProcessedTask], index: int) -> str:
+    """该任务预处理后的合并文本；下标越界时为空串。"""
+    return processed_tasks[index].combined_text if index < len(processed_tasks) else ""
+
+
+def _code_analysis_text(task: TaskInfo, code_analyzer: Any) -> str:
+    """该任务的代码变更分析文本；无 commit / 无 diff 时为空串。"""
+    if not (task.development and task.development.commits):
+        return ""
+    # 与代码变更分析共用同一提交视图（to_analysis_commits 是唯一映射）
+    commits_data = to_analysis_commits(task.development.commits)
+    # 只有当有diff数据时才生成代码分析文本
+    if not any(c.get("diff", "") for c in commits_data):
+        return ""
+    return str(code_analyzer.generate_analysis_text(commits_data))
+
+
+def _merge_texts(code_analysis_text: str, base_text: str) -> str:
+    """有代码分析时把权重更高的它放前面，否则用纯故障文本。"""
+    if not code_analysis_text:
+        return base_text
+    return f"[代码变更分析] {code_analysis_text} [故障描述] {base_text}"
+
+
+def _member_title(
+    processed_tasks: list[ProcessedTask], tasks_data: list[TaskInfo], index: int
+) -> str:
+    """簇成员的标题：优先取预处理产物里的，缺则回落任务本身的。"""
+    if index < len(processed_tasks):
+        return str(processed_tasks[index].metadata.get("title", ""))
+    return tasks_data[index].title or ""
+
+
 class ClusterHandler:
     """聚类阶段的**唯一实现**（向量化除外，见下）。
 
@@ -53,29 +94,6 @@ class ClusterHandler:
         """Set or replace the LabelGenerator instance."""
         self._label_generator = generator
 
-    def _build(self, factory: Callable[[], Any] | None, name: str) -> Any:
-        """按工厂取依赖；未装配立即报错，不静默走出第二条路径。"""
-        if factory is None:
-            msg = f"ClusterHandler 缺少 {name} 依赖装配"
-            raise RuntimeError(msg)
-        return factory()
-
-    @staticmethod
-    def _task_base_text(processed_tasks: list[ProcessedTask], index: int) -> str:
-        """该任务预处理后的合并文本；下标越界时为空串。"""
-        return processed_tasks[index].combined_text if index < len(processed_tasks) else ""
-
-    def _code_analysis_text(self, task: TaskInfo, code_analyzer: Any) -> str:
-        """该任务的代码变更分析文本；无 commit / 无 diff 时为空串。"""
-        if not (task.development and task.development.commits):
-            return ""
-        # 与代码变更分析共用同一提交视图（to_analysis_commits 是唯一映射）
-        commits_data = to_analysis_commits(task.development.commits)
-        # 只有当有diff数据时才生成代码分析文本
-        if not any(c.get("diff", "") for c in commits_data):
-            return ""
-        return str(code_analyzer.generate_analysis_text(commits_data))
-
     def build_cluster_texts(
         self,
         tasks_data: list[TaskInfo],
@@ -87,32 +105,14 @@ class ClusterHandler:
         否则降级到纯文本聚类。`has_code_data` 决定对外的 `clustering_mode`，
         所以下面 analyzer 的解析保持无条件：它被调用与否不能依赖数据形态。
         """
-        code_analyzer = self._build(self._code_change_analyzer_factory, "CodeChangeAnalyzer")
+        code_analyzer = _build(self._code_change_analyzer_factory, "CodeChangeAnalyzer")
         texts: list[str] = []
         has_code_data = False
         for i, task in enumerate(tasks_data):
-            code_analysis_text = self._code_analysis_text(task, code_analyzer)
+            code_analysis_text = _code_analysis_text(task, code_analyzer)
             has_code_data = has_code_data or bool(code_analysis_text)
-            texts.append(
-                self._merge_texts(code_analysis_text, self._task_base_text(processed_tasks, i))
-            )
+            texts.append(_merge_texts(code_analysis_text, _task_base_text(processed_tasks, i)))
         return texts, has_code_data
-
-    @staticmethod
-    def _merge_texts(code_analysis_text: str, base_text: str) -> str:
-        """有代码分析时把权重更高的它放前面，否则用纯故障文本。"""
-        if not code_analysis_text:
-            return base_text
-        return f"[代码变更分析] {code_analysis_text} [故障描述] {base_text}"
-
-    @staticmethod
-    def _member_title(
-        processed_tasks: list[ProcessedTask], tasks_data: list[TaskInfo], index: int
-    ) -> str:
-        """簇成员的标题：优先取预处理产物里的，缺则回落任务本身的。"""
-        if index < len(processed_tasks):
-            return str(processed_tasks[index].metadata.get("title", ""))
-        return tasks_data[index].title or ""
 
     def _task_members(
         self,
@@ -128,7 +128,7 @@ class ClusterHandler:
             cluster_members.setdefault(int(label), []).append(
                 {
                     "cluster_id": int(label),
-                    "title": self._member_title(processed_tasks, tasks_data, i),
+                    "title": _member_title(processed_tasks, tasks_data, i),
                     "description": tasks_data[i].description or "",
                 }
             )
@@ -146,7 +146,7 @@ class ClusterHandler:
     def _usable_label_generator(self) -> Any | None:
         """返回可用的 LabelGenerator；未装配/不可用时返回 None。"""
         if self._label_generator is None:
-            self._label_generator = self._build(self._label_generator_factory, "LabelGenerator")
+            self._label_generator = _build(self._label_generator_factory, "LabelGenerator")
         return self._label_generator if self._label_generator.is_available else None
 
     async def _label_one_cluster(
@@ -186,7 +186,7 @@ class ClusterHandler:
 
     def assign_clusters(self, embeddings: list[list[float]]) -> Any:
         """对向量做簇分配，返回 labels（可能来自 numpy 或 hdbscan）。"""
-        cluster_analyzer = self._build(self._cluster_analyzer_factory, "ClusterAnalyzer")
+        cluster_analyzer = _build(self._cluster_analyzer_factory, "ClusterAnalyzer")
         return cluster_analyzer.fit_predict(np.array(embeddings)).labels
 
     @staticmethod

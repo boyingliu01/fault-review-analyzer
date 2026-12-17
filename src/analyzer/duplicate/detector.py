@@ -161,6 +161,45 @@ def candidate_from_task(
     )
 
 
+def _verdict_source(explicit: bool, desc_sim: float, diff_sim: float) -> tuple[str, str]:
+    """判定 (verdict, source)：显式关系最优先，其次描述/ diff 强佐证，余为 borderline。"""
+    if explicit:
+        return "strong", "explicit"
+    if desc_sim >= STRONG_DESC_SIM or diff_sim >= STRONG_DIFF_SIM:
+        return "strong", "content"
+    return "borderline", "content"
+
+
+def _is_explicit(a: TaskCandidate, b: TaskCandidate) -> bool:
+    """显式关系层：任一方的 related_task_nos 点名了对方 task_id。"""
+    return str(b.task_id) in a.related_task_nos or str(a.task_id) in b.related_task_nos
+
+
+def _diff_similarity(a: TaskCandidate, b: TaskCandidate) -> float:
+    """diff 相似度；diff 强佐证须双方均有 diff（单边无 diff 不构成佐证）。"""
+    if not (a.diffs and b.diffs):
+        return 0.0
+    return _similarity("\n".join(a.diffs), "\n".join(b.diffs))
+
+
+def _title_similarity(a: TaskCandidate, b: TaskCandidate) -> float:
+    return _similarity(_normalize(a.title), _normalize(b.title))
+
+
+def _desc_similarity(a: TaskCandidate, b: TaskCandidate) -> float:
+    return _similarity(
+        _normalize(a.description)[:_DESC_SLICE], _normalize(b.description)[:_DESC_SLICE]
+    )
+
+
+def _passes_threshold(explicit: bool, t_sim: float, d_sim: float) -> bool:
+    """内容层门槛：非显式关系要求标题过 TITLE_SIM_THRESHOLD，且标题/描述至少一个
+    过 PAIR_SIM_THRESHOLD。"""
+    if not explicit and t_sim < TITLE_SIM_THRESHOLD:
+        return False
+    return max(t_sim, d_sim) >= PAIR_SIM_THRESHOLD
+
+
 class DuplicateDetector:
     """重复单识别：issue no 层 + 显式关系层 + 内容相似度层。"""
 
@@ -318,45 +357,6 @@ class DuplicateDetector:
         pairs.extend(self._content_layer_pairs(rest))
         return pairs
 
-    @staticmethod
-    def _verdict_source(explicit: bool, desc_sim: float, diff_sim: float) -> tuple[str, str]:
-        """判定 (verdict, source)：显式关系最优先，其次描述/ diff 强佐证，余为 borderline。"""
-        if explicit:
-            return "strong", "explicit"
-        if desc_sim >= STRONG_DESC_SIM or diff_sim >= STRONG_DIFF_SIM:
-            return "strong", "content"
-        return "borderline", "content"
-
-    @staticmethod
-    def _is_explicit(a: TaskCandidate, b: TaskCandidate) -> bool:
-        """显式关系层：任一方的 related_task_nos 点名了对方 task_id。"""
-        return str(b.task_id) in a.related_task_nos or str(a.task_id) in b.related_task_nos
-
-    @staticmethod
-    def _diff_similarity(a: TaskCandidate, b: TaskCandidate) -> float:
-        """diff 相似度；diff 强佐证须双方均有 diff（单边无 diff 不构成佐证）。"""
-        if not (a.diffs and b.diffs):
-            return 0.0
-        return _similarity("\n".join(a.diffs), "\n".join(b.diffs))
-
-    @staticmethod
-    def _title_similarity(a: TaskCandidate, b: TaskCandidate) -> float:
-        return _similarity(_normalize(a.title), _normalize(b.title))
-
-    @staticmethod
-    def _desc_similarity(a: TaskCandidate, b: TaskCandidate) -> float:
-        return _similarity(
-            _normalize(a.description)[:_DESC_SLICE], _normalize(b.description)[:_DESC_SLICE]
-        )
-
-    @staticmethod
-    def _passes_threshold(explicit: bool, t_sim: float, d_sim: float) -> bool:
-        """内容层门槛：非显式关系要求标题过 TITLE_SIM_THRESHOLD，且标题/描述至少一个
-        过 PAIR_SIM_THRESHOLD。"""
-        if not explicit and t_sim < TITLE_SIM_THRESHOLD:
-            return False
-        return max(t_sim, d_sim) >= PAIR_SIM_THRESHOLD
-
     def _match(self, a: TaskCandidate, b: TaskCandidate) -> _Match | None:
         """两单关联判定（不含主从方向）。"""
         if a.issue_no and a.issue_no == b.issue_no:
@@ -369,13 +369,13 @@ class DuplicateDetector:
                 verdict="strong",
                 source="issue_no",
             )
-        explicit = self._is_explicit(a, b)
-        t_sim = self._title_similarity(a, b)
-        d_sim = self._desc_similarity(a, b)
-        if not self._passes_threshold(explicit, t_sim, d_sim):
+        explicit = _is_explicit(a, b)
+        t_sim = _title_similarity(a, b)
+        d_sim = _desc_similarity(a, b)
+        if not _passes_threshold(explicit, t_sim, d_sim):
             return None
-        f_sim = self._diff_similarity(a, b)
-        verdict, source = self._verdict_source(explicit, d_sim, f_sim)
+        f_sim = _diff_similarity(a, b)
+        verdict, source = _verdict_source(explicit, d_sim, f_sim)
         return _Match(
             other=b,
             title_sim=t_sim,

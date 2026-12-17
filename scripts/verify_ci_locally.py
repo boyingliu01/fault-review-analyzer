@@ -97,6 +97,23 @@ def _ruff_targets() -> list[str]:
     return ["src/", "tests/", "scripts/"]
 
 
+def _pytest_step(job: str, name: str, *targets: str) -> Step:
+    """单个 pytest 步骤：命令骨架只写一遍（`-q -p no:cacheprovider` 与 ci.yml 一致）。"""
+    return Step(job, name, [_py(), "-m", "pytest", *targets, "-q", "-p", "no:cacheprovider"])
+
+
+def _ruff_version_output() -> str:
+    """`ruff --version` 的原始输出行（拿不到返回空串）。"""
+    proc = subprocess.run(
+        [_py(), "-m", "ruff", "--version"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    return (proc.stdout or proc.stderr or "").strip()
+
+
 def build_steps(*, quick: bool, with_gitleaks: bool) -> list[Step]:
     """按 CI 的五个 job 构造步骤表。顺序与 ci.yml 的 job 顺序一致。"""
     steps: list[Step] = []
@@ -123,48 +140,18 @@ def build_steps(*, quick: bool, with_gitleaks: bool) -> list[Step]:
         )
     )
     steps.append(
-        Step(
-            "lint",
-            "xp-gate 仓库侧判据（ci.yml:46）",
-            [
-                _py(),
-                "-m",
-                "pytest",
-                "tests/scripts/test_sync_xp_gate.py",
-                "-q",
-                "-p",
-                "no:cacheprovider",
-            ],
+        _pytest_step(
+            "lint", "xp-gate 仓库侧判据（ci.yml:46）", "tests/scripts/test_sync_xp_gate.py"
         )
     )
     steps.append(
-        Step(
-            "lint",
-            "mypy 作用域口径（ci.yml:52）",
-            [
-                _py(),
-                "-m",
-                "pytest",
-                "tests/test_gate_mypy_scope.py",
-                "-q",
-                "-p",
-                "no:cacheprovider",
-            ],
-        )
+        _pytest_step("lint", "mypy 作用域口径（ci.yml:52）", "tests/test_gate_mypy_scope.py")
     )
     steps.append(
-        Step(
+        _pytest_step(
             "lint",
             "Delphi 席位模型守卫（禁止海外贵模型）",
-            [
-                _py(),
-                "-m",
-                "pytest",
-                "tests/scripts/test_check_delphi_local_models.py",
-                "-q",
-                "-p",
-                "no:cacheprovider",
-            ],
+            "tests/scripts/test_check_delphi_local_models.py",
         )
     )
     steps.append(
@@ -313,14 +300,7 @@ def build_steps(*, quick: bool, with_gitleaks: bool) -> list[Step]:
 
 def _ruff_version() -> str:
     """当前解释器的 ruff 版本（如 `0.16.4`）；拿不到返回空串。"""
-    proc = subprocess.run(
-        [_py(), "-m", "ruff", "--version"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    text = (proc.stdout or proc.stderr or "").strip()
+    text = _ruff_version_output()
     # `ruff 0.16.4` -> `0.16.4`
     parts = text.split()
     return parts[1] if len(parts) >= 2 else ""
@@ -388,14 +368,7 @@ def report_environment() -> None:
         [_py(), "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace"
     )
     print(f"  解释器 : {(py.stdout or py.stderr).strip()}")
-    ruff = subprocess.run(
-        [_py(), "-m", "ruff", "--version"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    ruff_ver = (ruff.stdout or ruff.stderr).strip()
+    ruff_ver = _ruff_version_output()
     print(f"  ruff   : {ruff_ver}")
     print()
     print("  ⚠️ 与 CI 的已知差异（**不假装等价**）：")

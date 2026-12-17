@@ -535,6 +535,19 @@ findings 降为 **info（仍报出、不阻断）**，其余 warnings（生产�
 判据：`xp-gate check . --gates principles` 的 `warnings` 计数（应为 0 才算达标）；
 `info` 计数不是债务，但**不要**把新的生产代码违规加进这份降级清单。
 
+**本机 xp-gate 补丁（2026-12-17，易耗品）**：`xp-gate check` 此前恒报 `0/2`——
+principles 报告明明 PASS/0 却被包装层判 failed。根因是上游
+`principles/adapters/python.ts` 没声明 `declaresRuleCoverage`（base 默认 false，
+只有 java/typescript/csharp 声明），每个 `.py` 被记为 unanalysed →
+`nothingWasAnalysed` → checker exit 2 → `lib/check.js` 计 failed。已提
+[xp-gate#993](https://github.com/boyingliu01/xp-gate/issues/993)，并在本机全局包
+打了同款一行补丁（`readonly declaresRuleCoverage: boolean = true`）。
+⚠️ **xp-gate 升级会覆盖该补丁**：升级后若 `xp-gate check` 又变 0/2 而 principles
+报告是 PASS，按 #993 重打；判据 `xp-gate check . 2>&1 | grep -c "NOT ANALYSED"`
+应为 0。打补丁后终态：**`xp-gate check .` = 1/2**（principles PASS 0 errors /
+0 warnings；arch NOT CHECKED 是 archlint 无 Python 探测器，上游 #728，本仓的
+Python 架构判据是 Gate 6 的 `scripts/check_python_layers.sh`，当前干净）。
+
 #### 外部质量达标 = 没有 open issue，没有未关闭的已知缺陷
 
 ```bash

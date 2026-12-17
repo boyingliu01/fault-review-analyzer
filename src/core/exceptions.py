@@ -78,15 +78,21 @@ class FaultAnalyzerError(Exception):
         context: Additional debugging information.
     """
 
+    #: 子类用这两个类属性声明自己的默认文案与错误码——**不再各写一份 `__init__`**。
+    #: 四个子类的构造器此前逐字相同（只差这两个默认值），是本文件重复率的唯一来源；
+    #: 构造语义由基类统一承担，调用面（位置参数 message、keyword error_code/context）不变。
+    default_message = "An unexpected error occurred"
+    default_error_code = "ANALYZER_000"
+
     def __init__(
         self,
-        message: str = "An unexpected error occurred",
+        message: str | None = None,
         *,
-        error_code: str = "ANALYZER_000",
+        error_code: str | None = None,
         context: dict[str, Any] | None = None,
     ) -> None:
-        self.message = message
-        self.error_code = error_code
+        self.message = self.default_message if message is None else message
+        self.error_code = self.default_error_code if error_code is None else error_code
         self.context: dict[str, Any] = context or {}
         super().__init__(self.message)
 
@@ -112,14 +118,8 @@ class ClusteringError(FaultAnalyzerError):
     （空输入、未知算法名）。
     """
 
-    def __init__(
-        self,
-        message: str = "Clustering failed",
-        *,
-        error_code: str = "CLUSTER_000",
-        context: dict[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message, error_code=error_code, context=context)
+    default_message = "Clustering failed"
+    default_error_code = "CLUSTER_000"
 
 
 # --- Report Errors ---
@@ -131,14 +131,8 @@ class ReportGenerationError(FaultAnalyzerError):
     抛出点：`src/report/generator.py` 的渲染/落盘边界。
     """
 
-    def __init__(
-        self,
-        message: str = "Report generation failed",
-        *,
-        error_code: str = "REPORT_000",
-        context: dict[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message, error_code=error_code, context=context)
+    default_message = "Report generation failed"
+    default_error_code = "REPORT_000"
 
 
 # --- Data Processing Errors ---
@@ -154,14 +148,8 @@ class EmbeddingError(FaultAnalyzerError):
     基类下。理由——留着零抛出点的分组父类，就是 issue #30 要清的那种"装饰类型"。
     """
 
-    def __init__(
-        self,
-        message: str = "Embedding generation failed",
-        *,
-        error_code: str = "EMBED_000",
-        context: dict[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message, error_code=error_code, context=context)
+    default_message = "Embedding generation failed"
+    default_error_code = "EMBED_000"
 
 
 # --- LLM Transport Errors ---
@@ -181,11 +169,5 @@ class LLMError(FaultAnalyzerError):
         retryable: 该异常是否属于可重试的传输类故障。
     """
 
-    def __init__(
-        self,
-        message: str = "LLM call failed",
-        *,
-        error_code: str = "LLM_000",
-        context: dict[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message, error_code=error_code, context=context)
+    default_message = "LLM call failed"
+    default_error_code = "LLM_000"

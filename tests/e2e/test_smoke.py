@@ -43,6 +43,44 @@ def _get_test_task_id() -> int:
     return int(df["故障单号"].iloc[0])
 
 
+def _smoke_config_manager(*, timeout: int, retry: int) -> ConfigManager:
+    """smoke 用的最小 ConfigManager：只有 api 的超时/重试按用例取值不同。"""
+    return ConfigManager(
+        config={
+            "api": {
+                "base_url": API_BASE_URL,
+                "api_key": DEVCLOUD_TOKEN,
+                "timeout": timeout,
+                "retry": retry,
+            },
+            "cache": {
+                "db_path": str(Path("./data/cache.db")),
+                "ttl": 3600,
+            },
+            "llm": {
+                "api_key": "",
+                "model": "gpt-4",
+                "base_url": "",
+                "temperature": 0.7,
+                "max_tokens": 4096,
+            },
+            "embedding": {
+                "provider": "openai",
+                "model": "text-embedding-3-small",
+                "api_key": "",
+                "base_url": "",
+                "batch_size": 100,
+            },
+            "clustering": {
+                "algorithm": "hdbscan",
+                "min_cluster_size": 3,
+                "min_samples": 2,
+                "metric": "euclidean",
+            },
+        }
+    )
+
+
 class TestE2ESmoke:
     """End-to-end smoke tests for the full pipeline."""
 
@@ -97,40 +135,7 @@ class TestE2ESmoke:
         task_id = _get_test_task_id()
 
         # Build a minimal ConfigManager
-        config = ConfigManager(
-            config={
-                "api": {
-                    "base_url": API_BASE_URL,
-                    "api_key": DEVCLOUD_TOKEN,
-                    "timeout": 30,
-                    "retry": 2,
-                },
-                "cache": {
-                    "db_path": str(Path("./data/cache.db")),
-                    "ttl": 3600,
-                },
-                "llm": {
-                    "api_key": "",
-                    "model": "gpt-4",
-                    "base_url": "",
-                    "temperature": 0.7,
-                    "max_tokens": 4096,
-                },
-                "embedding": {
-                    "provider": "openai",
-                    "model": "text-embedding-3-small",
-                    "api_key": "",
-                    "base_url": "",
-                    "batch_size": 100,
-                },
-                "clustering": {
-                    "algorithm": "hdbscan",
-                    "min_cluster_size": 3,
-                    "min_samples": 2,
-                    "metric": "euclidean",
-                },
-            }
-        )
+        config = _smoke_config_manager(timeout=30, retry=2)
 
         pipeline_config = PipelineConfig(
             use_cache=False,
@@ -172,40 +177,7 @@ class TestE2ESmoke:
         """E2E: Pipeline handles errors gracefully without unhandled exceptions."""
         _skip_if_no_token()
 
-        config = ConfigManager(
-            config={
-                "api": {
-                    "base_url": API_BASE_URL,
-                    "api_key": DEVCLOUD_TOKEN,
-                    "timeout": 10,
-                    "retry": 1,
-                },
-                "cache": {
-                    "db_path": str(Path("./data/cache.db")),
-                    "ttl": 3600,
-                },
-                "llm": {
-                    "api_key": "",
-                    "model": "gpt-4",
-                    "base_url": "",
-                    "temperature": 0.7,
-                    "max_tokens": 4096,
-                },
-                "embedding": {
-                    "provider": "openai",
-                    "model": "text-embedding-3-small",
-                    "api_key": "",
-                    "base_url": "",
-                    "batch_size": 100,
-                },
-                "clustering": {
-                    "algorithm": "hdbscan",
-                    "min_cluster_size": 3,
-                    "min_samples": 2,
-                    "metric": "euclidean",
-                },
-            }
-        )
+        config = _smoke_config_manager(timeout=10, retry=1)
 
         pipeline_config = PipelineConfig(
             use_cache=False,

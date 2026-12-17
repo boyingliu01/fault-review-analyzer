@@ -38,9 +38,8 @@ def report_generator():
     return ReportGenerator()
 
 
-@pytest.fixture
-def full_task():
-    """构造一个完整的 TaskInfo 对象，包含所有字段。"""
+def _build_full_task() -> TaskInfo:
+    """完整 TaskInfo 的各分段（全字段），`full_task` fixture 的主体。"""
     return TaskInfo(
         task_id=99001,
         title="数据库连接池耗尽导致服务不可用",
@@ -60,74 +59,90 @@ def full_task():
             review_records=["设计评审通过"],
             technical_solution="连接池参数调优 + 慢SQL优化",
         ),
-        development=DevelopmentInfo(
-            commits=[
-                CommitInfo(
-                    commit_id="def456",
-                    message="修复连接泄漏问题，添加连接超时回收机制",
-                    author="dev1",
-                    time=datetime(2024, 3, 9, 15, 0, 0),
-                    changes=["src/db/pool.py", "src/db/config.py"],
-                ),
-                CommitInfo(
-                    commit_id="ghi789",
-                    message="优化慢查询，添加索引",
-                    author="dev2",
-                    time=datetime(2024, 3, 9, 16, 0, 0),
-                    changes=["sql/migration.sql"],
-                ),
-            ],
-            code_changes=[
-                CodeChange(
-                    file_path="src/db/pool.py",
-                    old_content="max_connections = 10",
-                    new_content="max_connections = 50",
-                    change_type="modify",
-                ),
-            ],
-            code_reviews=[
-                CodeReview(
-                    reviewer="senior_dev",
-                    time=datetime(2024, 3, 9, 17, 0, 0),
-                    comments=["建议增加连接泄漏检测"],
-                    approved=True,
-                ),
-            ],
-        ),
-        production=ProductionInfo(
-            incident_time=datetime(2024, 3, 10, 9, 0, 0),
-            symptoms="API响应时间从200ms飙升到30s以上，大量504超时",
-            logs=[
-                "ERROR: Connection pool exhausted",
-                "WARN: HikariPool-1 - Connection is not available",
-                "ERROR: Timeout waiting for connection",
-            ],
-            stack_traces=[
-                "java.sql.SQLTransientConnectionException: HikariPool-1 - Connection is not available"
-            ],
-            resolution="增大连接池大小 + 修复连接泄漏 + 优化慢SQL",
-            timeline=[
-                TimelineEvent(
-                    time=datetime(2024, 3, 10, 9, 0, 0),
-                    action="告警触发",
-                    actor="监控系统",
-                    details="P99延迟超过阈值",
-                ),
-                TimelineEvent(
-                    time=datetime(2024, 3, 10, 9, 15, 0),
-                    action="排查开始",
-                    actor="oncall工程师",
-                    details="发现连接池耗尽",
-                ),
-                TimelineEvent(
-                    time=datetime(2024, 3, 10, 14, 30, 0),
-                    action="服务恢复",
-                    actor="oncall工程师",
-                    details="部署修复版本",
-                ),
-            ],
-        ),
+        development=_development_info(),
+        production=_production_info(),
     )
+
+
+def _development_info() -> DevelopmentInfo:
+    """development 分段：两个 commit、一处代码变更、一条评审记录。"""
+    return DevelopmentInfo(
+        commits=[
+            CommitInfo(
+                commit_id="def456",
+                message="修复连接泄漏问题，添加连接超时回收机制",
+                author="dev1",
+                time=datetime(2024, 3, 9, 15, 0, 0),
+                changes=["src/db/pool.py", "src/db/config.py"],
+            ),
+            CommitInfo(
+                commit_id="ghi789",
+                message="优化慢查询，添加索引",
+                author="dev2",
+                time=datetime(2024, 3, 9, 16, 0, 0),
+                changes=["sql/migration.sql"],
+            ),
+        ],
+        code_changes=[
+            CodeChange(
+                file_path="src/db/pool.py",
+                old_content="max_connections = 10",
+                new_content="max_connections = 50",
+                change_type="modify",
+            ),
+        ],
+        code_reviews=[
+            CodeReview(
+                reviewer="senior_dev",
+                time=datetime(2024, 3, 9, 17, 0, 0),
+                comments=["建议增加连接泄漏检测"],
+                approved=True,
+            ),
+        ],
+    )
+
+
+def _production_info() -> ProductionInfo:
+    """production 分段：故障时间、症状、日志、栈与三条时间线事件。"""
+    return ProductionInfo(
+        incident_time=datetime(2024, 3, 10, 9, 0, 0),
+        symptoms="API响应时间从200ms飙升到30s以上，大量504超时",
+        logs=[
+            "ERROR: Connection pool exhausted",
+            "WARN: HikariPool-1 - Connection is not available",
+            "ERROR: Timeout waiting for connection",
+        ],
+        stack_traces=[
+            "java.sql.SQLTransientConnectionException: HikariPool-1 - Connection is not available"
+        ],
+        resolution="增大连接池大小 + 修复连接泄漏 + 优化慢SQL",
+        timeline=[
+            TimelineEvent(
+                time=datetime(2024, 3, 10, 9, 0, 0),
+                action="告警触发",
+                actor="监控系统",
+                details="P99延迟超过阈值",
+            ),
+            TimelineEvent(
+                time=datetime(2024, 3, 10, 9, 15, 0),
+                action="排查开始",
+                actor="oncall工程师",
+                details="发现连接池耗尽",
+            ),
+            TimelineEvent(
+                time=datetime(2024, 3, 10, 14, 30, 0),
+                action="服务恢复",
+                actor="oncall工程师",
+                details="部署修复版本",
+            ),
+        ],
+    )
+
+
+@pytest.fixture
+def full_task():
+    """构造一个完整的 TaskInfo 对象，包含所有字段。"""
+    return _build_full_task()
 
 
 class TestPreprocessorToRulesIntegration:
