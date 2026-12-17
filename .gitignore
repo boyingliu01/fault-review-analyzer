@@ -188,3 +188,6 @@ docs/研发云集成改造方案.md
 # 上面的 `!/.delphi-config.json` 例外是给内部仓用的，公开仓一律排除）
 .delphi-config.json
 .claude/settings.local.json
+
+# pytest --cov-report=xml 的产物：pre-push Gate T 推送前现场生成，不入库（092057d 曾误提交）
+coverage.xml
