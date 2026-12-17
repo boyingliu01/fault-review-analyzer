@@ -1,0 +1,30 @@
+{
+  "overrides": [
+    {
+      "paths": ["tests/**"],
+      "rules": {
+        "clean-code.many-exports": "info",
+        "clean-code.code-duplication": "info",
+        "solid.dip": "info"
+      }
+    },
+    {
+      "paths": [
+        "src/core/models.py",
+        "src/core/task_models.py",
+        "src/core/feedback_models.py",
+        "src/config/models.py",
+        "src/api/server_models.py"
+      ],
+      "rules": {
+        "clean-code.many-exports": "info"
+      }
+    },
+    {
+      "paths": ["scripts/**", "install/**"],
+      "rules": {
+        "clean-code.many-exports": "info"
+      }
+    }
+  ]
+}

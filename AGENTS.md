@@ -516,6 +516,25 @@ CI 使用同一检查入口。`layers_checked_baselined` 表示实际检查且�
 条目必须带注释说明它为什么是"上层用下层"**，不许无注释放行。
 `xp-gate arch` 的 archlint 路径若报告 NOT CHECKED，不应算作 Python 架构检查通过。
 
+**Gate 4 principles 的 `.principlesrc` 降级口径（2026-12-17）**：`overrides` 只把下列
+findings 降为 **info（仍报出、不阻断）**，其余 warnings（生产代码与测试结构）一律真修：
+
+- `tests/**` 的 `many-exports`——Python adapter 把每个顶层 `def`/`class` 都算导出，
+  在测试文件里即"test 函数个数"：一个有 11 个测试的文件不是"模块做了太多事"；
+- `tests/**` 的 `code-duplication`——文件内 3 行窗口匹配，测试的 arrange-act-assert
+  脚手架天然重复，且测试代码不交付给用户（生产面同规则仍阻断）；
+- `tests/**` 的 `solid.dip`——Python 没有 `new` 语法，本仓该规则的命中全部来自
+  字符串里的 Java 规则夹具（如 `tests/rules/test_issue72_engine_false_positives.py`）；
+- 5 个**数据契约集合模块**的 `many-exports`（`src/core/models.py`、
+  `src/core/task_models.py`、`src/core/feedback_models.py`、`src/config/models.py`、
+  `src/api/server_models.py`）——10 的导出门槛面向行为模块；模型集合按域拆分要动
+  全仓 import 面，收益低于风险（2026-12-17 逐个评估后裁定）；
+- `scripts/**`、`install/**` 的 `many-exports`——实测**零外部读者**，顶层函数是
+  脚本内部结构，不是公共接口。
+
+判据：`xp-gate check . --gates principles` 的 `warnings` 计数（应为 0 才算达标）；
+`info` 计数不是债务，但**不要**把新的生产代码违规加进这份降级清单。
+
 #### 外部质量达标 = 没有 open issue，没有未关闭的已知缺陷
 
 ```bash
