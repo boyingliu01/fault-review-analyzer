@@ -23,7 +23,7 @@ from src.preprocessor.processor import DataPreprocessor
 _MARKDOWN_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(")
 
 if TYPE_CHECKING:
-    from src.api.models import TaskInfo
+    from src.core.task_models import TaskInfo
     from src.preprocessor.models import ProcessedTask
 
 

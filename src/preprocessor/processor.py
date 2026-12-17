@@ -1,4 +1,4 @@
-from src.api.models import CodeReview, CommitInfo, TaskInfo
+from src.core.task_models import CodeReview, CommitInfo, TaskInfo
 from src.preprocessor.models import ProcessedTask, TextSegment
 
 _DIFF_PREVIEW_CHARS = 2000

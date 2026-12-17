@@ -6,7 +6,7 @@ layers:
     allowedImports: ["api", "analyzer", "config", "report", "utils", "package-root"]
   - name: api
     pattern: "src/api/**"
-    allowedImports: ["config", "utils", "cache"]
+    allowedImports: ["config", "utils", "cache", "core"]
   - name: analyzer
     pattern: "src/analyzer/**"
     allowedImports: ["analysis", "embedding", "clustering", "rules", "config", "utils", "core"]

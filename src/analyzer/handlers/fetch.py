@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from src.api.client import APIClient
     from src.cache.manager import CacheManager
 
-from src.api.models import TaskInfo
+from src.core.task_models import TaskInfo
 
 
 class FetchHandler:

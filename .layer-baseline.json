@@ -1,15 +1,9 @@
 {
   "_meta": {
     "purpose": "Measured legacy edges; new edges block. Remove entries as refactored.",
-    "count": 53
+    "count": 45
   },
   "accepted": [
-    {
-      "file": "src/analysis/sql_change_analyzer.py",
-      "from": "analysis",
-      "to": "api",
-      "imports": "src/api/models.py"
-    },
     {
       "file": "src/analysis/standards_matcher.py",
       "from": "analysis",
@@ -31,20 +25,8 @@
     {
       "file": "src/analyzer/handlers/cluster.py",
       "from": "analyzer",
-      "to": "api",
-      "imports": "src/api/models.py"
-    },
-    {
-      "file": "src/analyzer/handlers/cluster.py",
-      "from": "analyzer",
       "to": "preprocessor",
       "imports": "src/preprocessor/models.py"
-    },
-    {
-      "file": "src/analyzer/handlers/code_analysis.py",
-      "from": "analyzer",
-      "to": "api",
-      "imports": "src/api/models.py"
     },
     {
       "file": "src/analyzer/handlers/fetch.py",
@@ -55,20 +37,8 @@
     {
       "file": "src/analyzer/handlers/fetch.py",
       "from": "analyzer",
-      "to": "api",
-      "imports": "src/api/models.py"
-    },
-    {
-      "file": "src/analyzer/handlers/fetch.py",
-      "from": "analyzer",
       "to": "cache",
       "imports": "src/cache/manager.py"
-    },
-    {
-      "file": "src/analyzer/handlers/preprocess.py",
-      "from": "analyzer",
-      "to": "api",
-      "imports": "src/api/models.py"
     },
     {
       "file": "src/analyzer/handlers/preprocess.py",
@@ -89,22 +59,10 @@
       "imports": "src/report/generator.py"
     },
     {
-      "file": "src/analyzer/handlers/standards.py",
-      "from": "analyzer",
-      "to": "api",
-      "imports": "src/api/models.py"
-    },
-    {
       "file": "src/analyzer/pipeline.py",
       "from": "analyzer",
       "to": "api",
       "imports": "src/api/client.py"
-    },
-    {
-      "file": "src/analyzer/pipeline.py",
-      "from": "analyzer",
-      "to": "api",
-      "imports": "src/api/models.py"
     },
     {
       "file": "src/analyzer/pipeline.py",
@@ -285,12 +243,6 @@
       "from": "cli",
       "to": "publish",
       "imports": "src/publish/runner.py"
-    },
-    {
-      "file": "src/preprocessor/processor.py",
-      "from": "preprocessor",
-      "to": "api",
-      "imports": "src/api/models.py"
     },
     {
       "file": "src/rules/engine.py",

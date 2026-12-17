@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
-    from src.api.models import SqlScript
+    from src.core.task_models import SqlScript
 
 
 class SqlStatementCategory(str, Enum):

@@ -12,7 +12,7 @@ from loguru import logger
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from src.api.models import TaskInfo
+    from src.core.task_models import TaskInfo
 
 
 class StandardsHandler:

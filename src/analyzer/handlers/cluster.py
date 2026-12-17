@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from src.analyzer.labeling import LabelGenerator
-    from src.api.models import TaskInfo
+    from src.core.task_models import TaskInfo
     from src.preprocessor.models import ProcessedTask
 
 

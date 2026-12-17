@@ -38,11 +38,11 @@ from src.analyzer.labeling import LabelGenerator
 from src.analyzer.llm_provider import create_llm_provider
 from src.analyzer.review import ConclusionReviewer, DelphiViolationReviewer
 from src.api.client import APIClient
-from src.api.models import SqlScript, TaskInfo
 from src.cache.manager import CacheManager
 from src.clustering.analyzer import ClusterAnalyzer
 from src.config.manager import ConfigManager
 from src.core.models import DegradationNote, SqlProbeAttempt
+from src.core.task_models import SqlScript, TaskInfo
 from src.embedding.generator import EmbeddingGenerator
 from src.knowledge.manager import StandardsManager
 from src.preprocessor.models import ProcessedTask, TextSegment

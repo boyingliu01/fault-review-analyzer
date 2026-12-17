@@ -15,7 +15,7 @@ from src.core.models import DegradationNote
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from src.api.models import CommitInfo, TaskInfo
+    from src.core.task_models import CommitInfo, TaskInfo
 
 
 def to_analysis_commits(commits: list[CommitInfo]) -> list[dict[str, Any]]:
