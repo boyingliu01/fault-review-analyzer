@@ -209,8 +209,7 @@ def _report(results: list[FormResult]) -> int:
         print(r.line())
     if all(r.ok for r in results):
         print(
-            "\n✅ 两种形态均无失败"
-            "（skipped 的含义见 tests/knowledge/conftest.py 的 SKIP_REASON）"
+            "\n✅ 两种形态均无失败（skipped 的含义见 tests/knowledge/conftest.py 的 SKIP_REASON）"
         )
         return 0
     print("\n❌ 存在失败——修完再跑本脚本", file=sys.stderr)

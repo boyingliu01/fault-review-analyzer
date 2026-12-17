@@ -1,0 +1,332 @@
+{
+  "_meta": {
+    "purpose": "Measured legacy edges; new edges block. Remove entries as refactored.",
+    "count": 54
+  },
+  "accepted": [
+    {
+      "file": "src/analysis/sql_change_analyzer.py",
+      "from": "analysis",
+      "to": "api",
+      "imports": "src/api/models.py"
+    },
+    {
+      "file": "src/analysis/standards_matcher.py",
+      "from": "analysis",
+      "to": "knowledge",
+      "imports": "src/knowledge/manager.py"
+    },
+    {
+      "file": "src/analysis/violation_detector.py",
+      "from": "analysis",
+      "to": "knowledge",
+      "imports": "src/knowledge/manager.py"
+    },
+    {
+      "file": "src/analyzer/handlers/analyze.py",
+      "from": "analyzer",
+      "to": "preprocessor",
+      "imports": "src/preprocessor/models.py"
+    },
+    {
+      "file": "src/analyzer/handlers/cluster.py",
+      "from": "analyzer",
+      "to": "api",
+      "imports": "src/api/models.py"
+    },
+    {
+      "file": "src/analyzer/handlers/cluster.py",
+      "from": "analyzer",
+      "to": "preprocessor",
+      "imports": "src/preprocessor/models.py"
+    },
+    {
+      "file": "src/analyzer/handlers/code_analysis.py",
+      "from": "analyzer",
+      "to": "api",
+      "imports": "src/api/models.py"
+    },
+    {
+      "file": "src/analyzer/handlers/fetch.py",
+      "from": "analyzer",
+      "to": "api",
+      "imports": "src/api/client.py"
+    },
+    {
+      "file": "src/analyzer/handlers/fetch.py",
+      "from": "analyzer",
+      "to": "api",
+      "imports": "src/api/models.py"
+    },
+    {
+      "file": "src/analyzer/handlers/fetch.py",
+      "from": "analyzer",
+      "to": "cache",
+      "imports": "src/cache/manager.py"
+    },
+    {
+      "file": "src/analyzer/handlers/preprocess.py",
+      "from": "analyzer",
+      "to": "api",
+      "imports": "src/api/models.py"
+    },
+    {
+      "file": "src/analyzer/handlers/preprocess.py",
+      "from": "analyzer",
+      "to": "preprocessor",
+      "imports": "src/preprocessor/models.py"
+    },
+    {
+      "file": "src/analyzer/handlers/preprocess.py",
+      "from": "analyzer",
+      "to": "preprocessor",
+      "imports": "src/preprocessor/processor.py"
+    },
+    {
+      "file": "src/analyzer/handlers/report.py",
+      "from": "analyzer",
+      "to": "report",
+      "imports": "src/report/generator.py"
+    },
+    {
+      "file": "src/analyzer/handlers/standards.py",
+      "from": "analyzer",
+      "to": "api",
+      "imports": "src/api/models.py"
+    },
+    {
+      "file": "src/analyzer/pipeline.py",
+      "from": "analyzer",
+      "to": "api",
+      "imports": "src/api/client.py"
+    },
+    {
+      "file": "src/analyzer/pipeline.py",
+      "from": "analyzer",
+      "to": "api",
+      "imports": "src/api/models.py"
+    },
+    {
+      "file": "src/analyzer/pipeline.py",
+      "from": "analyzer",
+      "to": "cache",
+      "imports": "src/cache/manager.py"
+    },
+    {
+      "file": "src/analyzer/pipeline.py",
+      "from": "analyzer",
+      "to": "knowledge",
+      "imports": "src/knowledge/manager.py"
+    },
+    {
+      "file": "src/analyzer/pipeline.py",
+      "from": "analyzer",
+      "to": "preprocessor",
+      "imports": "src/preprocessor/models.py"
+    },
+    {
+      "file": "src/analyzer/pipeline.py",
+      "from": "analyzer",
+      "to": "preprocessor",
+      "imports": "src/preprocessor/processor.py"
+    },
+    {
+      "file": "src/analyzer/pipeline.py",
+      "from": "analyzer",
+      "to": "report",
+      "imports": "src/report/generator.py"
+    },
+    {
+      "file": "src/api/dependencies.py",
+      "from": "api",
+      "to": "analyzer",
+      "imports": "src/analyzer/pipeline.py"
+    },
+    {
+      "file": "src/api/file_parsers.py",
+      "from": "api",
+      "to": "analyzer",
+      "imports": "src/analyzer/duplicate/issue_map.py"
+    },
+    {
+      "file": "src/api/job_runner.py",
+      "from": "api",
+      "to": "analyzer",
+      "imports": "src/analyzer/pipeline.py"
+    },
+    {
+      "file": "src/api/job_runner.py",
+      "from": "api",
+      "to": "report",
+      "imports": "src/report/generator.py"
+    },
+    {
+      "file": "src/api/job_runner.py",
+      "from": "api",
+      "to": "report",
+      "imports": "src/report/models.py"
+    },
+    {
+      "file": "src/api/routes/analyze.py",
+      "from": "api",
+      "to": "analyzer",
+      "imports": "src/analyzer/pipeline.py"
+    },
+    {
+      "file": "src/api/routes/clusters.py",
+      "from": "api",
+      "to": "analyzer",
+      "imports": "src/analyzer/pipeline.py"
+    },
+    {
+      "file": "src/api/routes/feedback.py",
+      "from": "api",
+      "to": "feedback",
+      "imports": "src/feedback/manager.py"
+    },
+    {
+      "file": "src/api/routes/feedback.py",
+      "from": "api",
+      "to": "feedback",
+      "imports": "src/feedback/models.py"
+    },
+    {
+      "file": "src/api/routes/feedback.py",
+      "from": "api",
+      "to": "feedback",
+      "imports": "src/feedback/recurrence_detector.py"
+    },
+    {
+      "file": "src/api/routes/reports.py",
+      "from": "api",
+      "to": "analyzer",
+      "imports": "src/analyzer/pipeline.py"
+    },
+    {
+      "file": "src/api/routes/reports.py",
+      "from": "api",
+      "to": "report",
+      "imports": "src/report/generator.py"
+    },
+    {
+      "file": "src/api/server.py",
+      "from": "api",
+      "to": "analyzer",
+      "imports": "src/analyzer/pipeline.py"
+    },
+    {
+      "file": "src/cli/commands/analyze.py",
+      "from": "cli",
+      "to": "cache",
+      "imports": "src/cache/__init__.py"
+    },
+    {
+      "file": "src/cli/commands/cache.py",
+      "from": "cli",
+      "to": "cache",
+      "imports": "src/cache/__init__.py"
+    },
+    {
+      "file": "src/cli/commands/fetch.py",
+      "from": "cli",
+      "to": "cache",
+      "imports": "src/cache/__init__.py"
+    },
+    {
+      "file": "src/cli/commands/recurrence.py",
+      "from": "cli",
+      "to": "cache",
+      "imports": "src/cache/__init__.py"
+    },
+    {
+      "file": "src/cli/commands/recurrence.py",
+      "from": "cli",
+      "to": "feedback",
+      "imports": "src/feedback/notifier.py"
+    },
+    {
+      "file": "src/cli/commands/recurrence.py",
+      "from": "cli",
+      "to": "feedback",
+      "imports": "src/feedback/recurrence_detector.py"
+    },
+    {
+      "file": "src/cli/commands/report.py",
+      "from": "cli",
+      "to": "cache",
+      "imports": "src/cache/__init__.py"
+    },
+    {
+      "file": "src/cli/review_check.py",
+      "from": "cli",
+      "to": "knowledge",
+      "imports": "src/knowledge/manager.py"
+    },
+    {
+      "file": "src/cli/review_entry.py",
+      "from": "cli",
+      "to": "core",
+      "imports": "src/core/models.py"
+    },
+    {
+      "file": "src/cli/review_entry.py",
+      "from": "cli",
+      "to": "knowledge",
+      "imports": "src/knowledge/manager.py"
+    },
+    {
+      "file": "src/cli/review_entry.py",
+      "from": "cli",
+      "to": "publish",
+      "imports": "src/publish/models.py"
+    },
+    {
+      "file": "src/cli/review_entry.py",
+      "from": "cli",
+      "to": "publish",
+      "imports": "src/publish/runner.py"
+    },
+    {
+      "file": "src/config/manager.py",
+      "from": "config",
+      "to": "rules",
+      "imports": "src/rules/engine.py"
+    },
+    {
+      "file": "src/preprocessor/processor.py",
+      "from": "preprocessor",
+      "to": "api",
+      "imports": "src/api/models.py"
+    },
+    {
+      "file": "src/rules/engine.py",
+      "from": "rules",
+      "to": "config",
+      "imports": "src/config/manager.py"
+    },
+    {
+      "file": "src/rules/engine.py",
+      "from": "rules",
+      "to": "config",
+      "imports": "src/config/models.py"
+    },
+    {
+      "file": "src/ui/streamlit_app.py",
+      "from": "ui",
+      "to": "cache",
+      "imports": "src/cache/__init__.py"
+    },
+    {
+      "file": "src/ui/streamlit_app.py",
+      "from": "ui",
+      "to": "feedback",
+      "imports": "src/feedback/recurrence_detector.py"
+    },
+    {
+      "file": "src/ui/streamlit_app.py",
+      "from": "ui",
+      "to": "visualization",
+      "imports": "src/visualization/cluster_scatter.py"
+    }
+  ]
+}

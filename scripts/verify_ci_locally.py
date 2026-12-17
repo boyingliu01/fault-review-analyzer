@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""本地复现 CI 七个门禁 job 的判据（lint / type / test / smoke / security / standards / delivery）。
+"""本地复现 CI 八个门禁 job 的判据（含 Python Gate 6 layer boundaries）。
 
 ## 为什么需要这个脚本
 
@@ -294,6 +294,17 @@ def build_steps(*, quick: bool, with_gitleaks: bool) -> list[Step]:
             "delivery",
             "A1–A6 交付验收（ci.yml:delivery）",
             [_py(), str(REPO_ROOT / "scripts" / "verify_delivery.py")],
+        )
+    )
+
+    # ── job: architecture ────────────────────────────────────────────────
+    # Gate 6 的 Python-aware layer checker 不能依赖一个 Python 复刻；本地和 CI
+    # 必须调用同一份 xp-gate 脚本，避免“本地绿、CI 未测”的漂移。
+    steps.append(
+        Step(
+            "architecture",
+            "Gate 6 Python layer boundaries（ci.yml:architecture）",
+            ["bash", str(REPO_ROOT / "scripts" / "check_python_layers.sh")],
         )
     )
 

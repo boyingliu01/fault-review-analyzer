@@ -1,100 +1,69 @@
-# Architecture validation rules for Fault Review Analyzer
-# Used by xp-gate Gate 6 (Architecture Validation)
-
+# Gate 6 Python-aware layer policy. Legacy edges are tracked individually in .layer-baseline.json.
+# The closed fallback prevents unclassified source packages from escaping checks.
 layers:
   - name: cli
-    path: "src/cli"
-    allow: ["src/api", "src/analyzer", "src/config", "src/report", "src/utils"]
-    description: "CLI entry point - depends on API, analyzer, config, report, utils"
-
+    pattern: "src/cli/**"
+    allowedImports: ["api", "analyzer", "config", "report", "utils", "package-root"]
   - name: api
-    path: "src/api"
-    allow: ["src/config", "src/utils", "src/cache"]
-    description: "REST API client - depends on config, utils, cache"
-
+    pattern: "src/api/**"
+    allowedImports: ["config", "utils", "cache"]
   - name: analyzer
-    path: "src/analyzer"
-    allow: ["src/analysis", "src/embedding", "src/clustering", "src/rules", "src/config", "src/utils", "src/core"]
-    description: "Analysis orchestration - depends on analysis modules"
-
+    pattern: "src/analyzer/**"
+    allowedImports: ["analysis", "embedding", "clustering", "rules", "config", "utils", "core"]
   - name: analysis
-    path: "src/analysis"
-    allow: ["src/rules", "src/embedding", "src/clustering", "src/utils", "src/core", "src/visualization", "src/i18n"]
-    description: "Analysis modules: clustering, explainability, violation detection"
-
+    pattern: "src/analysis/**"
+    allowedImports: ["rules", "embedding", "clustering", "utils", "core", "visualization", "i18n"]
   - name: clustering
-    path: "src/clustering"
-    allow: ["src/core", "src/utils"]
-    description: "Clustering algorithms - depends on core models"
-
+    pattern: "src/clustering/**"
+    allowedImports: ["core", "utils"]
   - name: embedding
-    path: "src/embedding"
-    allow: ["src/core", "src/cache", "src/utils", "src/config"]
-    description: "Embedding generation - depends on core, cache, utils, config"
-
+    pattern: "src/embedding/**"
+    allowedImports: ["core", "cache", "utils", "config"]
   - name: preprocessor
-    path: "src/preprocessor"
-    allow: ["src/core", "src/utils"]
-    description: "Data preprocessing - depends on core models"
-
+    pattern: "src/preprocessor/**"
+    allowedImports: ["core", "utils"]
   - name: rules
-    path: "src/rules"
-    allow: ["src/core", "src/utils"]
-    description: "Rules engine - depends on core models"
-
+    pattern: "src/rules/**"
+    allowedImports: ["core", "utils"]
   - name: report
-    path: "src/report"
-    allow: ["src/core", "src/config", "src/utils", "src/visualization", "src/i18n"]
-    description: "Report generation - depends on core, config, visualization, i18n"
-
+    pattern: "src/report/**"
+    allowedImports: ["core", "config", "utils", "visualization", "i18n"]
   - name: cache
-    path: "src/cache"
-    allow: ["src/utils"]
-    description: "SQLite cache - depends on utils"
-
+    pattern: "src/cache/**"
+    allowedImports: ["utils"]
   - name: config
-    path: "src/config"
-    allow: []
-    description: "Configuration management - no internal dependencies"
-
+    pattern: "src/config/**"
+    allowedImports: []
   - name: core
-    path: "src/core"
-    allow: []
-    description: "Core data models - no internal dependencies"
-
+    pattern: "src/core/**"
+    allowedImports: []
   - name: utils
-    path: "src/utils"
-    allow: []
-    description: "Utility functions - no internal dependencies"
-
+    pattern: "src/utils/**"
+    allowedImports: []
   - name: security
-    path: "src/security"
-    allow: ["src/config", "src/utils"]
-    description: "Security module - depends on config, utils"
-
+    pattern: "src/security/**"
+    allowedImports: ["config", "utils"]
   - name: i18n
-    path: "src/i18n"
-    allow: ["src/utils"]
-    description: "Internationalization - depends on utils"
-
+    pattern: "src/i18n/**"
+    allowedImports: ["utils"]
   - name: feedback
-    path: "src/feedback"
-    allow: ["src/core", "src/utils", "src/config"]
-    description: "Feedback and recurrence detection - depends on core, utils, config"
-
+    pattern: "src/feedback/**"
+    allowedImports: ["core", "utils", "config"]
   - name: visualization
-    path: "src/visualization"
-    allow: ["src/core", "src/utils"]
-    description: "Visualization - depends on core models"
-
+    pattern: "src/visualization/**"
+    allowedImports: ["core", "utils"]
   - name: knowledge
-    path: "src/knowledge"
-    allow: ["src/core"]
-    description: "Knowledge base - depends on core"
-
+    pattern: "src/knowledge/**"
+    allowedImports: ["core"]
   - name: ui
-    path: "src/ui"
-    allow: ["src/analyzer", "src/config", "src/report", "src/utils"]
-    description: "Streamlit UI - depends on analyzer, config, report, utils"
-
-deny_all: false
+    pattern: "src/ui/**"
+    allowedImports: ["analyzer", "config", "report", "utils"]
+  - name: publish
+    pattern: "src/publish/**"
+    allowedImports: ["api", "config"]
+  - name: package-root
+    pattern: "src/__init__.py"
+    allowedImports: []
+  - name: unclassified-src
+    pattern: "src/**"
+    allowedImports: []

@@ -507,6 +507,12 @@ python scripts/scan_zero_reader_assets.py    # 零读者模块必须为 0
 pytest tests/ -q --cov=src                   # 阈值由 pyproject 的 fail_under 决定
 ```
 
+**Gate 6 的 Python 分层检查**：运行 `bash scripts/check_python_layers.sh`。
+`architecture.yaml` 声明层边界，`.layer-baseline.json` 仅记录已测得的历史依赖边；
+CI 使用同一检查入口。`layers_checked_baselined` 表示实际检查且无新增违规，
+**不等于零存量违规**。重构后删除对应基线项，不得通过扩充基线掩盖新增问题。
+`xp-gate arch` 的 archlint 路径若报告 NOT CHECKED，不应算作 Python 架构检查通过。
+
 #### 外部质量达标 = 没有 open issue，没有未关闭的已知缺陷
 
 ```bash

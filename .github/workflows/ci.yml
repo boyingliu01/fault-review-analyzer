@@ -87,6 +87,20 @@ jobs:
           echo "::notice::无 .delphi-config.json（公开仓形态），席位治理检查跳过"
         fi
 
+  architecture:
+    name: Gate 6 Python layer boundaries
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+    - name: Install pinned xp-gate
+      run: npm install --global @boyingliu01/xp-gate@0.41.144
+    - name: Check Python layer boundaries
+      shell: bash
+      run: bash scripts/check_python_layers.sh
+
   type:
     runs-on: ubuntu-latest
     steps:
@@ -308,7 +322,7 @@ jobs:
 
   build:
     # 交付面：七个门禁全绿才打包，避免把红了门禁的树推成 release 产物
-    needs: [lint, type, test, smoke, security, standards, delivery]
+    needs: [lint, type, test, smoke, security, standards, delivery, architecture]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
 
