@@ -38,9 +38,11 @@ def _run(root: Path) -> subprocess.CompletedProcess[str]:
 def test_project_layers_are_actually_classified() -> None:
     result = _run(ROOT)
     assert result.returncode in (0, 3), result.stdout + result.stderr
-    assert "layers_checked_baselined" in result.stdout or "layers_checked_clean" in result.stdout, (
-        result.stdout + result.stderr
-    )
+    # 检查器只有两个合法判据：干净态 `layers_checked`（rc=0）与存量态
+    # `layers_checked_baselined`（rc=3），后者包含前者。旧断言里的
+    # `layers_checked_clean` 在检查器里根本不存在（死字符串）——层策略裁定
+    # 清零（2026-12-17）之前一直走存量态，它才没暴露。
+    assert "layers_checked" in result.stdout, result.stdout + result.stderr
     assert "nothing was actually checked" not in result.stdout
     assert "layer_config_matches_no_files" not in result.stdout
 

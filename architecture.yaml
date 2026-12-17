@@ -1,18 +1,45 @@
 # Gate 6 Python-aware layer policy. Legacy edges are tracked individually in .layer-baseline.json.
 # The closed fallback prevents unclassified source packages from escaping checks.
+#
+# ── 层策略裁定（2026-12-17，用户确认方案 A）──────────────────────────────
+# 方向原则：**上层可以依赖下层，下层不得依赖上层**。allowedImports 只登记方向合法
+# 的边；反向依赖与未登记的横向依赖一律阻断。本次按此原则放行的 38 条存量边已从
+# .layer-baseline.json 删除（账本清零），每一处放行都在该层注释里写明理由。
+# **新增 allowedImports 条目必须带注释说明它为什么是"上层用下层"。**
+#
+# 层的相对位置（上 → 下）：
+#   入口层    cli / ui / api(服务端)          —— 对外边界，向下调用编排层
+#   编排层    analyzer                        —— 串联取数 / 预处理 / 分析 / 报告
+#   服务层    analysis / report / feedback / knowledge / rules / preprocessor /
+#             cache / publish / visualization / embedding / clustering / security / i18n
+#   基础层    config / core / utils           —— 零内部依赖的底座
+#
+# ⚠️ src/api 同时装着两样东西：服务端(入口层)与取数客户端 client.py(平台适配器，
+# 位于编排层之下)。所以 analyzer 对 api 的放行**精确到文件**，只给 client.py，
+# 服务端(server/routes)仍不得被编排层 import。
 layers:
   - name: cli
     pattern: "src/cli/**"
-    allowedImports: ["api", "analyzer", "config", "report", "utils", "package-root"]
+    # 入口层直接使用下层服务：cache(缓存管理子命令)、feedback(复发检测/通知)、
+    # knowledge(规范库)、publish(结论回写)、core(降级登记 DegradationNote)。
+    allowedImports: ["api", "analyzer", "config", "report", "utils", "package-root", "cache", "feedback", "knowledge", "publish", "core"]
   - name: api
     pattern: "src/api/**"
-    allowedImports: ["config", "utils", "cache", "core"]
+    # 入口层向下调用：analyzer(编排层，路由挂 AnalysisPipeline)、report(生成报告)、
+    # feedback(反馈与复发检测落库)。
+    allowedImports: ["config", "utils", "cache", "core", "analyzer", "report", "feedback"]
   - name: analyzer
     pattern: "src/analyzer/**"
-    allowedImports: ["analysis", "embedding", "clustering", "rules", "config", "utils", "core"]
+    # 编排层调用服务层：cache(缓存读写)、preprocessor(文本预处理)、report(报告渲染)、
+    # knowledge(规范匹配)。
+    # api 只放行取数客户端 src/api/client.py：它是平台适配器、位于编排层之下，
+    # 且 client.py 只依赖同层与 utils（实测 0 条指向 analyzer），不成环；
+    # 服务端 routes/server 属于入口层，编排层仍不得依赖。
+    allowedImports: ["analysis", "embedding", "clustering", "rules", "config", "utils", "core", "cache", "preprocessor", "report", "knowledge", "src/api/client.py"]
   - name: analysis
     pattern: "src/analysis/**"
-    allowedImports: ["rules", "embedding", "clustering", "utils", "core", "visualization", "i18n"]
+    # 领域分析读规范库：knowledge 是只依赖 core 的数据访问层，位于 analysis 之下。
+    allowedImports: ["rules", "embedding", "clustering", "utils", "core", "visualization", "i18n", "knowledge"]
   - name: clustering
     pattern: "src/clustering/**"
     allowedImports: ["core", "utils"]
@@ -24,7 +51,9 @@ layers:
     allowedImports: ["core", "utils"]
   - name: rules
     pattern: "src/rules/**"
-    allowedImports: ["core", "utils"]
+    # 规则引擎读取 AppConfig.rules 装载旋钮（#36 的契约测试钉住这条读取）。
+    # config 是基础层；反向的 config → rules 已于 641e84f 断开，不再成环。
+    allowedImports: ["core", "utils", "config"]
   - name: report
     pattern: "src/report/**"
     allowedImports: ["core", "config", "utils", "visualization", "i18n"]
@@ -57,7 +86,9 @@ layers:
     allowedImports: ["core"]
   - name: ui
     pattern: "src/ui/**"
-    allowedImports: ["analyzer", "config", "report", "utils"]
+    # 入口层直接使用下层服务：cache(报告预览读缓存)、feedback(复发检测)、
+    # visualization(聚类散点图)。
+    allowedImports: ["analyzer", "config", "report", "utils", "cache", "feedback", "visualization"]
   - name: publish
     pattern: "src/publish/**"
     allowedImports: ["api", "config"]

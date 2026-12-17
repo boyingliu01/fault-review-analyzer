@@ -511,6 +511,9 @@ pytest tests/ -q --cov=src                   # 阈值由 pyproject 的 fail_unde
 `architecture.yaml` 声明层边界，`.layer-baseline.json` 仅记录已测得的历史依赖边；
 CI 使用同一检查入口。`layers_checked_baselined` 表示实际检查且无新增违规，
 **不等于零存量违规**。重构后删除对应基线项，不得通过扩充基线掩盖新增问题。
+**层策略裁定（2026-12-17，用户确认）**：方向原则是**上层可依赖下层、下层不得依赖上层**；
+逐对放行的理由写在 `architecture.yaml` 顶部与各层注释里，**新增 `allowedImports`
+条目必须带注释说明它为什么是"上层用下层"**，不许无注释放行。
 `xp-gate arch` 的 archlint 路径若报告 NOT CHECKED，不应算作 Python 架构检查通过。
 
 #### 外部质量达标 = 没有 open issue，没有未关闭的已知缺陷
