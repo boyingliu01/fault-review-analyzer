@@ -193,7 +193,7 @@ install\install.cmd
 
 | 变量名 | 目标字段 | 默认值 | 说明 |
 |-------|---------|-------|------|
-| `EMBEDDING_PROVIDER` | `embedding.provider` | `example_platform` | 真参与分发：`example_platform`=HTTP 代理，`local`=本地 SentenceTransformer |
+| `EMBEDDING_PROVIDER` | `embedding.provider` | `local` | 真参与分发：白名单 `openai/bge/m3e/codebert/zhipu/local/volcengine/custom/sentence-transformers`；`custom`=任意 OpenAI 兼容网关，`local`=本地 SentenceTransformer |
 | `EMBEDDING_MODEL` | `embedding.model` | `local-bge-m3` | 模型名 |
 | `EMBEDDING_API_KEY` | `embedding.api_key` | - | 密钥 |
 | `EMBEDDING_BASE_URL` | `embedding.base_url` | `https://llm-gateway.example.com/v1` | 端点 |
@@ -207,8 +207,8 @@ install\install.cmd
 | 变量名 | 目标字段 | 默认值 | 说明 |
 |-------|---------|-------|------|
 | `CLUSTERING_ALGORITHM` | `clustering.algorithm` | `hdbscan` | 聚类算法 |
-| `CLUSTERING_MIN_CLUSTER_SIZE` | `clustering.min_cluster_size` | `2` | 最小聚类大小 |
-| `CLUSTERING_MIN_SAMPLES` | `clustering.min_samples` | `1` | 最小样本数 |
+| `CLUSTERING_MIN_CLUSTER_SIZE` | `clustering.min_cluster_size` | `5` | 最小聚类大小（`config/config.yaml` 覆盖为 2） |
+| `CLUSTERING_MIN_SAMPLES` | `clustering.min_samples` | `3` | 最小样本数（`config/config.yaml` 覆盖为 1） |
 | `CLUSTERING_METRIC` | `clustering.metric` | `cosine` | 距离度量 |
 
 #### 缓存段（`cache.*`）
@@ -403,7 +403,7 @@ python -m src.api.server
 
 认证默认 **fail-closed**：未配置 `API_VALID_TOKENS` 时拒绝所有请求，需显式设
 `API_ALLOW_UNAUTHENTICATED=true` 才能免认证（仅限本地开发）。CORS 默认拒绝、文档端点
-默认关闭、`/analyze/batch` 每次最多 50 个去重后的 task ID、Uvicorn access_log 默认关闭。
+默认关闭、`/analyze/batch` 每次最多 1000 个去重后的 task ID、Uvicorn access_log 默认关闭。
 
 健康检查：`GET /health`。完整接口与认证说明见 [`docs/API_SERVER_README.md`](API_SERVER_README.md)。
 

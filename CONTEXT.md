@@ -4,8 +4,8 @@
 
 **fault-review-analyzer**：故障复盘分析程序。输入内部平台故障任务单（+ 关联缺陷/代码变更），输出根因分析报告。六阶段单任务链路：fetch → 预处理/图片证据 → 代码变更 diff 分析 → LLM 标签+根因 → Delphi 复核结论 → 规范匹配 + Delphi 复核违规。批量链路（HDBSCAN 聚类）与本 skill 无关。
 
-- 技术栈：Python 3.12+ / httpx / click(Typer 风格 CLI) / Streamlit UI / pytest
-- 架构：`src/analyzer/pipeline.py` 已拆为 Orchestrator + 6 Handlers（issue #13，本轮直接复用，**禁止复制分析逻辑**）
+- 技术栈：Python ≥3.10（`requires-python`）/ httpx / Typer CLI / Streamlit UI / pytest
+- 架构：`src/analyzer/pipeline.py` 已拆为 Orchestrator + Handlers（`src/analyzer/handlers/`：fetch/preprocess/cluster/analyze/report/reuse/review/standards/code_analysis 共 9 个；issue #13，**禁止复制分析逻辑**）
 - LLM：OpenAI 兼容 provider（`OpenAILLMProvider` + `LLM_BASE_URL`）；`example_platform`=公司，默认指向公司本地部署大模型（模型名 `local_` 前缀）
 - 测试分层：单元层零子进程；子进程/临时 git 仓库归 tests/integration；mock 路径守卫常驻
 

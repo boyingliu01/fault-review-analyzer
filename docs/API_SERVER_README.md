@@ -107,7 +107,7 @@ X-API-Token: <your-token>
 
 ### 批量分析
 
-每次请求最多接受 **50 个去重后的 task ID**。超出限制将返回 `422 Unprocessable Entity`。重复的 task ID 会自动去重。
+每次请求最多接受 **1000 个去重后的 task ID**。超出限制将返回 `422 Unprocessable Entity`。重复的 task ID 会自动去重。
 
 ```http
 POST /analyze/batch

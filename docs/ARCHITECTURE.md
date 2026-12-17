@@ -134,7 +134,7 @@ API 服务提供了 RESTful 接口，允许其他系统或工具通过 HTTP 与�
 docs/公司在线规范库*.pdf  （客户文档，`.gitignore` 排除，不入库）
   → docs/规范库内容.txt    （PDF 提取的文本，已入库，392 KB）
   → scripts/parse_standards.py （规则切分、跨行标题拼接、【J*】编号、强制/推荐分级）
-  → data/standards/production/*_standards.json （已入库，实测 183 条：java_coding 143 + security 40）
+  → data/standards/production/*_standards.json （公司资产，`.gitignore` 排除；公开仓只有 example/ 合成样例）
   → StandardsManager → ViolationDetector / StandardsMatcher
 ```
 
@@ -154,8 +154,9 @@ docs/公司在线规范库*.pdf  （客户文档，`.gitignore` 排除，不入�
 > 不要再加第二条路径。** 重启条件见 `docs/ROADMAP.md` §10.3。
 >
 > ⚠️ 上述装载链路的**数据侧尚无测试读**（**issue #37**）：`tests/knowledge/` 用的是 `tmp_path`
-> 下手工复刻的 mock，`data/standards/production/` 那 183 条、`scripts/parse_standards.py` 与
-> `StandardsMatcher` 都还没有回归锁。改规范库数据或解析脚本时不会有任何测试变红，需人工核对。
+> 下手工复刻的 mock，`data/standards/production/` 与 `scripts/parse_standards.py` 都还没有
+> 回归锁（公开仓里 production/ 是公司资产不在库内）。改规范库数据或解析脚本时不会有任何测试
+> 变红，需人工核对。
 
 ### 6. 报告生成
 
@@ -222,7 +223,6 @@ docs/公司在线规范库*.pdf  （客户文档，`.gitignore` 排除，不入�
 
 **核心组件**:
 - `helpers.py`: 通用工具函数
-- `metrics.py`: 指标计算
 - `logger.py`: 日志管理
 - `circuit_breaker.py`: 熔断器模式
 
@@ -283,7 +283,7 @@ docs/公司在线规范库*.pdf  （客户文档，`.gitignore` 排除，不入�
 - **代码检查**: Ruff
 - **类型检查**: mypy
 - **代码格式化**: Ruff
-- **预提交钩子**: pre-commit
+- **质量门禁**: xp-gate hooks（pre-commit / pre-push；`.pre-commit-config.yaml` 为 INACTIVE 参考）
 
 ## 依赖关系
 
@@ -296,8 +296,7 @@ docs/公司在线规范库*.pdf  （客户文档，`.gitignore` 排除，不入�
 | fastapi | Web 框架 | >=0.109.0 |
 | httpx | HTTP 客户端 | >=0.25.0 |
 | openai | OpenAI API | >=1.0.0 |
-| langchain | LLM 框架 | >=0.1.0 |
-| sentence-transformers | 文本嵌入 | >=2.2.0 |
+| sentence-transformers | 文本嵌入（`[local-embedding]` extra） | >=2.2.0 |
 | hdbscan | 聚类算法 | >=0.8.0 |
 | pandas | 数据分析 | >=2.0.0 |
 | numpy | 数值计算 | >=1.24.0 |
@@ -324,15 +323,15 @@ docs/公司在线规范库*.pdf  （客户文档，`.gitignore` 排除，不入�
 
 ### 生产部署
 
-```
-Docker 容器 → Kubernetes 集群 → 负载均衡 → 应用服务 → 数据存储 (云存储)
-```
+本项目**不依赖** Docker / Kubernetes / Gunicorn / Nginx（`docs/DEPLOYMENT.md` 明言）。
+部署形态是一组 Python CLI 命令 + 一个 FastAPI 服务（`fault-analyzer-api`），
+可自行按通用 Python 应用方式封装（systemd / 进程管理 / 自建容器镜像）。
 
 ### 数据存储方案
 
-- **向量存储**: 内存管理 + 文件持久化（可扩展至外部向量库）
-- **缓存**: Redis 或 Memcached
-- **文件存储**: 云存储（如 S3、OSS）
+- **同时内存/磁盘**: Embedding 内存缓存 + 本地文件持久化
+- **缓存**: SQLite（`./data/cache/cache.db`，`CACHE_DB_PATH` 可覆盖）
+- **文件存储**: 本地文件系统（`output/`）
 
 ## 扩展性考虑
 
@@ -352,17 +351,15 @@ Docker 容器 → Kubernetes 集群 → 负载均衡 → 应用服务 → 数据
 
 ### 监控和日志
 
-- **日志管理**: 使用 loguru 进行日志记录
-- **性能监控**: 集成 Prometheus 和 Grafana
-- **错误跟踪**: 集成 Sentry 或其他错误跟踪系统
+- **日志管理**: 使用 loguru 进行日志记录（结构化 console/json 两形态，见 `docs/observability_guide.md`）
+- **性能指标**: `src/utils/metrics.py` 已于 #33 删除（无采集端落地，零读者）；当前无 Prometheus/Sentry 集成
 
 ## 安全考虑
 
 - **API 认证**: 使用 API Token 认证
 - **请求限制**: 实现速率限制
 - **输入验证**: 对所有输入进行严格验证
-- **数据加密**: 对敏感数据进行加密存储
-- **访问控制**: 实现最小权限原则
+- **访问控制**: Token 认证（`X-API-Token`，fail-closed）+ 速率限制
 
 ## 结论
 

@@ -84,9 +84,11 @@
    pip install -e ".[dev]"
    ```
 
-4. **安装 pre-commit 钩子**
+4. **质量门禁（xp-gate）**
    ```bash
-   pre-commit install
+   # ⚠️ 不要运行 `pre-commit install`——它会覆盖 xp-gate 钩子，使质量/安全门禁静默失效。
+   # 门禁由 xp-gate hooks 提供（git config core.hooksPath）；提交前自查：
+   xp-gate check .           # 全量门禁（principles + architecture）
    ```
 
 5. **配置环境变量**

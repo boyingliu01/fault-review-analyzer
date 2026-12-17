@@ -16,8 +16,7 @@
 - [日志问题](#日志问题)
 - [测试问题](#测试问题)
 - [API 服务问题](#api-服务问题)
-- [Docker 部署问题](#docker-部署问题)
-- [Kubernetes 部署问题](#kubernetes-部署问题)
+- [容器化（Docker / Kubernetes）说明](#容器化docker--kubernetes说明)
 - [获取帮助](#获取帮助)
 
 ## 安装问题
@@ -128,12 +127,12 @@ print(os.getenv("API_BASE_URL"))
 # 查看 .env.example 文件了解必需的配置
 cat .env.example
 
-# 确保所有必需的配置项都已设置
+# 确保所有必需的配置项都已设置（无 LLM_PROVIDER：该配置项已删除，#28）
 # API_BASE_URL
 # DEVCLOUD_ACCESS_TOKEN
-# LLM_PROVIDER
 # LLM_MODEL
 # LLM_API_KEY
+# LLM_BASE_URL
 # EMBEDDING_PROVIDER
 # EMBEDDING_MODEL
 # EMBEDDING_API_KEY
@@ -162,12 +161,12 @@ import httpx
 from src.api.client import APIClient
 from src.config.manager import ConfigManager
 
-config = ConfigManager()
+config = ConfigManager().load(validate=False)
 
 # 使用 httpx 直接测试 API
 response = httpx.post(
     f"{config.api.base_url}/portal/ai-gateway/devspace/rpc/v3/work-item/900001/detail",
-    headers={"Authorization": f"Bearer {config.api.devcloud_token}"},
+    headers={"Authorization": f"Bearer {config.api.api_key}"},
     json={}
 )
 print(response.status_code)
@@ -221,7 +220,7 @@ echo $API_BASE_URL
 from src.api.client import APIClient
 from src.config.manager import ConfigManager
 
-config = ConfigManager()
+config = ConfigManager().load(validate=False)
 
 # 查看 API 路径配置
 print(config.api)
@@ -241,7 +240,6 @@ print(f"{config.api.base_url}/portal/ai-gateway/devspace/apidocs")
 **解决方案**：
 ```bash
 # 检查 LLM 配置
-echo $LLM_PROVIDER
 echo $LLM_API_KEY
 echo $LLM_BASE_URL
 
@@ -254,16 +252,12 @@ echo $LLM_BASE_URL
 import httpx
 from src.config.manager import ConfigManager
 
-config = ConfigManager()
+config = ConfigManager().load(validate=False)
 
-# 测试 LLM API 连接
-headers = {"Authorization": f"Bearer {config.llm.api_key}"}
-if config.llm.provider == "openai":
-    url = f"{config.llm.base_url or 'https://api.openai.com/v1'}/models"
-elif config.llm.provider == "qwen":
-    url = f"{config.llm.base_url or 'https://dashscope.aliyuncs.com/api/v1'}/models"
-elif config.llm.provider == "volcengine":
-    url = f"{config.llm.base_url}/models"
+# 测试 LLM API 连接（无 LLM_PROVIDER：端点完全由 LLM_BASE_URL / llm.base_url 决定，#28）
+cfg = config.load(validate=False)
+headers = {"Authorization": f"Bearer {cfg.llm.api_key}"}
+url = f"{cfg.llm.base_url.rstrip('/')}/models"
 
 response = httpx.get(url, headers=headers)
 print(response.status_code)
@@ -332,16 +326,13 @@ echo $EMBEDDING_BASE_URL
 import httpx
 from src.config.manager import ConfigManager
 
-config = ConfigManager()
+config = ConfigManager().load(validate=False)
 
-# 测试嵌入 API 连接
-headers = {"Authorization": f"Bearer {config.embedding.api_key}"}
-if config.embedding.provider == "openai":
-    url = f"{config.embedding.base_url or 'https://api.openai.com/v1'}/models"
-elif config.embedding.provider == "qwen":
-    url = f"{config.embedding.base_url or 'https://dashscope.aliyuncs.com/api/v1'}/models"
-elif config.embedding.provider == "volcengine":
-    url = f"{config.embedding.base_url}/models"
+# 测试嵌入 API 连接（provider 白名单：openai/bge/m3e/codebert/zhipu/local/volcengine/custom/sentence-transformers；
+# 端点由 embedding.base_url / EMBEDDING_BASE_URL 决定——`custom` = 任意 OpenAI 兼容网关）
+cfg = config.load(validate=False)
+headers = {"Authorization": f"Bearer {cfg.embedding.api_key}"}
+url = f"{cfg.embedding.base_url.rstrip('/')}/models"
 
 response = httpx.get(url, headers=headers)
 print(response.status_code)
@@ -423,7 +414,7 @@ CACHE_TTL=86400
 # 禁用不必要的功能
 # 例如：不使用 LLM 进行分析
 # 或在命令行中指定
-fault-analyzer analyze --task-id 12345 --no-llm
+fault-analyzer analyze single 12345 --no-llm
 ```
 
 **代码优化**：
@@ -471,14 +462,7 @@ EMBEDDING_BATCH_SIZE=10
 # 避免一次性加载所有数据
 ```
 
-**增加系统内存**：
-```bash
-# 如果在 Docker 中运行
-docker run -m 4g ...
-
-# 如果在 Kubernetes 中运行
-# 调整 Pod 的内存限制
-```
+**增加系统内存**：为进程留足内存（本项目无容器编排配套，容器部署时按通用方式调资源限额）。
 
 **使用内存优化**：
 ```python
@@ -489,24 +473,6 @@ docker run -m 4g ...
 
 ## 数据存储问题
 
-### 问题：ChromaDB 无法启动
-
-**症状**：ChromaDB 初始化失败。
-
-**原因**：数据目录不存在或权限问题。
-
-**解决方案**：
-```bash
-# 确保数据目录存在
-mkdir -p data/chroma
-
-# 检查目录权限
-ls -la data/chroma
-
-# 确保有读写权限
-chmod 755 data/chroma
-```
-
 ### 问题：SQLite 数据库错误
 
 **症状**：SQLite 数据库操作失败。
@@ -515,15 +481,16 @@ chmod 755 data/chroma
 
 **解决方案**：
 ```bash
+# 缓存库默认在 ./data/cache/cache.db（CACHE_DB_PATH 可覆盖）
 # 备份数据库文件
-cp data/cache.db data/cache.db.backup
+cp data/cache/cache.db data/cache/cache.db.backup
 
 # 尝试修复数据库
-sqlite3 data/cache.db .recover > data/cache.db.fixed
-mv data/cache.db.fixed data/cache.db
+sqlite3 data/cache/cache.db .recover > data/cache/cache.db.fixed
+mv data/cache/cache.db.fixed data/cache/cache.db
 
-# 如果无法修复，删除损坏的数据库
-rm data/cache.db
+# 如果无法修复，删除损坏的数据库（缓存可重新拉取）
+rm data/cache/cache.db
 # 系统会自动创建新的数据库
 ```
 
@@ -669,9 +636,7 @@ echo $API_VALID_TOKENS
 
 **解决方案**：
 ```bash
-# 查看服务日志
-docker logs fault-review-analyzer  # 如果在 Docker 中运行
-# 或
+# 查看服务日志（取决于你的部署方式：直接运行看终端/日志文件 LOG_FILE，systemd 用 journalctl）
 journalctl -u fault-review -f  # 如果使用 systemd
 
 # 启用调试日志
@@ -692,118 +657,12 @@ API_RATE_LIMIT=120
 # 或在客户端实现请求重试和退避机制
 ```
 
-## Docker 部署问题
+## 容器化（Docker / Kubernetes）说明
 
-### 问题：Docker 镜像构建失败
-
-**症状**：构建 Docker 镜像时失败。
-
-**原因**：Dockerfile 错误或依赖问题。
-
-**解决方案**：
-```bash
-# 查看构建日志
-docker build -t fault-review-analyzer:latest . --no-cache
-
-# 确保 Dockerfile 正确
-# 检查基础镜像是否可用
-# 检查依赖安装是否正确
-```
-
-### 问题：Docker 容器无法启动
-
-**症状**：Docker 容器启动后立即退出。
-
-**原因**：配置错误或依赖缺失。
-
-**解决方案**：
-```bash
-# 查看容器日志
-docker logs fault-review-analyzer
-
-# 检查环境变量配置
-docker inspect fault-review-analyzer
-
-# 以交互模式运行容器进行调试
-docker run -it --rm fault-review-analyzer:latest bash
-```
-
-### 问题：Docker 容器网络问题
-
-**症状**：Docker 容器无法访问外部网络。
-
-**原因**：Docker 网络配置错误。
-
-**解决方案**：
-```bash
-# 检查 Docker 网络
-docker network ls
-
-# 使用 host 网络模式
-docker run --network=host ...
-
-# 或配置正确的端口映射
-docker run -p 8000:8000 ...
-```
-
-## Kubernetes 部署问题
-
-### 问题：Pod 无法启动
-
-**症状**：Pod 一直处于 Pending 或 CrashLoopBackOff 状态。
-
-**原因**：配置错误或资源不足。
-
-**解决方案**：
-```bash
-# 查看 Pod 状态
-kubectl get pods -n fault-review
-
-# 查看 Pod 描述
-kubectl describe pod <pod-name> -n fault-review
-
-# 查看 Pod 日志
-kubectl logs <pod-name> -n fault-review
-```
-
-### 问题：服务无法访问
-
-**症状**：无法访问 Kubernetes 服务。
-
-**原因**：Service 或 Ingress 配置错误。
-
-**解决方案**：
-```bash
-# 查看 Service 状态
-kubectl get svc -n fault-review
-
-# 查看 Ingress 状态
-kubectl get ingress -n fault-review
-
-# 查看端点
-kubectl get endpoints -n fault-review
-
-# 检查网络策略
-kubectl get networkpolicy -n fault-review
-```
-
-### 问题：PersistentVolumeClaim 无法绑定
-
-**症状**：PVC 一直处于 Pending 状态。
-
-**原因**：存储配置错误。
-
-**解决方案**：
-```bash
-# 查看 PVC 状态
-kubectl get pvc -n fault-review
-
-# 查看 PV 状态
-kubectl get pv
-
-# 检查 StorageClass
-kubectl get storageclass
-```
+**本项目不提供 Dockerfile 或 Kubernetes 清单**（`docs/DEPLOYMENT.md` 明言：它是一组
+Python CLI 命令 + 一个 FastAPI 服务，不依赖容器编排）。若你的部署环境必须容器化，
+按通用 Python 应用方式封装即可（基础镜像 + `pip install` 包 + 入口命令），
+本仓不维护虚构的现成配置。
 
 ## 获取帮助
 
@@ -820,4 +679,4 @@ kubectl get storageclass
 
 ---
 
-**最后更新**: 2026-03-31
+**最后更新**: 2026-12-17（对齐交接批次：去已删 LLM_PROVIDER/ChromaDB/Docker 章节、修配置字段与 CLI 示例）

@@ -84,9 +84,6 @@ fault-review-analyzer/
 │   ├── cache/                  # 缓存管理
 │   │   ├── manager.py         # 缓存管理器
 │   │   └── models.py          # 缓存数据模型
-│   ├── embedding/               # Embedding 生成
-│   │   ├── generator.py        # Embedding 生成器
-│   │   └── models.py          # Embedding 数据模型
 │   ├── feedback/               # 反馈管理
 │   │   ├── manager.py         # 反馈管理器
 │   │   └── models.py          # 反馈数据模型
@@ -98,17 +95,15 @@ fault-review-analyzer/
 │   │   └── cluster_scatter.py # 聚类散点图
 │   ├── utils/                  # 工具和辅助函数
 │   │   ├── helpers.py         # 通用工具函数
-│   │   ├── metrics.py         # 指标计算
 │   │   ├── logger.py          # 日志管理
 │   │   └── circuit_breaker.py # 熔断器模式
 │   └── __init__.py            # 包初始化
 ├── config/                      # 配置文件
 │   └── config.yaml             # 系统配置（可选）
 ├── data/                        # 数据目录
-│   ├── cache/                  # SQLite 缓存
-│   ├── rules/                 # 规则文件
-│   ├── standards/             # 开发规范文档
-│   └── cache.db               # SQLite 缓存数据库
+│   ├── cache/cache.db          # SQLite 缓存（CACHE_DB_PATH 默认值）
+│   ├── rules/custom/           # 自定义规则目录（RULES_CUSTOM_PATH 默认值）
+│   └── standards/              # 开发规范文档（production/ 真实库不入公开仓；example/ 合成样例）
 ├── output/                      # 输出目录（报告文件）
 ├── logs/                        # 日志目录
 ├── tests/                       # 测试目录
@@ -117,7 +112,6 @@ fault-review-analyzer/
 ├── .env                        # 环境变量
 ├── .env.example                # 环境变量示例
 ├── pyproject.toml             # 项目配置
-├── requirements.txt           # 依赖列表（自动生成）
 ├── README.md                  # 项目说明
 └── LICENSE                    # 许可证
 ```
@@ -151,8 +145,8 @@ conda activate fault-review
 # 安装所有依赖（包括开发依赖）
 pip install -e ".[dev]"
 
-# 安装 pre-commit 钩子
-pre-commit install
+# ⚠️ 不要运行 `pre-commit install`：它会覆盖 xp-gate 钩子（.git/hooks/pre-commit），
+# 使全部质量/安全门禁静默失效。质量门禁由 xp-gate hooks 提供（详见 AGENTS.md）。
 ```
 
 ### 4. 配置环境
@@ -185,7 +179,7 @@ pytest tests/ -v --cov=src
 pytest tests/test_clustering.py -v
 
 # 运行特定测试
-pytest tests/test_clustering.py::test_cluster_analysis -v
+pytest tests/test_clustering.py::TestClusterAnalyzer -v
 ```
 
 ### 7. 开发
@@ -319,13 +313,14 @@ pip-audit
 ```python
 from src.config.manager import ConfigManager
 
-# 获取配置实例
-config = ConfigManager()
+# 获取配置实例（load() 默认 fail-closed 校验；只读场景可传 validate=False）
+config = ConfigManager().load()
 
 # 访问配置项
 api_base_url = config.api.base_url
-devcloud_token = config.api.devcloud_token
-llm_provider = config.llm.provider
+devcloud_token = config.api.api_key
+llm_model = config.llm.model
+llm_base_url = config.llm.base_url   # 无 llm.provider：端点完全由 base_url 决定（#28）
 ```
 
 ### 自定义配置
@@ -338,9 +333,9 @@ api:
   timeout: 60
 
 llm:
-  provider: "openai"
-  model: "gpt-4"
-  temperature: 0.7
+  model: "local-qwen3.8-27b"
+  temperature: 0.1
+  base_url: "https://llm-gateway.example.com"
 
 clustering:
   min_cluster_size: 3
@@ -463,7 +458,7 @@ pytest tests/ -v --cov=src
 pytest tests/test_clustering.py -v
 
 # 运行特定测试
-pytest tests/test_clustering.py::test_cluster_analysis -v
+pytest tests/test_clustering.py::TestClusterAnalyzer -v
 
 # 运行端到端测试
 pytest tests/e2e/ -v
@@ -484,27 +479,28 @@ pytest tests/ -v --cov=src --cov-report=html
 
 ### 测试装置
 
-在 `tests/conftest.py` 中定义了全局的测试装置：
+在 `tests/conftest.py` 中定义了全局的测试装置（节选，完整清单见该文件）：
 
 ```python
-import pytest
-from src.config.manager import ConfigManager
+@pytest.fixture
+def clean_config_env(monkeypatch):   # 隔离配置环境变量
+    ...
 
-@pytest.fixture(scope="session")
-def test_config():
-    """测试配置装置"""
-    return ConfigManager()
+@pytest.fixture
+def temp_dir(tmp_path):              # 临时目录
+    ...
 
-@pytest.fixture(scope="function")
-def mock_task_data():
-    """模拟任务数据装置"""
-    return {
-        "task_id": "900001",
-        "title": "任务标题",
-        "description": "任务描述",
-        "status": "closed",
-        "priority": "high"
-    }
+@pytest.fixture
+def preprocessor():                  # DataPreprocessor 实例
+    ...
+
+@pytest.fixture
+def sample_task():                   # 合成 TaskInfo
+    ...
+
+@pytest.fixture
+def sample_task_data():              # 合成任务数据 dict
+    ...
 ```
 
 ### 模拟对象
@@ -606,7 +602,7 @@ A:
 ### Q: 如何处理 LLM 服务失败？
 
 A:
-1. 检查 LLM 配置是否正确（LLM_PROVIDER、LLM_MODEL、LLM_API_KEY）
+1. 检查 LLM 配置是否正确（LLM_MODEL、LLM_API_KEY、LLM_BASE_URL）
 2. 检查网络连接是否正常
 3. 检查 LLM 服务是否可用
 4. 查看日志以获取更多信息
@@ -638,4 +634,4 @@ A:
 
 ---
 
-**最后更新**: 2026-03-31
+**最后更新**: 2026-12-17（对齐交接批次：去已删字段/目录、xp-gate 门禁口径）

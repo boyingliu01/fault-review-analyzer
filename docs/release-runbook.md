@@ -17,7 +17,7 @@
 
 ## 前置验证（全部通过才可构建）
 
-**质量面的唯一事实源是 CI 的五个 job（`.github/workflows/ci.yml`）**，本地只是等价复现，
+**质量面的唯一事实源是 CI 的 job 结论（`.github/workflows/ci.yml`，现 11 个 job）**，本地只是等价复现，
 以便在没有远端时自查；两边不一致时以 CI 为准并修正本节命令。
 
 > **「本地门禁绿」能否当交付证据？（#45 AC3 裁决，2026-10-02）**
@@ -33,7 +33,7 @@
 >
 > 理由：本地门禁有三层可静默失效——钩子不可达（#53）、全局副本遮蔽仓库副本（#45 病灶一）、
 > 覆盖率数值解析不到却仍判绿（#45 病灶二，现已 fail-closed）。任一层失效时，本地绿与"没门禁"
-> 外观完全一致。**推论：发版证据以 CI 五个 job 的结论为准；本地命令只用于在无远端时自查，
+> 外观完全一致。**推论：发版证据以 CI 全部 job 的结论为准；本地命令只用于在无远端时自查，
 > 且必须连命令一起引用。**
 
 ```bash
@@ -74,7 +74,7 @@ git -c core.quotepath=false grep -cP "(?<!\d)11[0-9]{6}(?!\d)" -- .  # 真实单
 > 🚦 **第 2 步（移动交付分支指针）是发布动作：只在第 1 步全绿、且发布时机已定之后执行；
 > 未经明确指示不要动 `internal-open-source`。** 第 1 步（构建 + 验收）只读、随时可跑。
 > 曾经的阻断项（构建无脚本、验收清单未重基线）均已消解，历史见 issue #41 与
-> `docs/内部平台集成改造方案.md` D-R1。
+> `docs/内部平台集成改造方案.md` D-R1（该文档是公司内部文档，公开仓不含——见 private 仓）。
 > - 构建本体由 `scripts/build_delivery_tree.py` 按 `scripts/delivery_policy.py` 的显式清单构建
 >   （排除 / 改名 / token 改写 / 版本覆盖），末端做敏感词残扫与未知单号扫描，命中即 fail-closed
 >   退出非零。主线树**不再**直接当交付树，因此"把 `swagger.json`、`生产环境api.txt`、
@@ -133,7 +133,7 @@ Fault Review Analyzer —— AI 驱动的故障复盘分析工具:
   config.yaml.example 提供占位模板)
 - 数据转储与生产数据不入库; output/ 产物分享前经 scripts/sanitize_output.py
   脱敏(默认映射段 90010001 起, 避开静态占位段)
-- 验证: CI 五 job（lint/type/test/smoke/security）全绿, gitleaks 全历史 0 findings
+- 验证: CI 全部 job 全绿（lint/type/test/smoke/security/standards/delivery/architecture/build）, gitleaks 全历史 0 findings
 
 开发历史(含逐项修复过程)保留于内部私有分支, 不随本交付分发。
 EOF

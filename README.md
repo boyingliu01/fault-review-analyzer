@@ -144,7 +144,7 @@ cp .env.example .env
 - **Fail-closed 认证**：未配置 Token 时默认拒绝所有请求，需显式设 `API_ALLOW_UNAUTHENTICATED=true` 才能免认证
 - **CORS 默认拒绝**：不配置 `API_CORS_ORIGINS` 则不允许任何跨域来源
 - **文档端点默认关闭**：`API_DOCS_ENABLED` 默认为 `false`，需手动开启
-- **批量上限**：`/analyze/batch` 每次最多 50 个去重后的 task ID
+- **批量上限**：`/analyze/batch` 每次最多 1000 个去重后的 task ID
 - **access_log 默认关闭**：Uvicorn access_log 已禁用，避免泄露查询参数
 
 ## 开发
@@ -168,17 +168,27 @@ mypy src/
 ```
 fault-review-analyzer/
 ├── src/
-│   ├── cli/              # 命令行接口
-│   ├── api/              # API客户端
-│   ├── cache/            # 缓存管理
-│   ├── analyzer/         # 分析引擎
-│   ├── report/           # 报告生成
-│   ├── rules/            # 规范引擎
+│   ├── cli/              # 命令行接口（fault-analyzer / fault-review / fault-review-check）
+│   ├── api/              # API客户端 + REST API 服务端
+│   ├── cache/            # 缓存管理（SQLite）
+│   ├── analyzer/         # 分析引擎（pipeline + handlers + labeling/reasoning/review）
+│   ├── analysis/         # 独立分析模块（违规/根因/改进）
+│   ├── preprocessor/     # 数据预处理
+│   ├── embedding/        # 向量化
+│   ├── clustering/       # HDBSCAN 聚类
+│   ├── rules/            # 规则引擎（BUILTIN_RULES）
+│   ├── knowledge/        # 规范库装载
+│   ├── report/           # 报告生成（Jinja2 模板）
+│   ├── feedback/         # 反馈与复发检测
+│   ├── publish/          # 结论回写内部平台（fault-review publish）
+│   ├── visualization/    # 聚类散点图
+│   ├── ui/               # Streamlit 界面
 │   ├── config/           # 配置管理
+│   ├── core/             # 共享数据模型（零依赖基础层）
 │   └── utils/            # 工具函数
 ├── data/
-│   ├── cache/            # 缓存数据
-│   └── rules/            # 规范文档
+│   ├── cache/            # 缓存数据（cache.db）
+│   └── standards/        # 规范库（example/ 合成样例；production/ 不入公开仓）
 ├── output/               # 输出报告
 ├── tests/                # 测试
 └── docs/                 # 文档

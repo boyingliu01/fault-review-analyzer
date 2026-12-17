@@ -3,7 +3,7 @@
 本文档说明如何把「单故障复盘」能力作为一个 **skill** 分发给其他 Agent（质量/研发团队的
 Agent 或你自己的其他 Agent 会话），以及回答一个常见疑问：**skill 里没有脚本，程序从哪来？**
 
-> 版本：对应 v0.8.0。skill 本体在 `skills/fault-review/`，执行程序是 pip 包
+> 版本：随仓库版本（以 `pyproject.toml` 为准）。skill 本体在 `skills/fault-review/`，执行程序是 pip 包
 > `fault-review-analyzer` 提供的 `fault-review` 命令。
 
 ## TL;DR：skill 与程序是解耦的两层
@@ -50,14 +50,14 @@ fault-review-analyzer (pip 包)
 | --- | --- | --- |
 | 程序形态 | skill 内置 Python 脚本，脚本调外部 `dws` CLI | 独立 pip 包，提供 `fault-review` 命令 |
 | 分析链路 | 单进程脚本 + 读钉钉数据 | 完整分析管线（LLM/聚类/规则引擎），依赖较重 |
-| 依赖 | Node.js + dws CLI | Python ≥3.10 + pip 包（`[batch]` 含 torch 约 2GB） |
+| 依赖 | Node.js + dws CLI | Python ≥3.10 + pip 包（`[batch]` 含 torch+CUDA 约 4.1 GB） |
 | 关键区别 | 脚本轻、跟 skill 走 | 管线重、作为独立包分发，skill 只做调用契约 |
 
 fault-review 的分析链路（LLM 标签 → Delphi 复审 → 规范匹配 → 违规检测 → 代码变更分析）
 是一个**重 Python 管线**，不适合塞进 skill 目录当 `scripts/`。把它做成独立 pip 包，好处是：
 
 - 程序与文档解耦：升级分析逻辑只重装包，不碰 skill 文档。
-- 依赖清晰：核心依赖集 vs `[batch]` 聚类族（含 torch）分开装，避免每个 Agent 都拖 2GB。
+- 依赖清晰：核心依赖集 vs `[clustering]` 聚类族（纯 CPU ~250MB）/ `[local-embedding]`（含 torch+CUDA ~4.1 GB）/ `[batch]` 旧名（两者之和）分开装，避免每个 Agent 都拖 4GB。
 - 复用同一套配置/分析实现，不复制逻辑（见 `src/cli/review_entry.py` 模块 docstring）。
 
 **结论**：fault-review 属于"skill 文档 + 外部 pip 命令"模式，而非"skill 内置脚本"模式。
@@ -132,9 +132,11 @@ pip install -U fault_review_analyzer-<新版>.whl   # wheel 态
 
 ### 2. "规范库为空"（退出码 2）
 
-v0.8.0 起规范库**已随 wheel 分发**（`pyproject` force-include 打进
-`src/data/standards/production/`），源码检出与 pip 安装都会自动探测到，**一般不会触发**。
-若确报空，用 `STANDARDS_DATA_DIR` 指向含 `*_standards.json` 的目录。
+内部仓形态下规范库随 wheel 分发（`hatch_build.py` 按实际文件生成映射打进包内）；
+**公开仓不含真实规范库**（公司资产），只带一套结构同构的 `example/` 合成样例
+（8 条虚构规则，命中时打 WARNING）。公开仓安装态若"规范匹配为空"：
+用 `STANDARDS_DATA_DIR` 指向含 `*_standards.json` 的目录，或把真实库放进
+`data/standards/production/`。
 
 ### 3. 缺 `DEVCLOUD_ACCESS_TOKEN` / 有 `LLM_API_KEY` 没 `LLM_BASE_URL`
 
@@ -155,4 +157,4 @@ fail-closed 设计，拒绝启动（退出码 1/2）。在运行目录的 `.env`
 
 ---
 
-**最后更新**: 2026-10-13（初版：澄清 skill 与 pip 包的解耦、补齐分发步骤与常见坑）
+**最后更新**: 2026-12-17（对齐交接批次：依赖分层、规范库公开仓口径）

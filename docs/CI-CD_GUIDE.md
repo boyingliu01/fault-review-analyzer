@@ -24,43 +24,32 @@
 - **Push 事件**：向 `main`、`master`、`develop` 分支推送代码时
 - **Pull Request 事件**：向 `main`、`master` 分支提交 PR 时
 
-### 工作流 Jobs
+### 工作流 Jobs（共 11 个，以 `.github/workflows/ci.yml` 为准）
 
-#### 1. Test Job (测试任务)
+| Job | 做什么 |
+|---|---|
+| `lint` | ruff check + ruff format --check + 仓库口径判据 |
+| `type` | mypy src/ + mypy scripts/ |
+| `test (3.10 / 3.11 / 3.12)` | Python 三版本矩阵，`pytest` + 覆盖率（阈值读 pyproject fail_under） |
+| `smoke` | 离线冒烟（合成 fixture） |
+| `security` | detect-secrets 基线核对 + gitleaks 全历史扫描 |
+| `standards` | 规范库出处清单核对 + 数据契约 |
+| `delivery` | 交付验收 A1–A6 |
+| `architecture` | Gate 6 Python 分层检查（`scripts/check_python_layers.sh`） |
+| `build` | `python -m build` + `twine check dist/*`（仅 push 到 master/main） |
 
-在 Python 3.10、3.11、3.12 三个版本上运行：
-
-| 步骤 | 描述 |
-|------|------|
-| 安装依赖 | `pip install -e ".[dev]"` |
-| 代码检查 | `ruff check` + `ruff format --check` |
-| 类型检查 | `mypy src/` |
-| 运行测试 | `pytest` + 覆盖率报告 |
-| 上传覆盖率 | 到 Codecov (可选) |
-
-#### 2. Build Job (构建任务)
-
-仅在向 `main`/`master` 分支 push 时运行：
-
-| 步骤 | 描述 |
-|------|------|
-| 构建 | `python -m build` |
-| 检查 | `twine check dist/*` |
-| 上传 | 构建产物作为 artifacts |
+> 本地等价复现：`python scripts/verify_ci_locally.py`（可加 `--quick` 跳过 test job）。
 
 ---
 
-## 预提交钩子
+## 质量门禁钩子（xp-gate）
 
-项目使用 `pre-commit` 框架在提交代码前自动运行检查。
+**不是 pre-commit 框架**：实际生效的是 xp-gate hooks（`git config core.hooksPath` 指向
+`~/.config/xp-gate/hooks`）。`.pre-commit-config.yaml` 为 **INACTIVE 参考文件**——
+⚠️ **不要运行 `pre-commit install`**：它会覆盖 `.git/hooks/pre-commit`，使全部质量/安全
+门禁（含 Gate 8 密钥扫描）静默失效。
 
-### 安装钩子
-
-```bash
-pre-commit install
-```
-
-### 钩子列表
+### 钩子列表（.pre-commit-config.yaml 的参考内容，实际由 xp-gate 各 Gate 执行）
 
 | 钩子 | 描述 |
 |------|------|
@@ -77,10 +66,11 @@ pre-commit install
 | `mypy` | 类型检查 |
 | `pytest-check` | 运行快速测试 |
 
-### 手动运行所有钩子
+### 手动运行
 
 ```bash
-pre-commit run --all-files
+xp-gate check .            # 全量门禁（principles + architecture）
+git hook run pre-commit    # 或走 git 钩子
 ```
 
 ### 跳过钩子提交（不推荐）
@@ -101,7 +91,8 @@ git commit --no-verify -m "..."
 - 检查 Python 版本 (≥3.10)
 - 创建虚拟环境 `.venv/`
 - 安装所有开发依赖
-- 安装 pre-commit 钩子
+- （脚本里有一行历史遗留的 `pre-commit install`——⚠️ 不要跑它：会覆盖 xp-gate 钩子。
+  运行 setup_dev.sh 前先删/注释该行，或按 AGENTS.md 的 xp-gate 口径装钩子）
 - 创建 `.env` 配置文件
 - 创建必要的数据目录
 
@@ -192,8 +183,8 @@ source .venv/bin/activate  # Linux/Mac
 
 ```bash
 # 1. 克隆代码
-git clone <repo-url>
-cd Bug聚类分析
+git clone https://github.com/boyingliu01/fault-review-analyzer.git
+cd fault-review-analyzer
 
 # 2. 初始化开发环境
 ./scripts/setup_dev.sh
@@ -231,12 +222,12 @@ git push origin feature/my-feature
 
 ### 常见问题
 
-**Q: pre-commit 钩子失败怎么办？**
+**Q: 质量门禁钩子失败怎么办？**
 
-A: 大多数问题会自动修复。如果没有：
+A: 看具体 Gate 的报错并修复；本地复现全量 CI 用 `python scripts/verify_ci_locally.py`。
 ```bash
 # 查看具体错误
-pre-commit run --all-files
+xp-gate check .
 
 # 手动修复后重新提交
 git add .
@@ -245,10 +236,8 @@ git commit -m "..."
 
 **Q: 如何跳过某个 hook？**
 
-A: 在 `.pre-commit-config.yaml` 中临时注释掉，或使用 `SKIP` 环境变量：
-```bash
-SKIP=pytest-check git commit -m "..."
-```
+A: 不推荐绕过。`.pre-commit-config.yaml` 是 INACTIVE 参考文件，临时注释它不影响 xp-gate。
+个别 Gate 有自带开关（如 `SKIP_VERSION_CHECK=1` 跳过版本号一致性检查），详见 AGENTS.md。
 
 **Q: CI 在 GitHub 上失败但本地通过？**
 

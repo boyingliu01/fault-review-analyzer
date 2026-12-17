@@ -9,7 +9,7 @@
 python -c "import os; print('DEVCLOUD_ACCESS_TOKEN:', '已设置' if os.getenv('DEVCLOUD_ACCESS_TOKEN') else '未设置')"
 
 # 2. 检查测试数据文件
-ls -la data/测试用故障单号列表.xlsx
+ls -la data/测试用故障单号列表.xlsx  # ⚠️ 未随公开仓分发（公司资产，gitignore）；可用 sample_data/all_urids.json 替代
 
 # 3. 检查 Playwright 浏览器
 playwright install --help
@@ -179,7 +179,7 @@ playwright install chromium
 **解决：**
 ```bash
 # 检查文件是否存在
-ls -la data/测试用故障单号列表.xlsx
+ls -la data/测试用故障单号列表.xlsx  # ⚠️ 未随公开仓分发（公司资产，gitignore）；可用 sample_data/all_urids.json 替代
 
 # 如果不存在，创建示例数据
 python -c "
