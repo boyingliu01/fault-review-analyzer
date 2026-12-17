@@ -10,6 +10,11 @@ from jinja2 import Environment, FileSystemLoader, Template, select_autoescape
 from loguru import logger
 
 from src.core.exceptions import ReportGenerationError
+from src.core.report_models import (  # re-export，保持既有导入
+    REPORT_FILE_EXTENSIONS,
+    REVIEW_DISCLAIMER,
+    ReportFormat,
+)
 from src.utils.helpers import normalize_evidence
 
 from .models import BatchReport, BatchReviewReport, BatchReviewTaskEntry, ClusterReport
@@ -27,43 +32,6 @@ class ReportType(Enum):
     CLUSTERING = "clustering"
     ROOT_CAUSE = "root_cause"
     TREND = "trend"
-
-
-class ReportFormat(Enum):
-    """Supported report formats."""
-
-    MARKDOWN = "markdown"
-    HTML = "html"
-    PDF = "pdf"
-    JSON = "json"
-    EXCEL = "excel"
-
-
-#: 单故障复盘产物的边界声明，随文件一起走（issue #26 验收项）。
-#:
-#: 为什么必须进产物而不是只写在使用手册里：本项目的实际用法是把 HTML/JSON 转给
-#: 各研发团队作为**他们动手复盘之前**的参考输入。手册会丢、转发时没人附上，而
-#: 收到文件的人第一眼看到"根因：XXX"很容易当成结论直接用。声明印在文件里，
-#: 转发多少次都还在。
-#:
-#: 措辞与既有裁定对齐：根因结论**不携带** LLM 自评置信度（未校准的高分会反向误导，
-#: 见 src/analyzer/reasoning/models.py），所以这里也不出现任何分数。
-#: 四种格式共用 `build_single_report_payload`，改这一处即四处同步。
-REVIEW_DISCLAIMER = (
-    "本文件由故障复盘分析程序自动生成，是复盘会前的参考输入而非复盘结论；"
-    "每条判定都附证据，是否采纳由人工复盘会议决定。根因结论不给出模型自评置信度。"
-)
-
-
-# 格式 → 落盘后缀的唯一对照表。此前 CLI 收下 --format 却按 .md 硬编码写文件，
-# 让 --format html 产出一个装着 HTML 的 .md；后缀必须由格式推导，不能再各写一份。
-REPORT_FILE_EXTENSIONS: dict[ReportFormat, str] = {
-    ReportFormat.MARKDOWN: "md",
-    ReportFormat.HTML: "html",
-    ReportFormat.PDF: "pdf",
-    ReportFormat.JSON: "json",
-    ReportFormat.EXCEL: "xlsx",
-}
 
 
 def parse_report_format(value: str) -> ReportFormat:

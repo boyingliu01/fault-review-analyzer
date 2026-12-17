@@ -1,28 +1,16 @@
-from typing import Any
+"""预处理层的数据模型出口（实现已迁到 `src/core/preprocess_models.py`）。
 
-from pydantic import BaseModel, Field
+为什么搬走：`ProcessedTask` / `TextSegment` 是**跨层共享的数据契约**——preprocessor
+层产出，analyzer 的 handler 与 pipeline 消费（pipeline 还要自己构造 `TextSegment`
+注入 sql 证据）。定义留在本层，所有 analyzer 读者就都变成对 preprocessor 层的依赖
+（Gate 6 的 4 条 `analyzer → preprocessor` 债务）。搬进零依赖的 core 层后，跨层指向
+core，方向正确。
 
+⚠️ 本模块仍然存在并 re-export 全部名字：既有导入写法保持不变，不是第二份定义。
+"""
 
-class TextSegment(BaseModel):
-    task_id: int = Field(..., description="任务ID")
-    type: str = Field(..., description="文本类型")
-    content: str = Field(..., description="文本内容")
-    metadata: dict[str, Any] = Field(default_factory=dict, description="元数据")
+from __future__ import annotations
 
+from src.core.preprocess_models import PreprocessResult, ProcessedTask, TextSegment
 
-class ProcessedTask(BaseModel):
-    task_id: int = Field(..., description="任务ID")
-    segments: list[TextSegment] = Field(default_factory=list, description="文本片段列表")
-    combined_text: str = Field(default="", description="合并文本")
-    metadata: dict[str, Any] = Field(default_factory=dict, description="元数据")
-
-    def get_segments_by_type(self, segment_type: str) -> list[TextSegment]:
-        return [s for s in self.segments if s.type == segment_type]
-
-
-class PreprocessResult(BaseModel):
-    tasks: list[ProcessedTask] = Field(default_factory=list)
-    total_count: int = Field(default=0)
-    success_count: int = Field(default=0)
-    error_count: int = Field(default=0)
-    errors: list[dict[str, Any]] = Field(default_factory=list)
+__all__ = ["TextSegment", "ProcessedTask", "PreprocessResult"]

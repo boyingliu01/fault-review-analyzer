@@ -1,79 +1,35 @@
-from dataclasses import dataclass, field
-from typing import Any
+"""报告层的数据模型出口（实现已迁到 `src/core/report_models.py`）。
 
+为什么搬走：这些 dataclass 是**跨层共享的数据契约**——report 层产出，
+api 路由与 job runner、cli 的 report/analyze 命令都直接消费。定义留在
+report 层时，api 读者会变成对 report 层的依赖（Gate 6 `api → report`）。
+搬进零依赖的 core 层后，跨层指向 core，方向正确。
 
-@dataclass
-class ReportSection:
-    """Represents a section in a report."""
+⚠️ 本模块仍然存在并 re-export 全部名字：既有导入写法保持不变，不是第二份定义。
+"""
 
-    title: str
-    content: str
-    level: int = 1
+from __future__ import annotations
 
+from src.core.report_models import (
+    REPORT_FILE_EXTENSIONS,
+    REVIEW_DISCLAIMER,
+    AnalysisReport,
+    BatchReport,
+    BatchReviewReport,
+    BatchReviewTaskEntry,
+    ClusterReport,
+    ReportFormat,
+    ReportSection,
+)
 
-@dataclass
-class AnalysisReport:
-    """Complete analysis report data structure."""
-
-    task_id: int
-    title: str
-    summary: str
-    segments: list[dict] = field(default_factory=list)
-    labels: list[dict] = field(default_factory=list)
-    root_causes: list[dict] = field(default_factory=list)
-    clusters: list[dict] = field(default_factory=list)
-    suggestions: list[str] = field(default_factory=list)
-    sections: list[ReportSection] = field(default_factory=list)
-    metadata: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
-class ClusterReport:
-    """Cluster analysis report."""
-
-    cluster_id: int
-    task_count: int
-    labels: list[dict]
-    common_root_causes: list[dict]
-    summary: str
-    suggestions: list[str]
-    tasks: list[dict] = field(default_factory=list)
-
-
-@dataclass
-class BatchReport:
-    """Batch analysis report."""
-
-    total_tasks: int
-    cluster_count: int
-    cluster_reports: list[ClusterReport]
-    overall_summary: str
-    recommendations: list[str]
-
-
-@dataclass
-class BatchReviewTaskEntry:
-    """批量复盘任务内单条故障的输出物条目（S8, design §6）。"""
-
-    task_id: int
-    status: str
-    conclusion_source: str | None = None
-    conclusion_quality: str | None = None
-    labels_summary: list[str] = field(default_factory=list)
-    root_causes_summary: list[str] = field(default_factory=list)
-    error: str | None = None
-    # 复盘文件透传列（含人工结论列），报告对照展示并标注来源（AC-7.2, DR-007：不进 LLM 输入）
-    passthrough: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
-class BatchReviewReport:
-    """批量复盘报告（与聚类批量报告 BatchReport 并存，m11）。"""
-
-    job_id: str
-    batch_name: str | None
-    status: str
-    totals: dict[str, int]
-    elapsed_seconds: float | None = None
-    detected_template: str | None = None
-    tasks: list[BatchReviewTaskEntry] = field(default_factory=list)
+__all__ = [
+    "ReportFormat",
+    "REVIEW_DISCLAIMER",
+    "REPORT_FILE_EXTENSIONS",
+    "ReportSection",
+    "AnalysisReport",
+    "ClusterReport",
+    "BatchReport",
+    "BatchReviewTaskEntry",
+    "BatchReviewReport",
+]

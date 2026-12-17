@@ -24,7 +24,7 @@ from src.core.models import DegradationNote
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from src.preprocessor.models import ProcessedTask
+    from src.core.preprocess_models import ProcessedTask
 
 
 def _resolve_task_no(task_data: dict[str, Any]) -> str:

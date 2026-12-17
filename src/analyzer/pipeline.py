@@ -42,10 +42,10 @@ from src.cache.manager import CacheManager
 from src.clustering.analyzer import ClusterAnalyzer
 from src.config.manager import ConfigManager
 from src.core.models import DegradationNote, SqlProbeAttempt
+from src.core.preprocess_models import ProcessedTask, TextSegment
 from src.core.task_models import SqlScript, TaskInfo
 from src.embedding.generator import EmbeddingGenerator
 from src.knowledge.manager import StandardsManager
-from src.preprocessor.models import ProcessedTask, TextSegment
 from src.preprocessor.processor import DataPreprocessor
 from src.report.generator import ReportFormat, ReportGenerator
 from src.rules.engine import RulesEngine

@@ -15,7 +15,7 @@ from loguru import logger
 
 from src.analyzer.image_evidence import ImageEvidenceExtractor, ImageServiceNotConfigured
 from src.core.models import DegradationNote
-from src.preprocessor.models import TextSegment
+from src.core.preprocess_models import TextSegment
 from src.preprocessor.processor import DataPreprocessor
 
 #: markdown 图片语法 `![alt](url)` —— 真实故障单里图片就是这个形状（括号内是文件名，
@@ -23,8 +23,8 @@ from src.preprocessor.processor import DataPreprocessor
 _MARKDOWN_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(")
 
 if TYPE_CHECKING:
+    from src.core.preprocess_models import ProcessedTask
     from src.core.task_models import TaskInfo
-    from src.preprocessor.models import ProcessedTask
 
 
 class PreprocessHandler:

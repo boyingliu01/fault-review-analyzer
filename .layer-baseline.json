@@ -1,7 +1,7 @@
 {
   "_meta": {
     "purpose": "Measured legacy edges; new edges block. Remove entries as refactored.",
-    "count": 45
+    "count": 38
   },
   "accepted": [
     {
@@ -17,18 +17,6 @@
       "imports": "src/knowledge/manager.py"
     },
     {
-      "file": "src/analyzer/handlers/analyze.py",
-      "from": "analyzer",
-      "to": "preprocessor",
-      "imports": "src/preprocessor/models.py"
-    },
-    {
-      "file": "src/analyzer/handlers/cluster.py",
-      "from": "analyzer",
-      "to": "preprocessor",
-      "imports": "src/preprocessor/models.py"
-    },
-    {
       "file": "src/analyzer/handlers/fetch.py",
       "from": "analyzer",
       "to": "api",
@@ -39,12 +27,6 @@
       "from": "analyzer",
       "to": "cache",
       "imports": "src/cache/manager.py"
-    },
-    {
-      "file": "src/analyzer/handlers/preprocess.py",
-      "from": "analyzer",
-      "to": "preprocessor",
-      "imports": "src/preprocessor/models.py"
     },
     {
       "file": "src/analyzer/handlers/preprocess.py",
@@ -75,12 +57,6 @@
       "from": "analyzer",
       "to": "knowledge",
       "imports": "src/knowledge/manager.py"
-    },
-    {
-      "file": "src/analyzer/pipeline.py",
-      "from": "analyzer",
-      "to": "preprocessor",
-      "imports": "src/preprocessor/models.py"
     },
     {
       "file": "src/analyzer/pipeline.py",
@@ -119,12 +95,6 @@
       "imports": "src/report/generator.py"
     },
     {
-      "file": "src/api/job_runner.py",
-      "from": "api",
-      "to": "report",
-      "imports": "src/report/models.py"
-    },
-    {
       "file": "src/api/routes/analyze.py",
       "from": "api",
       "to": "analyzer",
@@ -146,12 +116,6 @@
       "file": "src/api/routes/feedback.py",
       "from": "api",
       "to": "feedback",
-      "imports": "src/feedback/models.py"
-    },
-    {
-      "file": "src/api/routes/feedback.py",
-      "from": "api",
-      "to": "feedback",
       "imports": "src/feedback/recurrence_detector.py"
     },
     {
@@ -159,12 +123,6 @@
       "from": "api",
       "to": "analyzer",
       "imports": "src/analyzer/pipeline.py"
-    },
-    {
-      "file": "src/api/routes/reports.py",
-      "from": "api",
-      "to": "report",
-      "imports": "src/report/generator.py"
     },
     {
       "file": "src/api/server.py",

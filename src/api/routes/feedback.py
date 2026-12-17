@@ -14,8 +14,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 try:
     from fastapi import APIRouter, Depends, HTTPException, Query
 
-    from src.feedback.manager import FeedbackManager, FeedbackRating, FeedbackType
-    from src.feedback.models import (
+    from src.core.feedback_models import (
         Feedback,
         FeedbackCreate,
         FeedbackListResponse,
@@ -24,6 +23,7 @@ try:
         FeedbackStatsResponse,
         RecurrencePatternListResponse,
     )
+    from src.feedback.manager import FeedbackManager, FeedbackRating, FeedbackType
     from src.feedback.recurrence_detector import RecurrenceDetector
 except Exception as e:
     logger.error(f"Failed to import modules: {e}")

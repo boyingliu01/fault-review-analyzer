@@ -9,7 +9,7 @@ from src.analyzer.pipeline import AnalysisPipeline, PipelineConfig
 from src.api.dependencies import get_config_manager
 from src.api.server_models import ErrorResponse, ReportResponse
 from src.config.manager import ConfigManager
-from src.report.generator import ReportFormat
+from src.core.report_models import ReportFormat
 
 router = APIRouter()
 

@@ -16,8 +16,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from src.analyzer.labeling import LabelGenerator
+    from src.core.preprocess_models import ProcessedTask
     from src.core.task_models import TaskInfo
-    from src.preprocessor.models import ProcessedTask
 
 
 class ClusterHandler:
