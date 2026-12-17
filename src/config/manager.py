@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
@@ -23,11 +24,17 @@ def _first_existing(candidates: list[Path]) -> Path | None:
     return None
 
 
-def _parse_custom_path_env(value: str) -> list[str]:
-    # 延迟导入：rules.engine 依赖配置层，模块级导入会成环。
-    from src.rules.engine import _parse_custom_paths
+def _split_custom_paths(raw: str) -> list[str]:
+    """把 `RULES_CUSTOM_PATH` 拆成路径列表（逗号或分号分隔，忽略空项）。
 
-    return _parse_custom_paths(value)
+    单元素时容忍有/无尾分隔符——`RULES_CUSTOM_PATH=./data/rules/custom/` 这种
+    以 `/` 结尾的写法极常见，绝不能靠 `split(",")` 的巧合。
+
+    口径只此一份，且落在**配置层**：此前它住在 `src.rules.engine`，配置层为了
+    拆一个环境变量值反向导入规则层（config → rules），与 rules → config 构成
+    Gate 6 的循环依赖。拆项本来就是配置环境变量的活，搬回来即可断环。
+    """
+    return [item.strip() for item in re.split(r"[,;]", raw) if item.strip()]
 
 
 def _parse_owner_list(value: str) -> list[str]:
@@ -36,7 +43,7 @@ def _parse_owner_list(value: str) -> list[str]:
 
 #: 目标字段不是标量的环境变量：必须显式拆分，不能走"int → float → str"的通路。
 _SPECIAL_ENV_PARSERS: dict[str, Callable[[str], Any]] = {
-    "RULES_CUSTOM_PATH": _parse_custom_path_env,
+    "RULES_CUSTOM_PATH": _split_custom_paths,
     "INTERNAL_MODEL_OWNERS": _parse_owner_list,
 }
 
@@ -399,7 +406,7 @@ class ConfigManager:
         `env_key` 参与判定：`RULES_CUSTOM_PATH` 的目标字段是 `list[str]`，若按
         "int → float → str" 的通用回落塞进一个裸串，pydantic 会在构造 `AppConfig`
         时抛 `list_type` —— 那不是"配置生效"，只是把错误推后。列表型旋钮在此显式
-        按分隔符拆项（空项丢弃），与 `_parse_custom_paths` 同口径。
+        按分隔符拆项（空项丢弃），口径见 `_split_custom_paths`。
         """
         special = _SPECIAL_ENV_PARSERS.get(env_key)
         if special is not None:

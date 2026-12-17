@@ -63,15 +63,6 @@ def _load_rules_config() -> RulesConfig:
     return ConfigManager().get_config().rules
 
 
-def _parse_custom_paths(raw: str) -> list[str]:
-    """把 `RULES_CUSTOM_PATH` 拆成路径列表（逗号或分号分隔，忽略空项）。
-
-    单元素时容忍有/无尾分隔符——`RULES_CUSTOM_PATH=./data/rules/custom/` 这种
-    以 `/` 结尾的写法极常见，绝不能靠 `split(",")` 的巧合。
-    """
-    return [item.strip() for item in re.split(r"[,;]", raw) if item.strip()]
-
-
 BUILTIN_RULES: list[dict] = [
     {
         "id": "security-001",

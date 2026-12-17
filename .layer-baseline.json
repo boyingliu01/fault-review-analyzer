@@ -1,7 +1,7 @@
 {
   "_meta": {
     "purpose": "Measured legacy edges; new edges block. Remove entries as refactored.",
-    "count": 54
+    "count": 53
   },
   "accepted": [
     {
@@ -285,12 +285,6 @@
       "from": "cli",
       "to": "publish",
       "imports": "src/publish/runner.py"
-    },
-    {
-      "file": "src/config/manager.py",
-      "from": "config",
-      "to": "rules",
-      "imports": "src/rules/engine.py"
     },
     {
       "file": "src/preprocessor/processor.py",
