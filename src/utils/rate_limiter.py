@@ -47,3 +47,23 @@ class AdaptiveRateLimiter:
     def record_failure(self) -> None:
         """记录失败请求（触发退避）。"""
         self.current_qps = max(self.current_qps * self.backoff_factor, self.min_qps)
+
+
+class NullRateLimiter:
+    """未启用限速时的空对象（Null Object）。
+
+    为什么不用 `None`：调用方（`src/api/client.py`）曾在热路径上写三处
+    `if ... is not None` 分支，"没启用"与"启用了"两种状态把字段类型撑成联合
+    类型，而那两个只做判空的薄委托方法（`_record_rate_limit_*`）正是这些分支
+    存在的唯一理由。空对象让"不启用"也是一种限速器：`acquire` 直通、记账
+    无操作，调用方不再分支（2026-12-17 随 Gate 4 god-class 重构引入）。
+    """
+
+    async def acquire(self) -> None:
+        """不等待：没有限速就没有等待。"""
+
+    def record_success(self) -> None:
+        """无操作（保持与 AdaptiveRateLimiter 同签名）。"""
+
+    def record_failure(self) -> None:
+        """无操作（保持与 AdaptiveRateLimiter 同签名）。"""

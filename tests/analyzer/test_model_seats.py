@@ -23,8 +23,8 @@ from src.analyzer.model_seats import (
     collect_seats,
     distinct_chat_probes,
     fetch_catalog,
-    probe_chat,
 )
+from src.analyzer.seat_probe import probe_chat
 from src.config.models import AppConfig, EmbeddingConfig, LLMConfig, ReviewerConfig
 
 

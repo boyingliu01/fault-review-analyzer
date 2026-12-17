@@ -13,6 +13,8 @@
   这里按同一继承口径展开，避免"自检修的是 A、跑的是 B"。
 - `probe_chat()`：`POST {base}/v1/chat/completions`（`max_tokens=1`）的最小对话探测，
   按状态码分类：401/403 凭据、404/503 `route_policy_error` 路由、5xx/网络 连通。
+  实现已拆到 `src/analyzer/seat_probe.py`（2026-12-17，本模块仍 re-import 它的
+  错误类型与常量供目录审计使用）。
 - `fetch_catalog()` / `audit_seats()`：取网关模型目录的 `owned_by`/`vendor` 判归属。
   目录优先走控制台的 `/api/user/models`（结构化字段），旧网关回落 `/v1/models`。
 
@@ -32,6 +34,13 @@ import httpx
 # 调用方（含测试）历来按 `model_seats.DEFAULT_VISION_MODEL` 取。
 from src.analyzer.image_evidence import DEFAULT_VISION_MODEL as DEFAULT_VISION_MODEL
 from src.analyzer.image_evidence import resolve_vision_model
+from src.analyzer.seat_probe import (
+    _PROBE_KWARGS,
+    PROBE_TIMEOUT_SECONDS,
+    SeatProbeError,
+    _text,
+    normalize_base_url,
+)
 
 if TYPE_CHECKING:
     from src.config.models import (
@@ -43,12 +52,6 @@ if TYPE_CHECKING:
         ReviewerConfig,
     )
 
-#: 探测超时：挂死的内网端点比报错更可怕，10 秒内必须给结论（与自检的其他探测同口径）。
-PROBE_TIMEOUT_SECONDS = 10.0
-
-#: 同 `review_check._PROBE_KWARGS`：探测直连、不读系统代理（Windows 注册表代理会让
-#: 内网网关表现为 `ConnectError`，见该模块的实测记录）。
-_PROBE_KWARGS: dict[str, object] = {"trust_env": False}
 
 #: 本仓判"内部部署"的归属标记（匹配网关目录的 `owned_by` 或 `vendor`）。
 #: 可用 `INTERNAL_MODEL_OWNERS` 覆盖，其它网关的命名不同时才需要改。
@@ -61,15 +64,6 @@ CATALOG_PATHS: tuple[str, ...] = ("/api/user/models", "/v1/models")
 #: 自检链路不 import 它——否则为了一个两元素集合就把 numpy/OpenAI SDK 拉进来）。
 #: 漂移由 `tests/analyzer/test_model_seats.py` 锁住。
 LOCAL_EMBEDDING_PROVIDERS: frozenset[str] = frozenset({"local", "sentence-transformers"})
-
-
-class SeatProbeError(Exception):
-    """席位探测失败。`kind` 是子因分类：`凭据` / `路由` / `连通`。"""
-
-    def __init__(self, kind: str, detail: str) -> None:
-        self.kind = kind
-        self.detail = detail
-        super().__init__(detail)
 
 
 @dataclass(frozen=True)
@@ -116,18 +110,6 @@ class SeatAudit:
     def blocking(self) -> list[SeatVerdict]:
         """按 fail-closed 口径需要阻断的席位：外部渠道 + 无法判定。"""
         return [*self.external, *self.unknown]
-
-
-def normalize_base_url(base_url: str) -> str:
-    """探测用的端点前缀，兼容带/不带 `/v1` 两种 `base_url` 写法。
-
-    LLM 的 `base_url` 按 OpenAI SDK 语义**不含** `/v1`（探测自己补），但嵌入端点
-    在本仓 `.env.example` 里就是 `.../gpt-proxy/v1`。两种写法都要拼出同一个目录/对话
-    地址，否则同一网关的嵌入席位会拿到 `.../v1/api/user/models` 这种 404 路径，
-    被判成"目录不可达"——那是误报。
-    """
-    base = base_url.strip().rstrip("/")
-    return base[: -len("/v1")] if base.endswith("/v1") else base
 
 
 def _seat_key(seat: ModelSeat) -> tuple[str, str, str]:
@@ -207,86 +189,6 @@ def seats_sharing(seat: ModelSeat, seats: list[ModelSeat]) -> list[ModelSeat]:
     """与 `seat` 共用同一探测目标的全部席位（失败时用来点名用途）。"""
     key = _seat_key(seat)
     return [s for s in seats if _seat_key(s) == key]
-
-
-def _text(value: Any) -> str:
-    return value.strip() if isinstance(value, str) else ""
-
-
-def _error_fields(response: httpx.Response) -> tuple[str, str, str]:
-    """取网关错误体的 (message, type, param)；不可解析时全空。"""
-    try:
-        data = response.json()
-    except ValueError:
-        return "", "", ""
-    if not isinstance(data, dict):
-        return "", "", ""
-    error = data.get("error")
-    if isinstance(error, dict):
-        return _text(error.get("message")), _text(error.get("type")), _text(error.get("param"))
-    return _text(data.get("message")), _text(data.get("type")), _text(data.get("code"))
-
-
-def _raise_on_chat_status(response: httpx.Response) -> None:
-    """对话探测的状态码判定（#77 的判定表）。"""
-    if 200 <= response.status_code < 300:
-        return
-    raise _chat_status_error(response)
-
-
-def _chat_status_error(response: httpx.Response) -> SeatProbeError:
-    status = response.status_code
-    if status in (401, 403):
-        return SeatProbeError("凭据", f"API key 被网关拒绝（HTTP {status}）")
-    if status == 404:
-        return SeatProbeError("路由", "模型不存在或网关未挂载该模型（HTTP 404）")
-    return _chat_rejection(response)
-
-
-def _chat_rejection(response: httpx.Response) -> SeatProbeError:
-    """503 路由策略与其余 5xx/4xx 的兜底分类。"""
-    message, error_type, error_param = _error_fields(response)
-    status = response.status_code
-    suffix = f"：{message}" if message else ""
-    if _route_policy_error(status, error_type, error_param):
-        return SeatProbeError(
-            "路由", f"模型不可路由（{message or 'route_policy_error'}，HTTP 503）"
-        )
-    if status >= 500:
-        return SeatProbeError("连通", f"网关服务端错误（HTTP {status}{suffix}）")
-    return SeatProbeError("路由", f"网关拒绝该模型的请求（HTTP {status}{suffix}）")
-
-
-def _route_policy_error(status: int, error_type: str, error_param: str) -> bool:
-    if status != 503:
-        return False
-    return "no_eligible_route" in error_param or "route_policy_error" in error_type
-
-
-def probe_chat(seat: ModelSeat) -> None:
-    """对席位做一次最小对话探测（`max_tokens=1`），失败抛 `SeatProbeError`。"""
-    url = normalize_base_url(seat.base_url) + "/v1/chat/completions"
-    payload = {
-        "model": seat.model,
-        "messages": [{"role": "user", "content": "ping"}],
-        "max_tokens": 1,
-    }
-    headers = {"Authorization": f"Bearer {seat.api_key}"}
-    try:
-        response = httpx.post(
-            url,
-            json=payload,
-            headers=headers,
-            timeout=PROBE_TIMEOUT_SECONDS,
-            **_PROBE_KWARGS,  # type: ignore[arg-type]
-        )
-    except httpx.ConnectError as error:
-        raise SeatProbeError("连通", f"端点不可达（{type(error).__name__}）") from error
-    except httpx.TimeoutException as error:
-        raise SeatProbeError("连通", f"连接超时（>{PROBE_TIMEOUT_SECONDS:.0f}s）") from error
-    except httpx.HTTPError as error:
-        raise SeatProbeError("连通", f"请求失败（{type(error).__name__}）") from error
-    _raise_on_chat_status(response)
 
 
 def _catalog_items(response: httpx.Response) -> dict[str, dict[str, Any]] | None:

@@ -57,9 +57,9 @@ from src.analyzer.model_seats import (
     collect_seats,
     distinct_chat_probes,
     format_verdict,
-    probe_chat,
     seats_sharing,
 )
+from src.analyzer.seat_probe import probe_chat
 from src.api.client import APIClient
 from src.api.exceptions import APIConnectionError, AuthenticationError, ServerError
 from src.cli.review_entry import DEFAULT_PROFILE_PATH

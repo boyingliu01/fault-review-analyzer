@@ -217,12 +217,15 @@ class TestRateLimiter:
     def test_api_client_accepts_rate_limit_qps(self):
         """G17: APIClient constructor accepts rate_limit_qps."""
         from src.api.client import APIClient
+        from src.utils.rate_limiter import AdaptiveRateLimiter, NullRateLimiter
 
         client = APIClient(base_url="https://api.example.com", rate_limit_qps=10.0)
-        assert client._rate_limiter is not None
+        assert isinstance(client._rate_limiter, AdaptiveRateLimiter)
 
+        # 未启用时是 NullRateLimiter（空对象），不再是 None——见该类说明：
+        # 调用方热路径因此不必判空，本断言锁"不启用"仍有可调用的限速器形状。
         client_no_limit = APIClient(base_url="https://api.example.com")
-        assert client_no_limit._rate_limiter is None
+        assert isinstance(client_no_limit._rate_limiter, NullRateLimiter)
 
     @pytest.mark.asyncio
     async def test_api_client_request_acquires_rate_limit(self):

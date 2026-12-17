@@ -24,7 +24,7 @@ from src.analyzer.pipeline import PipelineResult
 from src.api import job_store
 from src.api.job_store import Job, JobStore, JobTask
 from src.core.report_models import BatchReviewReport, BatchReviewTaskEntry
-from src.report.generator import export_batch_summary_xlsx, render_batch_review_report
+from src.report.batch_render import export_batch_summary_xlsx, render_batch_review_report
 from src.utils.logger import use_correlation_id
 
 

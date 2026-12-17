@@ -9,7 +9,7 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 
-from src.report.generator import export_batch_summary_xlsx, render_batch_review_report
+from src.report.batch_render import export_batch_summary_xlsx, render_batch_review_report
 from src.report.models import BatchReviewReport, BatchReviewTaskEntry
 
 

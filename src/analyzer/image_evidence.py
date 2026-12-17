@@ -97,7 +97,7 @@ def resolve_url(taskpath: str, uuid: str, filename: str, endpoint: str) -> str:
     return f"{endpoint.rstrip('/')}/cos-devspace/task/{taskpath}/{uuid}/{filename}"
 
 
-def url_origin(url: str | None) -> str | None:
+def _url_origin(url: str | None) -> str | None:
     """取 `scheme://host[:port]`；不是合法 http(s) URL 时返回 None。"""
     parts = urlsplit((url or "").strip())
     if parts.scheme not in _ACCEPTED_SCHEMES or not parts.netloc:
@@ -114,7 +114,7 @@ def resolve_cos_endpoint(cos_endpoint: str | None, api_base_url: str | None) -> 
     explicit = (cos_endpoint or "").strip()
     if explicit:
         return explicit.rstrip("/")
-    return url_origin(api_base_url)
+    return _url_origin(api_base_url)
 
 
 def resolve_vision_model(explicit: str | None, configured: str | None) -> str:
