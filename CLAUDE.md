@@ -202,7 +202,7 @@ Key config sections:
 
 | 来源 | 输入 | 产物 |
 |---|---|---|
-| 旧 PDF 管道 | `docs/规范库内容.txt`（已入库） | `java_coding_standards.json` / `security_standards.json` |
+| 旧 PDF 管道 | `docs/规范库内容.txt`（**公开仓不含**——.gitignore 排除，见 private 仓） | `java_coding_standards.json` / `security_standards.json` |
 | **在线规范库**（现行主链路） | `data/standards/online-source/docs/*.md` | 其余全部 `*_standards.json` |
 
 在线链路：`scripts/fetch_standards_public.py` 拉取 → `scripts/parse_online_standards.py` 解析

@@ -132,7 +132,7 @@ API 服务提供了 RESTful 接口，允许其他系统或工具通过 HTTP 与�
 
 ```
 docs/公司在线规范库*.pdf  （客户文档，`.gitignore` 排除，不入库）
-  → docs/规范库内容.txt    （PDF 提取的文本，已入库，392 KB）
+  → docs/规范库内容.txt    （PDF 提取的文本，392 KB；**公开仓不含**，.gitignore 排除，见 private 仓）
   → scripts/parse_standards.py （规则切分、跨行标题拼接、【J*】编号、强制/推荐分级）
   → data/standards/production/*_standards.json （公司资产，`.gitignore` 排除；公开仓只有 example/ 合成样例）
   → StandardsManager → ViolationDetector / StandardsMatcher
