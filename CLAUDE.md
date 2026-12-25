@@ -414,19 +414,6 @@ pytest tests/ -v --cov=src # 阈值由 pytest-cov 自动读 pyproject 的 fail_u
    不依赖任何仓库外文件；全仓 `git grep "SQL缺陷分析结果" -- tests` 0 命中；`addopts` 的 `--ignore`
    只排除 `tests/e2e/ui`，该文件在默认跑内。
 
-## 内外部质量的定义
-
-用户裁定（2026-12-15），需要频繁检查：
-
-| 维度 | 达标标准 | 检查方式 |
-|---|---|---|
-| **内部质量** | 全仓代码全部符合 xp-gate 的质量门禁要求 | `xp-gate check .`；分项：ruff check + ruff format --check + mypy + `scripts/ccn_debt_report.py`（超标须为 0）+ `scripts/scan_zero_reader_assets.py`（零读者须为 0）+ pytest |
-| **外部质量** | 没有 open issue，没有未关闭的已知缺陷 | `gh issue list --state open` 与 `gh pr list --state open` 均为空 |
-
-两者都要达才算整体达标。内部全绿但 open issue 一堆，说明代码规范、问题没解决完。
-
-详见 `AGENTS.md` 的「内外部质量的定义」。
-
 ## 公开仓形态
 
 本仓库同时存在**两种形态**：内部形态（公司资产齐全）与公开形态（公司资产被
