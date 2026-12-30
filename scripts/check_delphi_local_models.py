@@ -3,7 +3,8 @@
 
 **2026-11-04 起：仓库根 `.delphi-config.json` 仍是本项目的事实源，三席必须精确等于
 用户当日指定的云端模型**（architecture=s-deepseek-v4.1-flash / technical=s-glm-5.3-flash /
-feasibility=s-qwen3.8-flash）；只查"在允许带内"挡不住换回别的 `s-` / local 型号。
+security=s-qwen3.8-flash）；只查"在允许带内"挡不住换回别的 `s-` / local 型号。
+注：xp-gate 0.41.163 起第三席 role 名为 `security`（此前为 `feasibility`），模型分配不变。
 2026-11-02 的本地三席口径（local-qwen3.8-flash / local-deepseek-v4-flash /
 local-qwen3.8-27b）因本地算力不稳定已废止，历史保留在下方。
 
@@ -109,11 +110,12 @@ for _std_stream in (sys.stdout, sys.stderr):
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 #: 本项目固定席位。**2026-11-04 用户裁定改用云端三席**：内部本地算力经常调整、
-#: 本地模型不稳定（本轮 feasibility 席连续 network_error）。顺序/型号即事实源，改动需用户确认。
+#: 本地模型不稳定（当时 feasibility 席连续 network_error；xp-gate 0.41.163 起 role 名为 security）。
+#: 顺序/型号即事实源，改动需用户确认。
 REQUIRED_SEAT_MODELS: dict[str, str] = {
     "architecture": "s-deepseek-v4.1-flash",
     "technical": "s-glm-5.3-flash",
-    "feasibility": "s-qwen3.8-flash",
+    "security": "s-qwen3.8-flash",
 }
 
 #: 项目级配置：**纳入版本库**的唯一事实源。
@@ -171,7 +173,7 @@ _OVERSEAS_DENY_RE = re.compile(
 )
 
 #: 三个必需席位。
-SEATS = ("architecture", "technical", "feasibility")
+SEATS = ("architecture", "technical", "security")
 
 
 def _is_overseas(model: str) -> bool:
@@ -275,7 +277,8 @@ def _array_experts_hint() -> str:
 def _missing_seats_hint(missing: list[str]) -> str:
     return (
         f"`experts` 缺少必需席位：{', '.join(missing)}。\n"
-        "     runner 的三个必需 role 是 architecture / technical / feasibility。"
+        "     runner 的三个必需 role 是 architecture / technical / security。"
+        "     （xp-gate 0.41.163 起第三席 role 由 feasibility 更名为 security）"
     )
 
 
@@ -320,7 +323,7 @@ _NON_LOCAL_NOTE = [
     "   可用的国内云端模型例：",
     "     architecture -> s-deepseek-v4-flash",
     "     technical    -> s-qwen3.8-flash",
-    "     feasibility  -> s-qwen3.8-27b",
+    "     security     -> s-qwen3.8-27b",
 ]
 
 

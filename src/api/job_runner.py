@@ -24,8 +24,11 @@ from src.analyzer.pipeline import PipelineResult
 from src.api import job_store
 from src.api.job_store import Job, JobStore, JobTask
 from src.core.report_models import BatchReviewReport, BatchReviewTaskEntry
+from src.publish.models import EmptyConclusionError
+from src.publish.template import render_conclusion
 from src.report.batch_render import export_batch_summary_xlsx, render_batch_review_report
 from src.utils.logger import use_correlation_id
+from src.utils.report_url import review_report_url
 
 
 class PipelineLike(Protocol):
@@ -451,6 +454,8 @@ class JobRunner:
         """
         try:
             summary = self._summarize(result)
+            summary["report_url"] = review_report_url(task_id)
+            summary["summary"] = self._conclusion_summary_text(result)
             summary["conclusion_source"] = "fresh"
             if _passes_quality_gate(result):
                 summary["conclusion_quality"] = "full"
@@ -554,6 +559,24 @@ class JobRunner:
     def _summarize_names(cls, items: list[dict[str, Any]] | None) -> list[str]:
         """标签/根因名称摘要（dict 键名 label/name/cause/description 依次回退）。"""
         return [name for name in map(cls._extract_name, items or []) if name is not None]
+
+    @staticmethod
+    def _conclusion_summary_text(result: PipelineResult) -> str:
+        """把单故障结论渲染成研发云可回写的摘要文本（失败/空结论返回空串）。"""
+        try:
+            rendered = render_conclusion(
+                {
+                    "root_causes": result.root_causes or [],
+                    "improvements": result.improvements or [],
+                    "conclusion_review": result.conclusion_review,
+                }
+            )
+        except EmptyConclusionError:
+            return ""
+        except Exception as error:  # noqa: BLE001 摘要渲染失败不应中断 job 结果落库
+            logger.debug("结论摘要渲染失败，跳过 summary 文本: {}", str(error)[:80])
+            return ""
+        return rendered.text
 
     @staticmethod
     def _summarize(result: PipelineResult) -> dict[str, object]:

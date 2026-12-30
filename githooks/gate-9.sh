@@ -37,7 +37,8 @@ else
     # --config=p/security-audit: explicit security ruleset
     # --json: machine-readable output
     # --disable-version-check: skip network call
-    SEMGREP_OUTPUT=$($SEMGREP_CMD scan --config=p/security-audit --json --disable-version-check $SEMGREP_FILES 2>&1)
+    # shellcheck disable=SC2086  # SEMGREP_FILES is an intentional file list
+    SEMGREP_OUTPUT=$("$SEMGREP_CMD" scan --config=p/security-audit --json --disable-version-check $SEMGREP_FILES 2>&1)
     SEMGREP_EXIT=$?
 
     if [ "$SEMGREP_EXIT" -eq 0 ]; then

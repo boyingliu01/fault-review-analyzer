@@ -577,6 +577,8 @@ _HOOKS_LIB_TARGETS = frozenset({"coverage-total.sh"})
 GATE_ENTRIES_DIRNAME = "gate-entries"
 REPORT_ENTRY = "gate-13-entry.sh"
 GATE5_ENTRY = "gate-5-entry.sh"
+#: 0.41.x 把 verdict / 计数渲染搬进了共享 helpers，`gate-13-entry.sh` 只是调用方。
+REPORT_HELPERS_RELPATH = pathlib.Path("lib") / "gate-body-helpers.sh"
 
 
 def _gate_entries_dir(hooks_dir: pathlib.Path) -> pathlib.Path:
@@ -585,6 +587,22 @@ def _gate_entries_dir(hooks_dir: pathlib.Path) -> pathlib.Path:
 
 def _counts_published(report: str) -> bool:
     return '"gatesWarned"' in report and '"gatesFailed"' in report
+
+
+def _report_surface_text(entries: pathlib.Path) -> str:
+    """报告渲染代码的当前落点文本：分片入口 + 共享 helpers。
+
+    0.41.x 起 verdict/计数渲染在 `lib/gate-body-helpers.sh`，`gate-13-entry.sh`
+    只剩调用。两处都读，判据不跟着上游搬家就整组误红。
+    """
+    parts: list[str] = []
+    entry = entries / REPORT_ENTRY
+    if entry.is_file():
+        parts.append(entry.read_text(encoding="utf-8", errors="replace"))
+    helpers = entries.parent / REPORT_HELPERS_RELPATH
+    if helpers.is_file():
+        parts.append(helpers.read_text(encoding="utf-8", errors="replace"))
+    return "\n".join(parts)
 
 
 def _report_marker_problems(report: str) -> list[str]:
@@ -625,24 +643,71 @@ def _absorbed_precommit_problems(hooks_dir: pathlib.Path) -> list[str] | None:
     missing = [p.name for p in (entries / REPORT_ENTRY, entries / GATE5_ENTRY) if not p.is_file()]
     if missing:
         return [f"{GATE_ENTRIES_DIRNAME}/ 下缺少 {', '.join(missing)}（上游换了布局？需人工复核）"]
-    report = (entries / REPORT_ENTRY).read_text(encoding="utf-8", errors="replace")
+    report = _report_surface_text(entries)
     gate5 = (entries / GATE5_ENTRY).read_text(encoding="utf-8", errors="replace")
     return _report_marker_problems(report) + _gate5_guard_problems(gate5)
 
 
+#: 场景化 pre-push 的判据：汇总数字由 `lib/prepush-score.py` 从门禁列表算出。
+_PREPUSH_SCORE_CHECKS: tuple[tuple[str, str], ...] = (
+    ('"gates_total": total', "prepush-score.py 不再从门禁列表推导 gates_total"),
+    (
+        '"gates_passed": len(groups["passed"])',
+        "prepush-score.py 不再从门禁列表推导 gates_passed",
+    ),
+    ("len(ran) * 2 <= total", "prepush-score.py 不再在过半门禁未跑时拒绝给分（#577）"),
+)
+
+
+def _prepush_scenario_problems(text: str) -> list[str]:
+    """新布局下旧内联门禁体不该再出现（否则说明还在走老路径）。"""
+    if "GATES_SKIPPED" in text or "tr ',' '\\n'" in text:
+        return ["pre-push 仍是旧版内联门禁体（跳过清单/汇总仍在钩子内联）"]
+    return []
+
+
+def _prepush_score_problems(hooks_dir: pathlib.Path) -> list[str]:
+    """场景化 pre-push 的汇总数字必须来自 scorer，而不是写死或无人填写。"""
+    path = hooks_dir / "lib" / "prepush-score.py"
+    if not path.is_file():
+        return ["场景化 pre-push 缺少 lib/prepush-score.py（汇总数字无人计算）"]
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return [msg for needle, msg in _PREPUSH_SCORE_CHECKS if needle not in text]
+
+
+def _absorbed_prepush_problems(hooks_dir: pathlib.Path) -> list[str] | None:
+    """pre-push 场景化布局（0.41.x S6）下复验行为是否齐备。
+
+    返回 None 表示旧版内联布局，走补丁路径；返回列表表示布局适用。
+    """
+    hook = hooks_dir / "pre-push"
+    if not hook.is_file():
+        return None
+    text = hook.read_text(encoding="utf-8", errors="replace")
+    if "xp_gate_run_scenario_hook pre-push" not in text:
+        return None
+    return _prepush_scenario_problems(text) + _prepush_score_problems(hooks_dir)
+
+
+def _layout_label(hook_name: str) -> str:
+    """布局名用于输出措辞：pre-commit 分片、pre-push 场景化。"""
+    if hook_name == "pre-commit":
+        return f"{GATE_ENTRIES_DIRNAME}/ 分片布局"
+    return "场景化布局"
+
+
 def _report_absorbed(hook_path: pathlib.Path, problems: list[str]) -> int:
-    """分片布局下的结论输出。--check / --apply 都只读，语义一致。"""
-    total = sum(1 for _, target, _fn in PATCHES if target == "pre-commit")
+    """分片/场景化布局下的结论输出。--check / --apply 都只读，语义一致。"""
+    hook_name = hook_path.name
+    total = sum(1 for _, target, _fn in PATCHES if target == hook_name)
+    layout = _layout_label(hook_name)
     if problems:
-        print(f"❌ {hook_path.name}: {GATE_ENTRIES_DIRNAME}/ 分片布局下 {total} 处修复未全部成立：")
+        print(f"❌ {hook_name}: {layout}下 {total} 处修复未全部成立：")
         for problem in problems:
             print(f"   - {problem}")
         print("   上游可能回退了某条修复：需人工复核，并把对应补丁重新加回 PATCHES。")
         return 1
-    print(
-        f"✅ {hook_path.name}: 上游 {GATE_ENTRIES_DIRNAME}/ 已实现本仓 {total} 处修复"
-        "（行为复验通过），无需打补丁"
-    )
+    print(f"✅ {hook_name}: 上游 {layout}已实现本仓 {total} 处修复（行为复验通过），无需打补丁")
     return 0
 
 
@@ -887,10 +952,12 @@ def _all_targets() -> list[str]:
 
 
 def _absorbed_for(hook: str, hook_path: pathlib.Path) -> list[str] | None:
-    """分片布局的复验只针对 pre-commit；其它 hook 一律走补丁路径（None）。"""
-    if hook != "pre-commit":
-        return None
-    return _absorbed_precommit_problems(hook_path.parent)
+    """分片/场景化布局的复验：pre-commit 与 pre-push；其它一律走补丁路径（None）。"""
+    if hook == "pre-commit":
+        return _absorbed_precommit_problems(hook_path.parent)
+    if hook == "pre-push":
+        return _absorbed_prepush_problems(hook_path.parent)
+    return None
 
 
 def _apply_and_report(

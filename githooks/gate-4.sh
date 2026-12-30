@@ -37,7 +37,8 @@ else
       
       if command -v npx > /dev/null 2>&1; then
         # Run principles checker and store results
-        if npx tsx $PRINCIPLES_DIR/index.ts --files $PRINCIPLES_FILES --format json > /tmp/principles-output.json 2>/dev/null; then
+        # shellcheck disable=SC2086  # PRINCIPLES_FILES is an intentional file list
+        if npx tsx "$PRINCIPLES_DIR/index.ts" --files $PRINCIPLES_FILES --format json > /tmp/principles-output.json 2>/dev/null; then
           # Check severity levels
           ERROR_COUNT=$(grep -c '"severity":"error"' /tmp/principles-output.json 2>/dev/null || true)
           ERROR_COUNT=${ERROR_COUNT:-0}
@@ -51,7 +52,8 @@ else
             echo "  - error-handling violations"
             echo "  - SOLID principle violations"
             echo "  - architectural violations"
-            npx tsx $PRINCIPLES_DIR/index.ts --files $PRINCIPLES_FILES --format console
+            # shellcheck disable=SC2086  # PRINCIPLES_FILES is an intentional file list
+            npx tsx "$PRINCIPLES_DIR/index.ts" --files $PRINCIPLES_FILES --format console
             GATE_4_STATUS="FAIL"
             exit 1
           fi

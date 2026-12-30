@@ -56,6 +56,7 @@ from src.publish.models import (
     RenderedConclusion,
 )
 from src.publish.template import clean_text, render_conclusion
+from src.utils.report_url import build_report_url
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -995,11 +996,15 @@ async def _ensure_cloud(
     return resolver
 
 
-def _load_conclusion(ctx: _Context, *, output_root: Path, cache: Any) -> RenderedConclusion:
-    task_no = str(ctx.task_id)
+def _report_url_from(environ: Mapping[str, str], task_id: int) -> str:
+    """构造详细复盘报告 URL（REPORT_URL_PREFIX + /review_<task_id>.html）。"""
+    return build_report_url(environ.get("REPORT_URL_PREFIX", ""), task_id)
+
+
+def _load_artifact_or_stop(ctx: _Context, output_root: Path, cache: Any, task_no: str) -> Any:
     ctx.step = "3"
     try:
-        loaded = load_artifact(task_no, cache, output_root)
+        return load_artifact(task_no, cache, output_root)
     except ArtifactMissingError as exc:
         ctx.meta["artifact_path"] = str(output_root / "review" / f"review_{task_no}.json")
         raise _Stop(_make(ctx, Action.FAIL, Reason.ARTIFACT_MISSING, 1, message=str(exc))) from exc
@@ -1009,14 +1014,21 @@ def _load_conclusion(ctx: _Context, *, output_root: Path, cache: Any) -> Rendere
         ctx.step = "3c"
         raise _Stop(_make(ctx, Action.FAIL, Reason.ARTIFACT_INVALID, 1, message=str(exc))) from exc
 
-    _mask_payload_for_audit(ctx, {"path": loaded.path, "sha256": loaded.sha256})
 
+def _render_conclusion_or_stop(
+    ctx: _Context, loaded: Any, task_no: str, environ: Mapping[str, str] | None
+) -> RenderedConclusion:
     ctx.step = "3b"
     try:
-        rendered = render_conclusion(loaded.payload)
+        return render_conclusion(
+            loaded.payload,
+            report_url=_report_url_from(environ or {}, int(task_no)),
+        )
     except EmptyConclusionError as exc:
         raise _Stop(_make(ctx, Action.FAIL, Reason.EMPTY_CONCLUSION, 1, message=str(exc))) from exc
 
+
+def _record_rendered_conclusion(ctx: _Context, rendered: RenderedConclusion) -> None:
     ctx.meta.update(
         {
             "conclusion": rendered.text,
@@ -1026,6 +1038,16 @@ def _load_conclusion(ctx: _Context, *, output_root: Path, cache: Any) -> Rendere
             "truncated": rendered.truncated,
         }
     )
+
+
+def _load_conclusion(
+    ctx: _Context, *, output_root: Path, cache: Any, environ: Mapping[str, str] | None = None
+) -> RenderedConclusion:
+    task_no = str(ctx.task_id)
+    loaded = _load_artifact_or_stop(ctx, output_root, cache, task_no)
+    _mask_payload_for_audit(ctx, {"path": loaded.path, "sha256": loaded.sha256})
+    rendered = _render_conclusion_or_stop(ctx, loaded, task_no, environ)
+    _record_rendered_conclusion(ctx, rendered)
     return rendered
 
 
@@ -1082,7 +1104,7 @@ async def _pipeline(
         args = _validate_args(ctx, task_arg, user_id_arg, apply, dry_run_flag)
         _write_gate(ctx, apply=apply, lock_root=lock_root, environ=environ)
         resolved = await _ensure_cloud(ctx, environ, cloud)
-        rendered = _load_conclusion(ctx, output_root=output_root, cache=cache)
+        rendered = _load_conclusion(ctx, output_root=output_root, cache=cache, environ=environ)
         await _read_existing(ctx, resolved, task_id=args.task_id)
         permission = await _permission_or_stop(ctx, resolved, task_id=args.task_id)
         if not apply:

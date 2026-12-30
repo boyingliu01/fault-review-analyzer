@@ -38,17 +38,17 @@ run_tests() {
     if [ -d "build" ]; then
       cmake --build build/ 2>&1 | tail -5
       cd build && ctest --output-on-failure 2>&1 | tail -15
-      return ${PIPESTATUS[1]}
+      return "${PIPESTATUS[1]}"
     else
       cmake -B build -G Ninja 2>/dev/null || cmake -B build 2>/dev/null
       cmake --build build/ 2>&1 | tail -5
       cd build && ctest --output-on-failure 2>&1 | tail -15
-      return ${PIPESTATUS[1]}
+      return "${PIPESTATUS[1]}"
     fi
   elif [ "$build_system" = "make" ]; then
     make 2>&1 | tail -5
     make test 2>&1 | tail -15
-    return ${PIPESTATUS[1]}
+    return "${PIPESTATUS[1]}"
   else
     echo "No C++ build system detected"
     return 1

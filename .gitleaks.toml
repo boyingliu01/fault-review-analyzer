@@ -102,6 +102,11 @@ paths = [
     '''CLAUDE\.md$''',
     '''\.gitleaks\.toml$''',
     '''\.secrets\.baseline$''',
+    # (4) 本机 gitignored 构建/测试产物：.venv、.pytest-tmp、__pycache__ .pyc
+    #     —— 从不入版本库，不是仓库凭据（2026-12-30 Gate 8 --all 扫描范围修正）
+    '''(^|/)__pycache__/.*\.pyc$''',
+    '''^\.venv/.*''',
+    '''^\.pytest-tmp/.*''',
 ]
 regexes = [
     '''REDACTED_''',

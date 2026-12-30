@@ -9,8 +9,6 @@ run_static_analysis() {
   fi
 
   local HAS_ERRORS=0
-  local TSC_VERSION
-
   echo "Running TypeScript static analysis..."
   npx tsc --noEmit
   TSC_EXIT=$?

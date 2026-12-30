@@ -5,6 +5,7 @@
 # Tools: checkov (primary), hadolint (Docker), kube-score (K8s)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
 source "$SCRIPT_DIR/../adapter-common.sh" 2>/dev/null || true
 
 # Detect IaC files in changed files
@@ -42,7 +43,8 @@ detect_iac_files() {
 
 run_static_analysis() {
   local changed_files="$1"
-  local iac_files=$(detect_iac_files "$changed_files")
+  local iac_files
+  iac_files=$(detect_iac_files "$changed_files")
   
   # Check if any IaC files are present
   local has_iac=false
@@ -66,13 +68,17 @@ run_static_analysis() {
 
     # checkov 3.x always exits 0 even on failures. We capture output to a
     # temp file and parse it for "FAILED for resource" lines instead.
-    local checkov_log=$(mktemp)
+    local checkov_log
+    checkov_log=$(mktemp)
     local checkov_args="--compact"
 
     # Run checkov on all detected IaC files
-    local tf_files=$(echo "$iac_files" | grep "TERRAFORM:" | sed 's/TERRAFORM://')
-    local k8s_files=$(echo "$iac_files" | grep "KUBERNETES:" | sed 's/KUBERNETES://')
-    local docker_files=$(echo "$iac_files" | grep "DOCKER:" | sed 's/DOCKER://')
+    local tf_files
+    tf_files=$(echo "$iac_files" | grep "TERRAFORM:" | sed 's/TERRAFORM://')
+    local k8s_files
+    k8s_files=$(echo "$iac_files" | grep "KUBERNETES:" | sed 's/KUBERNETES://')
+    local docker_files
+    docker_files=$(echo "$iac_files" | grep "DOCKER:" | sed 's/DOCKER://')
 
     if [ -n "$tf_files" ]; then
       echo "Scanning Terraform files..."
@@ -124,7 +130,8 @@ run_static_analysis() {
 
     # Print captured output then check for failures
     cat "$checkov_log"
-    local failed_count=$(grep -c "FAILED for resource" "$checkov_log" 2>/dev/null || echo 0)
+    local failed_count
+    failed_count=$(grep -c "FAILED for resource" "$checkov_log" 2>/dev/null || echo 0)
     rm -f "$checkov_log"
 
     if [ "$failed_count" -gt 0 ]; then
@@ -132,20 +139,21 @@ run_static_analysis() {
       exit_code=1
     fi
     echo "checkov scan completed."
-    return $exit_code
+    return "$exit_code"
   fi
   
   # Fallback to individual tools if checkov not available
   
   # Try hadolint for Docker
-  local docker_files=$(echo "$iac_files" | grep "DOCKER:" | sed 's/DOCKER://')
+  local docker_files
+  docker_files=$(echo "$iac_files" | grep "DOCKER:" | sed 's/DOCKER://')
   if [ -n "$docker_files" ] && command -v hadolint >/dev/null 2>&1; then
     echo "Running hadolint for Dockerfiles..."
     for file in $docker_files; do
       if [ -f "$file" ]; then
         hadolint "$file" 2>&1 | tail -20
         local hadolint_exit=${PIPESTATUS[0]}
-        if [ $hadolint_exit -ne 0 ]; then
+        if [ "$hadolint_exit" -ne 0 ]; then
           exit_code=$hadolint_exit
         fi
       fi
@@ -153,14 +161,15 @@ run_static_analysis() {
   fi
   
   # Try kube-score for Kubernetes
-  local k8s_files=$(echo "$iac_files" | grep "KUBERNETES:" | sed 's/KUBERNETES://')
+  local k8s_files
+  k8s_files=$(echo "$iac_files" | grep "KUBERNETES:" | sed 's/KUBERNETES://')
   if [ -n "$k8s_files" ] && command -v kube-score >/dev/null 2>&1; then
     echo "Running kube-score for Kubernetes..."
     for file in $k8s_files; do
       if [ -f "$file" ]; then
         kube-score score "$file" 2>&1 | tail -20
         local kube_exit=${PIPESTATUS[0]}
-        if [ $kube_exit -ne 0 ]; then
+        if [ "$kube_exit" -ne 0 ]; then
           exit_code=$kube_exit
         fi
       fi
@@ -168,14 +177,15 @@ run_static_analysis() {
   fi
   
   # Try tflint for Terraform
-  local tf_files=$(echo "$iac_files" | grep "TERRAFORM:" | sed 's/TERRAFORM://')
+  local tf_files
+  tf_files=$(echo "$iac_files" | grep "TERRAFORM:" | sed 's/TERRAFORM://')
   if [ -n "$tf_files" ] && command -v tflint >/dev/null 2>&1; then
     echo "Running tflint for Terraform..."
     for file in $tf_files; do
       if [ -f "$file" ]; then
         tflint --chdir "$(dirname "$file")" 2>&1 | tail -20
         local tflint_exit=${PIPESTATUS[0]}
-        if [ $tflint_exit -ne 0 ]; then
+        if [ "$tflint_exit" -ne 0 ]; then
           exit_code=$tflint_exit
         fi
       fi
@@ -183,7 +193,7 @@ run_static_analysis() {
   fi
   
   # If no tools available but IaC files detected, warn user
-  if [ $exit_code -eq 0 ]; then
+  if [ "$exit_code" -eq 0 ]; then
     echo "⚠ IaC files detected but no scanning tools available."
     echo "  Install checkov (recommended) or individual tools:"
     echo "  - checkov: pip install checkov"
@@ -195,7 +205,7 @@ run_static_analysis() {
     return 1
   fi
   
-  return $exit_code
+  return "$exit_code"
 }
 
 run_lint() {

@@ -112,7 +112,7 @@ route_to_adapter() {
   fi
 
   if [ -n "$adapter_file" ]; then
-    # shellcheck source=./githooks/adapters/lang.sh
+    # shellcheck source=/dev/null
     source "$adapter_file"
     
     # Execute the requested action
@@ -172,7 +172,8 @@ detect_iac_project() {
   
   # Check for Kubernetes manifests (YAML with apiVersion/kind)
   if [ -n "$(find . -maxdepth 2 \( -name "*.yaml" -o -name "*.yml" \) -not -path "./.git/*" 2>/dev/null | sed -n '1p; 1q')" ]; then
-    local yaml_file=$(find . -maxdepth 2 \( -name "*.yaml" -o -name "*.yml" \) -not -path "./.git/*" 2>/dev/null | sed -n '1p; 1q')
+    local yaml_file
+    yaml_file=$(find . -maxdepth 2 \( -name "*.yaml" -o -name "*.yml" \) -not -path "./.git/*" 2>/dev/null | sed -n '1p; 1q')
     if grep -qE "^(apiVersion|kind):" "$yaml_file" 2>/dev/null; then
       has_iac=true
     fi

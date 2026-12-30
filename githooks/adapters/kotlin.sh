@@ -16,13 +16,13 @@ run_static_analysis() {
 
   if [ "$build_system" = "maven" ]; then
     mvn compile -q 2>&1 | grep -i "error\|fail" | sed -n '1,5p; 5q'
-    if [ ${PIPESTATUS[0]} -ne 0 ]; then
+    if [ "${PIPESTATUS[0]}" -ne 0 ]; then
       echo "❌ Maven compilation failed"
       return 1
     fi
   elif [ "$build_system" = "gradle" ]; then
     gradle compileKotlin --quiet 2>&1 | grep -i "error\|fail" | sed -n '1,5p; 5q'
-    if [ ${PIPESTATUS[0]} -ne 0 ]; then
+    if [ "${PIPESTATUS[0]}" -ne 0 ]; then
       echo "❌ Gradle compilation failed"
       return 1
     fi
@@ -50,10 +50,10 @@ run_tests() {
 
   if [ "$build_system" = "maven" ]; then
     mvn test -q 2>&1 | tail -15
-    return ${PIPESTATUS[0]}
+    return "${PIPESTATUS[0]}"
   elif [ "$build_system" = "gradle" ]; then
     gradle test --quiet 2>&1 | tail -15
-    return ${PIPESTATUS[0]}
+    return "${PIPESTATUS[0]}"
   else
     echo "No build system detected"
     return 1
@@ -66,10 +66,10 @@ run_coverage() {
 
   if [ "$build_system" = "maven" ]; then
     mvn test jacoco:report -q 2>&1 | tail -10
-    return ${PIPESTATUS[0]}
+    return "${PIPESTATUS[0]}"
   elif [ "$build_system" = "gradle" ]; then
     gradle jacocoTestReport --quiet 2>&1 | tail -10
-    return ${PIPESTATUS[0]}
+    return "${PIPESTATUS[0]}"
   else
     echo "No build system detected"
     return 1

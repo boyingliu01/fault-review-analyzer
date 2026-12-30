@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Callable
 from inspect import isawaitable
 from typing import TYPE_CHECKING, Any
@@ -23,6 +24,12 @@ from src.analyzer.image_evidence import ImageEvidenceExtractor
 from src.analyzer.introduce_diff import (
     INTRODUCE_STATUS_DEGRADED,
     IntroduceDiffOutcome,
+)
+from src.analyzer.introduce_infer import (
+    apply_inference,
+    infer_introduce_task_no,
+    infer_repo_path,
+    task_commits_for_infer,
 )
 from src.analyzer.llm_provider import create_llm_provider
 from src.analyzer.pipeline_assembly import (
@@ -646,6 +653,9 @@ class AnalysisPipeline(
         # reasoning 与 labeling 两条 prompt 链路经同一份 segments 吃到；
         # sql_scripts 为空（含取数失败/全空）时为空串 → 不注入空段。
         self._inject_sql_evidence_segment(preprocessed, result)
+        # 引入单号缺失时先用本地 git 仓库做 blame 推断（AI 辅助查找），
+        # 推断成功才回填，平台已回显值永远优先。
+        await asyncio.to_thread(self._try_infer_introduce_task_no, task_dict)
         # 引入单 diff 拉取一次，普通/深度两条根因链路共用（#91：结果带 status/reason，
         # 取不到时登记 degradations + stage_status，不再静默空串）
         introduce = await self._fetch_introduce_task_diff(task_dict)
@@ -991,6 +1001,27 @@ class AnalysisPipeline(
     ) -> list[dict]:
         """Generate labels for task (implementation: AnalyzeHandler.generate_labels)."""
         return await self._get_analyze_handler().generate_labels(task_data, preprocessed)
+
+    def _try_infer_introduce_task_no(self, task_dict: dict[str, Any]) -> bool:
+        """平台未回显引入单号时，用本地 git 仓库做 blame 推断并回填（AI 辅助查找）。
+
+        仓库根由环境变量 `INTRODUCE_REPO_ROOT` 指定，仓库目录按修复提交的
+        `repo_url` 末段（去 `.git`）匹配。未配置/目录不存在/无修复提交时静默跳过。
+        """
+        repo_path = infer_repo_path(task_dict)
+        if repo_path is None:
+            logger.debug("引入单号推断跳过：未配置 INTRODUCE_REPO_ROOT / 仓库不存在 / 无修复提交")
+            return False
+        inference = infer_introduce_task_no(
+            repo_path=repo_path, fix_commits=task_commits_for_infer(task_dict)
+        )
+        if not inference.task_no:
+            logger.info("引入单号未推断出：{}", inference.reason)
+            return False
+        if not apply_inference(task_dict, inference):
+            return False
+        logger.info("引入单号由本地 git 推断回填：{}（{}）", inference.task_no, inference.source)
+        return True
 
     async def _fetch_introduce_task_diff(self, task_data: dict[str, Any]) -> IntroduceDiffOutcome:
         """拉取引入缺陷任务单的代码变更 diff（实现: AnalyzeHandler，带 status/reason）。"""

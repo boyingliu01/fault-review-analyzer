@@ -233,7 +233,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def do_install(args: argparse.Namespace) -> int:
+def _resolve_interpreter_label() -> tuple[Sequence[str], tuple[int, int]]:
     step(f"查找 Python（需要 >= {MIN_VERSION[0]}.{MIN_VERSION[1]}）")
     found = find_python()
     if found is None:
@@ -243,9 +243,12 @@ def do_install(args: argparse.Namespace) -> int:
         )
     python_cmd, version = found
     ok(f"使用 Python {version[0]}.{version[1]}：{' '.join(python_cmd)}")
+    return python_cmd, version
 
-    if args.wheel:
-        wheel = Path(args.wheel)
+
+def _resolve_wheel(explicit: str) -> Path:
+    if explicit:
+        wheel = Path(explicit)
     else:
         dist_dir = Path(__file__).resolve().parent.parent / "dist"
         candidate = newest_wheel(dist_dir)
@@ -258,7 +261,10 @@ def do_install(args: argparse.Namespace) -> int:
         fail(f"wheel 不存在：{wheel}")
     wheel = wheel.resolve()
     ok(f"wheel：{wheel}")
+    return wheel
 
+
+def _ensure_prefix(args: argparse.Namespace, python_cmd: Sequence[str]) -> Path:
     prefix = resolve_prefix(args.prefix)
     venv_dir = prefix / "venv"
     venv_python = venv_dir / "Scripts" / "python.exe"
@@ -272,7 +278,10 @@ def do_install(args: argparse.Namespace) -> int:
         if code != 0:
             fail(f"venv 创建失败（退出码 {code}）")
     ok(f"虚拟环境：{venv_dir}")
+    return prefix
 
+
+def _install_wheel(wheel: Path, venv_python: Path, args: argparse.Namespace) -> int:
     pip_args = [
         str(venv_python),
         "-m",
@@ -297,8 +306,10 @@ def do_install(args: argparse.Namespace) -> int:
             "离线机器：把依赖 wheel 拷到同一目录后加 --find-links <目录>"
         )
         return code
+    return 0
 
-    exe = venv_dir / "Scripts" / "fault-review.exe"
+
+def _check_exe_help(exe: Path) -> None:
     if not exe.is_file():
         fail(f"装完却没有 fault-review.exe：{exe}（wheel 的 entry_points 可能损坏）")
     code, help_text = _capture([str(exe), "--help"])
@@ -306,6 +317,9 @@ def do_install(args: argparse.Namespace) -> int:
         fail(f"fault-review --help 退出码 {code}\n{help_text}")
     if "publish" not in help_text:
         fail("fault-review --help 里没有 publish 子命令，装到的不是预期版本")
+
+
+def _installed_version(venv_python: Path) -> str:
     code, version_text = _capture(
         [
             str(venv_python),
@@ -313,9 +327,18 @@ def do_install(args: argparse.Namespace) -> int:
             f"from importlib.metadata import version; print(version('{DISTRIBUTION_NAME}'))",
         ]
     )
-    installed = version_text.strip().splitlines()[0] if code == 0 and version_text.strip() else "?"
+    if code == 0 and version_text.strip():
+        return version_text.strip().splitlines()[0]
+    return "?"
+
+
+def _verify_install(venv_dir: Path, venv_python: Path) -> None:
+    _check_exe_help(venv_dir / "Scripts" / "fault-review.exe")
+    installed = _installed_version(venv_python)
     ok(f"已安装 {DISTRIBUTION_NAME} {installed}，--help 正常（含 review / publish）")
 
+
+def _write_shims(prefix: Path, venv_dir: Path) -> None:
     bin_dir = prefix / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
     written = []
@@ -327,8 +350,8 @@ def do_install(args: argparse.Namespace) -> int:
         written.append(shim_name)
     ok("命令入口：{}（{}）".format(bin_dir, "、".join(written) if written else "无"))
 
-    _install_path(bin_dir, prefix, no_path=args.no_path)
 
+def _print_install_success() -> None:
     print("")
     print("安装完成。下一步：")
     print("  1) 在你要工作的目录放一个 .env（DEVCLOUD_ACCESS_TOKEN / LLM_API_KEY / LLM_BASE_URL）")
@@ -337,6 +360,21 @@ def do_install(args: argparse.Namespace) -> int:
     print("  4) fault-review publish <单号> --user-id <你的userId>    # 默认 dry-run")
     print("")
     print("卸载：%s" % (Path(__file__).resolve().parent / "uninstall.cmd"))
+
+
+def do_install(args: argparse.Namespace) -> int:
+    python_cmd, _version = _resolve_interpreter_label()
+    wheel = _resolve_wheel(args.wheel)
+    prefix = _ensure_prefix(args, python_cmd)
+    venv_dir = prefix / "venv"
+    venv_python = venv_dir / "Scripts" / "python.exe"
+    code = _install_wheel(wheel, venv_python, args)
+    if code != 0:
+        return code
+    _verify_install(venv_dir, venv_python)
+    _write_shims(prefix, venv_dir)
+    _install_path(prefix / "bin", prefix, no_path=args.no_path)
+    _print_install_success()
     return 0
 
 
@@ -359,6 +397,19 @@ def _install_path(bin_dir: Path, prefix: Path, no_path: bool) -> None:
     print(f'  $env:PATH = "{entry};$env:PATH"')
 
 
+def _remove_path_on_uninstall(prefix: Path, bin_dir: Path) -> None:
+    raw, kind = read_user_path()
+    updated = remove_path_entry(raw, str(bin_dir))
+    if updated == raw:
+        ok(f"PATH 里没有 {bin_dir}，无需修改")
+        return
+    backup = prefix / "user-path-before-uninstall.txt"
+    if prefix.is_dir():
+        backup.write_text(raw, encoding="utf-8")
+    write_user_path(updated, kind)
+    ok(f"已从当前用户 PATH 移除 {bin_dir}")
+
+
 def do_uninstall(args: argparse.Namespace) -> int:
     prefix = resolve_prefix(args.prefix)
     if not managed_prefix(prefix):
@@ -368,16 +419,7 @@ def do_uninstall(args: argparse.Namespace) -> int:
         )
     bin_dir = prefix / "bin"
     if not args.no_path:
-        raw, kind = read_user_path()
-        updated = remove_path_entry(raw, str(bin_dir))
-        if updated != raw:
-            backup = prefix / "user-path-before-uninstall.txt"
-            if prefix.is_dir():
-                backup.write_text(raw, encoding="utf-8")
-            write_user_path(updated, kind)
-            ok(f"已从当前用户 PATH 移除 {bin_dir}")
-        else:
-            ok(f"PATH 里没有 {bin_dir}，无需修改")
+        _remove_path_on_uninstall(prefix, bin_dir)
     if prefix.is_dir():
         shutil.rmtree(str(prefix))
         ok(f"已删除 {prefix}")

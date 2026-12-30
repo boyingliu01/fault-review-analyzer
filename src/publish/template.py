@@ -121,14 +121,31 @@ def _rendered(text: str) -> RenderedConclusion:
     return RenderedConclusion(text=cut, original_chars=original_chars, truncated=True)
 
 
-def render_conclusion(payload: dict[str, Any]) -> RenderedConclusion:
-    """按 R5 模板渲染；正文（首行之外）为空即 `EmptyConclusionError`。"""
+def _report_link_line(report_url: str) -> str:
+    """详细复盘报告链接行：URL 清洗为单行且只收 http(s) 或站内绝对路径。"""
+    url = clean_text(report_url)
+    if not url:
+        return ""
+    if not (url.startswith("http://") or url.startswith("https://") or url.startswith("/")):
+        return ""
+    return f"详细复盘报告：{url}"
+
+
+def render_conclusion(payload: dict[str, Any], *, report_url: str = "") -> RenderedConclusion:
+    """按 R5 模板渲染；正文（首行之外）为空即 `EmptyConclusionError`。
+
+    `report_url` 非空时在正文末尾追加一行「详细复盘报告：<URL>」，
+    让研发云里的摘要版结论能跳转到完整复盘报告（HTML）。空串表示不附带链接。
+    """
     lines = [FIRST_LINE]
     lines += _section("根因：", _root_cause_lines(payload))
     lines += _section("改进建议：", _improvement_lines(payload))
     verdict = _verdict(payload)
     if verdict:
         lines.append(f"复核：{verdict}")
+    link = _report_link_line(report_url)
+    if link:
+        lines.append(link)
 
     if not "\n".join(lines[1:]).strip():
         raise EmptyConclusionError("本次分析没有可写入的结论（根因/改进建议/复核均为空）")

@@ -826,3 +826,28 @@ class TestCorrelationIdScope:
 
         assert seen["a"] == [job_a.job_id]
         assert seen["b"] == [job_b.job_id]
+
+
+class TestReportLinkSummary:
+    async def test_task_result_summary_carries_report_url_and_summary(
+        self, store: JobStore, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("REPORT_URL_PREFIX", "https://review.example.com/reports")
+        result = _ok_result(
+            42, root_causes=[{"cause_type": "资源泄漏", "description": "连接未释放"}]
+        )
+        job = _make_job(store, [42])
+
+        def factory(_options: dict[str, Any] | None = None) -> PipelineLike:
+            return FakePipeline(results={42: result})
+
+        runner = JobRunner(store=store, pipeline_factory=factory)
+        try:
+            await runner.submit(job.job_id)
+            await runner.drain()
+            summary = store.get_job_tasks(job.job_id)[0].result_summary
+            assert summary is not None
+            assert summary["report_url"] == "https://review.example.com/reports/review_42.html"
+            assert "连接未释放" in summary["summary"]
+        finally:
+            await runner.shutdown()

@@ -176,3 +176,25 @@ class TestTruncation:
         assert len(rendered.text) == 8000
         assert rendered.truncated is False
         assert rendered.original_chars == 8000
+
+
+class TestReportLink:
+    """B1：摘要版结论可附带详细复盘报告 URL（空串不附带、只收 http(s)/站内路径）。"""
+
+    def test_report_url_appended_as_last_line(self) -> None:
+        rendered = render_conclusion(
+            FULL_PAYLOAD, report_url="https://review.example.com/reports/review_12123326.html"
+        )
+        assert rendered.text.endswith(
+            "详细复盘报告：https://review.example.com/reports/review_12123326.html"
+        )
+
+    def test_empty_report_url_keeps_exact_legacy_shape(self) -> None:
+        rendered = render_conclusion(FULL_PAYLOAD, report_url="")
+        assert "详细复盘报告" not in rendered.text
+
+    def test_report_url_sanitized_and_rejected_when_not_http(self) -> None:
+        rendered = render_conclusion(FULL_PAYLOAD, report_url="javascript:alert(1)")
+        assert "详细复盘报告" not in rendered.text
+        rendered2 = render_conclusion(FULL_PAYLOAD, report_url="  https://a.b/c  ")
+        assert "详细复盘报告：https://a.b/c" in rendered2.text

@@ -4,6 +4,7 @@
 # Tools: go vet, golangci-lint, arch-go (architecture), go test
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
 source "$SCRIPT_DIR/../adapter-common.sh" 2>/dev/null || true
 
 run_static_analysis() {

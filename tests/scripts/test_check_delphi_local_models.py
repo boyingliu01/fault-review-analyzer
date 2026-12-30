@@ -89,7 +89,7 @@ def _write_flat_config(path: Path, models: dict[str, str]) -> Path:
 LOCAL_THREE = {
     "architecture": "local-qwen3.8-flash",
     "technical": "local-deepseek-v4-flash",
-    "feasibility": "local-qwen3.8-27b",
+    "security": "local-qwen3.8-27b",
 }
 
 
@@ -129,7 +129,7 @@ class TestOverseasModelsBlock:
             {
                 "architecture": "b-claude-4.8-opus",
                 "technical": "g-deepseek-v4-pro",
-                "feasibility": "gpt-5.5",
+                "security": "gpt-5.5",
             },
         )
         ok, lines = checker.check_config(cfg)
@@ -151,7 +151,7 @@ class TestOverseasModelsBlock:
             {
                 "architecture": "s-deepseek-v4-flash",
                 "technical": "s-qwen3.8-flash",
-                "feasibility": "g-deepseek-v4-pro",
+                "security": "g-deepseek-v4-pro",
             },
         )
         ok, lines = checker.check_config(cfg)
@@ -289,7 +289,7 @@ class TestGlobalConfigPathCoverage:
         cfg = module.GLOBAL_CONFIG
         cfg.parent.mkdir(parents=True, exist_ok=True)
         _write_profile_config(
-            cfg, {"architecture": "local-a", "technical": "local-b", "feasibility": "local-c"}
+            cfg, {"architecture": "local-a", "technical": "local-b", "security": "local-c"}
         )
         ok, lines = module.check_config(cfg)
         assert ok is True, "\n".join(lines)
@@ -308,7 +308,7 @@ class TestGlobalConfigPathCoverage:
             {
                 "architecture": "local-a",
                 "technical": "gpt-5.5",
-                "feasibility": "local-c",
+                "security": "local-c",
             },
         )
         ok, lines = module.check_config(cfg)
@@ -559,7 +559,7 @@ class TestNativeChannelGuard:
     def test_agents_without_preference_block_and_name_channels(
         self, checker: Any, isolated: dict[str, Path]
     ) -> None:
-        (isolated["home_agents"] / "delphi-feasibility.md").write_text("# stub\n", encoding="utf-8")
+        (isolated["home_agents"] / "delphi-security.md").write_text("# stub\n", encoding="utf-8")
         ok, lines = checker.check_native_channel()
         joined = "\n".join(lines)
         assert ok is False

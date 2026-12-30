@@ -103,6 +103,8 @@ config.yaml
 
 # 工具生成物/临时文件
 .xp-gate/
+# xp-gate detect-languages 生成的机器本地语言/工具配置（上游 init 默认忽略）
+.xp-gate-config.json
 .code-walkthrough-result.json
 # Delphi 评审本机输入：当场生成的 diff 与专家回执，不入库。
 # 席位配置例外：**仓库根**的 `.delphi-config.json` 是本项目固定三席（无明文密钥）

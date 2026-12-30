@@ -14,6 +14,33 @@
 >
 > 相应地，本文件不引用任何内网地址、真实单号或客户名称；示例一律用占位符。
 
+## [0.19.0] - 2026-12-30
+
+### Added
+
+- **引入单号自动推断**：平台未回显 `introduce_task_no` 时，基于本地 git 仓库的
+  `git blame` 做行级推断（优先）与文件级兜底，并通过 `INTRODUCE_REPO_ROOT` 回填。
+- **详细复盘报告链接**：结论正文末尾可附带报告 URL（`REPORT_URL_PREFIX`）；异步任务
+  `summary.json` 与单任务回调 payload 同步携带 `report_url`。
+- **聚类基线评估脚本**：`scripts/eval_clustering_baseline.py` 在小样本上对比纯文本与
+  根因特征的 HDBSCAN 参数效果。
+
+### Changed
+
+- 适配 xp-gate 0.41.163+：Delphi 第三席 role 由 `feasibility` 调整为 `security`；
+  hook 分片/场景化布局下补丁脚本改为行为复验；全仓 shellcheck 与 CCN 债务清零。
+- Gate 8 工作树扫描允许本机 `.venv` / `.pytest-tmp` / `__pycache__` 产物；
+  `.xp-gate-config.json` 改为忽略。
+- 新增空架构基线 `.architecture-baseline.json`：archlint 对 Python 无 detector 时按
+  baseline ratchet 判定；Python 层边界仍由 `architecture.yaml` 的层检查强制。
+
+### Fixed
+
+- 引入单号推断边界：行级 blame 命中无任务号时继续尝试其余旧行；文件级兜底改为
+  修复提交之前最近一次带任务单号的提交；按提交时间选最早修复提交，父提交不可得时
+  跳过推断而不回退 HEAD；`repo_url` 目录名拒绝路径分隔符；推断在 `asyncio.to_thread`
+  中执行；结论摘要渲染失败不中断 job 落库。
+
 ## [0.18.3] - 2026-12-20
 
 ### Changed

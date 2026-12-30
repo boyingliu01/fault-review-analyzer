@@ -20,6 +20,7 @@ from src.api.job_store import Job, JobStore
 from src.api.middleware import RateLimiter, TokenValidator, setup_middleware
 from src.api.routes import analyze, clusters, feedback, health, reports, reviews
 from src.api.worker_lease import WorkerLease
+from src.utils.report_url import review_report_url
 
 _DEFAULT_CORS_METHODS: Final = ("GET", "POST", "OPTIONS")
 _DEFAULT_CORS_HEADERS: Final = ("Content-Type", "X-API-Token")
@@ -28,15 +29,30 @@ _DEFAULT_JOBS_DB_PATH: Final = Path("./data/jobs.db")
 _RECOVERY_PAGE_SIZE: Final = 10000
 
 
-def _callback_payload(job_id: str, job_status: str, total: int, done: int) -> dict[str, Any]:
+def _callback_payload(
+    job_id: str, job_status: str, total: int, done: int, report_url: str = ""
+) -> dict[str, Any]:
     """回调统一 payload（design §4.4：仅汇总，不携带任务明细）。"""
-    return {
+    payload: dict[str, Any] = {
         "job_id": job_id,
         "status": job_status,
         "total": total,
         "done": done,
         "result_url": f"/api/v1/reviews/jobs/{job_id}/result",
     }
+    if report_url:
+        payload["report_url"] = report_url
+    return payload
+
+
+def _report_url_for_job(store: JobStore, job: Job) -> str:
+    """单任务 job 附带详细复盘报告 URL；多任务不附带（避免误指）。"""
+    if job.total != 1:
+        return ""
+    tasks = store.get_job_tasks(job.job_id)
+    if len(tasks) != 1:
+        return ""
+    return review_report_url(tasks[0].task_id)
 
 
 def _make_callback_dispatcher(store: JobStore, notifier: CallbackNotifier) -> FinalizeCallback:
@@ -46,7 +62,16 @@ def _make_callback_dispatcher(store: JobStore, notifier: CallbackNotifier) -> Fi
         job = store.get_job(job_id)
         if job is None or job.callback_url is None:
             return
-        notifier.dispatch(job_id, _callback_payload(job_id, job.status, job.total, job.done))
+        notifier.dispatch(
+            job_id,
+            _callback_payload(
+                job_id,
+                job.status,
+                job.total,
+                job.done,
+                report_url=_report_url_for_job(store, job),
+            ),
+        )
 
     return dispatch
 
@@ -99,7 +124,13 @@ async def _redispatch_undelivered_callbacks(store: JobStore, notifier: CallbackN
                 continue
             notifier.dispatch(
                 job.job_id,
-                _callback_payload(job.job_id, job.status, job.total, job.done),
+                _callback_payload(
+                    job.job_id,
+                    job.status,
+                    job.total,
+                    job.done,
+                    report_url=_report_url_for_job(store, job),
+                ),
             )
 
 

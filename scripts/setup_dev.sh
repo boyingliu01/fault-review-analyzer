@@ -37,6 +37,7 @@ fi
 # 激活虚拟环境
 echo ""
 echo "[3/5] 激活虚拟环境并安装依赖..."
+# shellcheck source=/dev/null
 source .venv/bin/activate
 
 # 升级 pip

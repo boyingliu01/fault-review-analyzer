@@ -376,3 +376,14 @@ class TestPermissionGate:
         result = await _run(tmp_path, cloud)
         assert result.reason == Reason.READ_SHAPE_INVALID
         assert result.message.startswith("source=task-analysis-priv；")
+
+
+def test_report_url_prefix_env_appends_link(monkeypatch, tmp_path) -> None:
+    """REPORT_URL_PREFIX 非空时，写回正文末尾带详细报告链接；空则不带。"""
+    from src.publish import runner
+
+    assert runner._report_url_from({"REPORT_URL_PREFIX": "https://r.example.com/reports"}, 42) == (
+        "https://r.example.com/reports/review_42.html"
+    )
+    assert runner._report_url_from({}, 42) == ""
+    assert runner._report_url_from({"REPORT_URL_PREFIX": "ftp://x"}, 42) == ""
