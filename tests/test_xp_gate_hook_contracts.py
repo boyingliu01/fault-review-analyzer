@@ -67,23 +67,39 @@ def _gate5_sources() -> list[pathlib.Path]:
 
 
 def _assignment_is_guarded(lines: list[str], idx: int) -> bool:
-    """PASS 赋值必须落在某个分支体内：上一处非注释代码行是分支开头。
+    """PASS 赋值必须落在某个 `if` 分支体内（任意嵌套深度）。
 
-    接受 `if ...; then` / `else` / `elif ...; then` 三种形态；顶格写在 `fi`、`done`
-    或普通命令之后的赋值就是 #554 的复发（无条件覆盖先前写好的 SKIP）。
+    #554 的缺陷是**无条件**赋值覆盖了前面分支写好的 SKIP；因此判据是赋值时
+    `if`/`fi` 嵌套深度 > 0。不要求分支开头紧贴赋值行 —— xp-gate 0.41.179 的
+    TypeScript 分支在 `else` 里先 echo 一行再赋值，仍是有条件分支。
     """
-    prev = _prev_code_line(lines, idx)
-    if not prev:
-        return False
-    return prev.endswith("then") or prev.startswith(("else", "elif "))
+    return _if_depth_before(lines, idx) > 0
 
 
-def _prev_code_line(lines: list[str], idx: int) -> str:
-    """`idx` 之前最近的非空、非注释行（已 strip）；没有则空串。"""
-    for line in reversed(lines[:idx]):
-        if line.strip() and not line.strip().startswith("#"):
-            return line.strip()
-    return ""
+def _shell_code(line: str) -> str:
+    """去掉注释与引号字面量，只留可判关键字的 shell 代码。"""
+    code = line.strip()
+    if not code or code.startswith("#"):
+        return ""
+    code = re.split(r"(?<=\s)#", code, maxsplit=1)[0]
+    return re.sub(r'"[^"]*"|\'[^\']*\'', "", code)
+
+
+def _if_tokens(code: str) -> list[str]:
+    """按词边界抽取 `if` / `fi`；`elif` 中的 `if` 不算。"""
+    return re.findall(r"(?<![A-Za-z0-9_])(if|fi)(?![A-Za-z0-9_])", code)
+
+
+def _if_depth_before(lines: list[str], idx: int) -> int:
+    """`idx` 之前未闭合的 `if` 嵌套深度。"""
+    depth = 0
+    for raw in lines[:idx]:
+        for token in _if_tokens(_shell_code(raw)):
+            if token == "if":
+                depth += 1
+            elif depth > 0:
+                depth -= 1
+    return depth
 
 
 def _text(p: pathlib.Path) -> str:

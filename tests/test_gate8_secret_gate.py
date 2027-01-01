@@ -690,3 +690,24 @@ class TestPublishAuditFixtureAllowlist:
             assert any(re.match(p, value) for p in patterns), (
                 f"夹具形态与白名单正则不符（长度 {len(value)}）：{patterns}"
             )
+
+
+class TestLocalArtifactPathsAreNotAllowlisted:
+    """`.venv` / `.pytest-tmp` / `__pycache__` 即使被 force-add 也必须被扫描。"""
+
+    @needs_gitleaks
+    def test_force_added_artifact_secret_is_still_caught(self, tmp_path: Path) -> None:
+        root = tmp_path / "artifacts"
+        root.mkdir()
+        hits = _gitleaks_scan_dir(
+            root,
+            tmp_path,
+            {
+                ".venv/leaked_venv.py": f'key = "sk-proj-{secrets.token_urlsafe(40)}"\n',
+                ".pytest-tmp/leaked_tmp.py": f'key = "sk-proj-{secrets.token_urlsafe(40)}"\n',
+                "__pycache__/leaked_pyc.py": f'key = "sk-proj-{secrets.token_urlsafe(40)}"\n',
+            },
+        )
+        assert {"leaked_venv.py", "leaked_tmp.py", "leaked_pyc.py"} <= hits, (
+            f"本机产物目录被错误放行：{hits}；.gitleaks.toml 不得全局忽略这些路径"
+        )

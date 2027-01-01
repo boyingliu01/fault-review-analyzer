@@ -26,8 +26,8 @@ layers:
   - name: api
     pattern: "src/api/**"
     # 入口层向下调用：analyzer(编排层，路由挂 AnalysisPipeline)、report(生成报告)、
-    # feedback(反馈与复发检测落库)、publish(异步任务结论摘要渲染)。
-    allowedImports: ["config", "utils", "cache", "core", "analyzer", "report", "feedback", "publish"]
+    # feedback(反馈与复发检测落库)。结论摘要模板在 utils，不再反向依赖 publish。
+    allowedImports: ["config", "utils", "cache", "core", "analyzer", "report", "feedback"]
   - name: analyzer
     pattern: "src/analyzer/**"
     # 编排层调用服务层：cache(缓存读写)、preprocessor(文本预处理)、report(报告渲染)、
@@ -91,7 +91,7 @@ layers:
     allowedImports: ["analyzer", "config", "report", "utils", "cache", "feedback", "visualization"]
   - name: publish
     pattern: "src/publish/**"
-    # 服务层复用基础层 utils（详细复盘报告 URL 构造，src/utils/report_url.py）。
+    # 服务层复用基础层 utils（报告 URL 构造、结论模板/错误类型）；可调用 api 客户端。
     allowedImports: ["api", "config", "utils"]
   - name: package-root
     pattern: "src/__init__.py"

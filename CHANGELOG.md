@@ -14,6 +14,42 @@
 >
 > 相应地，本文件不引用任何内网地址、真实单号或客户名称；示例一律用占位符。
 
+## [0.19.1] - 2027-01-01
+
+### Changed
+
+- Delphi 评审三席切换到 tokensaver 网关：`deepseek-v4.1-flash` / `hy4-flash` /
+  `qwen3.8-flash`（whalecloud `s-qwen3.8-flash` 配额耗尽）；同步更新项目席位守卫
+  脚本、`tests/scripts/test_check_delphi_local_models.py` 与 `.delphi-config.json.example`。
+- 同步 xp-gate 0.41.179 的 Gate 5 分支形态：钩子契约测试改为按 `if`/`fi` 嵌套深度
+  判定 PASS 赋值是否被分支守卫（不再要求分支开头紧贴赋值行）。
+
+### Fixed
+
+- 引入单号推断按每个修复提交各自父提交做 blame（多个修复提交不再共用最早基线）；
+  缺少 `commit_id` 或父提交不可得时整体跳过；裸数字单号只接受行首独立数字并排除
+  8 位日期/11 位手机号形态；仓库目录名只允许安全字符并拒绝 Windows 保留名（含
+  `CON.txt`/`com1.log` 等带扩展名形态）/冒号。
+- 修复 `githooks/adapters/cpp.sh` 的 `run_tests` 返回 `tail` 退出码导致
+  `ctest` / `make test` 失败被吞的问题，并补充回归测试。
+- 移除 `.gitleaks.toml` 对本机 `.venv` / `.pytest-tmp` / `__pycache__` 的全局忽略，
+  并锁住 force-add 后仍会被扫描。
+- 结论模板与 `EmptyConclusionError`/`RenderedConclusion` 下沉到
+  `src/utils/conclusion.py`（`publish` 保留兼容导出），移除 `api→publish` 反向依赖，
+  恢复层 DAG；报告链接额外拒绝 `//` 协议相对 URL。
+- 行级 blame 解析 unified diff hunk 的旧行号并直接 blame 指定行（不再按文本首匹配，
+  重复行不会指错引入提交）；`EmptyConclusionError` 保持 `PublishError` 继承契约，
+  报告链接在结论超过 8000 字截断后仍保留且不突破字数上限；`commit_id` / `base_rev`
+  必须是合法十六进制 SHA（或 `HEAD`），拒绝选项注入形态。
+- 行级 blame 先校验 rev 快照对应旧行文本（防 diff 行号错配），并为单次推断加上
+  30 秒/80 次 git 调用全局预算、30 条文件历史上限与 commit message 缓存。
+- AI 推断引入单号在拉取 diff 前绑定校验：来源提交必须出现在平台该任务的 commit
+  列表中，否则拒绝使用并清空（防提交消息伪造单号）。
+- 本地 git 调用隔离危险仓库配置：关闭 `core.fsmonitor`/hooksPath/pager/editor/
+  `diff.external` 与系统/全局被控配置、去掉继承 `GIT_*` 环境、加
+  `--no-ext-diff --no-textconv`，并校验仓库/`.git/config` 属主与非 world-writable。
+- 引入单推断对畸形 payload 防护，新增统一异常降级与 pipeline 边界异常捕获（绝不中断分析）。
+
 ## [0.19.0] - 2026-12-30
 
 ### Added

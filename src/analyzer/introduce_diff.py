@@ -62,6 +62,32 @@ def _join_diffs(commits: Any) -> str:
     return "\n\n".join(c.diff for c in commits if c.diff)
 
 
+def _commit_id_of(commit: Any) -> str:
+    """兼容对象/dict 的 commit_id 读取（转小写用于比较）。"""
+    if isinstance(commit, dict):
+        value = commit.get("commit_id") or commit.get("commitId")
+    else:
+        value = getattr(commit, "commit_id", "")
+    return str(value or "").strip().lower()
+
+
+def _commit_matches(expected: str, actual: str) -> bool:
+    """允许平台返回短 SHA 与本地完整 SHA 互为前缀匹配。"""
+    if not expected or not actual:
+        return False
+    return actual == expected or actual.startswith(expected) or expected.startswith(actual)
+
+
+def _inference_bound_to_platform(task_data: dict[str, Any], commits: list[Any]) -> bool:
+    """AI 推断的引入单号必须能绑定到平台返回的该任务提交，否则拒绝使用。"""
+    if task_data.get("introduce_task_no_source") != "ai_inferred":
+        return True
+    expected = str(task_data.get("introduce_task_no_commit_id") or "").strip().lower()
+    if not expected:
+        return False
+    return any(_commit_matches(expected, _commit_id_of(commit)) for commit in commits)
+
+
 async def _commits_or_none(api_client: Any, digits: str, raw_no: Any) -> Any:
     """调接口取提交列表；异常时返回 None（补充证据缺失不阻断主流程）。
 
@@ -102,6 +128,14 @@ async def fetch_introduce_task_diff(
         return IntroduceDiffOutcome(
             status=INTRODUCE_STATUS_DEGRADED,
             reason=f"拉取引入单 {raw_no} 代码变更失败",
+        )
+    if not _inference_bound_to_platform(task_data, commits):
+        task_data["introduce_task_no"] = ""
+        task_data["introduce_task_no_source"] = "ai_inferred_rejected"
+        logger.warning("AI 推断的引入单 {} 未绑定到平台任务提交，已拒绝使用", raw_no)
+        return IntroduceDiffOutcome(
+            status=INTRODUCE_STATUS_DEGRADED,
+            reason="AI 推断的引入单号未绑定到平台任务提交",
         )
     diff_text = _join_diffs(commits)
     if not diff_text:

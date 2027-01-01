@@ -33,9 +33,9 @@ from src.analyzer.reasoning.generator import (
 from src.api.models import CommitInfo
 
 
-def _make_commit(diff: str) -> CommitInfo:
+def _make_commit(diff: str, commit_id: str = "abc123") -> CommitInfo:
     return CommitInfo(
-        commit_id="abc123",
+        commit_id=commit_id,
         message="fix",
         time=datetime(2026, 8, 27, 10, 0, 0),
         diff=diff,
@@ -116,6 +116,34 @@ class TestFetchIntroduceTaskDiff:
         api.get_commits = AsyncMock(return_value=[_make_commit("diff-body")])
         outcome = await fetch_introduce_task_diff(api, {"introduceTaskNo": "900002"})
         assert "diff-body" in outcome.text
+
+    async def test_ai_inferred_task_no_requires_matching_platform_commit(self):
+        """AI 推断值必须绑定到平台任务提交，匹配时才允许拉取 diff"""
+        commit_id = "a" * 40
+        api = AsyncMock()
+        api.get_commits = AsyncMock(return_value=[_make_commit("diff-body", commit_id)])
+        task_data = {
+            "introduce_task_no": "900002",
+            "introduce_task_no_source": "ai_inferred",
+            "introduce_task_no_commit_id": commit_id,
+        }
+        outcome = await fetch_introduce_task_diff(api, task_data)
+        assert outcome.status == INTRODUCE_STATUS_SUCCESS
+        assert task_data["introduce_task_no"] == "900002"
+
+    async def test_ai_inferred_task_no_rejected_without_matching_commit(self):
+        """提交消息里的 AI 推断单号若不在平台提交列表中，必须拒绝并清空"""
+        api = AsyncMock()
+        api.get_commits = AsyncMock(return_value=[_make_commit("diff-body", "b" * 40)])
+        task_data = {
+            "introduce_task_no": "900002",
+            "introduce_task_no_source": "ai_inferred",
+            "introduce_task_no_commit_id": "a" * 40,
+        }
+        outcome = await fetch_introduce_task_diff(api, task_data)
+        assert outcome.status == INTRODUCE_STATUS_DEGRADED
+        assert "未绑定" in outcome.reason
+        assert task_data["introduce_task_no"] == ""
 
 
 class TestNormalChainPromptDiscipline:

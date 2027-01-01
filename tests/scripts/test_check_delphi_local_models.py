@@ -334,7 +334,7 @@ class TestGlobalConfigPathCoverage:
     ),
 )
 class TestProjectConfigIsPinned:
-    """项目配置必须**逐席精确等于**三个本地模型（2026-11-02 用户要求）。
+    """项目配置必须**逐席精确等于**固定三席（`REQUIRED_SEAT_MODELS`，随用户裁定更新）。
 
     "在允许带内"不够：允许带会放行其他 `local-*` 与 `s-*` 云端，而用户要的是
     "在开发环境里固定使用这三个本地模型"。这里锁住"换回别的合法型号也判红"。

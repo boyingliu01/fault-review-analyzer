@@ -1008,20 +1008,28 @@ class AnalysisPipeline(
         仓库根由环境变量 `INTRODUCE_REPO_ROOT` 指定，仓库目录按修复提交的
         `repo_url` 末段（去 `.git`）匹配。未配置/目录不存在/无修复提交时静默跳过。
         """
-        repo_path = infer_repo_path(task_dict)
-        if repo_path is None:
-            logger.debug("引入单号推断跳过：未配置 INTRODUCE_REPO_ROOT / 仓库不存在 / 无修复提交")
+        try:
+            repo_path = infer_repo_path(task_dict)
+            if repo_path is None:
+                logger.debug(
+                    "引入单号推断跳过：未配置 INTRODUCE_REPO_ROOT / 仓库不存在 / 无修复提交"
+                )
+                return False
+            inference = infer_introduce_task_no(
+                repo_path=repo_path, fix_commits=task_commits_for_infer(task_dict)
+            )
+            if not inference.task_no:
+                logger.info("引入单号未推断出：{}", inference.reason)
+                return False
+            if not apply_inference(task_dict, inference):
+                return False
+            logger.info(
+                "引入单号由本地 git 推断回填：{}（{}）", inference.task_no, inference.source
+            )
+            return True
+        except Exception as error:  # noqa: BLE001 引入单推断失败不能中断主分析
+            logger.debug("引入单号推断异常，已跳过: {}", str(error)[:80])
             return False
-        inference = infer_introduce_task_no(
-            repo_path=repo_path, fix_commits=task_commits_for_infer(task_dict)
-        )
-        if not inference.task_no:
-            logger.info("引入单号未推断出：{}", inference.reason)
-            return False
-        if not apply_inference(task_dict, inference):
-            return False
-        logger.info("引入单号由本地 git 推断回填：{}（{}）", inference.task_no, inference.source)
-        return True
 
     async def _fetch_introduce_task_diff(self, task_data: dict[str, Any]) -> IntroduceDiffOutcome:
         """拉取引入缺陷任务单的代码变更 diff（实现: AnalyzeHandler，带 status/reason）。"""

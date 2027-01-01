@@ -10,6 +10,10 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from src.utils.conclusion import EmptyConclusionError as EmptyConclusionError
+from src.utils.conclusion import PublishError as PublishError
+from src.utils.conclusion import RenderedConclusion as RenderedConclusion
+
 
 class Action(str, Enum):
     DRY_RUN = "dry_run"
@@ -42,28 +46,12 @@ class Reason(str, Enum):  # 21 项，与 AC-10 审计枚举逐一对应
     ARTIFACT_INVALID = "artifact_invalid"
 
 
-class PublishError(Exception):
-    """publish 链路的可预期失败基类（不携带密钥/正文）。"""
-
-
 class ArtifactMissingError(PublishError):
     pass
 
 
 class ArtifactInvalidError(PublishError):
     pass
-
-
-class EmptyConclusionError(PublishError):
-    pass
-
-
-@dataclass(frozen=True)
-class RenderedConclusion:
-    # 正文不得进 repr：与 PublishResult.conclusion 同一条泄露面。
-    text: str = field(repr=False)
-    original_chars: int
-    truncated: bool
 
 
 @dataclass(frozen=True)

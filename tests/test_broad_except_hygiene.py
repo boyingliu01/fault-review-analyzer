@@ -56,7 +56,10 @@ _MIN_REASON_CHARS: Final = 8
 # CI 复核（2026-11-04）：master 实测值 28，与本基线一致。此前 10-27~11-03 的"29 vs 28"
 # 连红发生在**含未合并 PR 新代码的预览树**里（该 PR 新增的 1 处 blind except 自带理由豁免，合入时
 # 需要同步上调本基线）——那份树在 master 上已回落，红是门禁在正确工作，不是基线错了。
-_EXPECTED_BLIND_EXCEPTS: Final = 28
+# 2027-01-01 v0.19.1 Delphi 走查：引入单推断的可选降级边界（introduce_infer 顶层
+# 兜底 + pipeline 调用边界捕获）新增 2 处 blind except；两处均带理由豁免并记日志，
+# 属真实新增，故同步上调基线 28 → 30。
+_EXPECTED_BLIND_EXCEPTS: Final = 30
 
 
 def _broad_except_lines(path: Path) -> list[int]:

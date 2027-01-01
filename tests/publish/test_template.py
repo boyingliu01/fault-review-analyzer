@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.publish.models import EmptyConclusionError
+from src.publish.models import EmptyConclusionError, PublishError
 from src.publish.template import FIRST_LINE, render_conclusion
 
 FULL_PAYLOAD = {
@@ -198,3 +198,30 @@ class TestReportLink:
         assert "详细复盘报告" not in rendered.text
         rendered2 = render_conclusion(FULL_PAYLOAD, report_url="  https://a.b/c  ")
         assert "详细复盘报告：https://a.b/c" in rendered2.text
+
+    def test_protocol_relative_report_url_is_rejected(self) -> None:
+        rendered = render_conclusion(FULL_PAYLOAD, report_url="//evil.example/x")
+        assert "详细复盘报告" not in rendered.text
+
+    def test_report_url_survives_truncation(self) -> None:
+        rendered = render_conclusion(
+            {"root_causes": [{"description": "x" * 9000}]},
+            report_url="https://review.example.com/reports/review_12123326.html",
+        )
+        assert rendered.truncated is True
+        assert len(rendered.text) <= 8000
+        assert rendered.text.endswith(
+            "详细复盘报告：https://review.example.com/reports/review_12123326.html"
+        )
+
+    def test_overlong_report_url_stays_within_limit(self) -> None:
+        rendered = render_conclusion(
+            FULL_PAYLOAD,
+            report_url="https://a.b/" + "x" * 9000,
+        )
+        assert rendered.truncated is True
+        assert len(rendered.text) <= 8000
+
+
+def test_empty_conclusion_error_is_a_publish_error() -> None:
+    assert issubclass(EmptyConclusionError, PublishError)
