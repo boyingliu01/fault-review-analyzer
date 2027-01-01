@@ -572,7 +572,7 @@ class JobRunner:
             )
         except EmptyConclusionError:
             return ""
-        except Exception as error:  # noqa: BLE001 摘要渲染失败不应中断 job 结果落库
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
             logger.debug("结论摘要渲染失败，跳过 summary 文本: {}", str(error)[:80])
             return ""
         return rendered.text

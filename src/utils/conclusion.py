@@ -134,7 +134,8 @@ def _rendered(text: str, suffix: str = "") -> RenderedConclusion:
     if original_chars <= MAX_CONCLUSION_CHARS:
         return RenderedConclusion(text=full, original_chars=original_chars, truncated=False)
     max_suffix = MAX_CONCLUSION_CHARS - len(TRUNCATION_SUFFIX)
-    suffix = suffix[:max_suffix]
+    if len(suffix) > max_suffix:
+        suffix = ""
     room = max_suffix - len(suffix)
     cut = text[:room] + TRUNCATION_SUFFIX + suffix
     return RenderedConclusion(text=cut, original_chars=original_chars, truncated=True)

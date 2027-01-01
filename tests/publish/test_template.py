@@ -221,6 +221,7 @@ class TestReportLink:
         )
         assert rendered.truncated is True
         assert len(rendered.text) <= 8000
+        assert "详细复盘报告" not in rendered.text
 
 
 def test_empty_conclusion_error_is_a_publish_error() -> None:

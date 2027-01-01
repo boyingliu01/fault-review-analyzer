@@ -47,7 +47,8 @@
   列表中，否则拒绝使用并清空（防提交消息伪造单号）。
 - 本地 git 调用隔离危险仓库配置：关闭 `core.fsmonitor`/hooksPath/pager/editor/
   `diff.external` 与系统/全局被控配置、去掉继承 `GIT_*` 环境、加
-  `--no-ext-diff --no-textconv`，并校验仓库/`.git/config` 属主与非 world-writable。
+  `--no-ext-diff --no-textconv`，要求 `.git` 为目录并校验仓库/`.git`/`.git/config`
+  属主与非 world-writable。
 - 引入单推断对畸形 payload 防护，新增统一异常降级与 pipeline 边界异常捕获（绝不中断分析）。
 
 ## [0.19.0] - 2026-12-30

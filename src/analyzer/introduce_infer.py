@@ -474,8 +474,8 @@ def _trusted_repo(repo: Path) -> bool:
         return False
     git_entry = repo / ".git"
     if not git_entry.is_dir():
-        return True
-    return _owned_by_current_user(git_entry / "config")
+        return False
+    return _owned_by_current_user(git_entry) and _owned_by_current_user(git_entry / "config")
 
 
 def _repo_for_inference(repo_path: Path | str | None) -> tuple[Path | None, str]:

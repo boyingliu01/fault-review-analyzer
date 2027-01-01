@@ -462,3 +462,37 @@ def test_git_isolation_flags_and_env(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert env["GIT_CONFIG_NOSYSTEM"] == "1"
     assert env["GIT_CONFIG_GLOBAL"] == os.devnull
     assert "GIT_CONFIG_PARAMETERS" not in env
+
+
+def test_repo_without_git_directory_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("x\n", encoding="utf-8")
+    result = infer_introduce_task_no(
+        repo_path=tmp_path,
+        fix_commits=[
+            {
+                "commit_id": "abcdef1",
+                "code_changes": [
+                    {"file_path": "a.txt", "old_content": "x\n", "new_content": "y\n"}
+                ],
+            }
+        ],
+    )
+    assert result.task_no == ""
+    assert "不受信任" in result.reason
+
+
+def test_gitdir_file_repo_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / ".git").write_text("gitdir: /tmp/elsewhere\n", encoding="utf-8")
+    result = infer_introduce_task_no(
+        repo_path=tmp_path,
+        fix_commits=[
+            {
+                "commit_id": "abcdef1",
+                "code_changes": [
+                    {"file_path": "a.txt", "old_content": "x\n", "new_content": "y\n"}
+                ],
+            }
+        ],
+    )
+    assert result.task_no == ""
+    assert "不受信任" in result.reason
