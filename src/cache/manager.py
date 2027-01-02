@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from src.cache.models import CacheStatus
+from src.utils.sqlite import connect_sqlite
 
 #: 两张同构表（#67 方案 A）：原始工单 `cache` 与分析产物 `analysis`。
 #: 读/写路径此前各写一遍同样的 SQL 与过期口径，这里各收敛成一份。
@@ -67,16 +68,10 @@ class CacheManager:
     def __init__(self, db_path: Path | str, ttl: int = 86400):
         self.db_path = Path(db_path)
         self.ttl = ttl
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._closed = False
         with self._lock:
-            self._connection = sqlite3.connect(
-                self.db_path,
-                check_same_thread=False,
-                timeout=5.0,
-            )
-            self._connection.row_factory = sqlite3.Row
+            self._connection = connect_sqlite(self.db_path)
         self._init_db()
         # 注意：构造时不得执行 cleanup_expired() 等删除操作。
         # 该副作用曾导致全量 pytest 期间实例化指向真实库

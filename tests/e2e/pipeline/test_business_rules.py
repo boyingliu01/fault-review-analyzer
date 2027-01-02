@@ -22,6 +22,7 @@ from src.analyzer.pipeline import AnalysisPipeline, PipelineConfig
 from src.api.models import CommitInfo, DevelopmentInfo, ProductionInfo, TaskInfo
 from src.clustering.analyzer import ClusterAnalyzer
 from src.config.manager import ConfigManager
+from tests._config import write_test_config
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -37,35 +38,7 @@ def real_config_manager(tmp_path: Path) -> ConfigManager:
     cache_db = str(tmp_path / "cache.db").replace("\\", "/")
     output_dir = str(tmp_path / "output").replace("\\", "/")
     config_path = tmp_path / "config.yaml"
-    config_path.write_text(
-        f"""\
-api:
-  base_url: "https://example.com"
-  timeout: 5
-  retry: 1
-  api_key: "test-token"
-llm:
-  provider: "openai"
-  model: "gpt-4"
-  api_key: ""
-embedding:
-  provider: "openai"
-  model: "text-embedding-3-small"
-  api_key: ""
-clustering:
-  algorithm: "hdbscan"
-  min_cluster_size: 3
-  min_samples: 2
-  metric: "cosine"
-cache:
-  db_path: "{cache_db}"
-  ttl: 3600
-  enabled: true
-output:
-  directory: "{output_dir}"
-""",
-        encoding="utf-8",
-    )
+    write_test_config(config_path, cache_db, timeout=5, retry=1, output_dir=output_dir)
     return ConfigManager(config_path)
 
 

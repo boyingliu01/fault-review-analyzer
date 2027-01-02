@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
+from src.utils.context_window import context_in_window
 from src.utils.diff_utils import is_test_file, iter_added_lines_by_file
 
 from .models import Rule, RuleViolation
@@ -311,18 +312,7 @@ def _context_in_window(
     解决 java-004 旧全局 re.search 把同文件远距离并发信号误接到单线程局部
     集合的误报（12049314 实测 71%~83% 集合在并发窗口之外）。
     """
-    lines = code_content.splitlines()
-    try:
-        for m in re.finditer(pattern, code_content, flags):
-            match_line = code_content.count("\n", 0, m.start())
-            lo = max(0, match_line - window_lines)
-            hi = min(len(lines), match_line + window_lines + 1)
-            window_text = "\n".join(lines[lo:hi])
-            if re.search(context_pattern, window_text, flags):
-                return True
-    except re.error:
-        return False
-    return False
+    return context_in_window(pattern, context_pattern, code_content, flags, flags, window_lines)
 
 
 def _evidence_line(code_content: str, start: int, end: int) -> str:

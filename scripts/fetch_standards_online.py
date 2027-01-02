@@ -32,14 +32,20 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import sys
 import time
-import urllib.request
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from scripts._common import ProtocolError, open_https  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 API = "https://platform.example.com/portal/ai-gateway/doc/rpc/v3"
 BOOK_ID = 299
+_API_HOST = urlparse(API).hostname or ""
 SRC_DIR = ROOT / "data" / "standards" / "online-source"
 DOCS_DIR = SRC_DIR / "docs"
 DIRECTORY_FILE = SRC_DIR / "directory.json"
@@ -47,6 +53,32 @@ DIRECTORY_FILE = SRC_DIR / "directory.json"
 
 #: 平台名优先；历史名保留兼容（与 ConfigManager._apply_env_overrides 同口径）。
 _TOKEN_KEYS = ("DEVCLOUD_ACCESS_TOKEN=", "DEVCLOUD_TOKEN=")
+_DOC_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _safe_doc_id(did: Any) -> str:
+    """远端 docId 只允许安全字符，防止目录树污染导致写出 DOCS_DIR。"""
+    if isinstance(did, bool) or not isinstance(did, (int, str)):
+        raise ValueError(f"非法 docId 类型: {type(did).__name__}")
+    text = str(did)
+    if not _DOC_ID_RE.fullmatch(text):
+        raise ValueError(f"非法 docId: {did!r}")
+    return text
+
+
+def _safe_docs(docs: list[dict]) -> tuple[list[dict], int]:
+    """过滤掉缺少/非法 docId 的目录条目，返回 (合法条目, 非法数量)。"""
+    safe: list[dict] = []
+    skipped = 0
+    for doc in docs:
+        try:
+            _safe_doc_id(doc["docId"])
+        except (KeyError, ValueError) as e:
+            print(f"跳过非法目录条目: {e}", flush=True)
+            skipped += 1
+            continue
+        safe.append(doc)
+    return safe, skipped
 
 
 def _token_from_env() -> str | None:
@@ -87,10 +119,12 @@ def _load_token() -> str:
 
 
 def http_get(url: str, hdr: dict[str, str]) -> dict[str, Any]:
-    req = urllib.request.Request(url, headers=hdr)
-    with urllib.request.urlopen(req, timeout=60) as r:
-        data: dict[str, Any] = json.loads(r.read().decode("utf-8"))
-        return data
+    try:
+        with open_https(url, headers=hdr, timeout=60, allowed_host=_API_HOST) as r:
+            data: dict[str, Any] = json.loads(r.read().decode("utf-8"))
+            return data
+    except ProtocolError as e:
+        raise RuntimeError(f"URL 协议错误: {url}: {e}") from e
 
 
 _SKIP_TYPES = ("DRAFT", "COVER_PAGE", "README")
@@ -141,52 +175,111 @@ def _load_tree(hdr: dict[str, str]) -> Any:
     return tree
 
 
-def _write_meta(did: Any, data: dict, doc: dict) -> None:
-    """写单篇文档的 meta.json。"""
-    (DOCS_DIR / f"{did}.meta.json").write_text(
-        json.dumps(
-            {
-                "docId": did,
-                "title": data.get("title"),
-                "path": doc["path"],
-                "bookId": BOOK_ID,
-            },
-            ensure_ascii=False,
-            indent=1,
-        ),
-        encoding="utf-8",
-    )
+def _write_atomic(path: Path, text: str) -> None:
+    _write_atomic_bytes(path, text.encode("utf-8"))
 
 
-def _pull_doc(did: Any, doc: dict, hdr: dict[str, str], fp: Path) -> int:
+def _write_atomic_bytes(path: Path, data: bytes) -> None:
+    tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
+    try:
+        tmp.write_bytes(data)
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _pull_doc(did: str, raw_did: Any, doc: dict, hdr: dict[str, str], fp: Path) -> int:
     """拉一篇并落盘（正文 + meta），返回正文字符数。异常直接抛给调用方。"""
     data = http_get(f"{API}/document/{BOOK_ID}/{did}", hdr).get("data") or {}
     content = data.get("content") or ""
-    fp.write_text(content, encoding="utf-8")
-    _write_meta(did, data, doc)
+    if not content:
+        raise RuntimeError(f"文档内容为空: {did}")
+    meta_fp = DOCS_DIR / f"{did}.meta.json"
+    meta_text = json.dumps(
+        {
+            "docId": raw_did,
+            "title": data.get("title"),
+            "path": doc["path"],
+            "bookId": BOOK_ID,
+        },
+        ensure_ascii=False,
+        indent=1,
+    )
+    _write_pair(fp, content, meta_fp, meta_text)
     return len(content)
 
 
-def _fetch_one(i: int, total: int, doc: dict, hdr: dict[str, str], force: bool) -> None:
-    """拉一篇文档；已存在且非 --force 时跳过。单篇失败只打日志、不中断整批。"""
-    did = doc["docId"]
-    fp = DOCS_DIR / f"{did}.md"
-    if fp.exists() and not force:
-        print(f"[{i}/{total}] skip {did} {doc['name']}", flush=True)
-        return
+def _write_pair(fp: Path, content: str, meta_fp: Path, meta_text: str) -> None:
+    old_body = fp.read_bytes() if fp.exists() else None
+    old_meta = meta_fp.read_bytes() if meta_fp.exists() else None
     try:
-        size = _pull_doc(did, doc, hdr, fp)
+        _write_atomic(fp, content)
+        _write_atomic(meta_fp, meta_text)
+    except BaseException:
+        _restore(fp, old_body)
+        _restore(meta_fp, old_meta)
+        raise
+
+
+def _restore(path: Path, content: bytes | None) -> None:
+    if content is None:
+        path.unlink(missing_ok=True)
+    else:
+        _write_atomic_bytes(path, content)
+
+
+def _is_cached(fp: Path, meta_fp: Path, force: bool) -> bool:
+    """正文与 meta 都在且非 --force 时才跳过。"""
+    return fp.exists() and meta_fp.exists() and not force
+
+
+def _fetch_one(i: int, total: int, doc: dict, hdr: dict[str, str], force: bool) -> bool:
+    """拉一篇文档；返回是否成功（已存在且非 --force 时也算成功）。"""
+    raw_did = doc["docId"]
+    did = _safe_doc_id(raw_did)
+    fp = DOCS_DIR / f"{did}.md"
+    meta_fp = DOCS_DIR / f"{did}.meta.json"
+    if _is_cached(fp, meta_fp, force):
+        print(f"[{i}/{total}] skip {did} {doc['name']}", flush=True)
+        return True
+    ok = False
+    try:
+        size = _pull_doc(did, raw_did, doc, hdr, fp)
         print(f"[{i}/{total}] ok {did} len={size} {doc['name']}", flush=True)
+        ok = True
     except Exception as e:  # noqa: BLE001 - 单篇失败不中断整批
         print(f"[{i}/{total}] ERR {did} {doc['name']}: {e}", flush=True)
     time.sleep(0.4)
+    return ok
 
 
 def _write_index(index: list[dict]) -> None:
-    """写 docs_index.json。"""
-    (SRC_DIR / "docs_index.json").write_text(
-        json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8"
-    )
+    """写 docs_index.json（原子替换）。"""
+    _write_atomic(SRC_DIR / "docs_index.json", json.dumps(index, ensure_ascii=False, indent=1))
+
+
+def _validate_docs(docs: list[dict]) -> tuple[list[dict] | None, int | None]:
+    docs, skipped = _safe_docs(docs)
+    if not docs:
+        print("❌ 目录解析出 0 条合法文档，未写盘。", flush=True)
+        return None, 1
+    if skipped:
+        print(f"❌ 有 {skipped} 条非法目录条目，未写盘。", flush=True)
+        return None, 1
+    return docs, None
+
+
+def _run_batch(docs: list[dict], hdr: dict[str, str], force: bool) -> tuple[list[dict], int]:
+    index: list[dict] = []
+    failed = 0
+    total = len(docs)
+    for i, doc in enumerate(docs, 1):
+        if _fetch_one(i, total, doc, hdr, force):
+            index.append(doc | {"file": f"{_safe_doc_id(doc['docId'])}.md"})
+        else:
+            failed += 1
+    return index, failed
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -197,17 +290,16 @@ def main(argv: list[str] | None = None) -> int:
     DOCS_DIR.mkdir(parents=True, exist_ok=True)
     hdr = {"Authorization": _load_token(), "Accept": "application/json"}
     tree = _load_tree(hdr)
-
     docs: list[dict] = []
     walk(tree, [], docs)
-    print(f"DOC 总数: {len(docs)}", flush=True)
-
-    index: list[dict] = []
-    total = len(docs)
-    for i, doc in enumerate(docs, 1):
-        _fetch_one(i, total, doc, hdr, args.force)
-        index.append(doc | {"file": f"{doc['docId']}.md"})
-
+    validated, code = _validate_docs(docs)
+    if validated is None:
+        return code or 1
+    print(f"DOC 总数: {len(validated)}", flush=True)
+    index, failed = _run_batch(validated, hdr, args.force)
+    if failed:
+        print(f"失败 {failed}/{len(validated)} 篇；索引未写盘", flush=True)
+        return 1
     _write_index(index)
     print("DONE", flush=True)
     return 0

@@ -26,6 +26,7 @@ from loguru import logger
 
 from src.analyzer import AnalysisPipeline, PipelineConfig, PipelineResult
 from src.config.manager import ConfigManager
+from scripts._common import or_default, record_head
 
 OUT_DIR = Path(__file__).parent.parent / "output"
 
@@ -85,34 +86,11 @@ def _save_progress(rec: dict) -> None:
         json.dump(rec, fh, ensure_ascii=False, indent=2)
 
 
-def _has_code_change(task_data: dict) -> bool:
-    """有没有代码变更：development 真值且 commits 真值（空 dict / 空 list 都算没有）。"""
-    development = task_data.get("development")
-    return bool(development and development.get("commits"))
-
-
-_T = TypeVar("_T")
-
-
-def _or_default(value: _T | None, default: _T) -> _T:
-    """空值兜底（原实现里每个字段各写一次 `x or 默认值`，等价但占 7 分 CCN）。"""
-    return value or default
-
-
-def _record_lists(result: PipelineResult) -> dict:
-    """结果里"列表类"字段的首批（空则空列表）。"""
-    return {
-        "labels": _or_default(result.labels, []),
-        "root_causes": _or_default(result.root_causes, []),
-        "violations": _or_default(result.violations, []),
-    }
-
-
 def _record_tail(result: PipelineResult) -> dict:
     """结果里"列表类"字段的末批（空则空列表）。"""
     return {
-        "improvements": _or_default(result.improvements, []),
-        "standard_matches": _or_default(result.standard_matches, []),
+        "improvements": or_default(result.improvements, []),
+        "standard_matches": or_default(result.standard_matches, []),
     }
 
 
@@ -123,16 +101,9 @@ def _record(result: PipelineResult) -> dict:
     urId, error, processing_time, title, description, has_code_change, labels,
     root_causes, violations, code_change_analysis, improvements, standard_matches
     """
-    task_data = _or_default(result.task_data, {})
     return {
-        "urId": result.task_id,
-        "error": result.error,
-        "processing_time": result.processing_time,
-        "title": task_data.get("title", ""),
-        "description": task_data.get("description", ""),
-        "has_code_change": _has_code_change(task_data),
-        **_record_lists(result),
-        "code_change_analysis": _or_default(result.code_change_analysis, {}),
+        **record_head(result),
+        "code_change_analysis": or_default(result.code_change_analysis, {}),
         **_record_tail(result),
     }
 

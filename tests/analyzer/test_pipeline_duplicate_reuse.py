@@ -81,6 +81,16 @@ def _pipeline(
     return pipeline
 
 
+async def _run_analyze(pipeline: AnalysisPipeline) -> tuple[PipelineResult, AsyncMock]:
+    """跑一次 `_analyze_with_llm`，返回结果与根因 LLM mock。"""
+    pipeline._generate_labels = AsyncMock(return_value=[])
+    root_cause = AsyncMock(return_value=[{"cause_type": "x"}])
+    pipeline._analyze_root_cause = root_cause
+    result = PipelineResult(task_id=100)
+    await pipeline._analyze_with_llm(_task_data(100), MagicMock(), result)
+    return result, root_cause
+
+
 class TestReuseApplied:
     @pytest.mark.asyncio
     async def test_try_reuse_fills_master_conclusion(self):
@@ -98,11 +108,8 @@ class TestReuseApplied:
     @pytest.mark.asyncio
     async def test_analyze_with_llm_skips_root_cause_llm(self):
         pipeline = _pipeline()
-        pipeline._generate_labels = AsyncMock(return_value=[])
-        pipeline._analyze_root_cause = AsyncMock(return_value=[{"cause_type": "x"}])
-        result = PipelineResult(task_id=100)
-        await pipeline._analyze_with_llm(_task_data(100), MagicMock(), result)
-        pipeline._analyze_root_cause.assert_not_called()
+        result, root_cause = await _run_analyze(pipeline)
+        root_cause.assert_not_called()
         assert result.root_causes == MASTER_REC["root_causes"]
         assert result.labels == []
 
@@ -122,11 +129,8 @@ class TestReuseNotApplied:
     @pytest.mark.asyncio
     async def test_disabled_by_default_runs_llm(self):
         pipeline = _pipeline(use_reuse=False)
-        pipeline._generate_labels = AsyncMock(return_value=[])
-        pipeline._analyze_root_cause = AsyncMock(return_value=[{"cause_type": "x"}])
-        result = PipelineResult(task_id=100)
-        await pipeline._analyze_with_llm(_task_data(100), MagicMock(), result)
-        pipeline._analyze_root_cause.assert_awaited_once()
+        result, root_cause = await _run_analyze(pipeline)
+        root_cause.assert_awaited_once()
         assert result.root_causes == [{"cause_type": "x"}]
         assert result.conclusion_review is None
 
@@ -134,22 +138,16 @@ class TestReuseNotApplied:
     async def test_no_cache_runs_llm(self):
         pipeline = _pipeline()
         pipeline._cache_manager = None
-        pipeline._generate_labels = AsyncMock(return_value=[])
-        pipeline._analyze_root_cause = AsyncMock(return_value=[{"cause_type": "x"}])
-        result = PipelineResult(task_id=100)
-        await pipeline._analyze_with_llm(_task_data(100), MagicMock(), result)
-        pipeline._analyze_root_cause.assert_awaited_once()
+        _, root_cause = await _run_analyze(pipeline)
+        root_cause.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_no_related_runs_llm(self):
         pipeline = _pipeline(
             cache_tasks=[_task_dict(999)]  # 无关单
         )
-        pipeline._generate_labels = AsyncMock(return_value=[])
-        pipeline._analyze_root_cause = AsyncMock(return_value=[{"cause_type": "x"}])
-        result = PipelineResult(task_id=100)
-        await pipeline._analyze_with_llm(_task_data(100), MagicMock(), result)
-        pipeline._analyze_root_cause.assert_awaited_once()
+        _, root_cause = await _run_analyze(pipeline)
+        root_cause.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_related_without_conclusion_runs_llm(self):
@@ -158,11 +156,8 @@ class TestReuseNotApplied:
         pipeline = _pipeline(
             provider=lambda tid: empty_rec if tid == 200 else None,
         )
-        pipeline._generate_labels = AsyncMock(return_value=[])
-        pipeline._analyze_root_cause = AsyncMock(return_value=[{"cause_type": "x"}])
-        result = PipelineResult(task_id=100)
-        await pipeline._analyze_with_llm(_task_data(100), MagicMock(), result)
-        pipeline._analyze_root_cause.assert_awaited_once()
+        _, root_cause = await _run_analyze(pipeline)
+        root_cause.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_content_strong_reuses_without_issue_no(self):

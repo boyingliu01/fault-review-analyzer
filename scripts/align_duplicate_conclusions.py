@@ -36,6 +36,7 @@ from typing import Any, Literal
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from scripts._common import load_task_from_cache_db
 from src.analyzer.duplicate.detector import (
     DuplicateDetector,
     TaskCandidate,
@@ -54,16 +55,7 @@ def _load_cache_task(cache_db: Path) -> CacheLoader:
     """构造 cache 任务 loader（与 rerun_conclusions 同一数据源）。"""
 
     def loader(task_id: int) -> dict[str, Any] | None:
-        import sqlite3
-
-        if not cache_db.exists():
-            return None
-        conn = sqlite3.connect(cache_db)
-        try:
-            row = conn.execute("SELECT data FROM cache WHERE task_id = ?", (task_id,)).fetchone()
-        finally:
-            conn.close()
-        return json.loads(row[0]) if row else None
+        return load_task_from_cache_db(cache_db, task_id)
 
     return loader
 

@@ -34,6 +34,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from scripts._common import urids_matching
 from src.analyzer.llm_provider import OpenAILLMProvider, create_llm_provider
 from src.config.manager import ConfigManager
 from src.utils import atomic_write_json
@@ -241,15 +242,7 @@ async def reanalyze_one(urid: int, provider: OpenAILLMProvider) -> dict[str, Any
 
 def _urids_with_evidence() -> list[int]:
     """扫全部 progress，挑出"有 urId 且有图片证据"的单子。"""
-    urids: list[int] = []
-    for fp in sorted(OUT_DIR.glob("progress_*.json")):
-        try:
-            rec = json.loads(fp.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001 损坏文件跳过
-            continue
-        if rec.get("urId") and _load_image_evidence(rec["urId"]):
-            urids.append(rec["urId"])
-    return urids
+    return urids_matching(OUT_DIR, lambda rec: _load_image_evidence(rec["urId"]))
 
 
 def _resolve_urids(args: list[str]) -> list[int]:

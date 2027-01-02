@@ -2,6 +2,7 @@ import json
 from typing import Any
 
 from src.rules.categories import FAULT_CATEGORIES
+from src.utils.llm_json import strip_code_fence
 
 from ..labeling.models import Label, LabelGenerationResult, LLMProvider
 
@@ -147,32 +148,6 @@ class LabelGenerator:
         return self._parse_response(cluster_id, response)
 
     @staticmethod
-    def _first_line_with(lines: list[str], needle: str) -> int:
-        """首个包含 needle 的行号；没有则 -1。"""
-        for i, line in enumerate(lines):
-            if needle in line:
-                return i
-        return -1
-
-    @classmethod
-    def _strip_code_fence(cls, response: str) -> str:
-        """从 markdown 代码块里剥出 JSON 正文（首个含 `{` 的行到最后一个含 `}` 的行）。
-
-        不是代码块、或找不到成对的花括号时原样返回——交给 json.loads 报错，
-        不要在这里"猜"。
-        """
-        text = response.strip()
-        if not text.startswith("```"):
-            return text
-        lines = text.split("\n")
-        start = cls._first_line_with(lines, "{")
-        last = cls._first_line_with(list(reversed(lines)), "}")
-        end = len(lines) - 1 - last
-        if start < 0 or last < 0 or end <= start:
-            return text
-        return "\n".join(lines[start : end + 1])
-
-    @staticmethod
     def _labels_of(data: dict[str, Any]) -> list[Label]:
         return [
             Label(
@@ -201,7 +176,7 @@ class LabelGenerator:
         """Parse LLM response into structured result."""
         try:
             # 提取 JSON 内容（支持 markdown code block）
-            data = json.loads(self._strip_code_fence(response))
+            data = json.loads(strip_code_fence(response))
             return LabelGenerationResult(
                 cluster_id=task_id,
                 labels=self._labels_of(data),

@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
+from scripts._common import or_default, record_head
 from src.analyzer import AnalysisPipeline, PipelineConfig
 from src.config.manager import ConfigManager
 from src.utils import atomic_write_json
@@ -96,38 +97,18 @@ def _save_progress(rec: dict) -> None:
     atomic_write_json(OUT_DIR / f"progress_{rec['urId']}.json", rec)
 
 
-def _has_code_change(task_data: dict) -> bool:
-    """是否有代码变更：development 存在且 commits 非空。"""
-    development = task_data.get("development") or {}
-    return bool(development.get("commits"))
-
-
-def _or_default(value: Any, default: Any) -> Any:
-    """取 `value or default`；把散落在各字段上的 `or` 收敛成一处。"""
-    return value or default
-
-
 def _to_record(result: PipelineResult) -> dict:
     """把 PipelineResult 转为可序列化记录。
 
     各字段的空值兜底（`or []` / `or {}` / `or ""`）统一走 `_or_default`——
     语义完全相同，只是不再在 6 个字段上各写一个 `or`。
     """
-    task_data = result.task_data or {}
     return {
-        "urId": result.task_id,
-        "error": result.error,
-        "processing_time": result.processing_time,
-        "title": task_data.get("title", ""),
-        "description": task_data.get("description", ""),
-        "has_code_change": _has_code_change(task_data),
-        "labels": _or_default(result.labels, []),
-        "root_causes": _or_default(result.root_causes, []),
-        "violations": _or_default(result.violations, []),
-        "code_change_analysis": _or_default(result.code_change_analysis, {}),
-        "improvements": _or_default(result.improvements, []),
-        "standard_matches": _or_default(result.standard_matches, []),
-        "image_evidence": _or_default(result.image_evidence, ""),
+        **record_head(result),
+        "code_change_analysis": or_default(result.code_change_analysis, {}),
+        "improvements": or_default(result.improvements, []),
+        "standard_matches": or_default(result.standard_matches, []),
+        "image_evidence": or_default(result.image_evidence, ""),
         "delphi_review": result.delphi_review,
         # conclusion_review 是已付费的 LLM 结论复审，无法从其他字段重建，必须落盘，
         # 否则 --force 重跑或续跑合并时永久丢失（rank 2：持久化通道）

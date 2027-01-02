@@ -16,6 +16,7 @@ from typer.testing import CliRunner
 
 from src.cache import CacheManager
 from src.cli.main import app
+from tests._config import write_test_config
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -50,33 +51,7 @@ def config_file(tmp_path: Path):
         manager.save_task(7002, _task(7002, SIMILAR_TITLE, "连接池耗尽"))
         manager.save_task(7003, _task(7003, UNRELATED_TITLE, "样式回归"))
     config_path = tmp_path / "config.yaml"
-    config_path.write_text(
-        f"""\
-api:
-  base_url: "https://example.com"
-  timeout: 30
-  retry: 3
-  api_key: "test-token"
-llm:
-  provider: "openai"
-  model: "gpt-4"
-  api_key: ""
-embedding:
-  provider: "openai"
-  model: "text-embedding-3-small"
-  api_key: ""
-clustering:
-  algorithm: "hdbscan"
-  min_cluster_size: 3
-  min_samples: 2
-  metric: "cosine"
-cache:
-  db_path: "{db_path.as_posix()}"
-  ttl: 3600
-  enabled: true
-""",
-        encoding="utf-8",
-    )
+    write_test_config(config_path, db_path)
     return config_path
 
 
@@ -152,33 +127,7 @@ class TestDetectCommand:
             manager.save_task(8001, _task(8001, "前端页面按钮样式错位", "样式回归"))
             manager.save_task(8002, _task(8002, "登录失败次数过多被锁定", "风控策略"))
         config_path = tmp_path / "cfg2.yaml"
-        config_path.write_text(
-            f"""\
-api:
-  base_url: "https://example.com"
-  timeout: 30
-  retry: 3
-  api_key: "test-token"
-llm:
-  provider: "openai"
-  model: "gpt-4"
-  api_key: ""
-embedding:
-  provider: "openai"
-  model: "text-embedding-3-small"
-  api_key: ""
-clustering:
-  algorithm: "hdbscan"
-  min_cluster_size: 3
-  min_samples: 2
-  metric: "cosine"
-cache:
-  db_path: "{db_path.as_posix()}"
-  ttl: 3600
-  enabled: true
-""",
-            encoding="utf-8",
-        )
+        write_test_config(config_path, db_path)
         result = runner.invoke(
             app,
             [
@@ -206,33 +155,7 @@ cache:
         with CacheManager(db_path=db_path, ttl=3600):
             pass
         config_path = tmp_path / "cfg.yaml"
-        config_path.write_text(
-            f"""\
-api:
-  base_url: "https://example.com"
-  timeout: 30
-  retry: 3
-  api_key: "test-token"
-llm:
-  provider: "openai"
-  model: "gpt-4"
-  api_key: ""
-embedding:
-  provider: "openai"
-  model: "text-embedding-3-small"
-  api_key: ""
-clustering:
-  algorithm: "hdbscan"
-  min_cluster_size: 3
-  min_samples: 2
-  metric: "cosine"
-cache:
-  db_path: "{db_path.as_posix()}"
-  ttl: 3600
-  enabled: true
-""",
-            encoding="utf-8",
-        )
+        write_test_config(config_path, db_path)
         result = runner.invoke(app, ["recurrence", "detect", "--config", str(config_path)])
         assert result.exit_code == 1
         assert "缓存中没有任务数据" in result.output
@@ -245,33 +168,7 @@ class TestExitZeroFlag:
             manager.save_task(8101, _task(8101, "前端页面按钮样式错位", "样式回归"))
             manager.save_task(8102, _task(8102, "登录失败次数过多被锁定", "风控策略"))
         config_path = tmp_path / "cfg3.yaml"
-        config_path.write_text(
-            f"""\
-api:
-  base_url: "https://example.com"
-  timeout: 30
-  retry: 3
-  api_key: "test-token"
-llm:
-  provider: "openai"
-  model: "gpt-4"
-  api_key: ""
-embedding:
-  provider: "openai"
-  model: "text-embedding-3-small"
-  api_key: ""
-clustering:
-  algorithm: "hdbscan"
-  min_cluster_size: 3
-  min_samples: 2
-  metric: "cosine"
-cache:
-  db_path: "{db_path.as_posix()}"
-  ttl: 3600
-  enabled: true
-""",
-            encoding="utf-8",
-        )
+        write_test_config(config_path, db_path)
         result = runner.invoke(
             app,
             [

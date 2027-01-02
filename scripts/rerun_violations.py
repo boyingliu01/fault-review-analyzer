@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -24,11 +23,11 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from scripts import _violation_common as vc
+from scripts._common import load_task_from_cache_candidates
 from src.analysis.violation_detector import ViolationDetector
 from src.knowledge.manager import StandardsManager
-from src.rules.engine import RulesEngine
 from src.utils import atomic_write_json
-from src.utils.diff_utils import extract_added_lines
 
 ROOT = Path(__file__).parent.parent
 OUT_DIR = ROOT / "output"
@@ -36,85 +35,9 @@ OUT_DIR = ROOT / "output"
 CACHE_DB_CANDIDATES = [ROOT / "data" / "cache" / "cache.db", ROOT / "data" / "cache.db"]
 
 
-def _db_path() -> Path | None:
-    """真实缓存库位置（data/cache/ 优先，其次 data/）；都没有返回 None。"""
-    return next((p for p in CACHE_DB_CANDIDATES if p.exists()), None)
-
-
-def _query_data(db_path: Path, task_id: int) -> str | None:
-    """查 cache 表里该 task 的 data 列原文。"""
-    conn = sqlite3.connect(db_path)
-    try:
-        row = conn.execute("SELECT data FROM cache WHERE task_id = ?", (task_id,)).fetchone()
-    finally:
-        conn.close()
-    return None if row is None else str(row[0])
-
-
 def load_task_from_cache(task_id: int) -> dict[str, Any] | None:
     """直接读 cache.db 原始数据（绕过 TTL 过期检查）。"""
-    db_path = _db_path()
-    if db_path is None:
-        return None
-    raw = _query_data(db_path, task_id)
-    if raw is None:
-        return None
-    data: dict[str, Any] = json.loads(raw)
-    return data
-
-
-def _rule_violations(task_data: dict[str, Any]) -> list[dict[str, Any]]:
-    """RulesEngine 命中（pipeline 违规域的第一段）。"""
-    return [
-        {
-            "rule_id": v.rule_id,
-            "rule_name": v.rule_name,
-            "severity": v.severity,
-            "message": v.message,
-            "evidence": v.evidence,
-        }
-        for v in RulesEngine().check(task_data)
-    ]
-
-
-def _diff_content(task_data: dict[str, Any]) -> str:
-    """ViolationDetector 输入与 pipeline._analyze_code_changes 一致：新增行拼接。"""
-    dev = task_data.get("development") or {}
-    parts: list[str] = []
-    for commit in dev.get("commits", []):
-        diff = commit.get("diff", "")
-        if diff:
-            parts.append(extract_added_lines(diff))
-    return "\n".join(parts)
-
-
-def _detector_input(task_data: dict[str, Any], code: str) -> dict[str, Any]:
-    """ViolationDetector 的入参（与 pipeline 同源）。"""
-    return {
-        "task_id": task_data.get("task_id", 0),
-        "title": task_data.get("title", ""),
-        "description": task_data.get("description", ""),
-        "code_snippet": code,
-    }
-
-
-def _by_rule_details(details: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """逐规则对齐输出（rule_details 与 pipeline._detect_violations 一致）：
-
-    旧实现所有规则共用 violation_types[0]，多规则命中时 message 错位。
-    """
-    return [
-        {
-            "rule_id": detail.get("rule_id", ""),
-            # rule_name 语义统一（rank 5）：对齐 pipeline._detect_violations
-            # 取 description（展示用可读名），而非 pattern_key
-            "rule_name": detail.get("description", ""),
-            "severity": "warning",
-            "message": detail.get("description", ""),
-            "evidence": detail.get("evidence", []),
-        }
-        for detail in details
-    ]
+    return load_task_from_cache_candidates(task_id, CACHE_DB_CANDIDATES)
 
 
 def _label_parts(rule_label: str) -> tuple[str, str]:
@@ -146,14 +69,14 @@ def _detector_violations(
     task_data: dict[str, Any], detector: ViolationDetector
 ) -> list[dict[str, Any]]:
     """ViolationDetector 追加的那批违规；未命中给空列表。"""
-    code = _diff_content(task_data)
+    code = vc.diff_content(task_data)
     if not code:
         return []
-    detection = detector.detect(_detector_input(task_data, code))
+    detection = detector.detect(vc.detector_input(task_data, code))
     if not detection.is_violation:
         return []
     if detection.rule_details:
-        return _by_rule_details(detection.rule_details)
+        return vc.by_rule_details(detection.rule_details)
     return _by_rule_labels(detection)
 
 
@@ -164,7 +87,7 @@ def compute_violations(
 
     顺序与 pipeline 一致：规则引擎违规在前，ViolationDetector 违规追加在后。
     """
-    return _rule_violations(task_data) + _detector_violations(task_data, detector)
+    return vc.rule_violations(task_data) + _detector_violations(task_data, detector)
 
 
 def _target_progress(rec: dict[str, Any]) -> int | None:

@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 
 from src.cache.manager import CacheManager
 from src.cli.main import app
+from tests._config import write_test_config
 
 # 本文件的每一条用例都以"**配置来自显式 --config，或来自默认空配置**"为前提，
 # 与内部平台是否可达无关（真取数在 tests/e2e/cli/test_fetch.py）。
@@ -87,35 +88,7 @@ def config_file(tmp_path: Path) -> Path:
     # 使用正斜杠避免 YAML 双引号中的转义问题
     cache_db = str(tmp_path / "cache.db").replace("\\", "/")
     output_dir = str(tmp_path / "output").replace("\\", "/")
-    config_path.write_text(
-        f"""\
-api:
-  base_url: "https://example.com"
-  timeout: 30
-  retry: 3
-  api_key: "test-token"
-llm:
-  provider: "openai"
-  model: "gpt-4"
-  api_key: ""
-embedding:
-  provider: "openai"
-  model: "text-embedding-3-small"
-  api_key: ""
-clustering:
-  algorithm: "hdbscan"
-  min_cluster_size: 3
-  min_samples: 2
-  metric: "cosine"
-cache:
-  db_path: "{cache_db}"
-  ttl: 3600
-  enabled: true
-output:
-  directory: "{output_dir}"
-""",
-        encoding="utf-8",
-    )
+    write_test_config(config_path, cache_db, output_dir=output_dir)
     return config_path
 
 

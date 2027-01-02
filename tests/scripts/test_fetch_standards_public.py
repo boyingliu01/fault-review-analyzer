@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,19 @@ def _load_module() -> Any:
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def test_protocol_error_is_not_retried(fetcher: Any, monkeypatch: Any) -> None:
+    calls: list[str] = []
+
+    def fake_open_https(url: str, **_kwargs: Any) -> Any:
+        calls.append(url)
+        raise fetcher.ProtocolError("non-https")
+
+    monkeypatch.setattr(fetcher, "open_https", fake_open_https)
+    with pytest.raises(RuntimeError, match="协议错误"):
+        fetcher._get("http://example.com")
+    assert len(calls) == 1
 
 
 @pytest.fixture()
@@ -80,6 +94,11 @@ class TestResolveFile:
         """既有条目缺 `file` 字段时不能崩，回落渲染层 id。"""
         entry = fetcher.Entry("c", "n", "didFALLBACK")
         assert fetcher.resolve_file(entry, {"n": {"docId": "1"}}) == "didFALLBACK.md"
+
+    def test_legacy_entry_with_unsafe_file_falls_back(self, fetcher: Any) -> None:
+        entry = fetcher.Entry("分类", "旧文档", "didSAFE123")
+        legacy = {"旧文档": {"file": "../../escape.md"}}
+        assert fetcher.resolve_file(entry, legacy) == "didSAFE123.md"
 
 
 class TestContentDigest:
@@ -327,10 +346,8 @@ class TestAcceptDriftEndToEnd:
 class TestOnlinePathFailure:
     """在线刷新路径的网络失败处理（FC-01）：不得让异常冒到 CI 之外。"""
 
-    def test_sidebar_failure_returns_empty_directory_code(
-        self, fetcher: Any, tmp_path: Path
-    ) -> None:
-        """目录拉不到 ⇒ EXIT_EMPTY_DIRECTORY（2），且不写任何文件。"""
+    def test_sidebar_failure_returns_fetch_failed_code(self, fetcher: Any, tmp_path: Path) -> None:
+        """目录拉不到 ⇒ EXIT_FETCH_FAILED（1），且不写任何文件。"""
         fetcher.DOCS_DIR = tmp_path / "docs"
         fetcher.INDEX_FILE = tmp_path / "idx.json"
 
@@ -338,7 +355,7 @@ class TestOnlinePathFailure:
             raise RuntimeError("模拟上游不可达")
 
         fetcher._get = boom
-        assert fetcher.main([]) == fetcher.EXIT_EMPTY_DIRECTORY
+        assert fetcher.main([]) == fetcher.EXIT_FETCH_FAILED
         assert not (tmp_path / "idx.json").exists()
 
     def test_empty_sidebar_is_not_silently_accepted(self, fetcher: Any, tmp_path: Path) -> None:
@@ -355,11 +372,18 @@ class TestInterruptedWriteDetection:
     def test_leftover_tmp_is_reported(self, fetcher: Any, tmp_path: Path) -> None:
         docs = tmp_path / "docs"
         docs.mkdir()
-        (docs / "a.md.tmp-999").write_text("半截", encoding="utf-8")
+        (docs / f"a.md.tmp-{os.getpid()}").write_text("半截", encoding="utf-8")
         fetcher.DOCS_DIR = docs
         warnings = fetcher._warn_interrupted_write()
         assert warnings, "残留临时文件必须告警"
         assert any("中断" in w for w in warnings)
+
+    def test_leftover_bak_is_reported(self, fetcher: Any, tmp_path: Path) -> None:
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / f"a.md.bak-{os.getpid()}").write_text("旧备份", encoding="utf-8")
+        fetcher.DOCS_DIR = docs
+        assert fetcher._warn_interrupted_write(), "残留备份文件必须告警"
 
     def test_clean_dir_is_quiet(self, fetcher: Any, tmp_path: Path) -> None:
         docs = tmp_path / "docs"
@@ -371,6 +395,30 @@ class TestInterruptedWriteDetection:
     def test_missing_dir_is_quiet(self, fetcher: Any, tmp_path: Path) -> None:
         fetcher.DOCS_DIR = tmp_path / "不存在"
         assert fetcher._warn_interrupted_write() == []
+
+    def test_non_ascii_digit_pid_is_ignored(self, fetcher: Any, tmp_path: Path) -> None:
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "x.tmp-²").write_text("残留", encoding="utf-8")
+        fetcher.DOCS_DIR = docs
+        assert fetcher._warn_interrupted_write() == []
+        fetcher._cleanup_leftovers()
+        assert (docs / "x.tmp-²").exists()
+
+
+def test_replace_with_rollback_restores_on_failure(fetcher: Any, tmp_path: Path) -> None:
+    final1 = tmp_path / "a.md"
+    final1.write_text("old-a", encoding="utf-8")
+    tmp1 = tmp_path / "a.md.tmp-1"
+    tmp1.write_text("new-a", encoding="utf-8")
+    final2 = tmp_path / "b.md"
+    final2.write_text("old-b", encoding="utf-8")
+    tmp2 = tmp_path / "b.md.tmp-missing"
+    with pytest.raises(FileNotFoundError):
+        fetcher._replace_with_rollback([(tmp1, final1), (tmp2, final2)])
+    assert final1.read_text(encoding="utf-8") == "old-a"
+    assert final2.read_text(encoding="utf-8") == "old-b"
+    assert not list(tmp_path.glob("*.bak-*"))
 
 
 class TestExitCodeInvariants:

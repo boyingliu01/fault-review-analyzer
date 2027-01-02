@@ -28,12 +28,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
-# Windows 中文环境的默认 stdio 编码是 cp936；本脚本会打印 ✅/❌/emoji，
-# 不切 UTF-8 会在打印处 UnicodeEncodeError（与用哪个 shell 无关）。
-for _std_stream in (sys.stdout, sys.stderr):
-    _reconfigure = getattr(_std_stream, "reconfigure", None)
-    if _reconfigure is not None:
-        _reconfigure(encoding="utf-8", errors="replace")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+try:
+    from scripts import _bootstrap  # noqa: E402, F401
+except ImportError:  # 临时仓库只拷脚本本体时退化为内联配置
+    for _stream in (sys.stdout, sys.stderr):
+        _reconfigure = getattr(_stream, "reconfigure", None)
+        if _reconfigure is not None:
+            _reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REPORT = ROOT / ".sprint-state" / "phase-outputs" / "test-alignment-report.json"
@@ -133,15 +135,17 @@ def _is_ancestor(commit: str, ref: str, root: Path = ROOT) -> bool | None:
 
 def _load_report(report_path: Path) -> tuple[dict | None, list[str]]:
     """读证据文件；失败返回 (None, 问题清单)。"""
-    if not report_path.exists():
-        return None, [
-            f"对齐证据不存在：{report_path}（工具静默失败——给了 --output 却没产出文件）。"
-            f"重跑：{REGENERATE_HINT}"
-        ]
     try:
+        if not report_path.exists():
+            return None, [
+                f"对齐证据不存在：{report_path}（工具静默失败——给了 --output 却没产出文件）。"
+                f"重跑：{REGENERATE_HINT}"
+            ]
         raw: Any = json.loads(report_path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
         return None, [f"对齐证据不是合法 JSON：{report_path}（{type(e).__name__}）"]
+    except OSError as e:
+        return None, [f"对齐证据无法读取：{report_path}（{type(e).__name__}）"]
     if not isinstance(raw, dict):
         return None, [f"对齐证据顶层不是对象：{report_path}"]
     return raw, []
@@ -181,9 +185,12 @@ def _relation_problem(recorded_head: str, head_commit_ref: str, root: Path) -> s
 
 def _spec_problem(raw: dict, spec_path: Path) -> str | None:
     """核对 spec_hash 是否描述当前这份规范；无问题返回 None。"""
-    if not spec_path.exists():
-        return f"规范文件不存在，无法核对证据归属：{spec_path}（Phase 4 的证据必须有 specification.yaml）"
-    current_hash = hashlib.sha256(spec_path.read_bytes()).hexdigest()
+    try:
+        if not spec_path.exists():
+            return f"规范文件不存在，无法核对证据归属：{spec_path}（Phase 4 的证据必须有 specification.yaml）"
+        current_hash = hashlib.sha256(spec_path.read_bytes()).hexdigest()
+    except OSError as e:
+        return f"规范文件无法读取：{spec_path}（{type(e).__name__}）"
     recorded_hash = str(raw.get("spec_hash") or "")
     if recorded_hash == current_hash:
         return None
@@ -199,9 +206,11 @@ def _status_problem(raw: dict) -> str | None:
     status = str(raw.get("alignment_status") or "")
     if status == "PASS":
         return None
+    misaligned = raw.get("misaligned_tests")
+    count = len(misaligned) if isinstance(misaligned, list) else 0
     return (
         f"对齐未通过：alignment_status={status or '(空)'}"
-        f"（score={raw.get('score')!r}，misaligned={len(raw.get('misaligned_tests') or [])} 项）"
+        f"（score={raw.get('score')!r}，misaligned={count} 项）"
     )
 
 
@@ -228,16 +237,32 @@ def check_evidence(
     )
 
 
+def _resolve_under_root(path: Path | None, default: Path, root: Path) -> Path:
+    if path is None:
+        return default
+    return path if path.is_absolute() else root / path
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="核对 Phase 4 对齐证据的新鲜度与结论")
-    parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)
-    parser.add_argument("--spec", type=Path, default=DEFAULT_SPEC)
+    parser.add_argument("--report", type=Path, default=None)
+    parser.add_argument("--spec", type=Path, default=None)
     # 证据"新不新"是相对**哪个仓库**说的。默认本仓库根；显式可指到别处，
     # 否则这条 CLI 只能在真实工作树上验（夹具造不出第二条 HEAD 线）。
     parser.add_argument("--root", type=Path, default=ROOT)
     args = parser.parse_args(argv)
 
-    problems = check_evidence(args.report, args.spec, root=args.root)
+    report = _resolve_under_root(
+        args.report,
+        args.root / ".sprint-state" / "phase-outputs" / "test-alignment-report.json",
+        args.root,
+    )
+    spec = _resolve_under_root(
+        args.spec,
+        args.root / ".sprint-state" / "specification.yaml",
+        args.root,
+    )
+    problems = check_evidence(report, spec, root=args.root)
     for problem in problems:
         print(f"❌ {problem}")
     if problems:

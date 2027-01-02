@@ -20,7 +20,6 @@ import asyncio
 import json
 import os
 import shutil
-import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -30,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from loguru import logger
 
+from scripts._common import load_task_from_cache_candidates
 from src.analyzer.handlers.analyze import AnalyzeHandler
 from src.analyzer.llm_provider import create_llm_provider
 from src.api.client import APIClient
@@ -53,31 +53,9 @@ SUSPICIOUS_WORDS = [
 ]
 
 
-def _db_path() -> Path | None:
-    """真实缓存库位置（data/cache/ 优先，其次 data/）；都没有返回 None。"""
-    return next((p for p in CACHE_DB_CANDIDATES if p.exists()), None)
-
-
-def _query_data(db_path: Path, task_id: int) -> str | None:
-    """查 cache 表里该 task 的 data 列原文。"""
-    conn = sqlite3.connect(db_path)
-    try:
-        row = conn.execute("SELECT data FROM cache WHERE task_id = ?", (task_id,)).fetchone()
-    finally:
-        conn.close()
-    return None if row is None else str(row[0])
-
-
 def load_task_from_cache(task_id: int) -> dict[str, Any] | None:
     """直接读 cache.db 原始数据（绕过 TTL 过期检查）。"""
-    db_path = _db_path()
-    if db_path is None:
-        return None
-    raw = _query_data(db_path, task_id)
-    if raw is None:
-        return None
-    data: dict[str, Any] = json.loads(raw)
-    return data
+    return load_task_from_cache_candidates(task_id, CACHE_DB_CANDIDATES)
 
 
 def print_deep_result(tag: str, deep: dict[str, Any]) -> None:

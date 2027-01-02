@@ -25,6 +25,7 @@ from loguru import logger
 
 from src.analyzer import AnalysisPipeline, PipelineConfig, PipelineResult
 from src.config.manager import ConfigManager
+from scripts._common import or_default, record_head
 
 MAX_CONCURRENCY = 3  # 本地 LLM 服务并发上限约 3-4，超过触发 429
 
@@ -32,45 +33,18 @@ MAX_CONCURRENCY = 3  # 本地 LLM 服务并发上限约 3-4，超过触发 429
 _T = TypeVar("_T")
 
 
-def _or_default(value: _T | None, default: _T) -> _T:
-    """空值兜底（原实现每个字段各写一次 `x or 默认值`，7 个字段 = 7 分 CCN）。"""
-    return value or default
-
-
-def _has_code_change(task_data: dict) -> bool:
-    """有没有代码变更：development 真值且 commits 真值（空 dict / 空 list 都算没有）。"""
-    development = task_data.get("development")
-    return bool(development and development.get("commits"))
-
-
-def _record_head(result: PipelineResult) -> dict:
-    """记录的前半段（urId ~ violations）。"""
-    task_data = _or_default(result.task_data, {})
-    return {
-        "urId": result.task_id,
-        "error": result.error,
-        "processing_time": result.processing_time,
-        "title": task_data.get("title", ""),
-        "description": task_data.get("description", ""),
-        "has_code_change": _has_code_change(task_data),
-        "labels": _or_default(result.labels, []),
-        "root_causes": _or_default(result.root_causes, []),
-        "violations": _or_default(result.violations, []),
-    }
-
-
 def _record_tail(result: PipelineResult) -> dict:
     """记录的后半段（code_change_analysis ~ standard_matches）。"""
     return {
-        "code_change_analysis": _or_default(result.code_change_analysis, {}),
-        "improvements": _or_default(result.improvements, []),
-        "standard_matches": _or_default(result.standard_matches, []),
+        "code_change_analysis": or_default(result.code_change_analysis, {}),
+        "improvements": or_default(result.improvements, []),
+        "standard_matches": or_default(result.standard_matches, []),
     }
 
 
 def _record(result: PipelineResult) -> dict:
     """把 PipelineResult 压成可序列化记录。键顺序即落盘 JSON 字段顺序。"""
-    return {**_record_head(result), **_record_tail(result)}
+    return {**record_head(result), **_record_tail(result)}
 
 
 def _pipeline_config() -> PipelineConfig:

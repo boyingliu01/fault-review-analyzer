@@ -24,13 +24,13 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from scripts import _violation_common as vc
+from scripts._common import load_task_from_cache_db
 from src.analysis.violation_detector import ViolationDetector
 from src.analyzer.review import DelphiViolationReviewer, apply_review, build_violation_fault_info
 from src.config.manager import ConfigManager
 from src.knowledge.manager import StandardsManager
-from src.rules.engine import RulesEngine
 from src.utils import atomic_write_json
-from src.utils.diff_utils import extract_added_lines
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "output"
@@ -48,67 +48,16 @@ MANUAL_REASONS: dict[str, dict[str, str]] = {}
 
 
 def load_task_from_cache(task_id: int, cache_db: Path = CACHE_DB) -> dict[str, Any] | None:
-    import sqlite3
-
-    if not cache_db.exists():
-        return None
-    conn = sqlite3.connect(cache_db)
-    try:
-        row = conn.execute("SELECT data FROM cache WHERE task_id = ?", (task_id,)).fetchone()
-    finally:
-        conn.close()
-    return json.loads(row[0]) if row else None
-
-
-def _rule_violations(task_data: dict[str, Any]) -> list[dict[str, Any]]:
-    """规则引擎前置的那批违规。"""
-    return [
-        {
-            "rule_id": v.rule_id,
-            "rule_name": v.rule_name,
-            "severity": v.severity,
-            "message": v.message,
-            "evidence": v.evidence,
-        }
-        for v in RulesEngine().check(task_data)
-    ]
-
-
-def _diff_content(task_data: dict[str, Any]) -> str:
-    """把所有 commit 的新增行拼成一段代码（只有带 diff 的 commit 参与）。"""
-    dev = task_data.get("development") or {}
-    return "\n".join(
-        extract_added_lines(c.get("diff", "")) for c in dev.get("commits", []) if c.get("diff")
-    )
-
-
-def _detector_input(task_data: dict[str, Any], code: str) -> dict[str, Any]:
-    """ViolationDetector 的入参（与 pipeline 违规域同源）。"""
-    return {
-        "task_id": task_data.get("task_id", 0),
-        "title": task_data.get("title", ""),
-        "description": task_data.get("description", ""),
-        "code_snippet": code,
-    }
+    """从本地缓存读任务数据（与 rerun_conclusions 同一数据源）。"""
+    return load_task_from_cache_db(cache_db, task_id)
 
 
 def _detected_violations(code: str, task_data: dict[str, Any]) -> list[dict[str, Any]]:
     """ViolationDetector 追加的那批违规；未命中给空列表。"""
-    detection = ViolationDetector(StandardsManager()).detect(_detector_input(task_data, code))
+    detection = ViolationDetector(StandardsManager()).detect(vc.detector_input(task_data, code))
     if not detection.is_violation:
         return []
-    return [
-        {
-            "rule_id": detail.get("rule_id", ""),
-            # rule_name 语义统一（rank 5）：对齐 pipeline._detect_violations
-            # 取 description（展示用可读名），而非 pattern_key
-            "rule_name": detail.get("description", ""),
-            "severity": "warning",
-            "message": detail.get("description", ""),
-            "evidence": detail.get("evidence", []),
-        }
-        for detail in detection.rule_details
-    ]
+    return vc.by_rule_details(detection.rule_details)
 
 
 def compute_violations(task_data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -116,8 +65,8 @@ def compute_violations(task_data: dict[str, Any]) -> list[dict[str, Any]]:
 
     注意顺序：规则引擎的命中**永远在前**，检测器追加的在后（与原实现一致）。
     """
-    violations = _rule_violations(task_data)
-    code = _diff_content(task_data)
+    violations = vc.rule_violations(task_data)
+    code = vc.diff_content(task_data)
     if not code:
         return violations
     return violations + _detected_violations(code, task_data)

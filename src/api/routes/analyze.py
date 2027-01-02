@@ -24,6 +24,19 @@ def _failed_response(task_id: str, error: str) -> SingleAnalyzeResponse:
     return SingleAnalyzeResponse(task_id=task_id, status="failed", error=error)
 
 
+def _pipeline_config(options: Any) -> PipelineConfig:
+    """把请求选项映射成 PipelineConfig（单任务/批量共用一个入口）。"""
+    return PipelineConfig(
+        use_cache=options.use_cache,
+        use_llm=options.use_llm,
+        generate_labels=options.generate_labels,
+        analyze_root_cause=options.analyze_root_cause,
+        analyze_root_cause_deep=options.analyze_root_cause_deep,
+        check_rules=options.check_rules,
+        generate_report=options.generate_report,
+    )
+
+
 def _completed_response(task_id: str, pipeline_result: PipelineResult) -> SingleAnalyzeResponse:
     return SingleAnalyzeResponse(
         task_id=task_id,
@@ -92,15 +105,7 @@ async def analyze_task(
         start_time = time.time()
 
         # 创建流水线配置
-        pipeline_config = PipelineConfig(
-            use_cache=request.options.use_cache,
-            use_llm=request.options.use_llm,
-            generate_labels=request.options.generate_labels,
-            analyze_root_cause=request.options.analyze_root_cause,
-            analyze_root_cause_deep=request.options.analyze_root_cause_deep,
-            check_rules=request.options.check_rules,
-            generate_report=request.options.generate_report,
-        )
+        pipeline_config = _pipeline_config(request.options)
 
         # 执行分析
         async with AnalysisPipeline(config_manager, pipeline_config) as pipeline:
@@ -159,15 +164,7 @@ async def analyze_batch(
 
     try:
         # 创建流水线配置
-        pipeline_config = PipelineConfig(
-            use_cache=request.options.use_cache,
-            use_llm=request.options.use_llm,
-            generate_labels=request.options.generate_labels,
-            analyze_root_cause=request.options.analyze_root_cause,
-            analyze_root_cause_deep=request.options.analyze_root_cause_deep,
-            check_rules=request.options.check_rules,
-            generate_report=request.options.generate_report,
-        )
+        pipeline_config = _pipeline_config(request.options)
 
         # 执行批量分析
         async with AnalysisPipeline(config_manager, pipeline_config) as pipeline:

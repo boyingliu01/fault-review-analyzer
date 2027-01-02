@@ -19,6 +19,7 @@ from typer.testing import CliRunner
 
 from src.cache import CacheManager
 from src.cli.main import app
+from tests._config import write_test_config
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -54,35 +55,7 @@ def env(tmp_path: Path):
     with CacheManager(db_path=db_path, ttl=3600) as manager:
         manager.save_task(TASK_ID, TASK_DATA)
         config_path = tmp_path / "config.yaml"
-        config_path.write_text(
-            f"""\
-api:
-  base_url: "https://example.com"
-  timeout: 30
-  retry: 3
-  api_key: "test-token"
-llm:
-  provider: "openai"
-  model: "gpt-4"
-  api_key: ""
-embedding:
-  provider: "openai"
-  model: "text-embedding-3-small"
-  api_key: ""
-clustering:
-  algorithm: "hdbscan"
-  min_cluster_size: 3
-  min_samples: 2
-  metric: "cosine"
-cache:
-  db_path: "{str(db_path).replace(chr(92), "/")}"
-  ttl: 3600
-  enabled: true
-output:
-  directory: "{str(tmp_path / "output").replace(chr(92), "/")}"
-""",
-            encoding="utf-8",
-        )
+        write_test_config(config_path, db_path, output_dir=tmp_path / "output")
         yield config_path, manager, tmp_path / "out"
 
 

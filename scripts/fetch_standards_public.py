@@ -32,14 +32,16 @@
 | 码 | 含义 | 自动化应如何对待 |
 |---|---|---|
 | 0 | 成功，且无结构/内容漂移 | 通过 |
-| 1 | 有文档拉取失败（**整批未写盘**） | 失败：修网络/上游后重跑 |
+| 1 | 有文档拉取失败（**整批未写盘**）；`--check` 检测到将变更时也返回 1 | 失败：修网络/上游后重跑 |
 | 2 | 目录解析出 0 条（站点结构变了） | 失败：必须人工检查上游 |
 | 3 | 刷新成功，但检测到**漂移**（结构级或内容级） | **阻断**：必须人工过目后重跑 |
 
 3 的语义是"数据能动，但要人看一眼"——上游整体换版、大批改名都属于这种情况。
-**还有一种会返回 3 的情况**：上次写入中途被中断，目录里残留 `*.tmp-*`。
-此时不用排查，直接重跑本脚本即可（写入是幂等的，会补全所有篇目）；
-重跑后若仍提示，说明该文件真的写不进去（权限/磁盘满），按提示排查。
+拉取失败（1）与结构/内容漂移（3）同时存在时，按既有契约返回 3（漂移优先）。
+
+**还有一种会返回 3 的情况**：上次写入中途被中断，目录里残留 `*.tmp-*` / `*.bak-*`（进程已退出）。
+重跑本脚本时会先清理已退出进程的残留并继续（写入是幂等的，会补全所有篇目）；
+若残留进程仍在运行或无法清理，才会继续提示 3，按提示排查。
 
 人工确认这是**合法的上游修订**后，用 `--accept-drift` 重跑即放行为 0：
 
@@ -63,11 +65,17 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from scripts._common import ProtocolError, open_https  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = ROOT / "data" / "standards" / "online-source"
@@ -77,6 +85,7 @@ INDEX_FILE = SRC_DIR / "docs_index.json"
 #: 公开渲染层（Docsify）基址。bookId 段与文档中心 API 的 bookId 是同一个。
 SITE = "https://docs.example.com"
 BOOK_ID = "bidjvsL"
+_SITE_HOST = urlparse(SITE).hostname or ""
 
 #: 超时与重试：内部站点偶发抖动不应让整批失败。
 #: 退出码（契约见模块 docstring）。代码里**一律引用常量**，不写裸数字：
@@ -85,6 +94,11 @@ EXIT_OK = 0  #: 成功，无漂移
 EXIT_FETCH_FAILED = 1  #: 有文档拉取失败（整批未写盘）
 EXIT_EMPTY_DIRECTORY = 2  #: 目录解析出 0 条（站点结构变了）
 EXIT_DRIFT = 3  #: 刷新成功但检测到漂移（结构级/内容级），需人工过目
+
+
+class EmptyDirectoryError(RuntimeError):
+    """侧边栏解析为 0 条（站点结构变化）。"""
+
 
 #: 漂移对各模式的优先级高于常规退出码。
 _TIMEOUT = 60
@@ -105,11 +119,18 @@ def _get(url: str) -> str:
     last: Exception | None = None
     for attempt in range(_RETRIES):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "fault-review-analyzer"})
-            with urllib.request.urlopen(req, timeout=_TIMEOUT) as r:
+            with open_https(
+                url,
+                headers={"User-Agent": "fault-review-analyzer"},
+                timeout=_TIMEOUT,
+                allowed_host=_SITE_HOST,
+            ) as r:
                 body: str = r.read().decode("utf-8")
                 return body
-        except (urllib.error.URLError, TimeoutError, OSError) as e:  # noqa: PERF203
+        except ProtocolError as e:
+            # 协议/配置错误不是网络抖动：不重试，按拉取失败上报。
+            raise RuntimeError(f"URL 协议错误（未重试）: {url}: {e}") from e
+        except (urllib.error.URLError, TimeoutError, OSError, UnicodeDecodeError) as e:  # noqa: PERF203
             last = e
             print(f"    重试 {attempt + 1}/{_RETRIES}: {e}", file=sys.stderr, flush=True)
     raise RuntimeError(f"拉取失败: {url}: {last}")
@@ -119,6 +140,7 @@ def _get(url: str) -> str:
 _CATEGORY_RE = re.compile(r"^\* ([^\[]+?)\s*$")
 #: 侧边栏文档条目：`* [名称](id.md)`，缩进可有可无（首条就是顶格）。
 _DOC_RE = re.compile(r"^\s*\* \[(.+?)\]\(([A-Za-z0-9]+)\.md\)")
+_LEGACY_FILENAME_RE = re.compile(r"^[^/\\:\x00]+$")
 
 
 def parse_sidebar(text: str) -> list[Entry]:
@@ -142,7 +164,7 @@ def _load_json(fp: Path, default: object) -> object:
         return default
     try:
         return json.loads(fp.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as e:
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as e:
         print(f"    ⚠️  {fp.name} 解析失败，按空处理: {e}", file=sys.stderr, flush=True)
         return default
 
@@ -168,9 +190,13 @@ def resolve_file(entry: Entry, legacy: dict[str, dict[str, object]]) -> str:
     old = legacy.get(entry.name)
     if old:
         fname = old.get("file")
-        if isinstance(fname, str):
+        if isinstance(fname, str) and _safe_legacy_filename(fname):
             return fname
     return f"{entry.doc_id}.md"
+
+
+def _safe_legacy_filename(fname: str) -> bool:
+    return fname not in (".", "..") and bool(_LEGACY_FILENAME_RE.fullmatch(fname))
 
 
 #: 结构契约的容忍阈值。上游规范库**每月会修订正文**，所以"内容变了"是常态、
@@ -238,18 +264,68 @@ def _warn_interrupted_write() -> list[str]:
     替换之间被 kill，落下的就是"部分新、部分旧"的混合树。文件系统层面无法零窗口
     地做到这一点（目录级 replace 也要求目标为空，仍要两次移动）。
     可以做到的是**让它是可发现的**：正常路径会把临时文件全部 replace 掉，
-    残留 `*.tmp-*` 只可能来自一次未完成的写入 ⇒ 当场告警，请人确认后重跑即可
+    残留 `*.tmp-*` / `*.bak-*` 只可能来自一次未完成的写入 ⇒ 当场告警，请人确认后重跑即可
     （重跑是幂等的，会补全所有篇目）。
     """
-    if not DOCS_DIR.is_dir():
-        return []
-    leftovers = sorted(p.name for p in DOCS_DIR.glob("*.tmp-*"))
+    leftovers = sorted(p.name for p in _leftover_files() if _pid_alive(_leftover_pid(p) or 0))
     if not leftovers:
         return []
     return [
-        f"检测到 {len(leftovers)} 个未完成的临时文件（{leftovers[:3]}）："
+        f"检测到 {len(leftovers)} 个未完成的临时/备份文件（{leftovers[:3]}）："
         f"上次写入可能中途中断，目录处于『部分新、部分旧』状态 —— 请重跑本脚本以补全"
     ]
+
+
+def _pid_alive(pid: int) -> bool:
+    """判断遗留文件对应的进程是否仍在运行（无法判断时按仍在使用处理）。"""
+    if os.name == "nt":
+        return _windows_pid_alive(pid)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def _windows_pid_alive(pid: int) -> bool:
+    try:
+        proc = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return any(line.startswith('"') and f'","{pid}","' in line for line in proc.stdout.splitlines())
+
+
+def _leftover_pid(path: Path) -> int | None:
+    """从 `*.tmp-<pid>` / `*.bak-<pid>` 解析 ASCII 正整数 pid。"""
+    suffix = path.name.rsplit("-", 1)[-1]
+    if not suffix.isascii() or not suffix.isdigit():
+        return None
+    value = int(suffix)
+    return value if value > 0 else None
+
+
+def _leftover_files() -> list[Path]:
+    """扫描 docs 与索引目录中的临时/备份残留（仅 pid 形态）。"""
+    found: list[Path] = []
+    for directory in (DOCS_DIR, SRC_DIR):
+        found.extend(_leftovers_in(directory))
+    return sorted(found)
+
+
+def _leftovers_in(directory: Path) -> list[Path]:
+    if not directory.is_dir():
+        return []
+    found: list[Path] = []
+    for pattern in ("*.tmp-*", "*.bak-*"):
+        found.extend(p for p in directory.glob(pattern) if _leftover_pid(p) is not None)
+    return found
 
 
 def check_structure(entries: list[Entry], legacy: dict[str, dict[str, object]]) -> list[str]:
@@ -270,6 +346,29 @@ def _normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _read_existing(fp: Path) -> tuple[bool, str]:
+    """读旧正文；读取失败返回 (False, "")。"""
+    if not fp.is_file():
+        return True, ""
+    try:
+        return True, fp.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"读取旧文件失败: {fp}: {e}", flush=True)
+        return False, ""
+
+
+def _is_unchanged(fp: Path, old_body: str, body: str) -> bool:
+    return fp.is_file() and _normalize(old_body) == _normalize(body)
+
+
+def _fetch_body(entry: Entry, i: int, total: int) -> str | None:
+    try:
+        return _get(f"{SITE}/{BOOK_ID}/{entry.doc_id}.md")
+    except RuntimeError as e:
+        print(f"[{i}/{total}] ✗ {entry.name}: {e}", flush=True)
+        return None
+
+
 def _plan(
     entries: list[Entry], legacy: dict[str, dict[str, object]]
 ) -> tuple[list[tuple[Entry, str, str]], list[str], list[str]]:
@@ -281,13 +380,16 @@ def _plan(
     for i, entry in enumerate(entries, 1):
         fname = resolve_file(entry, legacy)
         fp = DOCS_DIR / fname
-        try:
-            body = _get(f"{SITE}/{BOOK_ID}/{entry.doc_id}.md")
-        except RuntimeError as e:
-            print(f"[{i}/{total}] ✗ {entry.name}: {e}", flush=True)
+        body = _fetch_body(entry, i, total)
+        if body is None:
             failed.append(entry.name)
             continue
-        if fp.is_file() and _normalize(fp.read_text(encoding="utf-8")) == _normalize(body):
+        ok, old_body = _read_existing(fp)
+        if not ok:
+            print(f"[{i}/{total}] ✗ {entry.name}: 读取旧文件失败", flush=True)
+            failed.append(entry.name)
+            continue
+        if _is_unchanged(fp, old_body, body):
             print(f"[{i}/{total}] = {entry.name}", flush=True)
             continue
         print(f"[{i}/{total}] ✎ {entry.name} ({len(body)} 字符)", flush=True)
@@ -369,7 +471,7 @@ def _load_entries() -> list[Entry]:
     print(f"拉取目录 {SITE}/{BOOK_ID}/_sidebar.md ...", flush=True)
     entries = parse_sidebar(_get(f"{SITE}/{BOOK_ID}/_sidebar.md"))
     if not entries:
-        raise RuntimeError("侧边栏解析出 0 条文档——站点结构可能变了，未做任何写入。")
+        raise EmptyDirectoryError("侧边栏解析出 0 条文档——站点结构可能变了，未做任何写入。")
     print(f"目录条目: {len(entries)}（分类 {len({e.category for e in entries})} 个）", flush=True)
     return entries
 
@@ -391,16 +493,22 @@ def _stage_entry(entry: Entry, fname: str, body: str) -> list[tuple[Path, Path]]
     """把一篇正文（及新文档的 meta）写到临时文件，返回待替换的 (tmp, final) 列表。"""
     final = DOCS_DIR / fname
     tmp = _stage_path(final)
-    tmp.write_text(body, encoding="utf-8")
-    staged = [(tmp, final)]
-    meta = _meta_for(entry, fname)
-    if meta is None:
+    staged: list[tuple[Path, Path]] = []
+    try:
+        staged.append((tmp, final))
+        tmp.write_text(body, encoding="utf-8")
+        meta = _meta_for(entry, fname)
+        if meta is None:
+            return staged
+        meta_final = DOCS_DIR / f"{entry.doc_id}.meta.json"
+        meta_tmp = _stage_path(meta_final)
+        staged.append((meta_tmp, meta_final))
+        meta_tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
         return staged
-    meta_final = DOCS_DIR / f"{entry.doc_id}.meta.json"
-    meta_tmp = _stage_path(meta_final)
-    meta_tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
-    staged.append((meta_tmp, meta_final))
-    return staged
+    except BaseException:
+        for path, _final in staged:
+            path.unlink(missing_ok=True)
+        raise
 
 
 def _write_all(
@@ -427,19 +535,71 @@ def _write_all(
         for entry, fname, body in pending:
             staged.extend(_stage_entry(entry, fname, body))
         index_tmp = _stage_path(INDEX_FILE)
+        staged.append((index_tmp, INDEX_FILE))
         index_tmp.write_text(
             json.dumps(_rebuild_index(entries, legacy, pending), ensure_ascii=False, indent=1),
             encoding="utf-8",
         )
-        staged.append((index_tmp, INDEX_FILE))
     except BaseException:
         for tmp, _final in staged:
             tmp.unlink(missing_ok=True)
         raise
     # 所有内容都已落盘成功，这里只做同文件系统 rename（原子且极快）。
-    for tmp, final in staged:
-        tmp.replace(final)
+    _replace_with_rollback(staged)
+    _cleanup_leftovers()
     print(f"\n已写入 {len(pending)} 篇与 docs_index.json")
+
+
+def _backup_final(final: Path) -> Path | None:
+    """替换前复制已有目标文件，保留原文件直到 replace 成功。"""
+    if not final.exists():
+        return None
+    backup = final.with_name(f"{final.name}.bak-{os.getpid()}")
+    try:
+        shutil.copy2(final, backup)
+    except BaseException:
+        backup.unlink(missing_ok=True)
+        raise
+    return backup
+
+
+def _rollback_replacements(
+    backups: list[tuple[Path, Path | None]], staged: list[tuple[Path, Path]]
+) -> None:
+    for final, backup in reversed(backups):
+        if backup is not None:
+            backup.replace(final)
+        else:
+            final.unlink(missing_ok=True)
+    for tmp, _final in staged:
+        tmp.unlink(missing_ok=True)
+
+
+def _replace_with_rollback(staged: list[tuple[Path, Path]]) -> None:
+    """逐个替换；中途失败时恢复旧文件并清理临时文件。"""
+    backups: list[tuple[Path, Path | None]] = []
+    try:
+        for tmp, final in staged:
+            backups.append((final, _backup_final(final)))
+            tmp.replace(final)
+    except BaseException:
+        _rollback_replacements(backups, staged)
+        raise
+    for _final, backup in backups:
+        if backup is not None:
+            backup.unlink(missing_ok=True)
+
+
+def _cleanup_leftovers() -> None:
+    """清理上一轮中断遗留的临时/备份文件；只处理已退出进程的 pid 形态残留。"""
+    for path in _leftover_files():
+        pid = _leftover_pid(path)
+        if pid is None or _pid_alive(pid):
+            continue
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as e:
+            print(f"⚠️  无法清理残留文件 {path}: {e}", file=sys.stderr, flush=True)
 
 
 def _report_only(changed: list[str], strict: bool) -> int:
@@ -449,6 +609,13 @@ def _report_only(changed: list[str], strict: bool) -> int:
     preview = ", ".join(changed[:20]) + (" …" if len(changed) > 20 else "")
     print(f"\n将变更: {preview}")
     return EXIT_FETCH_FAILED if strict else EXIT_OK
+
+
+def _check_or_dry(
+    args: argparse.Namespace, changed: list[str], failed: list[str], drift: list[str]
+) -> int:
+    base = EXIT_FETCH_FAILED if failed else _report_only(changed, strict=args.check)
+    return _final_code(base, drift, args.accept_drift)
 
 
 def _apply(
@@ -474,6 +641,7 @@ def _apply(
         )
         return EXIT_FETCH_FAILED
     if not pending:
+        _cleanup_leftovers()
         print("无变更，未写盘。")
         return EXIT_OK
     _write_all(entries, pending, legacy)
@@ -499,11 +667,11 @@ def _final_code(base: int, drift: list[str], accepted: bool = False) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    try:
-        entries = _load_entries()
-    except RuntimeError as e:
-        print(f"❌ {e}", file=sys.stderr)
-        return EXIT_EMPTY_DIRECTORY
+    _maybe_cleanup(args)
+    entries, code = _entries_or_exit()
+    if code is not None:
+        return code
+    assert entries is not None
     legacy = build_name_map()
     # 结构级漂移先算再拉：它决定"这次拿到的东西还能不能当同一份来源用"（AR-02）。
     drift = check_structure(entries, legacy)
@@ -515,8 +683,24 @@ def main(argv: list[str] | None = None) -> int:
     _report_structure(content_drift)
     drift = drift + content_drift
     if args.check or args.dry_run:
-        return _final_code(_report_only(changed, strict=args.check), drift, args.accept_drift)
+        return _check_or_dry(args, changed, failed, drift)
     return _final_code(_apply(entries, pending, legacy, failed), drift, args.accept_drift)
+
+
+def _maybe_cleanup(args: argparse.Namespace) -> None:
+    if not (args.check or args.dry_run):
+        _cleanup_leftovers()
+
+
+def _entries_or_exit() -> tuple[list[Entry] | None, int | None]:
+    try:
+        return _load_entries(), None
+    except EmptyDirectoryError as e:
+        print(f"❌ {e}", file=sys.stderr)
+        return None, EXIT_EMPTY_DIRECTORY
+    except RuntimeError as e:
+        print(f"❌ {e}", file=sys.stderr)
+        return None, EXIT_FETCH_FAILED
 
 
 if __name__ == "__main__":

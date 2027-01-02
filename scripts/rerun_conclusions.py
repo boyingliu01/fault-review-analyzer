@@ -36,6 +36,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from scripts._common import load_task_from_cache_db
 from src.analysis.improvement_recommender import regenerate_improvements
 from src.analyzer.review import (
     FAILURE_REASON_PREFIXES,
@@ -56,16 +57,7 @@ TaskLoader = Callable[[int], Awaitable[dict[str, Any] | None]]
 
 def load_task_from_cache(task_id: int, cache_db: Path = CACHE_DB) -> dict[str, Any] | None:
     """从本地缓存读任务数据（与 rerun_violations 同一数据源）。"""
-    import sqlite3
-
-    if not cache_db.exists():
-        return None
-    conn = sqlite3.connect(cache_db)
-    try:
-        row = conn.execute("SELECT data FROM cache WHERE task_id = ?", (task_id,)).fetchone()
-    finally:
-        conn.close()
-    return json.loads(row[0]) if row else None
+    return load_task_from_cache_db(cache_db, task_id)
 
 
 def _cache_only_loader(cache_db: Path) -> TaskLoader:

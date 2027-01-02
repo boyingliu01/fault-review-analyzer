@@ -30,6 +30,8 @@ from typing import Any
 
 import httpx
 
+from scripts._common import urids_matching
+
 # Windows 中文环境的默认 stdio 编码是 cp936；本脚本会打印 ✅/❌/emoji，
 # 不切 UTF-8 会在打印处 UnicodeEncodeError（与用哪个 shell 无关）。
 for _std_stream in (sys.stdout, sys.stderr):
@@ -174,15 +176,7 @@ def download_images(
 
 def _urids_with_refs() -> list[int]:
     """扫全部 progress，挑出"有 urId 且描述里含占位符图片"的单子。"""
-    urids: list[int] = []
-    for fp in sorted(_OUT_DIR.glob("progress_*.json")):
-        try:
-            rec = json.loads(fp.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001 损坏文件跳过
-            continue
-        if rec.get("urId") and extract_image_refs(rec.get("description", "")):
-            urids.append(rec["urId"])
-    return urids
+    return urids_matching(_OUT_DIR, lambda rec: extract_image_refs(rec.get("description", "")))
 
 
 def _parse_args() -> argparse.Namespace:

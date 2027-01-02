@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from loguru import logger
 
+from scripts._common import urids_matching
 from src.analyzer.image_evidence import ImageEvidenceExtractor, extract_image_refs
 
 OUT_DIR = Path(__file__).parent.parent / "output"
@@ -85,15 +86,7 @@ _BATCH = 20
 
 def _urids_with_refs() -> list[int]:
     """扫全部 progress，挑出"有 urId 且描述里含占位符图片"的单子。"""
-    urids: list[int] = []
-    for fp in sorted(OUT_DIR.glob("progress_*.json")):
-        try:
-            rec = json.loads(fp.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001 损坏文件跳过
-            continue
-        if rec.get("urId") and extract_image_refs(rec.get("description", "")):
-            urids.append(rec["urId"])
-    return urids
+    return urids_matching(OUT_DIR, lambda rec: extract_image_refs(rec.get("description", "")))
 
 
 def _parse_args() -> argparse.Namespace:

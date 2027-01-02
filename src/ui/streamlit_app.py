@@ -112,6 +112,47 @@ def _detect_patterns_cached(
     return patterns
 
 
+def _pareto_chart(
+    df: pd.DataFrame,
+    x_col: str,
+    y_col: str,
+    bar_name: str,
+    bar_color: str,
+    empty_message: str,
+    key: str,
+) -> object:
+    """帕累托图（降序柱状 + 累计占比线）的统一渲染。"""
+    if df.empty:
+        st.info(empty_message)
+        return None
+
+    fig = go.Figure()
+    fig.add_trace(go.Bar(x=df[x_col], y=df[y_col], name=bar_name, marker_color=bar_color))
+    fig.add_trace(
+        go.Scatter(
+            x=df[x_col],
+            y=df["累计占比(%)"],
+            name="累计占比(%)",
+            yaxis="y2",
+            mode="lines+markers",
+            line={"color": "#E45756", "width": 2},
+        )
+    )
+    fig.update_layout(
+        yaxis={"title": y_col},
+        yaxis2={"title": "累计占比(%)", "overlaying": "y", "side": "right", "range": [0, 100]},
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02},
+        height=400,
+    )
+    return st.plotly_chart(
+        fig,
+        width="stretch",
+        on_select="rerun",
+        selection_mode=("points",),
+        key=key,
+    )
+
+
 class FaultAnalysisUI:
     """复盘分析 UI 主类"""
 
@@ -276,43 +317,14 @@ class FaultAnalysisUI:
     @staticmethod
     def _render_pareto_chart(summary_df: pd.DataFrame) -> object:
         """渲染帕累托图（根因降序柱状 + 累计占比线），返回选择事件。"""
-        if summary_df.empty:
-            st.info("暂无根因数据")
-            return None
-
-        fig = go.Figure()
-        # 柱状图（降序）
-        fig.add_trace(
-            go.Bar(
-                x=summary_df["根因类型"],
-                y=summary_df["缺陷数"],
-                name="缺陷数",
-                marker_color="#4C78A8",
-            )
-        )
-        # 累计占比线（副 y 轴）
-        fig.add_trace(
-            go.Scatter(
-                x=summary_df["根因类型"],
-                y=summary_df["累计占比(%)"],
-                name="累计占比(%)",
-                yaxis="y2",
-                mode="lines+markers",
-                line={"color": "#E45756", "width": 2},
-            )
-        )
-        fig.update_layout(
-            yaxis={"title": "缺陷数"},
-            yaxis2={"title": "累计占比(%)", "overlaying": "y", "side": "right", "range": [0, 100]},
-            legend={"orientation": "h", "yanchor": "bottom", "y": 1.02},
-            height=400,
-        )
-        return st.plotly_chart(
-            fig,
-            width="stretch",
-            on_select="rerun",
-            selection_mode=("points",),
-            key="pareto_chart",
+        return _pareto_chart(
+            summary_df,
+            "根因类型",
+            "缺陷数",
+            "缺陷数",
+            "#4C78A8",
+            "暂无根因数据",
+            "pareto_chart",
         )
 
     # ------------------------------------------------------------------
@@ -376,44 +388,14 @@ class FaultAnalysisUI:
     @staticmethod
     def _render_improvement_pareto_chart(imp_summary_df: pd.DataFrame) -> object:
         """渲染改进措施帕累托图（措施降序柱状 + 累计占比线），返回选择事件。"""
-
-        if imp_summary_df.empty:
-            st.info("暂无改进措施数据")
-            return None
-
-        fig = go.Figure()
-        # 柱状图（降序，覆盖缺陷数口径）
-        fig.add_trace(
-            go.Bar(
-                x=imp_summary_df["改进措施"],
-                y=imp_summary_df["覆盖缺陷数"],
-                name="覆盖缺陷数",
-                marker_color="#59A14F",
-            )
-        )
-        # 累计占比线（副 y 轴）
-        fig.add_trace(
-            go.Scatter(
-                x=imp_summary_df["改进措施"],
-                y=imp_summary_df["累计占比(%)"],
-                name="累计占比(%)",
-                yaxis="y2",
-                mode="lines+markers",
-                line={"color": "#E45756", "width": 2},
-            )
-        )
-        fig.update_layout(
-            yaxis={"title": "覆盖缺陷数"},
-            yaxis2={"title": "累计占比(%)", "overlaying": "y", "side": "right", "range": [0, 100]},
-            legend={"orientation": "h", "yanchor": "bottom", "y": 1.02},
-            height=400,
-        )
-        return st.plotly_chart(
-            fig,
-            width="stretch",
-            on_select="rerun",
-            selection_mode=("points",),
-            key="improvement_pareto_chart",
+        return _pareto_chart(
+            imp_summary_df,
+            "改进措施",
+            "覆盖缺陷数",
+            "覆盖缺陷数",
+            "#59A14F",
+            "暂无改进措施数据",
+            "improvement_pareto_chart",
         )
 
     # ------------------------------------------------------------------

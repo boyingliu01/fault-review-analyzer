@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from src.core.models import ViolationDetection
+from src.utils.context_window import context_in_window
 
 if TYPE_CHECKING:
     from src.knowledge.manager import StandardsManager
@@ -308,18 +309,9 @@ class ViolationDetector:
         避免把跨方法/远距离的并发信号误接到单线程局部集合上（12049314 实测）。
         任一命中在窗口内找到 context 即返回 True。
         """
-        lines = code_snippet.splitlines()
-        try:
-            for m in re.finditer(pattern, code_snippet, flags):
-                match_line = code_snippet.count("\n", 0, m.start())
-                lo = max(0, match_line - window_lines)
-                hi = min(len(lines), match_line + window_lines + 1)
-                window_text = "\n".join(lines[lo:hi])
-                if re.search(context_pattern, window_text, re.IGNORECASE):
-                    return True
-        except re.error:
-            return False
-        return False
+        return context_in_window(
+            pattern, context_pattern, code_snippet, flags, re.IGNORECASE, window_lines
+        )
 
     @staticmethod
     def _line_at(code_snippet: str, start: int, end: int) -> str:

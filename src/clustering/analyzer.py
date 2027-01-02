@@ -71,10 +71,7 @@ class ClusterAnalyzer:
         embeddings_to_use = embeddings
         if self.metric == "cosine":
             # 归一化后用欧氏距离等价于余弦距离，且 HDBSCAN 对欧氏距离更高效
-            norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
-            norms = np.where(norms == 0, 1, norms)
-            with np.errstate(divide="ignore", invalid="ignore"):
-                embeddings_to_use = embeddings / norms
+            embeddings_to_use = self._cosine_normalized(embeddings)
             metric_to_use = "euclidean"
         else:
             metric_to_use = self.metric
@@ -99,10 +96,7 @@ class ClusterAnalyzer:
         embeddings_to_use = embeddings
         if self.metric == "cosine":
             # ward 连接要求欧氏距离；归一化后欧氏等价余弦，结果一致
-            norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
-            norms = np.where(norms == 0, 1, norms)
-            with np.errstate(divide="ignore", invalid="ignore"):
-                embeddings_to_use = embeddings / norms
+            embeddings_to_use = self._cosine_normalized(embeddings)
 
         n_clusters = max(1, len(embeddings) // self.min_cluster_size)
 
@@ -114,6 +108,14 @@ class ClusterAnalyzer:
 
         labels = self._model.fit_predict(embeddings_to_use)
         return np.asarray(labels)
+
+    @staticmethod
+    def _cosine_normalized(embeddings: np.ndarray) -> np.ndarray:
+        """把向量逐行归一化，让欧氏距离等价于余弦距离（零向量按 1 处理）。"""
+        norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
+        norms = np.where(norms == 0, 1, norms)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.asarray(embeddings / norms)
 
     def _build_clusters(
         self,

@@ -5,6 +5,7 @@ from loguru import logger
 
 from src.analyzer.labeling.models import LLMProvider
 from src.rules.categories import CAUSE_TYPES
+from src.utils.llm_json import strip_code_fence
 
 from .models import (
     RootCause,
@@ -179,32 +180,6 @@ class RootCauseAnalyzer:
         return results
 
     @staticmethod
-    def _first_line_with(lines: list[str], needle: str) -> int:
-        """首个包含 needle 的行号；没有则 -1。"""
-        for i, line in enumerate(lines):
-            if needle in line:
-                return i
-        return -1
-
-    @classmethod
-    def _strip_code_fence(cls, response: str) -> str:
-        """从 markdown 代码块里剥出 JSON 正文（首个含 `{` 的行到最后一个含 `}` 的行）。
-
-        不是代码块、或找不到成对的花括号时原样返回——交给 json.loads 报错，
-        不要在这里"猜"。
-        """
-        text = response.strip()
-        if not text.startswith("```"):
-            return text
-        lines = text.split("\n")
-        start = cls._first_line_with(lines, "{")
-        last = cls._first_line_with(list(reversed(lines)), "}")
-        end = len(lines) - 1 - last
-        if start < 0 or last < 0 or end <= start:
-            return text
-        return "\n".join(lines[start : end + 1])
-
-    @staticmethod
     def _root_causes_of(data: dict[str, Any]) -> list[RootCause]:
         return [
             RootCause(
@@ -234,7 +209,7 @@ class RootCauseAnalyzer:
         """Parse LLM response into structured result."""
         try:
             # 提取 JSON 内容（支持 markdown code block）
-            data = json.loads(self._strip_code_fence(response))
+            data = json.loads(strip_code_fence(response))
             return RootCauseAnalysisResult(
                 task_id=task_id,
                 root_causes=self._root_causes_of(data),

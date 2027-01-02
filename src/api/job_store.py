@@ -16,6 +16,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from src.utils.sqlite import connect_sqlite
+
 JOB_PENDING: str = "pending"
 JOB_RUNNING: str = "running"
 JOB_COMPLETED: str = "completed"
@@ -109,16 +111,10 @@ class JobStore:
     def __init__(self, db_path: Path | str) -> None:
         self.db_path = Path(db_path)
         # data/ 可能被 .gitignore 排除而缺失（对齐 CacheManager，design.md §4.2）
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._closed = False
         with self._lock:
-            self._connection = sqlite3.connect(
-                self.db_path,
-                check_same_thread=False,
-                timeout=5.0,
-            )
-            self._connection.row_factory = sqlite3.Row
+            self._connection = connect_sqlite(self.db_path)
         self._init_db()
 
     def _init_db(self) -> None:
@@ -562,6 +558,20 @@ class JobStore:
             ).fetchall()
         return [int(row[0]) for row in rows]
 
+    def _refresh_job_done(self, job_id: str) -> None:
+        """按 job_tasks 终态计数刷新 jobs.done（调用方持锁）。"""
+        self._connection.execute(
+            """
+            UPDATE jobs
+            SET done = (
+                SELECT COUNT(*) FROM job_tasks
+                WHERE job_id = ? AND status IN ('completed', 'failed', 'skipped')
+            ), updated_at = ?
+            WHERE job_id = ?
+            """,
+            (job_id, _utc_now(), job_id),
+        )
+
     def skip_unstarted_tasks(self, job_id: str) -> int:
         """取消：未领取（pending）单置 skipped；在途（running）单不受影响。返回跳过数。"""
         with self._lock, self._connection:
@@ -574,17 +584,7 @@ class JobStore:
                 (_utc_now(), job_id),
             )
             skipped = cursor.rowcount
-            self._connection.execute(
-                """
-                UPDATE jobs
-                SET done = (
-                    SELECT COUNT(*) FROM job_tasks
-                    WHERE job_id = ? AND status IN ('completed', 'failed', 'skipped')
-                ), updated_at = ?
-                WHERE job_id = ?
-                """,
-                (job_id, _utc_now(), job_id),
-            )
+            self._refresh_job_done(job_id)
         return max(skipped, 0)
 
     def fail_unfinished_tasks(self, job_id: str, error: str) -> int:
@@ -603,17 +603,7 @@ class JobStore:
                 (error, _utc_now(), job_id),
             )
             failed = cursor.rowcount
-            self._connection.execute(
-                """
-                UPDATE jobs
-                SET done = (
-                    SELECT COUNT(*) FROM job_tasks
-                    WHERE job_id = ? AND status IN ('completed', 'failed', 'skipped')
-                ), updated_at = ?
-                WHERE job_id = ?
-                """,
-                (job_id, _utc_now(), job_id),
-            )
+            self._refresh_job_done(job_id)
         return max(failed, 0)
 
     # ---------- 行映射（锁外 JSON 反序列化）----------

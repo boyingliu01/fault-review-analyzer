@@ -14,6 +14,25 @@
 >
 > 相应地，本文件不引用任何内网地址、真实单号或客户名称；示例一律用占位符。
 
+## [0.19.2] - 2027-01-02
+
+### Changed
+
+- 重复代码治理：抽取脚本公共引导/缓存读取/进度扫描/结果整形、违规重算公共逻辑、
+  图片任务扫描、SQLite 连接初始化、LLM JSON 解析、上下文窗口判断与 Streamlit
+  帕累托图渲染；`G-DUPLICATE` 由 202 clones 降至 151 clones。
+- 测试夹具去重：共享最小 `config.yaml` 模板、embedding mock 与重复单结论复用辅助。
+- 模块导出边界收紧：新增 `src/utils/llm_json.py`、`src/utils/context_window.py`
+  承接跨模块辅助，避免 `src/utils/helpers.py` 导出过多。
+
+### Fixed
+
+- 修复 `scripts/fetch_standards_online.py` / `scripts/fetch_standards_public.py`
+  的动态 URL SAST 告警：统一改用 HTTPS-only opener，拒绝 `file://` 等本地协议。
+- 修复 `scripts/check_alignment_evidence.py` 在临时仓库缺少脚本引导模块时的导入失败，
+  保持 Sprint Gate 对齐证据检查可用。
+- 修复重构后 `G-PRINCIPLES` 新增的模块导出与测试类方法数告警，恢复 0 warning。
+
 ## [0.19.1] - 2027-01-01
 
 ### Changed

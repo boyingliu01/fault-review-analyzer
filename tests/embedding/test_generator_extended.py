@@ -1,5 +1,6 @@
 """EmbeddingGenerator 扩展测试 - 边界场景"""
 
+from contextlib import contextmanager
 from unittest.mock import AsyncMock, Mock, patch
 
 import numpy as np
@@ -7,6 +8,19 @@ import pytest
 
 from src.embedding.generator import EmbeddingGenerator
 from src.embedding.models import BatchEmbeddingResult, EmbeddingResult
+
+
+@contextmanager
+def _patched_openai(generator, *vectors):
+    """替换 `_get_client` 返回给定向量（默认一个 1536 维向量）。"""
+    data = vectors or ([0.1] * 1536,)
+    with patch.object(generator, "_get_client") as mock_get_client:
+        mock_client = AsyncMock()
+        mock_response = Mock()
+        mock_response.data = [Mock(embedding=list(vector)) for vector in data]
+        mock_client.embeddings.create.return_value = mock_response
+        mock_get_client.return_value = mock_client
+        yield mock_client
 
 
 class TestEmbeddingGeneratorBoundary:
@@ -61,13 +75,7 @@ class TestEmbeddingGeneratorBoundary:
         generator = EmbeddingGenerator(provider="openai", api_key="test-key")
         long_text = "测试" * 10000  # 非常长的文本
 
-        with patch.object(generator, "_get_client") as mock_get_client:
-            mock_client = AsyncMock()
-            mock_response = Mock()
-            mock_response.data = [Mock(embedding=[0.1] * 1536)]
-            mock_client.embeddings.create.return_value = mock_response
-            mock_get_client.return_value = mock_client
-
+        with _patched_openai(generator):
             result = await generator.embed_text(long_text)
             assert len(result) == 1536
 
@@ -77,13 +85,7 @@ class TestEmbeddingGeneratorBoundary:
         generator = EmbeddingGenerator(provider="openai", api_key="test-key")
         special_text = "<script>alert('xss')</script> \\n\\t 中文🎉 émojis"
 
-        with patch.object(generator, "_get_client") as mock_get_client:
-            mock_client = AsyncMock()
-            mock_response = Mock()
-            mock_response.data = [Mock(embedding=[0.1] * 1536)]
-            mock_client.embeddings.create.return_value = mock_response
-            mock_get_client.return_value = mock_client
-
+        with _patched_openai(generator):
             result = await generator.embed_text(special_text)
             assert len(result) == 1536
 
@@ -100,13 +102,7 @@ class TestEmbeddingGeneratorBoundary:
         """测试单条数据批处理"""
         generator = EmbeddingGenerator(provider="openai", api_key="test-key")
 
-        with patch.object(generator, "_get_client") as mock_get_client:
-            mock_client = AsyncMock()
-            mock_response = Mock()
-            mock_response.data = [Mock(embedding=[0.1] * 1536)]
-            mock_client.embeddings.create.return_value = mock_response
-            mock_get_client.return_value = mock_client
-
+        with _patched_openai(generator):
             result = await generator.embed_batch(["测试文本"])
             assert len(result) == 1
             assert len(result[0]) == 1536
@@ -116,16 +112,7 @@ class TestEmbeddingGeneratorBoundary:
         """测试多条数据批处理"""
         generator = EmbeddingGenerator(provider="openai", api_key="test-key", batch_size=2)
 
-        with patch.object(generator, "_get_client") as mock_get_client:
-            mock_client = AsyncMock()
-            mock_response = Mock()
-            mock_response.data = [
-                Mock(embedding=[0.1] * 1536),
-                Mock(embedding=[0.2] * 1536),
-            ]
-            mock_client.embeddings.create.return_value = mock_response
-            mock_get_client.return_value = mock_client
-
+        with _patched_openai(generator, [0.1] * 1536, [0.2] * 1536):
             texts = ["文本1", "文本2"]
             result = await generator.embed_batch(texts)
 
@@ -138,16 +125,7 @@ class TestEmbeddingGeneratorBoundary:
         """测试超过批处理大小"""
         generator = EmbeddingGenerator(provider="openai", api_key="test-key", batch_size=2)
 
-        with patch.object(generator, "_get_client") as mock_get_client:
-            mock_client = AsyncMock()
-            mock_response = Mock()
-            mock_response.data = [
-                Mock(embedding=[0.1] * 1536),
-                Mock(embedding=[0.2] * 1536),
-            ]
-            mock_client.embeddings.create.return_value = mock_response
-            mock_get_client.return_value = mock_client
-
+        with _patched_openai(generator, [0.1] * 1536, [0.2] * 1536) as mock_client:
             texts = ["文本1", "文本2", "文本3", "文本4"]
             await generator.embed_batch(texts)
 
@@ -172,6 +150,10 @@ class TestEmbeddingGeneratorBoundary:
         result = await generator.embed_text("测试文本")
         assert len(result) == 1024  # 本地嵌入维度
         assert all(isinstance(x, float) for x in result)
+
+
+class TestEmbeddingGeneratorProviders:
+    """各 provider 与扩展场景的边界测试。"""
 
     @pytest.mark.asyncio
     async def test_volcengine_vision_embed(self):
@@ -268,13 +250,7 @@ class TestEmbeddingGeneratorBoundary:
             "العربية",  # 阿拉伯文
         ]
 
-        with patch.object(generator, "_get_client") as mock_get_client:
-            mock_client = AsyncMock()
-            mock_response = Mock()
-            mock_response.data = [Mock(embedding=[0.1] * 1536)]
-            mock_client.embeddings.create.return_value = mock_response
-            mock_get_client.return_value = mock_client
-
+        with _patched_openai(generator):
             for text in unicode_texts[1:]:  # 跳过空字符串
                 result = await generator.embed_text(text)
                 assert len(result) == 1536
@@ -295,13 +271,7 @@ class TestEmbeddingGeneratorBoundary:
         """测试批处理中的空白文本"""
         generator = EmbeddingGenerator(provider="openai", api_key="test-key")
 
-        with patch.object(generator, "_get_client") as mock_get_client:
-            mock_client = AsyncMock()
-            mock_response = Mock()
-            mock_response.data = [Mock(embedding=[0.1] * 1536)]
-            mock_client.embeddings.create.return_value = mock_response
-            mock_get_client.return_value = mock_client
-
+        with _patched_openai(generator) as mock_client:
             # 包含空白文本的列表 — 实现现在将空白文本返回为零向量而非抛异常
             mock_response2 = Mock()
             mock_response2.data = [Mock(embedding=[0.1] * 1536), Mock(embedding=[0.3] * 1536)]
@@ -322,16 +292,7 @@ class TestEmbeddingGeneratorBoundary:
             {"task_id": 2, "combined_text": "文本2"},
         ]
 
-        with patch.object(generator, "_get_client") as mock_get_client:
-            mock_client = AsyncMock()
-            mock_response = Mock()
-            mock_response.data = [
-                Mock(embedding=[0.1] * 1536),
-                Mock(embedding=[0.2] * 1536),
-            ]
-            mock_client.embeddings.create.return_value = mock_response
-            mock_get_client.return_value = mock_client
-
+        with _patched_openai(generator, [0.1] * 1536, [0.2] * 1536):
             result = await generator.embed_tasks(task_data)
 
             assert result.total_count == 2
